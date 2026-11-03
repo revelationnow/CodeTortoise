@@ -266,3 +266,34 @@ def test_a_function_tree_sitter_parsed_called_only_from_a_clang_guarded_block_st
                calls=[("send", "only"), ("send", "shared"), ("other", "shared")])
     c.after[0].calls[0].line, c.after[0].calls[1].line = 4, 5
     assert _elsewhere(_by_name(c, {"only", "shared"})) == {"only": False, "shared": True}
+
+
+def test_conditions_in_the_cases_of_a_big_switch_cost_in_step_with_the_switch():
+    """Round 3 final review I1: each condition inside a case held every line of the cases before it and of what its
+    leaving skips, and walked its whole function for a goto's label, so a switch of 8n cases cost 30 to 75 times one of
+    n. Held as line ranges, and worked out once a switch and once a function, it costs about 8 times, whichever way its
+    cases leave."""
+    import time
+    from types import SimpleNamespace
+
+    from codetortoise.facts.model import Function
+
+    def cost(n, leave):
+        rows = ["int on(int m, int x)", "{", "\tswitch (m) {"]
+        for k in range(n):
+            rows += [f"\tcase {k}:", f"\t\tif (x > {k}) {{", "\t\t\tf();", "\t\t}", f"\t\t{leave}"]
+        rows += ["\t}", "out:", "\treturn 0;", "}"]
+        fn = Function(usr="on", qualname="on", name="on", signature="", return_type="", file="/w/a.c", start_line=1,
+                      end_line=len(rows))
+        x = SimpleNamespace(texts={"/w/a.c": SimpleNamespace(before="", after="\n".join(rows) + "\n")},
+                            im=SimpleNamespace(nodes={"N1": SimpleNamespace(key="on")}), fa={"on": fn}, fb={})
+        best = float("inf")
+        for _ in range(5):
+            src = Sources(x)
+            t = time.process_time()
+            shape = src.shape("N1")
+            best = min(best, time.process_time() - t)
+        assert len(shape.branches) == 2 * n                # each case and the if inside it
+        return best
+    for leave in ("break;", "goto out;"):
+        assert cost(400, leave) < 16 * cost(50, leave), leave

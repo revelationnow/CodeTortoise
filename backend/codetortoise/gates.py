@@ -93,8 +93,8 @@ class Branch:
                                                           # whole if … else if … else, or its switch up to its own end
                                                           # (the cases after it run when it falls through)
     tried: set[int] = field(default_factory=set)          # of those, the ones that still run: the tests before it
-    shut: set[int] = field(default_factory=set)           # the other arms of the ifs and the other cases of the
-                                                          # switches round it: they run on neither side
+    shut: list[tuple[int, int]] = field(default_factory=list)  # the other arms of the ifs and the other cases of
+                                                          # the switches round it, as line ranges: they run on neither side
     kind: str = "if"                  # if | else if | case; as a gate also changed (its test) or return (a new one)
     strength: int = 0                 # new or changed lines it guards
     id: str = ""
@@ -191,16 +191,35 @@ def _cases(sw) -> list:
     return sorted(out, key=lambda c: c.start_byte)
 
 
-def _labels(fn, src: bytes, ln) -> dict[str, int]:
-    """A function's goto labels and their lines."""
-    out: dict[str, int] = {}
-    stack = [fn]
-    while stack:
-        n = stack.pop()
-        if n.type == "labeled_statement" and (label := n.child_by_field_name("label")) is not None:
-            out.setdefault(_txt(src, label), ln(n.start_point))
-        stack.extend(n.children)
-    return out
+def _labels(fn, src: bytes, ln, memo: dict) -> dict[str, int]:
+    """A function's goto labels and their lines, found once a shape (`memo`)."""
+    key = ("labels", fn.id)
+    if key not in memo:
+        out: dict[str, int] = {}
+        stack = [fn]
+        while stack:
+            n = stack.pop()
+            if n.type == "labeled_statement" and (label := n.child_by_field_name("label")) is not None:
+                out.setdefault(_txt(src, label), ln(n.start_point))
+            stack.extend(n.children)
+        memo[key] = out
+    return memo[key]
+
+
+def _switch(sw, src: bytes, ln, memo: dict) -> tuple[list, dict[int, int], list, list[int]]:
+    """A switch's cases in order, where each one sits among them, how each leaves (`_exit`), and for each the first case
+    of the run that falls into it; worked out once a shape (`memo`), not once a condition."""
+    key = ("switch", sw.id)
+    if key not in memo:
+        cases = _cases(sw)
+        exits = [_exit(_case_stmts(c), src, ln) for c in cases]
+        start, s = [], 0
+        for k, leave in enumerate(exits):
+            start.append(s)                                # the cases from s on fall into case k
+            if leave is not None:
+                s = k + 1
+        memo[key] = cases, {c.id: k for k, c in enumerate(cases)}, exits, start
+    return memo[key]
 
 
 def _skipped(leave: tuple[str, int, object], after: int, last: int, labels: dict[str, int]) -> tuple[int, int] | None:
@@ -218,37 +237,43 @@ def _skipped(leave: tuple[str, int, object], after: int, last: int, labels: dict
     return (after + 1, end) if end is not None and end > after else None
 
 
-def _other_cases(case, src: bytes, ln, fn) -> set[int]:
-    """For a condition inside `case`, the lines of its switch it never reaches: the cases before it, which the switch
-    jumps over — but for those that fall into it (no break, return, goto or continue) — and, when the case always
+def _other_cases(case, src: bytes, ln, fn, memo: dict) -> list[tuple[int, int]]:
+    """For a condition inside `case`, the line ranges of its switch it never reaches: the cases before it, which the
+    switch jumps over — but for those that fall into it (no break, return, goto or continue) — and, when the case always
     leaves, what its leaving skips: the cases after it for a break, the rest of the function for a return."""
     sw = case.parent                                       # its switch: the nearest round it (an #ifdef may sit between)
     while sw is not None and sw.type not in ("switch_statement", "function_definition"):
         sw = sw.parent
-    cases = _cases(sw) if sw is not None and sw.type == "switch_statement" else []
-    i = next((k for k, c in enumerate(cases) if c.id == case.id), None)
+    if sw is None or sw.type != "switch_statement":
+        return []
+    cases, at, exits, start = _switch(sw, src, ln, memo)
+    i = at.get(case.id)
     if i is None:
-        return set()
-    j = i - 1
-    while j >= 0 and _exit(_case_stmts(cases[j]), src, ln) is None:   # it falls into the next: on a path to this one
-        j -= 1
-    path = _span(ln, cases[j + 1:i + 1])
-    out = _span(ln, cases[:j + 1]) - path
-    leave = _exit(_case_stmts(case), src, ln)
+        return []
+    out = []
+    path = ln(cases[start[i]].start_point)                 # the first line on a path to this case
+    if start[i] > 0:
+        lo, hi = ln(cases[0].start_point), min(ln(cases[start[i] - 1].end_point), path - 1)
+        if lo <= hi:
+            out.append((lo, hi))
+    leave = exits[i]
     if leave is not None:
         last = ln((fn if fn is not None else sw).end_point)
-        gone = _skipped(leave, ln(case.end_point), last, _labels(fn, src, ln) if leave[0] == "goto" and fn else {})
+        labels = _labels(fn, src, ln, memo) if leave[0] == "goto" and fn is not None else {}
+        gone = _skipped(leave, ln(case.end_point), last, labels)
         if gone is not None:
-            out |= set(range(gone[0], gone[1] + 1)) - path
+            out.append(gone)
     return out
 
 
-def _shut(node, src: bytes, ln) -> set[int]:
-    """The lines that run on neither side of the condition at `node`, up to its function: the other arm of each if
-    round it, and the cases of each switch round it that it never reaches (`_other_cases`). Inside an if's block, its
-    else (an else-if chain and all, from the `} else if (…) {` line its closing brace shares) doesn't run; inside its
-    else, its block doesn't. A line the if's test or the path's statements share is left out: it reads as run."""
-    out: set[int] = set()
+def _shut(node, src: bytes, ln, memo: dict) -> list[tuple[int, int]]:
+    """The line ranges that run on neither side of the condition at `node`, up to its function: the other arm of each
+    if round it, and the cases of each switch round it that it never reaches (`_other_cases`). Inside an if's block,
+    its else (an else-if chain and all, from the `} else if (…) {` line its closing brace shares) doesn't run; inside
+    its else, its block doesn't. A line the if's test or the path's statements share is left out: it reads as run. A
+    range, not a set of lines, so a condition in a big construct costs no more than one in a small one (round 3 final
+    review I1); lines between statements, which hold none, may fall in it."""
+    out: list[tuple[int, int]] = []
     fn = node.parent
     while fn is not None and fn.type not in ("function_definition", "lambda_expression"):
         fn = fn.parent
@@ -257,19 +282,24 @@ def _shut(node, src: bytes, ln) -> set[int]:
         cons, alt = up.child_by_field_name("consequence"), up.child_by_field_name("alternative")
         if up.type == "if_statement" and cons is not None and alt is not None:
             cond = up.child_by_field_name("condition")
-            test = set(range(ln(up.start_point), ln((cond if cond is not None else up).end_point) + 1))
-            other = set(range(ln(alt.start_point), ln(alt.end_point) + 1))
-            if child.id == cons.id:
-                out |= other - _span(ln, _stmts(cons)) - test
-            elif child.id == alt.id:
-                out |= _span(ln, _stmts(cons)) - other - test
+            test = ln((cond if cond is not None else up).end_point)          # the test's last line
+            stmts = _stmts(cons)
+            first, last = ln(alt.start_point), ln(alt.end_point)
+            span = None
+            if child.id == cons.id:                        # the else, but for a first line the path's block shares
+                shared = max([test, *(ln(s.end_point) for s in stmts[-1:])]) >= first
+                span = (first + 1 if shared else first, last)
+            elif child.id == alt.id and stmts:             # the block's statements, but for lines the test or else share
+                span = (max(ln(stmts[0].start_point), test + 1), min(ln(stmts[-1].end_point), first - 1))
+            if span is not None and span[0] <= span[1]:
+                out.append(span)
         elif up.type == "case_statement":
-            out |= _other_cases(up, src, ln, fn)
+            out += _other_cases(up, src, ln, fn, memo)
         child, up = up, up.parent
     return out
 
 
-def _if_branch(node, src: bytes, ln, nid: str, path: str) -> Branch | None:
+def _if_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branch | None:
     cond, cons = node.child_by_field_name("condition"), node.child_by_field_name("consequence")
     if cond is None or cons is None:
         return None
@@ -284,10 +314,10 @@ def _if_branch(node, src: bytes, ln, nid: str, path: str) -> Branch | None:
     return Branch(nid, path, ln(node.start_point), _cond_text(src, cond), ln(cons.start_point), ln(cons.end_point),
                   body, own, kind=kind, test_lines=set(range(ln(node.start_point), ln(cond.end_point) + 1)),
                   exit=_exit(_stmts(cons), src, ln), chain=(ln(head.start_point), ln(head.end_point)), tried=tried,
-                  shut=_shut(node, src, ln))
+                  shut=_shut(node, src, ln, memo))
 
 
-def _case_branch(node, src: bytes, ln, nid: str, path: str) -> Branch | None:
+def _case_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branch | None:
     value = node.child_by_field_name("value")
     if value is None:                                      # default: no condition of its own
         return None
@@ -304,7 +334,7 @@ def _case_branch(node, src: bytes, ln, nid: str, path: str) -> Branch | None:
     tried = set(range(ln(sw.start_point), ln(test.end_point) + 1)) if test is not None else set()
     return Branch(nid, path, line, f"{subject} == {v}" if subject else v, line, ln(node.end_point), body, {line} - body,
                   kind="case", test_lines={line}, exit=_exit(stmts, src, ln), chain=chain, tried=tried,
-                  shut=_shut(node, src, ln))
+                  shut=_shut(node, src, ln, memo))
 
 
 def _loop_text(node, src: bytes) -> str:
@@ -405,6 +435,7 @@ class Sources:
             return _at(starts, p[0] + 1)
         out = FnShape(nid, fn.file, fn.start_line, fn.end_line, [], [], [])
         labels: dict[str, int] = {}
+        memo: dict = {}                                    # what its conditions share (`_shut`): switches, labels
         stack = [tree.root_node]
         while stack:
             node = stack.pop()
@@ -413,9 +444,9 @@ class Sources:
             t = node.type
             b = None
             if t == "if_statement":
-                b = _if_branch(node, src, ln, nid, fn.file)
+                b = _if_branch(node, src, ln, nid, fn.file, memo)
             elif t == "case_statement":
-                b = _case_branch(node, src, ln, nid, fn.file)
+                b = _case_branch(node, src, ln, nid, fn.file, memo)
             elif t in _LOOPS:
                 out.loops.append(Loop(_loop_text(node, src), ln(node.start_point), ln(node.end_point)))
             elif t == "return_statement":
