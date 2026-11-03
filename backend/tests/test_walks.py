@@ -252,6 +252,125 @@ def test_nested_conditions_run_only_the_arms_on_their_path():
     assert [s for s in sides[False] if s[0] == "call"] == [*path, ("call", "scan", "d", 15)]
 
 
+def _on(before, after, names, lines):
+    """`on`'s sides when its change adds `if (n > 3) { b(); }`: `names` are the functions it calls, each changed, on
+    `lines` of its after text; main calls it on line 3."""
+    return _sides([("on", "drv/s.c", before, after), *(_changed(n) for n in names),
+                   ("main", "app/m.c", ["on();"], ["on();"])],
+                  [*(("on", n) for n in names), ("main", "on")], [*lines, 3], "on")
+
+
+def _calls(side):
+    return [s for s in side if s[0] == "call"]
+
+
+def test_a_condition_inside_a_case_runs_no_other_case_of_its_switch():
+    """Round 2 final review M5: the switch jumps over the cases before the condition's case, and its break skips those
+    after; neither side runs them. A block round the case's statements reads the same."""
+    head, tail = ["switch (m) {", "case 1:", "\ta();", "\tbreak;"], ["case 3:", "\td();", "\tbreak;", "}"]
+    plain = _on(head + ["case 2:", "\tc();", "\tbreak;"] + tail,
+                head + ["case 2:", "\tif (n > 3) {", "\t\tb();", "\t}", "\tc();", "\tbreak;"] + tail,
+                ("a", "b", "c", "d"), [5, 9, 11, 14])
+    braced = _on(head + ["case 2: {", "\tc();", "\tbreak;", "}"] + tail,
+                 head + ["case 2: {", "\tif (n > 3) {", "\t\tb();", "\t}", "\tc();", "\tbreak;", "}"] + tail,
+                 ("a", "b", "c", "d"), [5, 9, 11, 15])
+    for sides in (plain, braced):
+        assert _calls(sides[True]) == [("call", "main", "on", 3), ("call", "on", "b", 9), ("call", "on", "c", 11)]
+        assert _calls(sides[False]) == [("call", "main", "on", 3), ("call", "on", "c", 11)]
+
+
+def test_a_case_that_falls_into_the_condition_s_case_or_out_of_it_still_runs():
+    """Round 2 final review M5, its guard: a case with no break before the condition's case falls into it, and the
+    condition's case with no break falls into the next; both run on both sides."""
+    sides = _on(["switch (m) {", "case 1:", "\ta();", "case 2:", "\tc();", "case 3:", "\td();", "\tbreak;", "}"],
+                ["switch (m) {", "case 1:", "\ta();", "case 2:", "\tif (n > 3) {", "\t\tb();", "\t}", "\tc();",
+                 "case 3:", "\td();", "\tbreak;", "}"],
+                ("a", "b", "c", "d"), [5, 8, 10, 12])
+    assert _calls(sides[True]) == [("call", "main", "on", 3), ("call", "on", "a", 5), ("call", "on", "b", 8),
+                                   ("call", "on", "c", 10), ("call", "on", "d", 12)]
+    assert _calls(sides[False]) == [("call", "main", "on", 3), ("call", "on", "a", 5), ("call", "on", "c", 10),
+                                    ("call", "on", "d", 12)]
+
+
+def test_a_condition_in_a_nested_switch_s_case_runs_only_its_own_case_s_path():
+    """Round 3 Review Focus 2: the inner case returns, so nothing after it runs: not the inner switch's other case, not
+    the outer case's rest, not the outer switch's other cases (a default among them)."""
+    after = ["switch (m) {",          # 3
+             "default:",              # 4
+             "\ta();",                # 5
+             "\tbreak;",              # 6
+             "case 2:",               # 7
+             "\tswitch (k) {",        # 8
+             "\tcase 7:",             # 9
+             "\t\tif (n > 3) {",      # 10
+             "\t\t\tb();",            # 11
+             "\t\t}",                 # 12
+             "\t\treturn 1;",         # 13
+             "\tcase 8:",             # 14
+             "\t\tc();",              # 15
+             "\t}",                   # 16
+             "\te();",                # 17
+             "\tbreak;",              # 18
+             "case 3:",               # 19
+             "\td();",                # 20
+             "\tbreak;",              # 21
+             "}"]                     # 22
+    before = [r for r in after if r not in ("\t\tif (n > 3) {", "\t\t\tb();", "\t\t}")]
+    sides = _on(before, after, ("a", "b", "c", "d", "e"), [5, 11, 15, 20, 17])
+    assert _calls(sides[True]) == [("call", "main", "on", 3), ("call", "on", "b", 11)]
+    assert _calls(sides[False]) == [("call", "main", "on", 3)]
+
+
+def test_a_case_that_leaves_by_a_jump_skips_what_the_jump_skips():
+    """Round 3 Review Focus 3: in a loop, a case before the condition's that leaves by continue is shut, and the
+    condition's case leaves by goto: the lines up to its label run on neither side; the label's lines run."""
+    after = ["for (i = 0; i < n; i++) {",   # 3
+             "\tswitch (m) {",               # 4
+             "\tcase 1:",                    # 5
+             "\t\ta();",                     # 6
+             "\t\tcontinue;",                # 7
+             "\tcase 2:",                    # 8
+             "\t\tif (n > 3) {",             # 9
+             "\t\t\tb();",                   # 10
+             "\t\t}",                        # 11
+             "\t\tgoto out;",                # 12
+             "\t}",                          # 13
+             "\tc();",                       # 14
+             "}",                            # 15
+             "d();",                         # 16
+             "out:",                         # 17
+             "e();"]                         # 18
+    before = [r for r in after if r not in ("\t\tif (n > 3) {", "\t\t\tb();", "\t\t}")]
+    sides = _on(before, after, ("a", "b", "c", "d", "e"), [6, 10, 14, 16, 18])
+    assert _calls(sides[True]) == [("call", "main", "on", 3), ("call", "on", "b", 10), ("call", "on", "e", 18)]
+    assert _calls(sides[False]) == [("call", "main", "on", 3), ("call", "on", "e", 18)]
+
+
+def test_a_condition_in_a_case_in_an_if_s_arm_shuts_the_other_cases_and_the_else():
+    """Round 3 Review Focus 3: a switch in an if's then arm: its other case and the if's else run on neither side; the
+    if's test and what follows the if run on both."""
+    after = ["if (ready(m)) {",       # 3
+             "\tswitch (m) {",        # 4
+             "\tcase 1:",             # 5
+             "\t\ta();",              # 6
+             "\t\tbreak;",            # 7
+             "\tcase 2:",             # 8
+             "\t\tif (n > 3) {",      # 9
+             "\t\t\tb();",            # 10
+             "\t\t}",                 # 11
+             "\t\tbreak;",            # 12
+             "\t}",                   # 13
+             "} else {",              # 14
+             "\tc();",                # 15
+             "}",                     # 16
+             "d();"]                  # 17
+    before = [r for r in after if r not in ("\t\tif (n > 3) {", "\t\t\tb();", "\t\t}")]
+    sides = _on(before, after, ("ready", "a", "b", "c", "d"), [3, 6, 10, 15, 17])
+    path = [("call", "main", "on", 3), ("call", "on", "ready", 3)]
+    assert _calls(sides[True]) == [*path, ("call", "on", "b", 10), ("call", "on", "d", 17)]
+    assert _calls(sides[False]) == [*path, ("call", "on", "d", 17)]
+
+
 def test_a_later_else_if_on_the_closing_brace_s_line_runs_on_neither_side():
     """Final review M4: in K&R layout the then arm's closing brace shares its line with `} else if (busy(m)) {`; a
     condition in the then arm runs neither that test nor its arm."""

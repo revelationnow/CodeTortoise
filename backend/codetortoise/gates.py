@@ -93,7 +93,8 @@ class Branch:
                                                           # whole if … else if … else, or its switch up to its own end
                                                           # (the cases after it run when it falls through)
     tried: set[int] = field(default_factory=set)          # of those, the ones that still run: the tests before it
-    shut: set[int] = field(default_factory=set)           # the other arms of the ifs round it: they run on neither side
+    shut: set[int] = field(default_factory=set)           # the other arms of the ifs and the other cases of the
+                                                          # switches round it: they run on neither side
     kind: str = "if"                  # if | else if | case; as a gate also changed (its test) or return (a new one)
     strength: int = 0                 # new or changed lines it guards
     id: str = ""
@@ -169,12 +170,88 @@ def _leaves(node) -> tuple[bool, bool]:
     return False, top and up is not None
 
 
-def _shut(node, ln) -> set[int]:
-    """The lines that run on neither side of the condition at `node`: the other arm of each if round it, up to its
-    function. Inside an if's block, its else (an else-if chain and all, from the `} else if (…) {` line its closing brace
-    shares) doesn't run; inside its else, its block doesn't. A line the if's test or the path arm's statements share is
-    left out: it reads as run."""
+def _case_stmts(case) -> list:
+    """A case's statements, a block round them (`case 1: { … }`) opened."""
+    value = case.child_by_field_name("value")
+    stmts = [c for c in case.named_children if (value is None or c.id != value.id) and c.type != "comment"]
+    return _stmts(stmts[0]) if len(stmts) == 1 and stmts[0].type == "compound_statement" else stmts
+
+
+def _cases(sw) -> list:
+    """A switch's own cases in order, an #ifdef round some of them or not; a switch inside a case keeps its own."""
+    body = sw.child_by_field_name("body")
+    out, stack = [], [body] if body is not None else []
+    while stack:
+        n = stack.pop()
+        for c in n.named_children:
+            if c.type == "case_statement":
+                out.append(c)
+            elif c.type.startswith("preproc_"):
+                stack.append(c)
+    return sorted(out, key=lambda c: c.start_byte)
+
+
+def _labels(fn, src: bytes, ln) -> dict[str, int]:
+    """A function's goto labels and their lines."""
+    out: dict[str, int] = {}
+    stack = [fn]
+    while stack:
+        n = stack.pop()
+        if n.type == "labeled_statement" and (label := n.child_by_field_name("label")) is not None:
+            out.setdefault(_txt(src, label), ln(n.start_point))
+        stack.extend(n.children)
+    return out
+
+
+def _skipped(leave: tuple[str, int, object], after: int, last: int, labels: dict[str, int]) -> tuple[int, int] | None:
+    """The lines after line `after` that leaving by `leave` (an `_exit`) skips: to the function's end (`last`) for a
+    return, to the label for a goto (to the end when the label is not after), to the end of the loop or switch for a
+    break or continue."""
+    kind, _, to = leave
+    if kind == "return":
+        end = last
+    elif kind == "goto":
+        at = labels.get(to) if isinstance(to, str) else None
+        end = at - 1 if at is not None and at > after else last
+    else:
+        end = to if isinstance(to, int) else None
+    return (after + 1, end) if end is not None and end > after else None
+
+
+def _other_cases(case, src: bytes, ln, fn) -> set[int]:
+    """For a condition inside `case`, the lines of its switch it never reaches: the cases before it, which the switch
+    jumps over — but for those that fall into it (no break, return, goto or continue) — and, when the case always
+    leaves, what its leaving skips: the cases after it for a break, the rest of the function for a return."""
+    sw = case.parent                                       # its switch: the nearest round it (an #ifdef may sit between)
+    while sw is not None and sw.type not in ("switch_statement", "function_definition"):
+        sw = sw.parent
+    cases = _cases(sw) if sw is not None and sw.type == "switch_statement" else []
+    i = next((k for k, c in enumerate(cases) if c.id == case.id), None)
+    if i is None:
+        return set()
+    j = i - 1
+    while j >= 0 and _exit(_case_stmts(cases[j]), src, ln) is None:   # it falls into the next: on a path to this one
+        j -= 1
+    path = _span(ln, cases[j + 1:i + 1])
+    out = _span(ln, cases[:j + 1]) - path
+    leave = _exit(_case_stmts(case), src, ln)
+    if leave is not None:
+        last = ln((fn if fn is not None else sw).end_point)
+        gone = _skipped(leave, ln(case.end_point), last, _labels(fn, src, ln) if leave[0] == "goto" and fn else {})
+        if gone is not None:
+            out |= set(range(gone[0], gone[1] + 1)) - path
+    return out
+
+
+def _shut(node, src: bytes, ln) -> set[int]:
+    """The lines that run on neither side of the condition at `node`, up to its function: the other arm of each if
+    round it, and the cases of each switch round it that it never reaches (`_other_cases`). Inside an if's block, its
+    else (an else-if chain and all, from the `} else if (…) {` line its closing brace shares) doesn't run; inside its
+    else, its block doesn't. A line the if's test or the path's statements share is left out: it reads as run."""
     out: set[int] = set()
+    fn = node.parent
+    while fn is not None and fn.type not in ("function_definition", "lambda_expression"):
+        fn = fn.parent
     child, up = node, node.parent
     while up is not None and up.type not in ("function_definition", "lambda_expression"):
         cons, alt = up.child_by_field_name("consequence"), up.child_by_field_name("alternative")
@@ -186,6 +263,8 @@ def _shut(node, ln) -> set[int]:
                 out |= other - _span(ln, _stmts(cons)) - test
             elif child.id == alt.id:
                 out |= _span(ln, _stmts(cons)) - other - test
+        elif up.type == "case_statement":
+            out |= _other_cases(up, src, ln, fn)
         child, up = up, up.parent
     return out
 
@@ -205,7 +284,7 @@ def _if_branch(node, src: bytes, ln, nid: str, path: str) -> Branch | None:
     return Branch(nid, path, ln(node.start_point), _cond_text(src, cond), ln(cons.start_point), ln(cons.end_point),
                   body, own, kind=kind, test_lines=set(range(ln(node.start_point), ln(cond.end_point) + 1)),
                   exit=_exit(_stmts(cons), src, ln), chain=(ln(head.start_point), ln(head.end_point)), tried=tried,
-                  shut=_shut(node, ln))
+                  shut=_shut(node, src, ln))
 
 
 def _case_branch(node, src: bytes, ln, nid: str, path: str) -> Branch | None:
@@ -225,7 +304,7 @@ def _case_branch(node, src: bytes, ln, nid: str, path: str) -> Branch | None:
     tried = set(range(ln(sw.start_point), ln(test.end_point) + 1)) if test is not None else set()
     return Branch(nid, path, line, f"{subject} == {v}" if subject else v, line, ln(node.end_point), body, {line} - body,
                   kind="case", test_lines={line}, exit=_exit(stmts, src, ln), chain=chain, tried=tried,
-                  shut=_shut(node, ln))
+                  shut=_shut(node, src, ln))
 
 
 def _loop_text(node, src: bytes) -> str:
@@ -364,20 +443,11 @@ class Sources:
 
 
 def _skips(b: Branch, last: int, labels: dict[str, int]) -> tuple[list[int], tuple[int, int] | None]:
-    """When its block always leaves: its own return, and the lines after the block that the leaving skips — to the
-    function's end for a return, to the label for a goto (to the end when the label is not after the block), to the end
-    of the loop or switch for a break or continue."""
+    """When its block always leaves: its own return, and the lines after the block that the leaving skips
+    (`_skipped`)."""
     if b.exit is None:
         return [], None
-    kind, line, to = b.exit
-    if kind == "return":
-        return [line], (b.last + 1, last) if b.last < last else None
-    if kind == "goto":
-        at = labels.get(to) if isinstance(to, str) else None
-        end = at - 1 if at is not None and at > b.last else last
-    else:
-        end = to if isinstance(to, int) else None
-    return [], (b.last + 1, end) if end is not None and end > b.last else None
+    return ([b.exit[1]] if b.exit[0] == "return" else []), _skipped(b.exit, b.last, last, labels)
 
 
 def node_stories(ss) -> dict[str, str]:
