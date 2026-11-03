@@ -446,3 +446,16 @@ def test_a_call_known_by_name_makes_no_claim_about_how_its_result_is_handled():
     assert marks(_gains(ts=True)) == [
         (3, "info", "contract", "how it handles the result was not parsed (name match) — hal_write can now return -2"),
         (3, "warn", "signature", sig)]
+
+
+def test_a_clang_caller_of_a_function_tree_sitter_parsed_is_marked_for_its_new_signature():
+    """Round 3 Review Focus 5: a clang call now reaches a definition tree-sitter parsed, so its caller gets the
+    signature mark a clang callee's caller gets."""
+    from test_stories import _by_name, _edit, _same, _world
+
+    from codetortoise.board import _Ctx, build_impacts
+    c = _world([_edit("hal_write", "hal/regs.c"), _same("old_user", "drv/old.c")], calls=[("old_user", "hal_write")])
+    next(f for f in c.after[0].functions if f.name == "hal_write").signature = "int hal_write(int n)"
+    x = _Ctx(_by_name(c, {"hal_write"}))
+    assert [(i.severity, i.channel, i.text) for i in build_impacts(x) if x.label(i.node) == "old_user"] == [
+        ("warn", "signature", "calls hal_write, whose signature changed: `void hal_write(void)` → `int hal_write(int n)`")]

@@ -105,6 +105,47 @@ def test_calls_known_only_by_name_reach_the_function_of_that_name():
     assert not any(n.key == "name:hal_write" for n in im.nodes.values())
 
 
+def _clang_call(callee, name, line):
+    from codetortoise.facts.model import CallEdge
+    return CallEdge(caller="c:@F@send", callee=callee, callee_name=name, file="/w/u.c", line=line)
+
+
+def _mixed(calls, *ts_files):
+    """The impact model of send (clang, /w/u.c) making `calls`, beside files tree-sitter parsed: (path, functions)."""
+    from codetortoise.config import AnalysisConfig
+    from codetortoise.facts.model import Facts, TuInfo
+    from codetortoise.impact import build_impact
+    from codetortoise.tu_select import TuSelection
+    from codetortoise.vcs.model import ChangeSet
+    u = Facts(tu=TuInfo(file="/w/u.c", variant="after"), functions=[_fn("c:@F@send", "send", "/w/u.c", 1)], calls=calls)
+    ts = [Facts(tu=TuInfo(file=p, variant="after", extractor="treesitter", confidence="failed"), functions=fns)
+          for p, fns in ts_files]
+    return build_impact([], [u, *ts], ChangeSet(cls=[], files=[]), TuSelection(selected=["/w/u.c", *(p for p, _ in ts_files)]),
+                        None, None, AnalysisConfig(module_min_files=1))
+
+
+def test_a_clang_call_to_a_function_tree_sitter_parsed_reaches_its_definition():
+    """Round 2 final review M6: clang names a callee by its USR; a function defined in a file clang could not parse is
+    keyed ts:…, so the call drew a node of its own and never reached the definition. It reaches the one tree-sitter
+    function of its qualified name now (by name, so heuristic); a USR no function has, such as a library's, keeps its
+    node."""
+    im = _mixed([_clang_call("c:@F@only", "only", 2), _clang_call("c:@F@memcpy", "memcpy", 3)],
+                ("/w/v.c", [_fn("ts:/w/v.c#only", "only", "/w/v.c", 1)]))
+    edges = {(im.nodes[e.src].key, im.nodes[e.dst].key): e.confidence for e in im.edges if e.kind == "call"}
+    assert edges == {("c:@F@send", "ts:/w/v.c#only"): "heuristic", ("c:@F@send", "c:@F@memcpy"): "precise"}
+    assert not any(n.key == "c:@F@only" for n in im.nodes.values())
+
+
+def test_a_clang_call_reaches_no_tree_sitter_function_that_shares_only_part_of_its_name():
+    """Round 3 Review Focus 4, a guard: a USR goes only to the one tree-sitter function of its whole qualified name — a
+    method call `Cls::init` never reaches a free `init`, and `probe`, defined in two files, is reached by neither."""
+    im = _mixed([_clang_call("c:@S@Cls@F@init#", "Cls::init", 2), _clang_call("c:@F@probe", "probe", 3)],
+                ("/w/v.c", [_fn("ts:/w/v.c#init", "init", "/w/v.c", 1), _fn("ts:/w/v.c#probe", "probe", "/w/v.c", 10)]),
+                ("/w/w.c", [_fn("ts:/w/w.c#probe", "probe", "/w/w.c", 1)]))
+    edges = {(im.nodes[e.src].key, im.nodes[e.dst].key): e.confidence for e in im.edges if e.kind == "call"}
+    assert edges == {("c:@F@send", "c:@S@Cls@F@init#"): "precise", ("c:@F@send", "c:@F@probe"): "precise"}
+
+
 def test_the_impact_model_names_its_shared_sinks_and_the_blast_radius_skips_them(analysed):
     from codetortoise.config import AnalysisConfig
     from codetortoise.impact import build_impact

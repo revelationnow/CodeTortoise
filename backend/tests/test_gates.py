@@ -252,3 +252,17 @@ def test_a_caller_in_a_file_not_parsed_named_like_a_parsed_function_still_runs_i
     c.impact.edges.append(Edge(id="E9", src=by["other"], dst=by["only"], kind="call", status="added",
                                confidence="heuristic", file=f"{W}/far.c", line=7))
     assert _elsewhere(c) == {"only": True, "shared": True}
+
+
+def test_a_function_tree_sitter_parsed_called_only_from_a_clang_guarded_block_stops():
+    """Round 2 final review M6: the guarded block is in a file clang parsed and names its callees by USR (c:@F@only);
+    they are defined in a file tree-sitter parsed (keyed ts:…), so no call reached them and only() read as running.
+    shared(), called from another file too, still runs."""
+    c = _world([("send", "drv/u.c", ["x = 1;"],
+                 ["if (len > 64) {", "\tonly();", "\tshared();", "\treturn -2;", "}", "x = 1;"]),
+                ("only", "drv/v.c", ["a = 1;"], ["a = 2;"]),
+                ("shared", "drv/v.c", ["b = 1;"], ["b = 2;"]),
+                ("other", "drv/w.c", ["shared();"], ["shared();"])],
+               calls=[("send", "only"), ("send", "shared"), ("other", "shared")])
+    c.after[0].calls[0].line, c.after[0].calls[1].line = 4, 5
+    assert _elsewhere(_by_name(c, {"only", "shared"})) == {"only": False, "shared": True}

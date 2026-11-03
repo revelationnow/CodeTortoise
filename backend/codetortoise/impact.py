@@ -93,22 +93,32 @@ class ImpactModel(BaseModel):
         return [e for e in self.edges if e.dst == node_id and e.kind in kinds]
 
 
-def _name_resolver(fns: dict[str, Function]) -> Callable[[str, str], str]:
+def _name_resolver(fns: dict[str, Function]) -> Callable[[str, str, str], str]:
     """A call tree-sitter knows only by name ("name:foo") goes to the one function called foo: the one in the caller's
-    own file, else the one non-static function of that name. A clang parse of a function wins over tree-sitter's.
+    own file, else the one non-static function of that name. A clang parse of a function wins over tree-sitter's. A
+    call clang names by a USR no parsed function has goes, by the same rules, to the one tree-sitter function of its
+    qualified name `name` (the call's callee_name): a file clang could not parse defines it (round 2 final review M6).
     Anything else keeps its name."""
     named: dict[str, list[Function]] = {}
+    ts_by_qual: dict[str, list[Function]] = {}
     for f in fns.values():
         named.setdefault(f.name, []).append(f)
+        if f.usr.startswith("ts:"):
+            ts_by_qual.setdefault(f.qualname, []).append(f)
 
-    def resolve(callee: str, file: str) -> str:
-        if not callee.startswith("name:"):
+    def pick(cands: list[Function], file: str) -> str | None:
+        hit = [f for f in cands if f.file == file] or [f for f in cands if not f.is_static]
+        return hit[0].usr if len(hit) == 1 else None
+
+    def resolve(callee: str, file: str, name: str = "") -> str:
+        if callee.startswith("name:"):
+            cands = named.get(callee[5:], [])
+            real = {(f.file, f.qualname) for f in cands if not f.usr.startswith("ts:")}
+            cands = [f for f in cands if not f.usr.startswith("ts:") or (f.file, f.qualname) not in real]
+            return pick(cands, file) or callee
+        if callee in fns or callee.startswith("ts:") or not name:
             return callee
-        cands = named.get(callee[5:], [])
-        real = {(f.file, f.qualname) for f in cands if not f.usr.startswith("ts:")}
-        cands = [f for f in cands if not f.usr.startswith("ts:") or (f.file, f.qualname) not in real]
-        pick = [f for f in cands if f.file == file] or [f for f in cands if not f.is_static]
-        return pick[0].usr if len(pick) == 1 else callee
+        return pick(ts_by_qual.get(name, []), file) or callee
     return resolve
 
 
@@ -150,10 +160,10 @@ def build_impact(before: list[Facts], after: list[Facts], cs: ChangeSet, sel: Tu
                 b.node(f.usr, kind="function", label=f.qualname, file=f.file, line=f.start_line,
                        confidence="heuristic" if heuristic else "precise")
             for c in facts.calls:
-                callee = resolve(c.callee, c.file)
+                callee = resolve(c.callee, c.file, c.callee_name)
                 b.node(callee, kind="function", label=c.callee_name)
                 b.edge(c.caller, callee, c.kind if c.kind == "virtual" else "call", variant,
-                       "heuristic" if heuristic else c.confidence, c.file, c.line)
+                       "heuristic" if heuristic or callee != c.callee else c.confidence, c.file, c.line)
                 if c.kind == "virtual":
                     mkey = c.callee.split("@F@", 1)[-1]
                     for other in funcs.values():

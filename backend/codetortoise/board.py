@@ -335,9 +335,10 @@ class _Ctx:
         self.changed_keys = {c.impact.nodes[n].key for n in self.changed}
         self.texts = {f.local: f for f in c.cs.files}                 # local path -> the file's before/after text
         resolve = _name_resolver({**self.fb, **self.fa})
-        # a call tree-sitter knows only by name ("name:foo") goes to the function the impact model's edge goes to
-        self.calls_after = [e if (k := resolve(e.callee, e.file)) == e.callee else e.model_copy(update={"callee": k})
-                            for fx in c.after for e in fx.calls]
+        # a call tree-sitter knows only by name ("name:foo"), or clang by a USR no parsed function has, goes to the
+        # function the impact model's edge goes to
+        self.calls_after = [e if (k := resolve(e.callee, e.file, e.callee_name)) == e.callee
+                            else e.model_copy(update={"callee": k}) for fx in c.after for e in fx.calls]
         self.sites = {(e.caller, e.callee) for e in self.calls_after}     # (caller key, callee key) of each call site
         self.fields_after = [a for fx in c.after for a in fx.fields]
         self.fields_before = [a for fx in c.before for a in fx.fields]
