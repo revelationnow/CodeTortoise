@@ -24,7 +24,7 @@ def extract_tu_treesitter(req: TuRequest, reason: str = "") -> Facts:
     for f in pf.functions:
         facts.functions.append(Function(usr=usr(f.qualname), qualname=f.qualname, name=f.name,
                                         signature=f.signature, return_type="", file=file,
-                                        start_line=f.start_line, end_line=f.end_line))
+                                        start_line=f.start_line, end_line=f.end_line, is_static=f.is_static))
     for c in pf.calls:
         if c.caller:
             facts.calls.append(CallEdge(caller=usr(c.caller), callee=f"name:{c.callee}", callee_name=c.callee,

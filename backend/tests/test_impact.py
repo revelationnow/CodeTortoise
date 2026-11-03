@@ -146,6 +146,20 @@ def test_a_clang_call_reaches_no_tree_sitter_function_that_shares_only_part_of_i
     assert edges == {("c:@F@send", "c:@S@Cls@F@init#"): "precise", ("c:@F@send", "c:@F@probe"): "precise"}
 
 
+def test_a_clang_call_reaches_no_static_function_of_a_file_tree_sitter_parsed():
+    """Round 3 final review I2: tree-sitter never said which functions were static, so a clang call to an external
+    `init` that no parsed file defines reached the one tree-sitter `init`: another file's own static one, which C keeps
+    from other files. Tree-sitter reads the storage class as clang does now: that call stays unresolved, and one to a
+    function the file shares (`probe`) still reaches it."""
+    from codetortoise.facts.clang_extractor import TuRequest
+    from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
+    text = "static int init(void)\n{\n\treturn 0;\n}\n\nint probe(void)\n{\n\treturn 1;\n}\n"
+    ts = extract_tu_treesitter(TuRequest(file="/w/v.c", args=[], variant="after", unsaved={"/w/v.c": text}))
+    im = _mixed([_clang_call("c:@F@init", "init", 2), _clang_call("c:@F@probe", "probe", 3)], ("/w/v.c", ts.functions))
+    edges = {(im.nodes[e.src].key, im.nodes[e.dst].key): e.confidence for e in im.edges if e.kind == "call"}
+    assert edges == {("c:@F@send", "c:@F@init"): "precise", ("c:@F@send", "ts:/w/v.c#probe"): "heuristic"}
+
+
 def test_the_impact_model_names_its_shared_sinks_and_the_blast_radius_skips_them(analysed):
     from codetortoise.config import AnalysisConfig
     from codetortoise.impact import build_impact

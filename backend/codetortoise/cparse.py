@@ -48,6 +48,7 @@ class FuncDef:
     end_line: int
     signature: str
     text_hash: str
+    is_static: bool = False           # declared `static`, as clang's storage class says
 
 
 @dataclass(frozen=True)
@@ -291,9 +292,10 @@ def _collect(tree: ts.Tree, src: bytes, orig: list[bytes] | None = None) -> Pars
                 sig_end = body.start_byte if body is not None else node.end_byte
                 sig = norm_ws(src[node.start_byte:sig_end].decode("utf-8", errors="replace"))
                 full = norm_ws(whole(node))
+                static = any(c.type == "storage_class_specifier" and _txt(src, c) == "static" for c in node.children)
                 out.functions.append(FuncDef(qual, raw.split("::")[-1], node.start_point.row + 1,
                                              node.end_point.row + 1, sig,
-                                             hashlib.sha1(full.encode()).hexdigest()))
+                                             hashlib.sha1(full.encode()).hexdigest(), static))
                 child_fn = qual
         elif t in ("declaration", "field_declaration") and fn is None:
             fd = _find_function_declarator(node.child_by_field_name("declarator"))
