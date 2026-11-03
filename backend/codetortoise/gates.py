@@ -240,7 +240,9 @@ def _skipped(leave: tuple[str, int, object], after: int, last: int, labels: dict
 def _other_cases(case, src: bytes, ln, fn, memo: dict) -> list[tuple[int, int]]:
     """For a condition inside `case`, the line ranges of its switch it never reaches: the cases before it, which the
     switch jumps over — but for those that fall into it (no break, return, goto or continue) — and, when the case always
-    leaves, what its leaving skips: the cases after it for a break, the rest of the function for a return."""
+    leaves, what its leaving skips: the cases after it for a break, the rest of the function for a return. A goto back
+    to a label before it skips nothing: the code from the label on may run again, so of the cases before, only the lines
+    before the label are shut (round 3 final review M1)."""
     sw = case.parent                                       # its switch: the nearest round it (an #ifdef may sit between)
     while sw is not None and sw.type not in ("switch_statement", "function_definition"):
         sw = sw.parent
@@ -258,9 +260,12 @@ def _other_cases(case, src: bytes, ln, fn, memo: dict) -> list[tuple[int, int]]:
             out.append((lo, hi))
     leave = exits[i]
     if leave is not None:
-        last = ln((fn if fn is not None else sw).end_point)
+        after, last = ln(case.end_point), ln((fn if fn is not None else sw).end_point)
         labels = _labels(fn, src, ln, memo) if leave[0] == "goto" and fn is not None else {}
-        gone = _skipped(leave, ln(case.end_point), last, labels)
+        at = labels.get(leave[2]) if leave[0] == "goto" and isinstance(leave[2], str) else None
+        if leave[0] == "goto" and (at is None or at <= after):   # back, or to a label not found: it skips nothing
+            return [(lo, min(hi, at - 1)) for lo, hi in out if lo < at] if at is not None else out
+        gone = _skipped(leave, after, last, labels)
         if gone is not None:
             out.append(gone)
     return out

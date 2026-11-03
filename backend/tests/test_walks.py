@@ -371,6 +371,49 @@ def test_a_condition_in_a_case_in_an_if_s_arm_shuts_the_other_cases_and_the_else
     assert _calls(sides[False]) == [*path, ("call", "on", "d", 17)]
 
 
+def test_a_case_that_jumps_back_runs_the_label_s_lines_and_what_follows_the_switch():
+    """Round 3 final review M1: a case that left by a goto to a label before it shut the rest of the function on both
+    sides, and the label's own lines. Jumping back, the code from the label on runs again: a shared tail in an earlier
+    case, and what follows the switch, run on both sides; of the cases before, only the lines before the label stay
+    shut. A label before the switch (`goto again`) leaves nothing of it shut."""
+    tail = ["switch (m) {",           # 3
+            "case 1:",                # 4
+            "\ta();",                 # 5
+            "common:",                # 6
+            "\tfinish();",            # 7
+            "\tbreak;",               # 8
+            "case 2:",                # 9
+            "\tif (n > 3) {",         # 10
+            "\t\tb();",               # 11
+            "\t}",                    # 12
+            "\tgoto common;",         # 13
+            "}",                      # 14
+            "d();"]                   # 15
+    sides = _on([r for r in tail if r not in ("\tif (n > 3) {", "\t\tb();", "\t}")], tail,
+                ("a", "b", "finish", "d"), [5, 11, 7, 15])
+    path = [("call", "main", "on", 3), ("call", "on", "finish", 7)]
+    assert _calls(sides[True]) == [*path, ("call", "on", "b", 11), ("call", "on", "d", 15)]
+    assert _calls(sides[False]) == [*path, ("call", "on", "d", 15)]
+    again = ["again:",                # 3
+             "switch (m) {",          # 4
+             "case 1:",               # 5
+             "\tif (n > 3) {",        # 6
+             "\t\tb();",              # 7
+             "\t}",                   # 8
+             "\tm = 2;",              # 9
+             "\tgoto again;",         # 10
+             "case 2:",               # 11
+             "\tc();",                # 12
+             "\tbreak;",              # 13
+             "}",                     # 14
+             "d();"]                  # 15
+    sides = _on([r for r in again if r not in ("\tif (n > 3) {", "\t\tb();", "\t}")], again,
+                ("b", "c", "d"), [7, 12, 15])
+    assert _calls(sides[True]) == [("call", "main", "on", 3), ("call", "on", "b", 7), ("call", "on", "c", 12),
+                                   ("call", "on", "d", 15)]
+    assert _calls(sides[False]) == [("call", "main", "on", 3), ("call", "on", "c", 12), ("call", "on", "d", 15)]
+
+
 def test_a_later_else_if_on_the_closing_brace_s_line_runs_on_neither_side():
     """Final review M4: in K&R layout the then arm's closing brace shares its line with `} else if (busy(m)) {`; a
     condition in the then arm runs neither that test nor its arm."""
