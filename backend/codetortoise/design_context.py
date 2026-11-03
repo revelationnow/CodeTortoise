@@ -10,6 +10,7 @@ import ssl
 import threading
 import time
 import zlib
+from collections.abc import Callable
 from html.parser import HTMLParser
 
 import httpx
@@ -164,6 +165,16 @@ def _slow() -> str:
     return f"The link took longer than {LINK_TIMEOUT:g} s to read."
 
 
+def _past(deadline: float) -> Callable[[str, dict], None]:
+    """httpx's `trace` hook for one read: a step begun after `deadline` — the request sent, or its answer awaited, once a
+    slow lookup, connect or handshake ends — is refused, so a read left behind never reaches the site after the save
+    was refused (round 2 final review M1). A step under way is let finish, and closing a response is let be."""
+    def hook(name: str, info: dict) -> None:
+        if name.endswith(".started") and not name.endswith(".response_closed.started") and time.monotonic() > deadline:
+            raise LinkRefused(_slow())
+    return hook
+
+
 # failed checks of a certificate signed by an authority this server doesn't know, in OpenSSL's words (1.1 and 3)
 _UNKNOWN_AUTHORITY = ("unable to get local issuer certificate", "unable to get issuer certificate",
                       "unable to verify the first certificate", "self-signed certificate", "self signed certificate")
@@ -252,7 +263,9 @@ def read_link(url: str, sites: list[str], client: httpx.Client | None = None) ->
     httpx bounds each step of a read (the connect, each wait for bytes) but not the whole, so a site that sends its
     headers a byte at a time would hold the save past the deadline. The read runs in a thread of its own instead: one
     still going at the deadline is refused, and the client it reads with, when it is this function's own, is closed
-    under it, so the thread ends at the site's next byte or step timeout rather than waiting on the site."""
+    under it, so the thread ends at the site's next byte or step timeout rather than waiting on the site. One still
+    connecting then has nothing to close: it takes no step begun past the deadline (`_past`), so it never sends its
+    request."""
     if not sites:
         raise LinkRefused("This server reads no links: its host lists the sites it may read under server.design_links "
                           "in tortoise.yaml. Paste the text or add the file instead.")
@@ -288,7 +301,8 @@ def read_link(url: str, sites: list[str], client: httpx.Client | None = None) ->
 def _read(url: str, deadline: float, http: httpx.Client) -> str:
     """The read itself, with `http`: the answer checked, its body by `deadline`, a web page as its words."""
     try:
-        with http.stream("GET", url, follow_redirects=False, headers={"Accept-Encoding": "gzip, deflate"}) as resp:
+        with http.stream("GET", url, follow_redirects=False, headers={"Accept-Encoding": "gzip, deflate"},
+                         extensions={"trace": _past(deadline)}) as resp:
             if resp.is_redirect:
                 raise LinkRefused("The link leads somewhere else; give the address it leads to.")
             if resp.status_code != 200:

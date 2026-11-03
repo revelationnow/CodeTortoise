@@ -171,9 +171,10 @@ def test_a_link_is_read_within_one_deadline(monkeypatch):
     assert time.monotonic() - t < 1.0
 
 
-def _site(gap: float, stop) -> int:
+def _site(gap: float, stop, heard: list | None = None) -> int:
     """A site on this machine that answers "hi" as text, sending its status line and headers a byte every `gap`
-    seconds until `stop` is set; its port."""
+    seconds until `stop` is set; its port. A request it is sent is noted in `heard`; a reader that closes before
+    asking gets nothing."""
     import socket
     import threading
     import time
@@ -186,7 +187,10 @@ def _site(gap: float, stop) -> int:
             conn, _ = s.accept()
             with conn:
                 try:
-                    conn.recv(65536)
+                    if not conn.recv(65536):
+                        return
+                    if heard is not None:
+                        heard.append(time.monotonic())
                     for b in b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n":
                         if stop.is_set():
                             return
@@ -226,6 +230,57 @@ def test_a_site_that_trickles_its_headers_is_refused_within_the_deadline(monkeyp
     t = time.monotonic()
     assert read_link(f"http://127.0.0.1:{port}/b.md", [f"http://127.0.0.1:{port}/"]) == "hi"
     assert time.monotonic() - t < 0.5
+
+
+def test_a_read_still_connecting_at_the_deadline_never_sends_its_request(monkeypatch):
+    """Round 2 final review M1: closing the client stops a read already reading, but a read still in its lookup,
+    connect or handshake at the deadline has nothing to close yet: once connected it sent its request after the save
+    was refused, and read the answer. A step begun past the deadline is not taken: the site never hears the request,
+    and the read left behind ends as its connect does."""
+    import threading
+    import time
+
+    from httpcore._backends import sync
+
+    from codetortoise import design_context as dc
+    monkeypatch.setattr(dc, "LINK_TIMEOUT", 0.5)
+    connect = sync.SyncBackend.connect_tcp
+
+    def slow(self, *args, **kwargs):                 # a lookup or connect that outlasts the deadline, within its own 10 s
+        time.sleep(0.8)
+        return connect(self, *args, **kwargs)
+    monkeypatch.setattr(sync.SyncBackend, "connect_tcp", slow)
+    stop, heard = threading.Event(), []
+    try:
+        port = _site(0.05, stop, heard)              # about 3 s of head, were it asked
+        base = threading.active_count()
+        t = time.monotonic()
+        with pytest.raises(LinkRefused, match="took longer than 0.5 s"):
+            read_link(f"http://127.0.0.1:{port}/a.md", [f"http://127.0.0.1:{port}/"])
+        assert time.monotonic() - t < 0.8            # answered at the deadline, not when the connect ends
+        end = time.monotonic() + 2
+        while threading.active_count() > base and time.monotonic() < end:
+            time.sleep(0.05)
+        assert threading.active_count() <= base      # the read left behind ended once its connect did
+        assert heard == []                           # and never sent its request
+    finally:
+        stop.set()
+
+
+def test_a_step_begun_past_the_deadline_is_refused_but_a_response_is_always_closed():
+    """Round 3 Review Focus 1: every step of a read begun past the deadline is refused — the lookup and connect, a TLS
+    handshake, sending the request, waiting for its head or body — and closing a response never is."""
+    import time
+
+    from codetortoise.design_context import _past
+    late, early = _past(time.monotonic() - 1), _past(time.monotonic() + 60)
+    for step in ("connection.connect_tcp", "connection.start_tls", "http11.send_request_headers",
+                 "http11.send_request_body", "http11.receive_response_headers", "http11.receive_response_body"):
+        early(f"{step}.started", {})
+        with pytest.raises(LinkRefused, match="took longer than"):
+            late(f"{step}.started", {})
+        late(f"{step}.complete", {"return_value": None})      # a step under way is let finish
+    late("http11.response_closed.started", {})
 
 
 def test_a_compressed_link_is_refused_past_1_mb_without_unpacking_it_all(monkeypatch):
