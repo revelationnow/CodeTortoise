@@ -19,11 +19,12 @@ from codetortoise.gates import (
     FnShape,
     Sources,
     compared,
+    keeps,
     line_cl,
     literal_side,
-    may_change,
     node_stories,
-    param_names,
+    only_read,
+    param_types,
 )
 from codetortoise.reading import rel_path
 
@@ -392,11 +393,17 @@ class _Walker:
         """The calls from an entry down to F (R3): the story's first flow through F, else its first call path ending at
         F, else F alone; and the flow, when one gave it. A path whose call into F can't take this side is passed over."""
         params = self._decided(F, gate) if case is not None else []
+        names = [n for n, _ in params]
 
         def ruled_out(path: list[str]) -> bool:
             e = self._site(path[-2], F) if params and len(path) >= 2 else None
-            return e is not None and literal_side(
-                gate.test, params, call_args(self.src, e.file, e.line, self.x.label(F))) is (not case)
+            if e is None:
+                return False
+            args = call_args(self.src, e.file, e.line, self.x.label(F))
+            if literal_side(gate.test, names, args) is not (not case):
+                return False
+            i = names.index(compared(gate.test, names)[0])
+            return keeps(params[i][1], args[i])
         for fl in self.flows.get(sid, []):
             if fl.cause == F and F in fl.path:
                 path = list(fl.path[:fl.path.index(F) + 1])
@@ -408,15 +415,18 @@ class _Walker:
                 return None, list(p.steps)
         return None, [F]
 
-    def _decided(self, F: str, gate: Branch | None) -> list[str]:
-        """F's parameters, when its condition compares one that still holds what the call gave it; else none."""
+    def _decided(self, F: str, gate: Branch | None) -> list[tuple[str, str]]:
+        """F's parameters by name and type, when its condition compares one that surely holds what the call gave it, with
+        a literal its type holds too; else none."""
         fn = self.src.definition(F) if gate is not None else None
         if fn is None:
             return []
         s = self.src.tree(gate.path)[1]
-        params = param_names(fn, s)
-        name = compared(gate.test, params)
-        return params if name is not None and not may_change(fn, s, name, gate.at) else []
+        params = param_types(fn, s)
+        said = compared(gate.test, [n for n, _ in params])
+        if said is None or not keeps(dict(params)[said[0]], said[1]) or not only_read(fn, s, said[0], gate.at):
+            return []
+        return params
 
     def _result_flow(self, sid: str, F: str, caller: str | None):
         """The story's contract flow from F whose checks sit on the return to the caller."""

@@ -72,28 +72,60 @@ def _integer(text: str) -> tuple[int, bool] | None:
     return -n if m.group(1) == "-" else n, "u" in m.group(3).lower()
 
 
-def compared(test: str, params: list[str]) -> str | None:
-    """The parameter a test compares, when it is one comparison between a parameter's name and an integer literal."""
+def compared(test: str, params: list[str]) -> tuple[str, str] | None:
+    """The parameter and the integer literal a test compares, when it is one plain comparison of the two."""
     m = _COMPARE.fullmatch(test.strip())
     if m is None:
         return None
     left, right = m.group(1).strip(), m.group(3).strip()
     name, other = (left, right) if left in params else (right, left)
-    return name if name in params and _integer(other) is not None else None
+    return (name, other) if name in params and _integer(other) is not None else None
 
 
 def literal_side(test: str, params: list[str], args: list[str]) -> bool | None:
     """Which way a condition goes when a call's literal arguments decide it: a plain comparison (`compared`) whose
     parameter the call gives an integer literal. None when they don't say."""
-    name = compared(test, params)
-    if name is None or params.index(name) >= len(args):
+    said = compared(test, params)
+    if said is None or params.index(said[0]) >= len(args):
         return None
+    name = said[0]
     arg = args[params.index(name)]
     m = _COMPARE.fullmatch(test.strip())
     a, b = (_integer(arg if side.strip() == name else side) for side in (m.group(1), m.group(3)))
     if a is None or b is None or (min(a[0], b[0]) < 0 and (a[1] or b[1])):    # C compares a negative one as unsigned
         return None
     return _OPS[m.group(2)](a[0], b[0])
+
+
+_READS = {"+", "-", "*", "/", "%", "<<", "&", "|", "^", "==", "!=", "<", ">", "<=", ">=", "&&", "||"}
+_WIDE = 0x7FFFFFFF        # no literal above it decides: an unsuffixed hex one may already be unsigned
+# What each integer type surely holds, whatever the compiler: (least, most). A type of unknown sign, or one a negative
+# literal is no use in, starts at 0. Any type not here (a typedef, an enum, bool, a class) decides nothing.
+_HOLDS = {
+    **dict.fromkeys(("int", "short", "int16_t"), (-0x7FFF, 0x7FFF)),
+    **dict.fromkeys(("long", "long long", "int32_t", "int64_t"), (-_WIDE, _WIDE)),
+    **dict.fromkeys(("char", "char signed", "int8_t"), (0, 0x7F)),
+    **dict.fromkeys(("char unsigned", "uint8_t"), (0, 0xFF)),
+    **dict.fromkeys(("unsigned", "short unsigned", "uint16_t", "size_t"), (0, 0xFFFF)),
+    **dict.fromkeys(("long unsigned", "long long unsigned", "uint32_t", "uint64_t"), (0, _WIDE)),
+}
+
+
+def _type_key(declared: str) -> str:
+    """A declared type as `_HOLDS` has it: no qualifiers or `std::`, its words sorted, an `int` or `signed` that adds
+    nothing left out."""
+    words = [w.removeprefix("std::") for w in declared.split() if w not in ("const", "volatile", "register")]
+    if "char" not in words:
+        words = [w for w in words if w != "signed"] or (["int"] if words else [])
+    if len(words) > 1:
+        words = [w for w in words if w != "int"]
+    return " ".join(sorted(words))
+
+
+def keeps(declared: str, literal: str) -> bool:
+    """Whether a parameter of this declared type surely holds an integer literal's own value."""
+    n, held = _integer(literal), _HOLDS.get(_type_key(declared))
+    return n is not None and held is not None and held[0] <= n[0] <= held[1]
 
 
 def line_marks(before: str, after: str) -> dict[int, str]:
@@ -146,7 +178,7 @@ class Branch:
     shut: list[tuple[int, int]] = field(default_factory=list)  # the other arms of the ifs and the other cases of
                                                           # the switches round it, as line ranges: they run on neither side
     kind: str = "if"                  # if | else if | case; as a gate also changed (its test) or return (a new one)
-    at: int = 0                       # where its test starts, in bytes of the text `Sources.tree` gives
+    at: int = 0                       # where the value it tests starts (a case's: its switch's), in `Sources.tree`'s bytes
     strength: int = 0                 # new or changed lines it guards
     id: str = ""
 
@@ -163,16 +195,18 @@ class FnShape:
     ends: list[int] = field(default_factory=list)          # returns at its top level: one that runs ends it
 
 
-def _cond_text(src: bytes, cond) -> str:
-    """An if's or switch's test: inside its parentheses (C) or its condition_clause's value (C++)."""
-    if cond is None:
-        return ""
+def _cond_value(cond):
+    """An if's or switch's test: inside its parentheses (C) or its condition_clause's value (C++), past an initializer."""
     inner = cond
     if cond.type == "condition_clause":
         inner = cond.child_by_field_name("value") or next((c for c in cond.named_children if c.type != "comment"), None)
     elif cond.type == "parenthesized_expression":
         inner = next((c for c in cond.named_children if c.type != "comment"), None)
-    return norm_ws(_txt(src, inner))
+    return inner if inner is not None else cond
+
+
+def _cond_text(src: bytes, cond) -> str:
+    return norm_ws(_txt(src, _cond_value(cond))) if cond is not None else ""
 
 
 def _stmts(node) -> list:
@@ -370,7 +404,7 @@ def _if_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branch 
     return Branch(nid, path, ln(node.start_point), _cond_text(src, cond), ln(cons.start_point), ln(cons.end_point),
                   body, own, kind=kind, test_lines=set(range(ln(node.start_point), ln(cond.end_point) + 1)),
                   exit=_exit(_stmts(cons), src, ln), chain=(ln(head.start_point), ln(head.end_point)), tried=tried,
-                  shut=_shut(node, src, ln, memo), at=cond.start_byte)
+                  shut=_shut(node, src, ln, memo), at=_cond_value(cond).start_byte)
 
 
 def _case_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branch | None:
@@ -386,11 +420,12 @@ def _case_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branc
     stmts = [c for c in node.named_children if c.id != value.id and c.type != "comment"]
     body = _span(ln, stmts)
     line = ln(node.start_point)
+    at = _cond_value(test).start_byte if test is not None else node.start_byte
     chain = (ln(sw.start_point), ln(node.end_point)) if test is not None else None   # a switch jumps to its case
     tried = set(range(ln(sw.start_point), ln(test.end_point) + 1)) if test is not None else set()
     return Branch(nid, path, line, f"{subject} == {v}" if subject else v, line, ln(node.end_point), body, {line} - body,
                   kind="case", test_lines={line}, exit=_exit(stmts, src, ln), chain=chain, tried=tried,
-                  shut=_shut(node, src, ln, memo), at=node.start_byte)
+                  shut=_shut(node, src, ln, memo), at=at)
 
 
 def _loop_text(node, src: bytes) -> str:
@@ -537,40 +572,92 @@ class Sources:
         return out
 
 
-def param_names(fn, src: bytes) -> list[str]:
-    """A definition's parameters by name, in order; "" for one without a name."""
+def param_types(fn, src: bytes) -> list[tuple[str, str]]:
+    """A definition's parameters in order: each one's name and declared type; ("", "") for one without a name, no type
+    for a pointer, reference, array or function. None at all when they don't parse or hold a pack: a place in the list
+    may then be another argument's."""
+    params = _params(fn)
+    if params is None or params.has_error or any(p.type == "variadic_parameter_declaration" for p in params.named_children):
+        return []
+    out = []
+    for p in params.named_children:
+        if p.type == "comment":
+            continue
+        decl = p.child_by_field_name("declarator")
+        plain = decl is not None and decl.type == "identifier"
+        out.append((_txt(src, _declared(decl)), src[p.start_byte:decl.start_byte].decode("utf-8", "replace") if plain else ""))
+    return out
+
+
+def _params(fn):
     decl = _find_function_declarator(fn.child_by_field_name("declarator"))
-    params = decl.child_by_field_name("parameters") if decl is not None else None
-    return [_txt(src, _declared(p.child_by_field_name("declarator")))
-            for p in (params.named_children if params is not None else []) if p.type != "comment"]
+    return decl.child_by_field_name("parameters") if decl is not None else None
 
 
-def may_change(fn, src: bytes, name: str, at: int) -> bool:
-    """Whether the function may give `name` another value before byte `at`: it assigns or increments it, takes its
-    address, or declares another variable of that name. Inside a loop, the loop's later lines come before it too."""
-    up = fn.descendant_for_byte_range(at, at)
+def _comes_back(fn, src: bytes, at: int) -> bool:
+    """Whether the function may run byte `at` again: in a loop, or between a label and a later goto to it. One that
+    doesn't parse whole may hide a loop in a macro."""
+    up = fn.descendant_for_byte_range(at, at + 1)
     while up is not None and up.id != fn.id:
         if up.type in _LOOPS:
-            at = max(at, up.end_byte)
+            return True
         up = up.parent
-    stack = [fn.child_by_field_name("body")]
+    before, jumps, stack = set(), [], [fn]
     while stack:
         n = stack.pop()
-        if n is None or n.start_byte >= at:
-            continue
-        hit = None
-        if n.type == "assignment_expression":
-            hit = n.child_by_field_name("left")
-        elif n.type == "update_expression" or (n.type == "pointer_expression" and n.children[0].type == "&"):
-            hit = n.child_by_field_name("argument")
-        elif n.type == "init_declarator":
-            hit = _declared(n.child_by_field_name("declarator"))
-        while hit is not None and hit.type == "parenthesized_expression":
-            hit = next(iter(hit.named_children), None)
-        if hit is not None and _txt(src, hit) == name:
-            return True
+        if n.type == "labeled_statement" and n.start_byte < at:
+            before.add(_txt(src, n.child_by_field_name("label")))
+        elif n.type == "goto_statement" and n.start_byte > at:
+            jumps.append(_txt(src, n.child_by_field_name("label")))
         stack.extend(n.named_children)
+    return fn.has_error or any(j in before for j in jumps)
+
+
+def _plain_read(n) -> bool:
+    """Whether a name's mention only reads it, as far as the syntax tells: an operand of arithmetic, comparison or logic
+    whose value is used, a subscript, a returned value, the right side of an assignment, or the value of a variable that
+    is no reference. A call or macro may write its argument, `>>` its right side, and `&` or a reference may lead to it."""
+    if n.type != "identifier":
+        return n.type in ("comment", "string_content", "character") or (
+            n.type == "field_identifier" and n.parent.type in ("field_expression", "field_designator"))
+    up = n.parent
+    while up is not None and up.type == "parenthesized_expression":
+        n, up = up, up.parent
+    over = up
+    while over is not None and over.type != "ERROR":
+        over = over.parent
+    if up is None or up.has_error or over is not None:
+        return False
+    if up.type == "binary_expression":
+        op = up.child_by_field_name("operator")
+        if op is None or op.type not in _READS:
+            return False
+        while up.type in ("binary_expression", "parenthesized_expression"):
+            up = up.parent
+        return up.type != "expression_statement" or op.type == "<<"     # `ar & len;` is an overload that may write it
+    if up.type == "unary_expression":
+        return True
+    if up.type in ("subscript_expression", "subscript_argument_list"):
+        arg = up.child_by_field_name("argument")
+        return arg is None or arg.id != n.id
+    if up.type == "return_statement":
+        return True
+    if up.type == "assignment_expression":
+        return up.child_by_field_name("right").id == n.id
+    if up.type == "init_declarator":
+        return up.child_by_field_name("value").id == n.id and up.child_by_field_name("declarator").type != "reference_declarator"
     return False
+
+
+def only_read(fn, src: bytes, name: str, at: int) -> bool:
+    """Whether parameter `name` surely still holds what the call gave it when the test at byte `at` runs: every mention
+    of it from the parameters to the test, or in the whole function when the test may run again, is a plain read."""
+    params = _params(fn)
+    if params is None:
+        return False
+    end = fn.end_byte if _comes_back(fn, src, at) else at
+    word = re.compile(rb"(?<![A-Za-z0-9_])" + re.escape(name.encode()) + rb"(?![A-Za-z0-9_])")
+    return all(_plain_read(fn.descendant_for_byte_range(m.start(), m.end())) for m in word.finditer(src, params.end_byte, end))
 
 
 def _skips(b: Branch, last: int, labels: dict[str, int]) -> tuple[list[int], tuple[int, int] | None]:

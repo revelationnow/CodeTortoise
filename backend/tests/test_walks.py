@@ -1,4 +1,6 @@
 """Walk-throughs (spec 2026-11-02 §4, §18.2–§18.4): the demo's four, step by step."""
+import pytest
+
 from codetortoise.design import WalkStep
 from codetortoise.gates import build_gates
 from codetortoise.walks import build_walks, fold
@@ -514,17 +516,17 @@ def test_a_function_with_many_changed_calls_shrinks_to_the_cap_and_still_returns
     assert steps[-1] == ("return", "big", "main", None)
 
 
-def _callers(after, calls, params="int len"):
+def _callers(after, calls, params="int len", rel="drv/s.c"):
     """The function each side's walk-through of `send` is called from, None for `send` alone, when its change makes its
-    body `after`. `calls`: each caller of `send`, in the order main calls them, and its call as written."""
-    before = [r for r in after if r not in ("if (len > 64) {", "\tdrop();", "}")]
+    body `after` in file `rel`. `calls`: each caller of `send`, in the order main calls them, and its call as written."""
+    before = [r for r in after if not r.startswith("if (") and r not in ("\tdrop();", "}")]
     main = [f"{name}();" for name, _ in calls]
 
     def shape(c):
         for f in c.cs.files:
             f.before, f.after = (t.replace("send(void)", f"send({params})") for t in (f.before, f.after))
         return c
-    sides = _sides([("send", "drv/s.c", before, after), _changed("drop"), *((n, "svc/l.c", [t], [t]) for n, t in calls),
+    sides = _sides([("send", rel, before, after), _changed("drop"), *((n, "svc/l.c", [t], [t]) for n, t in calls),
                     ("main", "app/m.c", main, main)],
                    [("send", "drop"), *((n, "send") for n, _ in calls), *(("main", n) for n, _ in calls)],
                    [3 + after.index("\tdrop();"), *(3 + 4 * i for i in range(len(calls))), *range(3, 3 + len(calls))],
@@ -558,3 +560,108 @@ def test_a_parameter_assigned_after_the_test_counts_only_when_a_loop_brings_it_b
     calls = [("flush", "send(1);"), ("write", "send(n);")]
     assert _callers([*BRANCH, "len += 100;"], calls) == {True: "write", False: "flush"}
     assert _callers(["for (;;) {", *BRANCH, "len += 100;", "} "], calls) == {True: "flush", False: "flush"}
+
+
+def _decides(after, literal="1", params="int len", rel="drv/s.c"):
+    """Whether `send(literal)` rules one side of `send`'s condition out."""
+    got = _callers(after, [("flush", f"send({literal});"), ("write", "send(n);")], params, rel)
+    assert got in ({True: "flush", False: "flush"}, {True: "write", False: "flush"}, {True: "flush", False: "write"})
+    return got[True] != got[False]
+
+
+def _if(test):
+    return [f"if ({test}) {{", "\tdrop();", "}"]
+
+
+@pytest.mark.parametrize("params, test, literal", [
+    ("unsigned len", "len > 64", "-1"), ("size_t len", "len > 64", "-1"), ("uint32_t len", "len > 64", "-1"),
+    ("int len", "len == 0xFFFFFFFF", "-1"), ("unsigned len", "len < 0", "-1"),               # the review's, probed
+    ("uint8_t len", "len > 64", "256"), ("bool len", "len == 2", "2"), ("uint8_t len", "len != 256", "0"),
+    ("int8_t len", "len > 64", "200"), ("char len", "len > 64", "-1"), ("char len", "len > 64", "200"),
+    ("int len", "len > 64", "40000"), ("unsigned short len", "len > 64", "65536"), ("int len", "len > -40000", "1"),
+    ("long long len", "len > 64", "0x80000000"),                                           # past every type's sure range
+    ("u32 len", "len > 64", "1"), ("enum mode len", "len > 64", "1"), ("int *len", "len == 0", "1"),
+    ("int len[]", "len == 0", "1"), ("int UNUSED len", "len > 64", "1")])
+def test_a_literal_the_parameter_s_type_may_change_decides_nothing(params, test, literal):
+    assert not _decides(_if(test), literal, params)
+
+
+@pytest.mark.parametrize("params", ["T len", "const int &len", "int &&len", "std::vector<int> len", "bool len", "Mode len"])
+def test_a_c_plus_plus_type_that_is_no_known_integer_decides_nothing(params):
+    assert not _decides(_if("len > 64"), "1", params, "drv/s.cpp")
+
+
+@pytest.mark.parametrize("params, literal", [
+    *((t + " len", "-1") for t in ("int", "long", "long long", "short", "int16_t", "int32_t", "int64_t", "const int",
+                                   "signed", "long int", "int const")),
+    *((t + " len", "1") for t in ("unsigned", "unsigned int", "size_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "char",
+                                  "int8_t", "unsigned char", "unsigned long long", "register unsigned long")),
+    ("uint8_t len", "255"), ("uint16_t len", "65535"), ("long len", "0x7FFFFFFF")])
+def test_a_literal_the_parameter_s_type_keeps_still_decides(params, literal):
+    assert _decides(_if("len > 64"), literal, params)
+
+
+def test_a_std_type_reads_as_its_plain_name():
+    assert _decides(_if("len > 64"), "1", "std::size_t len", "drv/s.cpp")
+
+
+@pytest.mark.parametrize("rel", ["drv/s.c", "drv/s.cpp"])
+def test_a_goto_back_to_a_label_before_the_test_counts_as_a_loop(rel):
+    assert not _decides(["again:", *BRANCH, "len += 100;", "goto again;"], rel=rel)
+    assert not _decides(["retry:", *_if("len > 3"), "len++;", "goto retry;"], "0", rel=rel)
+    assert _decides(["again:", *BRANCH, "x += 100;", "goto again;"], rel=rel)
+    assert _decides([*BRANCH, "goto out;", "out:", "len += 100;"], rel=rel)                  # forward: never back here
+
+
+@pytest.mark.parametrize("rel, row", [
+    *((rel, row) for rel in ("drv/s.c", "drv/s.cpp") for row in (
+        "GROW(len);", "p = &len;", "(len) = 100;", "len += 100;", "--len;", "int len; READ(len);", "int len = 100;",
+        "x = c ? len : 0;", "GROW len;")),
+    *(("drv/s.cpp", row) for row in (
+        "std::swap(len, n);", "in >> len;", "in >> x >> len;", "ar & len;", "int &r = len; r = 100;", "auto &&r = len;",
+        "int &r(len);", "int &r{len};", "for (int len : xs) use(xs);", "auto f = [&len] { g(); };", "auto [len, y] = pair;"))])
+def test_a_mention_of_the_parameter_that_is_no_plain_read_decides_nothing(rel, row):
+    assert not _decides([row, *BRANCH], rel=rel)
+
+
+@pytest.mark.parametrize("rel", ["drv/s.c", "drv/s.cpp"])
+@pytest.mark.parametrize("row", ["x = len + 1;", "x = -len;", "ok = len < 9 && !len;", "x = buf[len];", "int x = len;",
+                                 "x += (len);", "u->len = 3;", "x = u->len;", "// GROW(len)", 'log("len");',
+                                 "y = b & len;"])
+def test_a_plain_read_of_the_parameter_leaves_the_literal_deciding(rel, row):
+    assert _decides([row, *BRANCH], rel=rel)
+    assert _decides(["for (;;) {", *BRANCH, row, "} "], rel=rel)
+
+
+def test_a_returned_parameter_is_a_plain_read():
+    assert _decides(["while (busy()) {", *BRANCH, "return len;", "} "])
+
+
+def test_a_condition_s_own_initializer_counts_as_before_its_test():
+    assert not _decides(_if("int len = f(); len > 64"), rel="drv/s.cpp")
+    assert _decides(_if("int x = f(); len > 64"), rel="drv/s.cpp")
+
+
+def test_a_macro_loop_the_parser_can_t_read_counts_as_a_loop():
+    assert not _decides(["list_for_each(p, head) {", *BRANCH, "len += 100;", "} "])
+
+
+def test_a_case_is_decided_by_what_its_switch_reads():
+    def on(*rows):
+        return [*rows, "switch (len) {", "case 1:", "\tbreak;", "case 9:", "\tdrop();", "\tbreak;", "} "]
+    before = on()[:3] + ["} "]
+
+    def shape(c):
+        for f in c.cs.files:
+            f.before, f.after = (t.replace("send(void)", "send(int len)") for t in (f.before, f.after))
+        return c
+
+    def sides(after):
+        got = _sides([("send", "drv/s.c", before, after), _changed("drop"), ("flush", "svc/l.c", ["send(1);"], ["send(1);"]),
+                      ("write", "svc/l.c", ["send(n);"], ["send(n);"]),
+                      ("main", "app/m.c", ["flush();", "write();"], ["flush();", "write();"])],
+                     [("send", "drop"), ("flush", "send"), ("write", "send"), ("main", "flush"), ("main", "write")],
+                     [3 + after.index("\tdrop();"), 3, 7, 3, 4], "send", shape)
+        return {case: next(a for k, a, b, _ in steps if k == "call" and b == "send") for case, steps in got.items()}
+    assert sides(on()) == {True: "write", False: "flush"}
+    assert sides(on("len++;")) == {True: "flush", False: "flush"}
