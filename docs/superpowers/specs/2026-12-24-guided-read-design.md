@@ -1,0 +1,237 @@
+# Guided read: a review as batches of related changes, explained — design
+
+Status: approved by the owner 2026-12-24.
+Mockups: `docs/design/guided-read-prototype.html`, `docs/design/changes-page-prototype.html` (hand-written text).
+"Owner" marks what the owner decided. "Proposed" marks a call made here, open to correction.
+
+## 1. Intent
+
+Owner's words:
+
+- "There is still a lot of friction for most users to make proper use of this. The explainers are too basic and don't
+  dive deep enough … and feel like a narrow view of the changes." "It shouldn't feel challenging to engage with the
+  reviews."
+- "It has to start with the change lists and provide explainers with connected code snippets about what is changing and
+  what are potential side effects."
+- "When one change covers several changelists, the changes should be categorized for things that go together and the
+  file sets should be shown in batches accordingly."
+- "In the absence of AI the users should just get the set of changes and options to leave comments etc, the non-AI part
+  seems to be the one that creates the most friction in the system today."
+
+**Goals**
+
+1. A reviewer who half knows the code can say what it did before, what it does now and who is affected, by scrolling
+   one page.
+2. A reviewer needs no invented vocabulary: only changelist, batch, file, comment and question.
+3. A creator gets a useful draft for no more effort than today, and can correct it in place.
+4. With no AI, the page is a plain changes-and-comments review.
+
+**Non-goals:** new detectors; replacing Swarm's approval; a new diff viewer.
+
+**Anti-goals:** rule-written prose posing as explanation; another layer added beside the old ones; confident text on
+wrong facts.
+
+## 2. Approaches considered
+
+| | What it is | Why not / why |
+|---|---|---|
+| A. Deepen in place | Keep threads and stories, write better text in each | The reader still has to learn and navigate the tool's structure |
+| **B. Guided read** | One page: batches, then a chapter per batch with connected code | **Owner's choice.** Leans on a capable model |
+| C. Question list | The review is a few questions | Fast, but teaches only what a detector flagged |
+
+For chapters, the owner chose batches of related changes over one chapter per changelist.
+
+## 3. Two modes
+
+| Review has | Page |
+|---|---|
+| No AI configured | **Changes** (§4) |
+| AI configured | **Guided read** (§5) |
+| AI configured, but one batch's explanation failed | Guided read; that batch shows its plain changes and "This batch has no explanation", with Try again for the owner |
+| AI configured, but batching failed | Changes, with one line saying the explanation failed and Try again for the owner |
+
+A weak-only setup gets the guided read, checked by the same rules; more batches may fall back to plain changes.
+Opening a review while AI is still writing shows Changes at once, and offers "The explanation is ready" when done. The
+page never swaps under a reader.
+
+## 4. Changes: the page without AI
+
+- Left: changelists in order, each with the author's description and its files.
+- Right: the diff of the chosen file, with line comments, replies, resolve, and a private Viewed tick.
+  A file changed by two changelists appears under each, with that changelist's diff and its own tick.
+- Comments on the whole review at the end. Comments whose place this page doesn't show (an old story, check or finding,
+  or a file no changelist touches) are listed there too, with what they were about, so a re-run without AI hides none. Swarm links and the owner's Swarm actions stay on each changelist.
+
+- "Post summary link" posts the review's title, its changelists and the link.
+- Old addresses into stories or checks open this page.
+
+Not shown: threads, stories, flows, checks, hazards, findings, walk-throughs, maps, concerns, rule-written text.
+
+Proposed: a review with no AI runs only the stages this page needs: ingest, Swarm read and the diff. It skips compiling
+and analysis, so it opens sooner and can't be marked "degraded" for a stage nobody sees. The headless
+`codetortoise review` command still runs the full analysis and prints its findings.
+
+**The cost:** without AI, nobody using the web app sees what the detectors found.
+
+## 5. Guided read: the page with AI
+
+### 5.1 Opening
+
+1. A headline saying what the whole change does, and a paragraph of two to four sentences.
+2. **The batches.** "Five changelists, in four batches." Each row has a plain title, its changelists with the author's
+   words, its files, and its reach in one line.
+3. **How this code works, and where the batches land.** Three to six parts of the system, what each does, what passes
+   between them, and which batches change them.
+
+### 5.2 Batches
+
+- A batch holds changes that serve one purpose. It can span changelists, and one changelist can be split between
+  batches; its row then says "CL 104, part".
+- Every changed function, declaration and other changed file is in exactly one batch. Whatever the model leaves out goes
+  in a last batch, "Other changes". The server enforces this; nothing is dropped.
+- Order: a batch comes after the ones it depends on; otherwise the batch with the widest reach first.
+- A file with changes in two batches appears in both. Each shows its own hunks, and says where the others are.
+- When a later changelist rewrites an earlier one's lines, the chapter shows the final code and says so ("103 set 1; 105
+  makes it 2"). Each hunk names its changelist.
+
+### 5.3 A chapter
+
+1. Title, changelists, files, and the author's words.
+2. **Before** and **Now**: how it behaved, how it behaves, in terms a caller would notice.
+3. **Connected code.** The changed code on the left. On the right, the code it affects, joined by lines from the exact
+   expression that causes the effect to the exact expression that receives it. On a phone they stack, and matching
+   highlights replace the lines. Under each snippet, one or two sentences open with a verdict: *copes*, *ignores it*,
+   *side effect* or *unclear*.
+4. At most four connected snippets are open. The rest fold into "27 more like this", with any that behave differently
+   shown first.
+5. **Also affected.** Every open check of this batch that no question or snippet covers, one line each with a Looks right
+   button, folded by shape when many are alike. This holds for every kind the reader sees today (hazards, callers not
+   updated, results, readers, other targets, code not analysed). The model can't hide a check by not mentioning it.
+   A high or medium finding that no model has judged appears here as "Not judged", instead of hidden as Confirm.
+   "No test" and "ask the author" checks go under item 7.
+6. **To settle.** At most three questions, each with Looks right, Ask the author, and Raise a problem.
+7. **Not known from the code**: gaps such as a missing reason or no test.
+8. **All changes in this batch**: its full diffs, folded, with line comments as in §4.
+9. **Mark as read**, private to the reader, which moves to the next batch.
+
+Comments can be left on any snippet line. On a changed line, the comment belongs to the changelist that last wrote it and
+shows on that changelist's diff too. On unchanged code, it belongs to the file's final text and shows wherever that line
+is shown.
+
+**The end of the page** lists questions and "Also affected" lines still open, and comments awaiting an answer. The owner also gets the existing
+Swarm "Post summary link" action, whose text becomes the headline and what is still open. It records no verdict:
+approval stays in Swarm.
+
+### 5.4 Questions and checks
+
+A question rests on one or more existing checks and has no state of its own: it is settled when all its checks are marked.
+"Looks right" marks them all, with the same shared mark as today's "Looks fine", so Explore always agrees. "Ask the
+author" and "Raise a problem" open a comment at the snippet. Resolving it (anyone can, as today) offers "Looks right" but
+doesn't press it. A model question that rests on no check goes under "Not known", without buttons. Checks a model
+judged Confirm stay hidden and never reach a prompt.
+
+### 5.5 What happens to today's workspace
+
+It stays reachable as **Explore all code**, unchanged, for AI reviews. Old addresses keep working. `/r/{id}` opens the
+guided read. Reviews made before this keep the old page until re-run. Once the guided read has proved itself, a
+separate decision can remove parts of Explore.
+
+## 6. The creator
+
+1. Starts a review as today: changelists, with an optional "What is this change for?" (the existing design context).
+2. With AI, the review opens as a **draft** only the owner can see. Without AI there is no draft: it is shared at once.
+3. On the draft, every AI sentence block can be edited in place, and "Not known" items have an Answer box. An answer
+   shows with the owner's name.
+4. The creator can rename, merge and reorder batches, and move a changelist's part to another batch.
+5. **Share** makes the review visible to the people who can see it today. It is available even when the explanation
+   failed.
+
+"The owner" is the workspace owner, the only person who can start a review today. Changelist authors may be other
+people: they join once it is shared, and "Ask the author" mentions them by name. An answer or edit is signed with the name
+of whoever wrote it, and only a changelist's description is called the author's words.
+
+**After sharing** the owner can still edit, answer and regroup, and changes are live at once. A re-run is live too, with
+no return to draft; the page then says "Updated since the owner last checked it" until the owner confirms.
+
+**Regrouping** keeps every sentence that is still about the same code. Chapters whose contents changed are marked "Written
+for the old grouping", with one button to rewrite them (it shows the number of AI calls). The owner's grouping survives
+a re-run; new changes go in the batch they are most linked to, else in "Other changes".
+
+Edits and answers survive a re-run while the code they describe is unchanged. Otherwise the new text is used, and the
+owner sees the old edit beside it to restore or drop. Edited text loses the AI edge. The Rewrite menu
+acts on the guided read's blocks; anyone in the review can use it, as today, except on text a person wrote. Saving the
+design context offers to rewrite the read, showing the number of calls, and never does it unasked.
+
+## 7. How the explanation is made
+
+The analysis pipeline stays. Stories and threads remain internal working units; the guided read doesn't name them.
+
+| Step | Model | Given | Returns |
+|---|---|---|---|
+| 1. Batch | strong | Story cards, links between them, changelist texts, design context | Batches of story ids, titles, order |
+| 2. Explain, once per batch | strong | Old and new code of its changes, code of the affected callers and readers, call arguments, return values handled, open checks, changelist texts, design context | The chapter's parts |
+| 3. Open | strong | The finished chapters, components and the calls between them | Headline, paragraph, system picture |
+
+If a story mixes purposes across a changelist, step 1 may split it by its pieces (`pieces.py`; a piece never spans two
+changelists).
+
+Rules:
+
+- **The model never writes code.** It picks from numbered snippets and links the server offers; the server cuts the
+  code and draws the lines.
+- Every part cites facts it was given. An invalid part is asked for once more with the reason, then dropped alone.
+- A style slip never discards a true part: it is retried once, then kept.
+- "Nobody", "never" and "always" need a fact that covers them, otherwise the text says "in the parsed code".
+- When a prompt is too long, far callers are cut first, then near ones. The batch's own old and new code is cut last,
+  and the chapter says what was left out.
+- An unchanged batch reuses its chapter on a re-run.
+- With no strong model, the weak one does all three steps.
+
+**Cost:** one call per batch plus two, and at most one retry each, on the strong model's own per-review limit (40 calls
+today, shared with grouping and risk review). The owner can raise that limit per review, which isn't possible today. At
+most 12 batches; smaller ones join "Other changes". Chapters are written widest reach first, so if calls run out, the
+least important batches are the ones showing plain changes. Story accounts, thread names, the
+introduction and the design text are no longer generated on a new run, since the read replaces them; Explore shows its
+existing fixed text there.
+
+**New facts needed:** old bodies of changed functions; the arguments at each affected call; and a rule that a literal
+argument can't meet a simple numeric condition (it says nothing in any other case).
+
+## 8. Defects to fix first
+
+- Excerpts of changed code are cut at the old file's line numbers (`impact.py`: the before pass sets the line first).
+- Walk-throughs follow a path that the call's literal argument rules out (`walks.py`).
+- Hidden Confirm checks are counted and quoted in the introduction prompt.
+- The overview says "no comments yet" when a story has comments.
+
+## 9. Constraints
+
+Existing owner decisions stand: AI text is always visible with only a faint edge; claims cite facts; design context
+never changes what is flagged; everything is usable on a phone. The repo is public: fixtures and examples use no owner
+identifiers.
+
+**Decisions this replaces for the guided read:** the outline as main navigation, one-line flow rows, and the overview's
+order from the 2026-11-02 spec. They still hold inside Explore.
+
+## 10. Order of work
+
+1. **Changes page and the §8 fixes.** Removes the no-AI friction on its own.
+2. **Batches and chapters as data,** tried on one real change with a real strong model. **Stop here and look** at how
+   many chapters come out right, thin or wrong before building the page. The owner names the change and the model, and
+   confirms the code may be sent to it; public libgit2 code from the lab is the default. The owner judges the result.
+   Going on needs no false statement in any chapter, and most of them teaching something the diff alone doesn't.
+3. **The guided read page,** desktop and phone.
+4. **The creator's draft:** edit, answer, regroup, share.
+
+Each step gets its own plan and can ship alone.
+
+## 11. How we know it works
+
+- The demo changelists 101–105 give the four batches in the mockup, and batch 1 names all three affected functions.
+- Every changed line of every fixture is in exactly one batch.
+- On one real change, someone who did not write it reads the page, then says what it did before, what could go wrong,
+  and what they would ask. This is the test that matters; the rest are guards.
+
+## 12. Left to the builder
+
+Component and file names, schemas, prompt wording, how the lines are drawn, animation, exact limits within those above.

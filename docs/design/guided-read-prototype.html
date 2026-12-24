@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guided read mockup</title>
+<style>
+:root{--bg:#faf9f6;--surface:#fff;--ink:#1d1b16;--muted:#6b665b;--line:#e3dfd6;--accent:#2451b8;--bad:#b3261e;--warn:#86650a;--ok:#2f7d32;--add:#e7f5e7;--del:#fbe9e8;--ai:#ddd3fb;--mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Segoe UI",Roboto,sans-serif}
+code{font:.88em var(--mono)}a{color:var(--accent);text-decoration:none}
+.bar{display:flex;gap:18px;align-items:center;padding:11px 28px;background:var(--surface);border-bottom:1px solid var(--line);font-size:14px}.bar b{font-size:15px}.bar .r{margin-left:auto;display:flex;gap:18px}
+main{max-width:1180px;margin:0 auto;padding:36px 28px 70px}
+h1{font-size:30px;line-height:1.25;margin:0 0 12px;max-width:26em;text-wrap:balance}h2{font-size:23px;line-height:1.3;margin:0 0 4px}h3{font-size:17px;margin:34px 0 8px}
+p{margin:0 0 12px;max-width:68ch}.ai{border-left:2px solid var(--ai);padding-left:14px}.muted{color:var(--muted)}.s{font-size:14px}
+.cls{list-style:none;margin:10px 0 0;padding:0;border-top:1px solid var(--line)}
+.cls li{display:grid;grid-template-columns:62px 1fr 270px;gap:4px 18px;padding:13px 0;border-bottom:1px solid var(--line)}
+.n{font-weight:700;color:var(--accent)}.cls q{color:var(--muted);font-size:14px;display:block}.eff{font-size:14px}.eff b{color:var(--bad)}
+.path{display:flex;align-items:stretch;margin:12px 0 14px}.box{flex:1;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 13px;font-size:14px;line-height:1.45}
+.box strong{display:block;font-size:15px}.box.on{border:2px solid var(--accent)}.arr{width:74px;text-align:center;align-self:center;font-size:12px;color:var(--muted);line-height:1.2}.arr i{display:block;font-style:normal;font-size:20px;color:var(--ink)}
+.chap{margin-top:56px;padding-top:30px;border-top:3px solid var(--ink)}
+.conn{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:26px 92px;margin-top:14px;align-items:start}.conn svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.right{display:grid;gap:22px}.snip{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.snip header{padding:8px 13px;font-size:14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px}.snip pre{margin:0;padding:7px 0;font:13px/1.65 var(--mono);overflow-x:auto}
+.l{display:block;padding:0 13px;white-space:pre}.l i{display:inline-block;width:26px;color:#99948a;font-style:normal}.a{background:var(--add)}.d{background:var(--del)}
+mark{background:#ffe08a;color:inherit;border-radius:3px;padding:1px 3px}mark.e{background:#cfe0ff}
+.say{padding:10px 13px;border-top:1px solid var(--line);font-size:14.5px;line-height:1.5}.say b.bad{color:var(--bad)}.say b.ok{color:var(--ok)}.say b.w{color:var(--warn)}
+.ask{margin-top:26px;border:2px solid var(--ink);border-radius:10px;padding:16px 20px;background:var(--surface)}.ask p{margin-bottom:10px}
+button{font:600 14px system-ui;border:1px solid #bdb7aa;background:var(--surface);border-radius:7px;padding:8px 14px;margin:0 6px 6px 0}button.p{background:var(--accent);border-color:var(--accent);color:#fff}
+@media(max-width:760px){.bar{padding:10px 16px}.bar .h{display:none}main{padding:22px 16px 40px}h1{font-size:24px}.cls li{grid-template-columns:44px 1fr}.eff{grid-column:2}.path{flex-direction:column}.arr{width:auto;padding:3px}.arr i{display:inline-block;transform:rotate(90deg);margin-right:8px}.conn{grid-template-columns:1fr}.conn svg{display:none}.right{border-left:3px solid #e0b64c;padding-left:12px}.snip pre{font-size:12px}}
+.cls.b li{grid-template-columns:34px 1fr 190px 230px}.fs code{display:block}@media(max-width:760px){.cls.b li{grid-template-columns:26px 1fr}.fs{grid-column:2}}.cls.b q::before,.cls.b q::after{content:none}</style>
+<div class="bar"><b>CodeTortoise</b><span class="h">UART overflow and logger level</span><span class="r"><span class="muted">0 of 4 batches read</span><a class="h">Explore all code</a></span></div>
+<main>
+<h1>Sending more than 64 bytes to the UART now fails, and the failure is counted</h1>
+<p class="ai">The first batch changes behaviour that the logger and the program's exit status depend on. The rest widen a struct, set a log level nobody reads yet, and change one step size.</p>
+
+<h3>Five changelists, in four batches</h3>
+<ul class="cls b">
+<li><span class="n">1</span><div><strong>Long writes are refused and counted</strong><q>CL 101 “uart: count tx stats and report overflow”</q></div><span class="fs"><code>driver/uart.c</code></span><span class="eff"><b>Reaches 3 functions</b> elsewhere</span></li>
+<li><span class="n">2</span><div><strong>The UART struct grows, and registers become unsigned</strong><q>CL 102 “uart: add flags field; hal_write takes unsigned reg”</q></div><span class="fs"><code>driver/uart.h</code><code>include/hal/regs.h</code><code>hal/regs.c</code></span><span class="eff">Moves 3 fields; dependent files rebuild</span></li>
+<li><span class="n">3</span><div><strong>The logger gets a level</strong><q>CL 103 “logger: start at log level 1”</q><q>CL 104, part: “logger: read the level back”</q><q>CL 105 “logger: start at log level 2”</q></div><span class="fs"><code>service/logger.h</code><code>service/logger.c</code></span><span class="eff">105 replaces the value 103 set; nothing uses the level yet</span></li>
+<li><span class="n">4</span><div><strong>The engine steps by 3, not 2</strong><q>CL 104, part: “engine: step by three”</q></div><span class="fs"><code>cpp/engine.cpp</code></span><span class="eff">Unrelated to the other batches</span></li>
+</ul>
+
+<h3>How this code works, and where the batches land</h3>
+<div class="path">
+<div class="box"><strong>main</strong>Logs a line, then exits with the UART's error count</div><div class="arr"><i>→</i>writes a line</div>
+<div class="box"><strong>Logger</strong>Passes text on, counts lines it could not send<br><a>Batch 3</a></div><div class="arr"><i>→</i>sends bytes</div>
+<div class="box on"><strong>UART driver</strong>Pushes bytes out one at a time<br><a>Batches 1, 2</a></div><div class="arr"><i>→</i>sets a register</div>
+<div class="box"><strong>Hardware registers</strong>Control and status<br><a>Batch 2</a></div></div>
+
+<section class="chap"><h2>1. Long writes are refused and counted</h2><p class="muted s">CL 101 · driver/uart.c · the author wrote: “uart: count tx stats and report overflow”</p>
+<div class="ai"><p><b>Before,</b> <code>uart_send</code> pushed out every byte it was given and always returned 0. Callers could check the result, but it never told them anything.</p>
+<p><b>Now</b> a write longer than 64 bytes sends nothing at all. It adds 1 to <code>errors</code> and returns <mark>-2</mark>. Shorter writes go out as before, and each byte is tallied.</p></div>
+<h3>Follow the new result to the code that receives it</h3>
+<div class="conn"><svg></svg>
+<div class="snip"><header><b>uart_send</b><span class="muted">driver/uart.c</span></header><pre><span class="l"><i>11</i>int uart_send(struct Uart *u, …, int len)</span><span class="l"><i>12</i>{</span><span class="l"><i>13</i>    int i;</span><span class="l a"><i>14</i>    struct Stats *st = &amp;u-&gt;stats;</span><span class="l a"><i>15</i>    int *err = &amp;u-&gt;errors;</span><span class="l a"><i>16</i>    if (len &gt; 64) {</span><span class="l a"><i>17</i>        <mark class="e" id="e">*err += 1;</mark></span><span class="l a"><i>18</i>        <mark id="r">return -2;</mark></span><span class="l a"><i>19</i>    }</span><span class="l d"><i> </i>    for (i = 0; i &lt; len; i++)</span><span class="l a"><i>20</i>    for (i = 0; i &lt; len; i++) {</span><span class="l"><i>21</i>        hal_write(u-&gt;regs, …, buf[i]);</span><span class="l a"><i>22</i>        st-&gt;tx++;</span><span class="l a"><i>23</i>    }</span><span class="l"><i>24</i>    return 0;</span><span class="l"><i>25</i>}</span></pre>
+<div class="say"><b class="w">Nothing reads the tally yet.</b> No parsed code uses <code>tx</code>.</div></div>
+<div class="right">
+<div class="snip"><header><b>logger_write</b><span class="muted">service/logger.c, unchanged</span></header><pre><span class="l"><i>13</i>    if (<mark class="t" data-f="r">uart_send(lg-&gt;uart, msg, len)</mark> != 0) {</span><span class="l"><i>14</i>        lg-&gt;dropped++;</span><span class="l"><i>15</i>        return -1;</span></pre><div class="say"><b class="ok">Copes.</b> This branch could never run before. Now a long line is dropped whole and counted.</div></div>
+<div class="snip"><header><b>logger_flush</b><span class="muted">service/logger.c, unchanged</span></header><pre><span class="l"><i>22</i>    <mark class="t" data-f="r">uart_send(lg-&gt;uart, "\n", 1);</mark></span></pre><div class="say"><b class="ok">Ignores the result, safely today.</b> It always sends 1 byte, so it can't get -2.</div></div>
+<div class="snip"><header><b>main</b><span class="muted">app/main.c, unchanged</span></header><pre><span class="l"><i>11</i>    logger_write(&amp;g_log, "hello", 5);</span><span class="l"><i>12</i>    logger_flush(&amp;g_log);</span><span class="l"><i>13</i>    return <mark class="e t" data-f="e">uart_errors(&amp;g_uart)</mark>;</span></pre><div class="say"><b class="bad">Side effect.</b> A refused write now makes the program exit with an error. It ignores what <code>logger_write</code> returns.</div></div>
+</div></div>
+<div class="ask"><p><b>To settle: should one over-long log line make the whole program exit with an error?</b></p><p class="s muted">Not known from the code: why the limit is 64. No test covers this path.</p><button class="p">Looks right</button><button>Ask the author</button><button>Raise a problem</button></div>
+</section>
+<section class="chap"><h2>2. The UART struct grows, and registers become unsigned</h2><p class="muted s">CL 102 · 3 files · the author wrote: “uart: add flags field; hal_write takes unsigned reg”</p><div class="ai"><p><b>Before,</b> <code>baud</code> came straight after the register pointer. <b>Now</b> <code>flags</code> sits between them, so every later field moves…</p></div></section>
+</main>
+<script>
+const c=document.querySelector('.conn'),s=c.querySelector('svg'),o=c.getBoundingClientRect(),edge=c.querySelector('.snip').getBoundingClientRect().right-o.left;
+document.querySelectorAll('.t').forEach(t=>{const f=t.dataset.f,a=document.getElementById(f).getBoundingClientRect(),b=t.getBoundingClientRect(),x=a.right-o.left+3,y=a.top+a.height/2-o.top,X=b.left-o.left-3,Y=b.top+b.height/2-o.top,k=f=='e'?'#2451b8':'#b98900',B=t.closest('.snip').getBoundingClientRect().left-o.left;
+s.innerHTML+=`<path d="M${x} ${y}H${edge}C${edge+46} ${y} ${B-46} ${Y} ${B-4} ${Y}" fill="none" stroke="${k}" stroke-width="2"/><path d="M${B-9} ${Y-5}L${B-1} ${Y}L${B-9} ${Y+5}" fill="${k}"/>`})
+</script></html>

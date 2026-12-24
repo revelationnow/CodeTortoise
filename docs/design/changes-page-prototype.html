@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Without AI</title><style>
+:root{--bg:#faf9f6;--surface:#fff;--ink:#1d1b16;--muted:#6b665b;--line:#e3dfd6;--accent:#2451b8;--bad:#b3261e;--warn:#86650a;--ok:#2f7d32;--add:#e7f5e7;--del:#fbe9e8;--ai:#ddd3fb;--mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Segoe UI",Roboto,sans-serif}
+code{font:.88em var(--mono)}a{color:var(--accent);text-decoration:none}
+.bar{display:flex;gap:18px;align-items:center;padding:11px 28px;background:var(--surface);border-bottom:1px solid var(--line);font-size:14px}.bar b{font-size:15px}.bar .r{margin-left:auto;display:flex;gap:18px}
+main{max-width:1180px;margin:0 auto;padding:36px 28px 70px}
+h1{font-size:30px;line-height:1.25;margin:0 0 12px;max-width:26em;text-wrap:balance}h2{font-size:23px;line-height:1.3;margin:0 0 4px}h3{font-size:17px;margin:34px 0 8px}
+p{margin:0 0 12px;max-width:68ch}.ai{border-left:2px solid var(--ai);padding-left:14px}.muted{color:var(--muted)}.s{font-size:14px}
+.cls{list-style:none;margin:10px 0 0;padding:0;border-top:1px solid var(--line)}
+.cls li{display:grid;grid-template-columns:62px 1fr 270px;gap:4px 18px;padding:13px 0;border-bottom:1px solid var(--line)}
+.n{font-weight:700;color:var(--accent)}.cls q{color:var(--muted);font-size:14px;display:block}.eff{font-size:14px}.eff b{color:var(--bad)}
+.path{display:flex;align-items:stretch;margin:12px 0 14px}.box{flex:1;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 13px;font-size:14px;line-height:1.45}
+.box strong{display:block;font-size:15px}.box.on{border:2px solid var(--accent)}.arr{width:74px;text-align:center;align-self:center;font-size:12px;color:var(--muted);line-height:1.2}.arr i{display:block;font-style:normal;font-size:20px;color:var(--ink)}
+.chap{margin-top:56px;padding-top:30px;border-top:3px solid var(--ink)}
+.conn{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:26px 92px;margin-top:14px;align-items:start}.conn svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.right{display:grid;gap:22px}.snip{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.snip header{padding:8px 13px;font-size:14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px}.snip pre{margin:0;padding:7px 0;font:13px/1.65 var(--mono);overflow-x:auto}
+.l{display:block;padding:0 13px;white-space:pre}.l i{display:inline-block;width:26px;color:#99948a;font-style:normal}.a{background:var(--add)}.d{background:var(--del)}
+mark{background:#ffe08a;color:inherit;border-radius:3px;padding:1px 3px}mark.e{background:#cfe0ff}
+.say{padding:10px 13px;border-top:1px solid var(--line);font-size:14.5px;line-height:1.5}.say b.bad{color:var(--bad)}.say b.ok{color:var(--ok)}.say b.w{color:var(--warn)}
+.ask{margin-top:26px;border:2px solid var(--ink);border-radius:10px;padding:16px 20px;background:var(--surface)}.ask p{margin-bottom:10px}
+button{font:600 14px system-ui;border:1px solid #bdb7aa;background:var(--surface);border-radius:7px;padding:8px 14px;margin:0 6px 6px 0}button.p{background:var(--accent);border-color:var(--accent);color:#fff}
+@media(max-width:760px){.bar{padding:10px 16px}.bar .h{display:none}main{padding:22px 16px 40px}h1{font-size:24px}.cls li{grid-template-columns:44px 1fr}.eff{grid-column:2}.path{flex-direction:column}.arr{width:auto;padding:3px}.arr i{display:inline-block;transform:rotate(90deg);margin-right:8px}.conn{grid-template-columns:1fr}.conn svg{display:none}.right{border-left:3px solid #e0b64c;padding-left:12px}.snip pre{font-size:12px}}
+.cls.b li{grid-template-columns:34px 1fr 190px 230px}.fs code{display:block}@media(max-width:760px){.cls.b li{grid-template-columns:26px 1fr}.fs{grid-column:2}}
+.two{display:grid;grid-template-columns:290px 1fr;gap:34px;align-items:start}.nav h3{font-size:15px;margin:0 0 2px}.nav div{margin-bottom:20px}.nav q{font-size:13.5px;color:var(--muted);display:block;margin-bottom:5px}.nav a{display:block;font:13px/1.9 var(--mono);padding:0 8px;border-radius:5px}.nav a.on{background:#dfe7f8}.nav a span{color:var(--muted)}.snip+.snip{margin-top:20px}.th{margin:6px 13px 8px 40px;border:1px solid var(--line);border-radius:8px;padding:10px 13px;font-size:14px;background:var(--bg)}.th p{margin:0 0 6px}h1{font-size:25px}@media(max-width:760px){.two{grid-template-columns:1fr}}</style>
+<div class="bar"><b>CodeTortoise</b><span class="h">UART overflow and logger level</span><span class="r"><span class="muted">0 of 9 file diffs viewed</span></span></div><main><h1>UART overflow and logger level</h1><p class="muted">5 changelists, 7 files. Click any line to comment.</p>
+<div class="two"><nav class="nav">
+<div><h3>CL 101</h3><q>uart: count tx stats and report overflow</q><a class="on">driver/uart.c <span>+9 −1</span></a></div>
+<div><h3>CL 102</h3><q>uart: add flags field; hal_write takes unsigned reg</q><a>driver/uart.h</a><a>include/hal/regs.h</a><a>hal/regs.c</a></div>
+<div><h3>CL 103</h3><q>logger: start at log level 1</q><a>service/logger.h</a><a>service/logger.c</a></div>
+<div><h3>CL 104</h3><q>logger: read the level back; engine: step by three</q><a>service/logger.c</a><a>cpp/engine.cpp</a></div>
+<div><h3>CL 105</h3><q>logger: start at log level 2</q><a>service/logger.c</a></div></nav>
+<div><div class="snip"><header><b>driver/uart.c</b><span><label><input type="checkbox"> Viewed</label></span></header><pre><span class="l"><i>11</i>int uart_send(struct Uart *u, const char *buf, int len)</span><span class="l"><i>12</i>{</span><span class="l"><i>13</i>    int i;</span><span class="l a"><i>14</i>    struct Stats *st = &amp;u-&gt;stats;</span><span class="l a"><i>15</i>    int *err = &amp;u-&gt;errors;</span><span class="l a"><i>16</i>    if (len &gt; 64) {</span></pre>
+<div class="th"><p><b>bob</b> Why 64? Is that the FIFO size?</p><button>Reply</button><button>Resolve</button></div>
+<pre><span class="l a"><i>17</i>        *err += 1;</span><span class="l a"><i>18</i>        return -2;</span><span class="l a"><i>19</i>    }</span><span class="l d"><i> </i>    for (i = 0; i &lt; len; i++)</span><span class="l a"><i>20</i>    for (i = 0; i &lt; len; i++) {</span><span class="l"><i>21</i>        hal_write(u-&gt;regs, REG_STATUS, buf[i]);</span><span class="l a"><i>22</i>        st-&gt;tx++;</span><span class="l a"><i>23</i>    }</span><span class="l"><i>24</i>    return 0;</span></pre></div>
+<div class="ask"><p><b>Comments on the whole review</b></p><button>Add a comment</button></div></div></div></main></html>
