@@ -156,7 +156,7 @@ def test_the_prompt_reads_the_design_context_last_and_has_no_such_section_withou
     text = prompt(r, ss, {11: "Make send unsigned"}, "The UART must never drop a byte.")
     assert text.endswith("\nDESIGN CONTEXT (from the review's owner):\nThe UART must never drop a byte.\nEND OF DESIGN CONTEXT")
     assert "DESIGN CONTEXT (from" not in prompt(r, ss, {11: "Make send unsigned"})
-    assert 'what the change is for from it' in intro.ASK and intro.INTRO_VERSION == 3
+    assert 'what the change is for from it' in intro.ASK and intro.INTRO_VERSION == 4
 
 
 def test_the_introduction_is_asked_with_the_design_context():

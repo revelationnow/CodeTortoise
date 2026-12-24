@@ -24,7 +24,7 @@ from codetortoise.stories import Story, StoryDetail, StorySet
 from codetortoise.targets import UNKNOWN
 from codetortoise.tidy import tidy
 
-READING_VERSION = 3                   # bump with every change to the thread text's prompt or checks (keys its cache)
+READING_VERSION = 4                   # bump with every change to the thread text's prompt or checks (keys its cache)
 MAX_FILES, MAX_MODULES = 8, 4         # a thread's key files and modules (spec 2026-10-09-review-introduction §3.3)
 SHOWN_DIRS = SHOWN_KINDS = 3          # how many directories and check kinds a thread's fixed intro names
 SKIM_KINDS = {"mechanical", "tests"}

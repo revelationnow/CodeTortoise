@@ -18,7 +18,7 @@ from codetortoise.llm.tiers import TiersFailed, done_text, tried_note, try_tiers
 from codetortoise.reading import KIND_LABEL, Reading, RouteStep, shown_checks
 from codetortoise.stories import StorySet
 
-INTRO_VERSION = 3                     # bump with every change to the introduction's prompt or checks (keys its cache)
+INTRO_VERSION = 4                     # bump with every change to the introduction's prompt or checks (keys its cache)
 CHECKS_SHOWN = 6
 
 SYSTEM = ("You are a senior C/C++ reviewer introducing a change to reviewers who have not seen it. Use only what you "
