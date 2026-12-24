@@ -1,8 +1,9 @@
 """The conditions a change adds and the lines that still run when one is false (spec 2026-11-02 §7)."""
+import pytest
 from test_stories import W, _by_name, _world
 
 from codetortoise.board import _Ctx
-from codetortoise.gates import Sources, build_gates, classify, find_gates, line_marks, trivial
+from codetortoise.gates import Sources, build_gates, classify, find_gates, line_marks, literal_side, trivial
 
 
 def _found(c):
@@ -297,3 +298,19 @@ def test_conditions_in_the_cases_of_a_big_switch_cost_in_step_with_the_switch():
         return best
     for leave in ("break;", "goto out;"):
         assert cost(400, leave) < 16 * cost(50, leave), leave
+
+
+@pytest.mark.parametrize("test, args, side", [
+    ("len > 64", ["u", '"\\n"', "1"], False), ("len > 64", ["u", "b", "0x41"], True), ("64 < len", ["u", "b", "65U"], True),
+    ("len == -1", ["u", "b", "-1"], True), ("len != 3", ["u", "b", "3"], False),
+    ("len > 64", ["u", "b", "n"], None), ("len > MAX", ["u", "b", "1"], None), ("len > 64 && u", ["u", "b", "1"], None),
+    ("len > 64", ["u"], None), ("other > 64", ["u", "b", "1"], None)])
+def test_a_literal_argument_decides_a_plain_condition(test, args, side):
+    assert literal_side(test, ["u", "buf", "len"], args) is side
+
+
+@pytest.mark.parametrize("test, arg", [
+    ("len >> 3", "1"), ("len > 010", "9"), ("len > 1.5", "1"), ("len > 'a'", "1"), ("len", "1"), ("p->len > 64", "1"),
+    ("len > 64U", "-1")])                                            # C compares the last one unsigned: -1 is the larger
+def test_a_test_or_argument_that_is_no_plain_comparison_of_integers_decides_nothing(test, arg):
+    assert literal_side(test, ["len"], [arg]) is None

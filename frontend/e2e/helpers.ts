@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test as base } from "@playwright/test";
+import { type APIResponse, expect, type Locator, type Page, test as base } from "@playwright/test";
 
 /** Playwright's `test`, whose page lets go of its stand-ins for the server (`page.route`) as the test ends: one still
  * fetching the server's answer as the page closes would fail the test, or the next one in its worker, with "route.fetch:
@@ -54,6 +54,17 @@ export async function startReview(page: Page, cls = "101 102"): Promise<string> 
   await page.getByRole("button", { name: "Start review" }).click();
   await railReady(page);
   return page.url().match(/\/r\/\d+/)![0];
+}
+
+/** Serves the review's reading or its stories with `edit` applied, every time the page asks for them. */
+export async function patchServed(page: Page, what: "reading" | "stories", edit: (j: any) => void) {
+  await page.route(`**/api/reviews/*/${what}`, async (route) => {
+    let res: APIResponse, j: any;
+    try { res = await route.fetch(); j = await res.json(); }
+    catch { return; }                          // the page or the test went away while it was in flight: nobody reads it
+    edit(j);
+    await route.fulfill({ response: res, json: j });
+  });
 }
 
 /** Serves the review as one stored before readings: its `/reading` is a 404 that says to re-run. `rid` is the review's number ("12"). */

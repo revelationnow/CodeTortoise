@@ -15,35 +15,48 @@ def _rows(x, w):
 
 def test_the_demo_has_four_walk_throughs_listed_by_condition_then_causes(demo):
     assert [(w.id, w.title, w.thread, w.connection, w.condition, w.case, w.stories) for w in _walks(demo)] == [
-        ("W1", "When `len > 64`", "T1", ("T1", "T2"), "G1", True, ["S1"]),
-        ("W2", "When `len > 64` is false", "T1", None, "G1", False, ["S1", "S2"]),
-        ("W3", "From `main` through `hal_write`", "T1", None, None, None, ["S2"]),
+        ("W1", "From `main` through `hal_write`", "T1", None, None, None, ["S2"]),
+        ("W2", "When `len > 64`", "T1", None, "G1", True, ["S1"]),
+        ("W3", "When `len > 64` is false", "T1", None, "G1", False, ["S1", "S2"]),
         ("W4", "From `main` through `logger_init`", "T2", None, None, None, ["S5", "S3"])]
 
 
-def test_w1_takes_the_new_branch_returns_minus_2_to_logger_flush_and_reaches_the_reader(demo):
-    x, w = demo.x, _walks(demo)[0]
+def test_w2_takes_the_new_branch_from_a_caller_that_can_meet_it_and_reaches_the_reader(demo):
+    """`logger_flush` sends one byte, so `len > 64` is never true from it; its check stays on the story."""
+    x, w = demo.x, _walks(demo)[1]
     assert _rows(x, w) == [
-        ("call", "main", "logger_flush", "logger_flush(&g_log)", "same", "path", "S1", "FL1", 1),
-        ("call", "logger_flush", "uart_send", 'uart_send(lg->uart, "\\n", 1)', "same", "path", "S1", "FL1", 1),
+        ("call", "main", "logger_write", 'logger_write(&g_log, "hello", 5)', "same", "path", "S1", "FL3", 2),
+        ("call", "logger_write", "uart_send", "uart_send(lg->uart, msg, len)", "same", "path", "S1", "FL3", 2),
         ("self", "uart_send", "uart_send", "len > 64", "new", "change", "S1", None, None),
         ("write", "uart_send", "Uart::errors", "*err += 1", "new", "change", "S1", None, None),
-        ("return", "uart_send", "logger_flush", "-2", "new", "flow", "S1", "FL1", 1),
-        ("return", "logger_flush", "main", "", "same", "code", None, None, None),
+        ("return", "uart_send", "logger_write", "-2", "new", "change", "S1", None, None),
+        ("return", "logger_write", "main", "", "same", "code", None, None, None),
         ("call", "main", "uart_errors", "uart_errors(&g_uart)", "same", "code", None, None, None),
         ("read", "Uart::errors", "uart_errors", "u->errors", "same", "flow", "S1", "FL3", 2),
         ("return", "uart_errors", "main", "u->errors", "same", "code", None, None, None)]
     cause = {k.key: k.cause for k in demo.r.checks}
-    assert (w.steps[4].keys, w.steps[4].cause) == (["result|service/logger.c|logger_flush|uart_send"],
-                                                   cause["result|service/logger.c|logger_flush|uart_send"])
+    assert (w.steps[4].keys, w.steps[4].cause) == ([], None)
     assert (w.steps[7].keys, w.steps[7].cause) == (["reader|driver/uart.c|uart_errors|uart_send"],
                                                    cause["reader|driver/uart.c|uart_errors|uart_send"])
-    assert [x.label(n) for n in w.parts] == ["main", "logger_flush", "uart_send", "uart_errors"]
+    assert [x.label(n) for n in w.parts] == ["main", "logger_write", "uart_send", "uart_errors"]
     assert (w.steps[2].path, w.steps[2].line, w.steps[2].cl) == ("driver/uart.c", 16, 101)
 
 
-def test_w2_is_the_false_side_through_the_loop_into_hal_write(demo):
-    x, w = demo.x, _walks(demo)[1]
+def test_with_no_condition_the_path_is_the_story_s_first_flow_and_crosses_into_the_logger_s_thread(demo):
+    """The walk through `logger_flush` still says what it did: flow 1's check on its return, which lands in Thread B."""
+    from codetortoise.walks import _Walker
+    x = demo.x
+    w = _Walker(x, demo.ss, demo.det, demo.r, demo.per, demo.src, [], demo.lines, 2)
+    F = next(n for n in x.changed if x.label(n) == "uart_send")
+    walk = w.walk("S1", F, None, None).walk
+    assert [x.label(n) for n in walk.parts[:3]] == ["main", "logger_flush", "uart_send"]
+    back = next(s for s in walk.steps if s.kind == "return" and s.src == F)
+    assert back.keys == ["result|service/logger.c|logger_flush|uart_send"]
+    assert (walk.thread, walk.connection) == ("T1", ("T1", "T2"))
+
+
+def test_w3_is_the_false_side_through_the_loop_into_hal_write(demo):
+    x, w = demo.x, _walks(demo)[2]
     assert [r[:7] for r in _rows(x, w)] == [
         ("call", "main", "logger_flush", "logger_flush(&g_log)", "same", "path", "S1"),
         ("call", "logger_flush", "uart_send", 'uart_send(lg->uart, "\\n", 1)', "same", "path", "S1"),
@@ -58,8 +71,8 @@ def test_w2_is_the_false_side_through_the_loop_into_hal_write(demo):
     assert [s.loop for s in w.steps] == [None, None, None] + ["for (i = 0; i < len; i++)"] * 4 + [None, None]
 
 
-def test_w3_follows_the_signature_change_to_the_caller_that_was_not_updated(demo):
-    x, w = demo.x, _walks(demo)[2]
+def test_w1_follows_the_signature_change_to_the_caller_that_was_not_updated(demo):
+    x, w = demo.x, _walks(demo)[0]
     assert _rows(x, w) == [
         ("call", "main", "uart_init", "uart_init(&g_uart, &g_regs, 115200)", "same", "path", "S2", "FL2", 1),
         ("call", "uart_init", "hal_write", "hal_write(regs, REG_CTRL, baud)", "same", "flow", "S2", "FL2", 1),
@@ -499,3 +512,49 @@ def test_a_function_with_many_changed_calls_shrinks_to_the_cap_and_still_returns
     assert steps[:3] == [("call", "main", "big", 3), ("call", "big", "c1", 4), ("return", "c1", "big", None)]
     assert [s[0] for s in steps].count("fold") == 1 and steps[38][0] == "fold"
     assert steps[-1] == ("return", "big", "main", None)
+
+
+def _callers(after, calls, params="int len"):
+    """The function each side's walk-through of `send` is called from, None for `send` alone, when its change makes its
+    body `after`. `calls`: each caller of `send`, in the order main calls them, and its call as written."""
+    before = [r for r in after if r not in ("if (len > 64) {", "\tdrop();", "}")]
+    main = [f"{name}();" for name, _ in calls]
+
+    def shape(c):
+        for f in c.cs.files:
+            f.before, f.after = (t.replace("send(void)", f"send({params})") for t in (f.before, f.after))
+        return c
+    sides = _sides([("send", "drv/s.c", before, after), _changed("drop"), *((n, "svc/l.c", [t], [t]) for n, t in calls),
+                    ("main", "app/m.c", main, main)],
+                   [("send", "drop"), *((n, "send") for n, _ in calls), *(("main", n) for n, _ in calls)],
+                   [3 + after.index("\tdrop();"), *(3 + 4 * i for i in range(len(calls))), *range(3, 3 + len(calls))],
+                   "send", shape)
+    return {case: next((a for k, a, b, _ in steps if k == "call" and b == "send"), None) for case, steps in sides.items()}
+
+
+BRANCH = ["if (len > 64) {", "\tdrop();", "}"]
+
+
+def test_a_walk_through_skips_a_caller_whose_literal_argument_rules_its_branch_out():
+    assert _callers(BRANCH, [("flush", "send(1);"), ("write", "send(n);")]) == {True: "write", False: "flush"}
+    assert _callers(BRANCH, [("flush", "send(100);"), ("write", "send(n);")]) == {True: "flush", False: "write"}
+    assert _callers(BRANCH, [("flush", "send(1);")]) == {True: None, False: "flush"}      # no caller left: `send` alone
+
+
+def test_a_literal_past_the_labels_length_still_rules_a_caller_out():
+    long = f"send({'a' * 80}, 1);"
+    assert _callers(BRANCH, [("flush", long), ("write", "send(b, n);")], "char *b, int len") == {True: "write", False: "flush"}
+
+
+def test_a_parameter_assigned_before_the_test_decides_nothing():
+    calls = [("flush", "send(1);"), ("write", "send(n);")]
+    for row in ("len += 100;", "len++;", "grow(&len);"):
+        assert _callers([row, *BRANCH], calls) == {True: "flush", False: "flush"}, row
+    for row in ("x = len;", "x += 100;", "y = b & len;"):            # read, not assigned
+        assert _callers([row, *BRANCH], calls) == {True: "write", False: "flush"}, row
+
+
+def test_a_parameter_assigned_after_the_test_counts_only_when_a_loop_brings_it_back():
+    calls = [("flush", "send(1);"), ("write", "send(n);")]
+    assert _callers([*BRANCH, "len += 100;"], calls) == {True: "write", False: "flush"}
+    assert _callers(["for (;;) {", *BRANCH, "len += 100;", "} "], calls) == {True: "flush", False: "flush"}

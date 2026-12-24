@@ -667,7 +667,7 @@ test.describe("the overview", () => {
     expect(full.length).toBeGreaterThan(0);
     expect(full).toContain(((await intro.innerText()).split("\n")[0] ?? "").slice(0, 20));
     expect(full).not.toMatch(/\bN\d+\b/);
-    await expect(page.locator(".ov-links li")).toHaveText(["With Thread A: both run inside main · ▶ Walk through ›",
+    await expect(page.locator(".ov-links li")).toHaveText(["With Thread A: both run inside main",
                                                            "With Thread B: nothing besides arriving in CL 104 — ask the author"]);
     await expect(page.getByRole("region", { name: "Coverage" })).toContainText("Risks judged by rules only.");
     await expect(page.locator(".ov-howto, .ck-tile, .ov-progress, .ov-route, .ov2-check, .ov-thread, .ov-meta, .ov-conn-rows"))

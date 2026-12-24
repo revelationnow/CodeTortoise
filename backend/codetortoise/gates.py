@@ -8,13 +8,25 @@ from __future__ import annotations
 import bisect
 import difflib
 import itertools
+import operator
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from codetortoise import linediff
 from codetortoise.board import is_test_path
-from codetortoise.cparse import _at, _collect, _line_starts, _parser_for, _tangled, _txt, flatten_preproc, norm_ws
+from codetortoise.cparse import (
+    _at,
+    _collect,
+    _declared,
+    _find_function_declarator,
+    _line_starts,
+    _parser_for,
+    _tangled,
+    _txt,
+    flatten_preproc,
+    norm_ws,
+)
 from codetortoise.design import Gate, GatedLine
 from codetortoise.design_context import same_test
 from codetortoise.reading import rel_path
@@ -31,7 +43,7 @@ _LOOPS = {"for_statement", "while_statement", "do_statement", "for_range_loop"}
 _EXITS = {"return_statement", "goto_statement", "break_statement", "continue_statement"}
 _PLAIN = {"compound_statement", "labeled_statement", "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif",
           "preproc_elifdef"}                               # statements a return passes through and still ends the function
-_INDEXED = ("call_expression", "field_expression")
+_INDEXED = ("call_expression", "field_expression", "function_definition")
 
 
 def trivial(text: str) -> bool:
@@ -44,6 +56,44 @@ def trivial(text: str) -> bool:
         return True
     t = _BLOCK.sub(" ", t).split("//", 1)[0].split("/*", 1)[0]
     return bool(_TRIVIAL.fullmatch(t.strip()))
+
+
+_COMPARE = re.compile(r"([^<>=!]+)(<=|>=|==|!=|<|>)([^<>=!]+)")
+_INTEGER = re.compile(r"([+-]?)\s*(0[xX][0-9a-fA-F]+|0|[1-9][0-9]*)([uUlL]*)")
+_OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "==": operator.eq, "!=": operator.ne}
+
+
+def _integer(text: str) -> tuple[int, bool] | None:
+    """A decimal or hex integer literal's value and whether it is unsigned; None for any other expression."""
+    m = _INTEGER.fullmatch(text.strip())
+    if m is None:
+        return None
+    n = int(m.group(2), 0)
+    return -n if m.group(1) == "-" else n, "u" in m.group(3).lower()
+
+
+def compared(test: str, params: list[str]) -> str | None:
+    """The parameter a test compares, when it is one comparison between a parameter's name and an integer literal."""
+    m = _COMPARE.fullmatch(test.strip())
+    if m is None:
+        return None
+    left, right = m.group(1).strip(), m.group(3).strip()
+    name, other = (left, right) if left in params else (right, left)
+    return name if name in params and _integer(other) is not None else None
+
+
+def literal_side(test: str, params: list[str], args: list[str]) -> bool | None:
+    """Which way a condition goes when a call's literal arguments decide it: a plain comparison (`compared`) whose
+    parameter the call gives an integer literal. None when they don't say."""
+    name = compared(test, params)
+    if name is None or params.index(name) >= len(args):
+        return None
+    arg = args[params.index(name)]
+    m = _COMPARE.fullmatch(test.strip())
+    a, b = (_integer(arg if side.strip() == name else side) for side in (m.group(1), m.group(3)))
+    if a is None or b is None or (min(a[0], b[0]) < 0 and (a[1] or b[1])):    # C compares a negative one as unsigned
+        return None
+    return _OPS[m.group(2)](a[0], b[0])
 
 
 def line_marks(before: str, after: str) -> dict[int, str]:
@@ -96,6 +146,7 @@ class Branch:
     shut: list[tuple[int, int]] = field(default_factory=list)  # the other arms of the ifs and the other cases of
                                                           # the switches round it, as line ranges: they run on neither side
     kind: str = "if"                  # if | else if | case; as a gate also changed (its test) or return (a new one)
+    at: int = 0                       # where its test starts, in bytes of the text `Sources.tree` gives
     strength: int = 0                 # new or changed lines it guards
     id: str = ""
 
@@ -319,7 +370,7 @@ def _if_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branch 
     return Branch(nid, path, ln(node.start_point), _cond_text(src, cond), ln(cons.start_point), ln(cons.end_point),
                   body, own, kind=kind, test_lines=set(range(ln(node.start_point), ln(cond.end_point) + 1)),
                   exit=_exit(_stmts(cons), src, ln), chain=(ln(head.start_point), ln(head.end_point)), tried=tried,
-                  shut=_shut(node, src, ln, memo))
+                  shut=_shut(node, src, ln, memo), at=cond.start_byte)
 
 
 def _case_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branch | None:
@@ -339,7 +390,7 @@ def _case_branch(node, src: bytes, ln, nid: str, path: str, memo: dict) -> Branc
     tried = set(range(ln(sw.start_point), ln(test.end_point) + 1)) if test is not None else set()
     return Branch(nid, path, line, f"{subject} == {v}" if subject else v, line, ln(node.end_point), body, {line} - body,
                   kind="case", test_lines={line}, exit=_exit(stmts, src, ln), chain=chain, tried=tried,
-                  shut=_shut(node, src, ln, memo))
+                  shut=_shut(node, src, ln, memo), at=node.start_byte)
 
 
 def _loop_text(node, src: bytes) -> str:
@@ -423,6 +474,14 @@ class Sources:
             self._index[path] = idx
         return self._index[path].get(kind, {}).get(line, [])
 
+    def definition(self, nid: str):
+        """A function's definition in the after side's tree; None when tree-sitter finds none on its lines."""
+        fn = self.x.fa.get(self.x.im.nodes[nid].key)
+        if fn is None:
+            return None
+        lines = range(fn.start_line, fn.end_line + 1)      # a template's own line comes before its function's
+        return next((d for k in lines for d in self.nodes_at(fn.file, k, "function_definition")), None)
+
     def shape(self, nid: str, side: str = "after") -> FnShape | None:
         key = (nid, side)
         if key not in self._shapes:
@@ -476,6 +535,42 @@ class Sources:
             b.returns = [r for r, _ in out.returns if r in b.body]
             b.ends, b.skips = _skips(b, fn.end_line, labels)
         return out
+
+
+def param_names(fn, src: bytes) -> list[str]:
+    """A definition's parameters by name, in order; "" for one without a name."""
+    decl = _find_function_declarator(fn.child_by_field_name("declarator"))
+    params = decl.child_by_field_name("parameters") if decl is not None else None
+    return [_txt(src, _declared(p.child_by_field_name("declarator")))
+            for p in (params.named_children if params is not None else []) if p.type != "comment"]
+
+
+def may_change(fn, src: bytes, name: str, at: int) -> bool:
+    """Whether the function may give `name` another value before byte `at`: it assigns or increments it, takes its
+    address, or declares another variable of that name. Inside a loop, the loop's later lines come before it too."""
+    up = fn.descendant_for_byte_range(at, at)
+    while up is not None and up.id != fn.id:
+        if up.type in _LOOPS:
+            at = max(at, up.end_byte)
+        up = up.parent
+    stack = [fn.child_by_field_name("body")]
+    while stack:
+        n = stack.pop()
+        if n is None or n.start_byte >= at:
+            continue
+        hit = None
+        if n.type == "assignment_expression":
+            hit = n.child_by_field_name("left")
+        elif n.type == "update_expression" or (n.type == "pointer_expression" and n.children[0].type == "&"):
+            hit = n.child_by_field_name("argument")
+        elif n.type == "init_declarator":
+            hit = _declared(n.child_by_field_name("declarator"))
+        while hit is not None and hit.type == "parenthesized_expression":
+            hit = next(iter(hit.named_children), None)
+        if hit is not None and _txt(src, hit) == name:
+            return True
+        stack.extend(n.named_children)
+    return False
 
 
 def _skips(b: Branch, last: int, labels: dict[str, int]) -> tuple[list[int], tuple[int, int] | None]:

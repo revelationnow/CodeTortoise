@@ -32,8 +32,8 @@ def test_full_review_without_llm_or_swarm(fx, tmp_path):
     assert msgs["reading"] == "1 thread(s), 0 connection(s) shown, 5 check(s); fixed thread text (no strong model)"
     assert msgs["design"] == "3 component(s), 3 walk-through(s), 1 condition(s)"
     design = svc.store.get_blob(rid, "reading_design")
-    assert [w["title"] for w in design["walks"]] == ["When `len > 64`", "When `len > 64` is false",
-                                                     "From `main` through `hal_write`"]
+    assert [w["title"] for w in design["walks"]] == ["From `main` through `hal_write`", "When `len > 64`",
+                                                     "When `len > 64` is false"]
     reading = svc.store.get_blob(rid, "reading")
     assert [t["stories"] for t in reading["threads"]] == [["S2", "S1"]] and reading["headline"]["rules_only"]
     assert svc.store.get_blob(rid, "story_reading:S1")["thread"] == "T1"

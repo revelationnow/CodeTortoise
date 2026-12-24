@@ -1,20 +1,10 @@
-import { type APIResponse, devices, expect, type Locator, type Page } from "@playwright/test";
-import { barNames, expectNamed, expectNoNodeIds, LARGE, openFold, sideways, SINKS, startReview, test } from "./helpers";
+import { devices, expect, type Locator, type Page } from "@playwright/test";
+import { barNames, expectNamed, expectNoNodeIds, LARGE, openFold, patchServed, sideways, SINKS, startReview, test } from "./helpers";
 
 /** The overview's thread sections (spec 2026-10-25-review-ui-redesign §5): fixture CLs 101–104 make three threads, the
  * first two joined by a shared caller, the third only by arriving in CL 104. */
 const FOUR = "101 102 103 104";
 
-/** Serves the review's reading or its stories with `edit` applied, every time the page asks for them. */
-async function patchServed(page: Page, what: "reading" | "stories", edit: (j: any) => void) {
-  await page.route(`**/api/reviews/*/${what}`, async (route) => {
-    let res: APIResponse, j: any;
-    try { res = await route.fetch(); j = await res.json(); }
-    catch { return; }                          // the page or the test went away while it was in flight: nobody reads it
-    edit(j);
-    await route.fulfill({ response: res, json: j });
-  });
-}
 const patchReading = (page: Page, edit: (r: any) => void) => patchServed(page, "reading", edit);
 const patchStories = (page: Page, edit: (s: any) => void) => patchServed(page, "stories", edit);
 
@@ -111,7 +101,7 @@ test.describe("desktop", () => {
         expect(Math.abs(await right(secs.nth(s).locator(".ov-n").nth(c)) - await right(labels.nth(c + 1))), `section ${s}, column ${c}`)
           .toBeLessThanOrEqual(1);
     await expect(secs.nth(0).locator(".ov-links")).toHaveCount(0);
-    await expect(secs.nth(1).locator(".ov-links li")).toHaveText(["With Thread A: both run inside main · ▶ Walk through ›"]);
+    await expect(secs.nth(1).locator(".ov-links li")).toHaveText(["With Thread A: both run inside main"]);
     await expect(secs.nth(2).locator(".ov-links li")).toHaveText(["With Thread B: nothing besides arriving in CL 104 — ask the author"]);
     await expectNoNodeIds(page);
     await expectNamed(page);
@@ -134,7 +124,7 @@ test.describe("desktop", () => {
     const base = await startReview(page, FOUR);
     await page.goto(base);
     const line = (n: number) => page.locator("section.ov-sec").nth(n).locator(".ov-links li");
-    await expect(line(1)).toHaveText("With Thread A: Written by AI. both run inside main · ▶ Walk through ›");
+    await expect(line(1)).toHaveText("With Thread A: Written by AI. both run inside main");
     await expect(line(2)).toHaveText("With Thread B: Written by AI. nothing besides arriving in CL 104 — ask the author");
     for (const n of [1, 2]) {
       const words = line(n).locator(".ai-text");

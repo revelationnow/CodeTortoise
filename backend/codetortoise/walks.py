@@ -13,7 +13,18 @@ from dataclasses import dataclass
 
 from codetortoise.cparse import _negate, _txt, norm_ws
 from codetortoise.design import Walk, WalkStep
-from codetortoise.gates import SKIP, Branch, FnShape, Sources, line_cl, node_stories
+from codetortoise.gates import (
+    SKIP,
+    Branch,
+    FnShape,
+    Sources,
+    compared,
+    line_cl,
+    literal_side,
+    may_change,
+    node_stories,
+    param_names,
+)
 from codetortoise.reading import rel_path
 
 LABEL = 60            # a step's label, in characters (R11)
@@ -40,15 +51,28 @@ def statement(src: Sources, path: str, line: int) -> str:
     return _cap(src.line(path, line).split("//", 1)[0].strip().rstrip(";{ \t"))
 
 
-def call_text(src: Sources, path: str, line: int, callee: str) -> str:
-    """The call as written on that line, `uart_send(lg->uart, "\\n", 1)`; else `callee(…)`."""
+def _call_node(src: Sources, path: str, line: int, callee: str):
+    """The first call to `callee` on that line, as tree-sitter has it; None when it finds none."""
     want = callee.split("::")[-1]
     s = src.tree(path)[1]
     for node in src.nodes_at(path, line, "call_expression"):
         m = _LAST.search(norm_ws(_txt(s, node.child_by_field_name("function"))))
         if m and m.group(0) == want:
-            return _cap(_txt(s, node))
-    return f"{want}(…)"
+            return node
+    return None
+
+
+def call_text(src: Sources, path: str, line: int, callee: str) -> str:
+    """The call as written on that line, `uart_send(lg->uart, "\\n", 1)`; else `callee(…)`."""
+    node = _call_node(src, path, line, callee)
+    return _cap(_txt(src.tree(path)[1], node)) if node is not None else f"{callee.split('::')[-1]}(…)"
+
+
+def call_args(src: Sources, path: str, line: int, callee: str) -> list[str]:
+    """That call's arguments, each whole (a label is capped); none when the call isn't found."""
+    node = _call_node(src, path, line, callee)
+    args = node.child_by_field_name("arguments") if node is not None else None
+    return [_txt(src.tree(path)[1], a) for a in (args.named_children if args is not None else []) if a.type != "comment"]
 
 
 def access_text(src: Sources, path: str, line: int, field: str) -> str:
@@ -296,12 +320,16 @@ class _Walker:
         return WalkStep(kind=kind, src=a, dst=b, label=label, status=status, path=rel_path(self.x, path) if path else "",
                         line=line, cl=cl, **kw)
 
+    def _site(self, a: str, b: str):
+        """The first call site from a to b (after side)."""
+        es = self.calls.get((self.x.im.nodes[a].key, self.x.im.nodes[b].key))
+        return es[0] if es else None
+
     def _call(self, a: str, b: str, e=None) -> WalkStep:
         """A call from a to b as written at its first call site (after side)."""
         x = self.x
         if e is None:
-            es = self.calls.get((x.im.nodes[a].key, x.im.nodes[b].key))
-            e = es[0] if es else None
+            e = self._site(a, b)
         edge = self.edge.get((a, b, "call")) or self.edge.get((a, b, "virtual"))
         if e is None:
             return self._step("call", a, b, f"{x.label(b).split('::')[-1]}(…)", "same", edge=edge)
@@ -360,17 +388,35 @@ class _Walker:
                           self.src.marks(acc.file).get(acc.line, "same"), acc.file, acc.line)
 
     # ---------------------------------------------------------------- the path through
-    def _spine(self, sid: str, F: str) -> tuple:
+    def _spine(self, sid: str, F: str, gate: Branch | None = None, case: bool | None = None) -> tuple:
         """The calls from an entry down to F (R3): the story's first flow through F, else its first call path ending at
-        F, else F alone; and the flow, when one gave it."""
+        F, else F alone; and the flow, when one gave it. A path whose call into F can't take this side is passed over."""
+        params = self._decided(F, gate) if case is not None else []
+
+        def ruled_out(path: list[str]) -> bool:
+            e = self._site(path[-2], F) if params and len(path) >= 2 else None
+            return e is not None and literal_side(
+                gate.test, params, call_args(self.src, e.file, e.line, self.x.label(F))) is (not case)
         for fl in self.flows.get(sid, []):
             if fl.cause == F and F in fl.path:
-                return fl, list(fl.path[:fl.path.index(F) + 1])
+                path = list(fl.path[:fl.path.index(F) + 1])
+                if not ruled_out(path):
+                    return fl, path
         sr = self.per.get(sid)
         for p in sr.paths if sr is not None else []:
-            if p.steps and p.steps[-1] == F:
+            if p.steps and p.steps[-1] == F and not ruled_out(p.steps):
                 return None, list(p.steps)
         return None, [F]
+
+    def _decided(self, F: str, gate: Branch | None) -> list[str]:
+        """F's parameters, when its condition compares one that still holds what the call gave it; else none."""
+        fn = self.src.definition(F) if gate is not None else None
+        if fn is None:
+            return []
+        s = self.src.tree(gate.path)[1]
+        params = param_names(fn, s)
+        name = compared(gate.test, params)
+        return params if name is not None and not may_change(fn, s, name, gate.at) else []
 
     def _result_flow(self, sid: str, F: str, caller: str | None):
         """The story's contract flow from F whose checks sit on the return to the caller."""
@@ -479,7 +525,7 @@ class _Walker:
         fa, fb = x.fa[key], x.fb.get(key)
         shape = src.shape(F)
         marks = src.marks(fa.file)
-        flow, spine = self._spine(sid, F)
+        flow, spine = self._spine(sid, F, gate, case)
         caller = spine[-2] if len(spine) >= 2 else None
         steps: list[WalkStep] = []
 

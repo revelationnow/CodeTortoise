@@ -33,22 +33,22 @@ def test_the_prompt_lists_the_threads_checks_components_names_conditions_and_eac
     assert "\nN10 | uart_send | driver | driver/uart.c:11\n" in text
     assert "\nN26 | Uart::errors | driver | driver/uart.h:15\n" in text
     assert "\nG1 | len > 64 | uart_send | driver/uart.c:16 | 9 | 2\n" in text
-    w1 = _walk(text, "W1")
-    assert w1.startswith("G1 true | T1 with T2 | S1\n")
-    assert "\n  1. `main` calls `logger_flush(&g_log)` (S1's call path)" in w1
-    assert "\n  4. `uart_send` writes `Uart::errors`: `*err += 1` (new; S1's change)" in w1
-    assert "\n  5. `uart_send` returns `-2` to `logger_flush` (new; S1 flow 1, check c504c9fbd94)" in w1
-    assert "\n  6. `logger_flush` returns to `main` (unchanged code)" in w1
-    assert "\n  8. `uart_errors` reads `Uart::errors`: `u->errors` (S1 flow 2, check c688d2f20d3)" in w1
-    assert _walk(text, "W2").startswith("G1 false | T1 | S1, S2\n") and _walk(text, "W4").startswith("- | T2 | S5, S3\n")
+    w2 = _walk(text, "W2")
+    assert w2.startswith("G1 true | T1 | S1\n")
+    assert "\n  1. `main` calls `logger_write(&g_log, \"hello\", 5)` (S1's call path)" in w2
+    assert "\n  4. `uart_send` writes `Uart::errors`: `*err += 1` (new; S1's change)" in w2
+    assert "\n  5. `uart_send` returns `-2` to `logger_write` (new; S1's change)" in w2
+    assert "\n  6. `logger_write` returns to `main` (unchanged code)" in w2
+    assert "\n  8. `uart_errors` reads `Uart::errors`: `u->errors` (S1 flow 2, check c688d2f20d3)" in w2
+    assert _walk(text, "W3").startswith("G1 false | T1 | S1, S2\n") and _walk(text, "W4").startswith("- | T2 | S5, S3\n")
 
 
 def test_a_long_walk_through_shows_its_first_and_last_steps(demo, made):
-    made.walks[0].steps = made.walks[0].steps * 2
-    n = len(made.walks[0].steps)
-    rows = _walk(prompt(made, demo.r, demo.ss), "W1").split("\n")[1:]
+    made.walks[1].steps = made.walks[1].steps * 2
+    n = len(made.walks[1].steps)
+    rows = _walk(prompt(made, demo.r, demo.ss), "W2").split("\n")[1:]
     assert [r.split(".", 1)[0].strip() for r in rows] == [*"123456", "… +6 steps", *map(str, range(n - 5, n + 1))]
-    assert rows[-1] == f"  {n}. {step_line(made, made.walks[0].steps[-1])}"       # where it lands stays in
+    assert rows[-1] == f"  {n}. {step_line(made, made.walks[1].steps[-1])}"       # where it lands stays in
 
 
 def test_a_fold_reads_as_its_own_label_and_says_whether_it_holds_a_change(demo, made):
@@ -70,7 +70,7 @@ def test_the_prompt_lists_at_most_its_share_of_checks_and_names_hazards_first(de
     checks = text.split("CHECKS BY CAUSE (id | kind | thread | story | what):\n", 1)[1].split("\nCOMPONENTS", 1)[0]
     assert [line.split(" | ")[0] for line in checks.splitlines()] == ["c504c9fbd94", "c8143badb9b", "… +4 more checks"]
     names = text.split("FUNCTIONS AND FIELDS (id | name | component | where):\n", 1)[1].split("\nCONDITION TO NAME", 1)[0]
-    assert [line.split(" | ")[0] for line in names.splitlines()] == ["N2", "N3", "N4", "… +8 more"]
+    assert [line.split(" | ")[0] for line in names.splitlines()] == ["N2", "N3", "N4", "… +9 more"]
 
 
 GOOD = {
@@ -92,10 +92,10 @@ GOOD = {
         {"tag": "shortfall", "text": "Nothing tells the caller of `logger_write` that a write was dropped.",
          "cites": ["S1"]}],
     "walks": [
-        {"id": "W1", "title": "A write longer than 64 bytes",
+        {"id": "W1", "title": "Setting up the UART", "lead": "It follows `uart_init` into the new `hal_write`."},
+        {"id": "W2", "title": "A write longer than 64 bytes",
          "lead": "It follows a long write from `main` into `uart_send` and back."},
-        {"id": "W2", "title": "A write that fits", "lead": "It follows a short write down to `hal_write`."},
-        {"id": "W3", "title": "Setting up the UART", "lead": "It follows `uart_init` into the new `hal_write`."},
+        {"id": "W3", "title": "A write that fits", "lead": "It follows a short write down to `hal_write`."},
         {"id": "W4", "title": "The logger's level", "lead": "It follows the new level from `logger_init` to "
          "`logger_level`."}],
     "conditions": [{"id": "G1", "false_case": "Writes that fit (64 bytes or less)"}]}
@@ -120,9 +120,9 @@ def test_an_accepted_answer_writes_every_part_and_says_the_model_wrote_it(demo, 
     assert [(o.tag, o.cites) for o in made.ownership] == [
         ("right", ["driver/uart.c"]), ("questionable", ["N3", "S1"]), ("shortfall", ["S1"])]
     assert [(w.id, w.title, w.title_source) for w in made.walks] == [
-        ("W1", "A write longer than 64 bytes", "llm"), ("W2", "A write that fits", "llm"),
-        ("W3", "Setting up the UART", "llm"), ("W4", "The logger's level", "llm")]
-    assert made.walks[0].lead == "It follows a long write from `main` into `uart_send` and back."
+        ("W1", "Setting up the UART", "llm"), ("W2", "A write longer than 64 bytes", "llm"),
+        ("W3", "A write that fits", "llm"), ("W4", "The logger's level", "llm")]
+    assert made.walks[1].lead == "It follows a long write from `main` into `uart_send` and back."
     assert made.gates[0].false_case == "Writes that fit (64 bytes or less)"
     assert made.sources == {"verdict": "llm", "concerns": "llm", "ownership": "llm", "walk:W1": "llm", "walk:W2": "llm",
                             "walk:W3": "llm", "walk:W4": "llm", "gate:G1": "llm"}
@@ -157,7 +157,7 @@ def test_each_failing_part_keeps_its_fixed_text_or_is_left_out_and_only_that_par
         "an uncited ownership line": (_with(ownership=[*o[:2], {**o[2], "cites": []}]), "1 ownership line(s)"),
         "a cite it was not shown": (_with(ownership=[{**o[0], "cites": ["drv/old.c"]}, *o[1:]]), "1 ownership line(s)"),
         "an unknown tag": (_with(ownership=[{**o[0], "tag": "good"}, *o[1:]]), "1 ownership line(s)"),
-        "two walk-throughs with one title": (_with(walks=[w[0], {**w[1], "title": "A Write Longer Than 64 Bytes"},
+        "two walk-throughs with one title": (_with(walks=[w[0], {**w[1], "title": "Setting Up The UART"},
                                                           *w[2:]]), "1 walk-through title(s)"),
         "a title with a final period": (_with(walks=[{**w[0], "title": "A long write."}, *w[1:]]),
                                         "1 walk-through title(s)"),
@@ -178,22 +178,23 @@ def test_each_failing_part_keeps_its_fixed_text_or_is_left_out_and_only_that_par
 
 def test_a_walk_through_whose_title_fails_keeps_its_fixed_title_and_no_lead(demo, made):
     _write(demo, made, _with(walks=[{**GOOD["walks"][0], "title": "A long write."}, *GOOD["walks"][1:]]))
-    assert (made.walks[0].title, made.walks[0].lead, made.walks[0].title_source) == ("When `len > 64`", "", "template")
-    assert "walk:W1" not in made.sources and made.walks[1].title == "A write that fits"
+    assert (made.walks[0].title, made.walks[0].lead, made.walks[0].title_source) == (
+        "From `main` through `hal_write`", "", "template")
+    assert "walk:W1" not in made.sources and made.walks[1].title == "A write longer than 64 bytes"
 
 
 def test_a_model_title_equal_to_a_fixed_title_that_stays_fails(demo, made):
     fails = {**GOOD["walks"][0], "title": "A long write."}
-    taken = {**GOOD["walks"][1], "title": "When `len > 64`"}           # W1's fixed title, which stays
+    taken = {**GOOD["walks"][1], "title": "From `main` through `hal_write`"}           # W1's fixed title, which stays
     assert _write(demo, made, _with(walks=[fails, taken, *GOOD["walks"][2:]])) == (
         ["design: 2 walk-through title(s) failed the checks"], "big")
-    assert [w.title for w in made.walks[:2]] == ["When `len > 64`", "When `len > 64` is false"]
+    assert [w.title for w in made.walks[:2]] == ["From `main` through `hal_write`", "When `len > 64`"]
     assert "walk:W2" not in made.sources
     d = rules.build_design(demo.x, demo.ss, demo.det, demo.r, demo.per, lines=demo.lines, read_text=demo.read_text)
-    first = {**GOOD["walks"][0], "title": "When `len > 64` is false"}   # W2's fixed title, while W2's answer fails
+    first = {**GOOD["walks"][0], "title": "When `len > 64`"}   # W2's fixed title, while W2's answer fails
     assert _write(demo, d, _with(walks=[first, {**GOOD["walks"][1], "lead": ""}, *GOOD["walks"][2:]]))[0] == [
         "design: 2 walk-through title(s) failed the checks"]
-    assert [w.title for w in d.walks[:2]] == ["When `len > 64`", "When `len > 64` is false"]
+    assert [w.title for w in d.walks[:2]] == ["From `main` through `hal_write`", "When `len > 64`"]
 
 
 def test_only_the_shown_condition_is_named_and_checked(demo, made):
@@ -299,9 +300,9 @@ def test_the_parts_a_rewrite_may_ask_for(made):
 
 def test_a_rewrite_asks_for_one_part_as_it_stands_with_the_reader_s_instruction(demo, made):
     _write(demo, made, GOOD)
-    text = dl.rewrite_prompt(made, demo.r, demo.ss, "walk:W2", "Never drop a byte.", "  Name the register it writes ")
+    text = dl.rewrite_prompt(made, demo.r, demo.ss, "walk:W3", "Never drop a byte.", "  Name the register it writes ")
     assert text.startswith(prompt(made, demo.r, demo.ss, "Never drop a byte.") + "\n\n")
-    assert text.endswith("\n\nREWRITE: write walk-through W2's title and lead again, and nothing else. As it stands:\n"
+    assert text.endswith("\n\nREWRITE: write walk-through W3's title and lead again, and nothing else. As it stands:\n"
                          "title: A write that fits\nlead: It follows a short write down to `hal_write`.\n"
                          'Reply with the same JSON object holding only "walks", with that walk-through alone.\n'
                          "THE REVIEWER'S INSTRUCTION (follow it within the rules above): Name the register it writes")
@@ -341,15 +342,15 @@ def test_a_rewritten_title_must_differ_from_the_others_and_an_answer_that_fails_
     _write(demo, made, GOOD)
 
     def walk(title):
-        return _with(walks=[{"id": "W2", "title": title, "lead": "It follows a short write to the register."}])
+        return _with(walks=[{"id": "W3", "title": title, "lead": "It follows a short write to the register."}])
     new, _ = dl.rewrite_part(ScriptedLlm(lambda s, u: walk("A short write")), None, None, None, made, demo.r, demo.ss,
-                             "walk:W2")
-    assert [w.title for w in new.walks] == ["A write longer than 64 bytes", "A short write", "Setting up the UART",
+                             "walk:W3")
+    assert [w.title for w in new.walks] == ["Setting up the UART", "A write longer than 64 bytes", "A short write",
                                             "The logger's level"]
-    assert new.walks[1].lead == "It follows a short write to the register." and new.sources["walk:W2"] == "llm"
+    assert new.walks[2].lead == "It follows a short write to the register." and new.sources["walk:W3"] == "llm"
     same, _ = dl.rewrite_part(ScriptedLlm(lambda s, u: walk("Setting up the UART")), None, None, None, made, demo.r,
-                              demo.ss, "walk:W2")
-    assert same is None                                             # W3's title already
+                              demo.ss, "walk:W3")
+    assert same is None                                             # W1's title already
     bad, _ = dl.rewrite_part(ScriptedLlm(lambda s, u: _with(verdict="Too short.")), None, None, None, made, demo.r,
                              demo.ss, "verdict")
     assert bad is None
@@ -399,15 +400,15 @@ def test_a_rewrite_lands_on_the_design_as_it_is_then_and_what_readers_chose_on_t
     now.concerns = now.concerns[:1]                                 # another part changed meanwhile
     dl.put_part(now, new, "verdict")
     assert now.verdict == REWRITTEN and len(now.concerns) == 1
-    walk, _ = dl.rewrite_part(ScriptedLlm(lambda s, u: _with(walks=[{**GOOD["walks"][1], "title": "A short write"}])),
-                              None, None, None, made, demo.r, demo.ss, "walk:W2")
-    dl.put_part(now, walk, "walk:W2")
-    assert now.walks[1].title == "A short write" and now.walks[0].title == "A write longer than 64 bytes"
+    walk, _ = dl.rewrite_part(ScriptedLlm(lambda s, u: _with(walks=[{**GOOD["walks"][2], "title": "A short write"}])),
+                              None, None, None, made, demo.r, demo.ss, "walk:W3")
+    dl.put_part(now, walk, "walk:W3")
+    assert now.walks[2].title == "A short write" and now.walks[1].title == "A write longer than 64 bytes"
     again = rules.build_design(demo.x, demo.ss, demo.det, demo.r, demo.per, lines=demo.lines, read_text=demo.read_text)
     dl.apply_design_text(again, kept)
-    dl.apply_chosen(again, dl.choose(dl.choose(None, "k", now, "verdict"), "k", now, "walk:W2"))
-    assert again.verdict == REWRITTEN and again.walks[1].title == "A short write"
-    assert dl.choose(dl.choose(None, "k", now, "verdict"), "other", now, "walk:W2")["parts"].keys() == {"walk:W2"}
+    dl.apply_chosen(again, dl.choose(dl.choose(None, "k", now, "verdict"), "k", now, "walk:W3"))
+    assert again.verdict == REWRITTEN and again.walks[2].title == "A short write"
+    assert dl.choose(dl.choose(None, "k", now, "verdict"), "other", now, "walk:W3")["parts"].keys() == {"walk:W3"}
     assert [c.text for c in again.concerns] == [c["text"] for c in GOOD["concerns"]]
 
 

@@ -28,7 +28,7 @@ test.describe("desktop", () => {
                                                       "Discussion · no comments yet"]);
     await expect(page.locator(".ov3 .ws-lead"))                                         // the heading counts the threads
       .toHaveText("A and B: both run inside main; B and C: nothing besides arriving in CL 104.");
-    await expect(page.locator(".ov-links li")).toHaveText(["With Thread A: both run inside main · ▶ Walk through ›",
+    await expect(page.locator(".ov-links li")).toHaveText(["With Thread A: both run inside main",
                                                            "With Thread B: nothing besides arriving in CL 104 — ask the author"]);
     const threads = page.locator("section.ov-sec");
     await expect(threads.locator(".ov-sec-name")).toHaveText(["hal_write in hal", "logger_init in service", "svc::Engine::step in cpp"]);
@@ -398,7 +398,7 @@ test.describe("phone", () => {
   test("the overview's connections are sentences and nothing scrolls sideways", async ({ page }) => {
     await startReview(page, FOUR);
     await page.getByRole("link", { name: "Go to the overview" }).click();
-    await expect(page.locator(".ov-links li")).toHaveText(["With Thread A: both run inside main · ▶ Walk through ›",
+    await expect(page.locator(".ov-links li")).toHaveText(["With Thread A: both run inside main",
                                                            "With Thread B: nothing besides arriving in CL 104 — ask the author"]);
     expect(await sideways(page)).toBeLessThanOrEqual(0);
   });

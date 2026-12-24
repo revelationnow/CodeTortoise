@@ -109,9 +109,9 @@ def hypotheses(user: str) -> list[dict]:
     return [{"text": "Another reader of Uart::errors may see the count change between two reads.", "cites": [node.group(1)]}]
 
 
-TITLES = ["A write longer than 64 bytes", "A write that fits", "Setting up the UART"]
-LEADS = ["It follows a long write from `main` into `uart_send` and back.", "It follows a short write down to `hal_write`.",
-         "It follows `uart_init` into the new `hal_write`."]
+TITLES = ["Setting up the UART", "A write longer than 64 bytes", "A write that fits"]
+LEADS = ["It follows `uart_init` into the new `hal_write`.",
+         "It follows a long write from `main` into `uart_send` and back.", "It follows a short write down to `hal_write`."]
 
 
 FALSE_CASES = {"len > 64": "Writes that fit (64 bytes or less)", "reg == REG_CTRL": "Writes to any other register"}

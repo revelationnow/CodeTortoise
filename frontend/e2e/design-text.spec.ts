@@ -62,13 +62,13 @@ test.describe("the strong model's design text", () => {
     const base = await startReview(page);
     const walks = page.locator("section.ov-sec").first().locator(".dz-walks a");
     await expect(walks).toHaveCount(3);
-    const titles = ["A write longer than 64 bytes", "A write that fits", "Setting up the UART"];
+    const titles = ["Setting up the UART", "A write longer than 64 bytes", "A write that fits"];
     for (const [i, t] of titles.entries()) await expect(walks.nth(i)).toHaveAttribute("aria-label", `Walk through: ${t}`);
     await expect(walks.locator(".ai-name")).toHaveCount(3);
     await expect(page.getByRole("heading", { name: /Writes that fit \(64 bytes or less\) · 5 changes still run$/ })).toBeVisible();
     await expect(page.getByRole("region", { name: "When the condition is false" }).locator("summary .ai-name")).toHaveCount(1);
-    await walks.first().click();
-    await expect(page).toHaveURL(new RegExp(`${base}/walk/W1$`));
+    await walks.nth(1).click();
+    await expect(page).toHaveURL(new RegExp(`${base}/walk/W2$`));
     await expect(page.locator(".dz-walk h2 .ai-name")).toHaveText("Written by AI: A write longer than 64 bytes");
     await expect(page.locator(".dz-walk p.ai-text").first()).toContainText("It follows a long write from main into uart_send and back.");
     await expect(page.locator("aside.ws-outline .ws-row.walk[aria-current='page']"))
