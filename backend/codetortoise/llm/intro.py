@@ -15,7 +15,7 @@ from codetortoise.llm.storyboard import _styled
 from codetortoise.llm.style import STYLE
 from codetortoise.llm.threads import _SENT
 from codetortoise.llm.tiers import TiersFailed, done_text, tried_note, try_tiers
-from codetortoise.reading import KIND_LABEL, Reading, RouteStep
+from codetortoise.reading import KIND_LABEL, Reading, RouteStep, shown_checks
 from codetortoise.stories import StorySet
 
 INTRO_VERSION = 3                     # bump with every change to the introduction's prompt or checks (keys its cache)
@@ -58,14 +58,14 @@ def prompt(reading: Reading, ss: StorySet, cls: dict[int, str], context: str = "
     by = {s.id: s for s in ss.stories}
     lines = ["THREAD DETAILS (id | name | purpose | CLs | open checks):"]
     for t in reading.threads:
-        lines.append(f"{t.id} | {t.name} | {t.purpose} | {', '.join(f'CL {c}' for c in t.cls) or '-'} | {t.open_checks}")
+        mine = shown_checks(reading, t.id)
+        lines.append(f"{t.id} | {t.name} | {t.purpose} | {', '.join(f'CL {c}' for c in t.cls) or '-'} | {len(mine)}")
         if t.modules:
             lines.append(f"  modules: {', '.join(t.modules)}")
         if t.files:
             lines.append(f"  files: {', '.join(t.files)}")
         lines.append("  stories: " + "; ".join(f"{s} {by[s].title}" + (f": {by[s].purpose}" if by[s].purpose else "")
                                                + f" ({by[s].kind})" for s in t.stories if s in by))
-        mine = [k for k in reading.checks if k.thread == t.id]
         if mine:
             more = f" +{len(mine) - CHECKS_SHOWN} more" if len(mine) > CHECKS_SHOWN else ""
             lines.append("  open checks: " + "; ".join(f"{KIND_LABEL[k.kind]}: {k.text}" for k in mine[:CHECKS_SHOWN])

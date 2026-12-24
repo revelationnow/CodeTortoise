@@ -84,11 +84,16 @@ export function foldTitles(r: Pick<Reading, "build_impact" | "coverage" | "rules
   { build: string | null; coverage: string | null; discussion: string } {
   const most = Math.max(0, ...r.build_impact.map((b) => b.files));
   const notes = r.coverage.length + (r.rules_only ? 1 : 0) + ((r.sinks?.length ?? 0) > 0 ? 1 : 0);
-  const talk = comments.filter((c) => c.parent_id === null && (c.anchor_kind === "review" || c.anchor_kind === "chapter")).length;
+  const roots = comments.filter((c) => c.parent_id === null);
+  const elsewhere = roots.filter((c) => c.anchor_kind !== "review" && c.anchor_kind !== "chapter").length;
+  const here = roots.length - elsewhere;
+  const n = (k: number) => `${k} comment${k === 1 ? "" : "s"}`;
+  const talk = here && elsewhere ? `${n(here)}, ${elsewhere} on stories and code`
+    : here ? n(here) : elsewhere ? `${n(elsewhere)} on stories and code` : "no comments yet";
   return {
     build: !r.build_impact.length ? null
       : most === 0 ? "Build impact" : `Build impact · up to ${most} ${most === 1 ? "file rebuilds" : "files rebuild"}`,
     coverage: notes ? `Coverage · ${notes} note${notes === 1 ? "" : "s"}` : null,
-    discussion: talk ? `Discussion · ${talk} comment${talk === 1 ? "" : "s"}` : "Discussion · no comments yet",
+    discussion: `Discussion · ${talk}`,
   };
 }

@@ -17,7 +17,7 @@ from codetortoise.llm.ledger import Ledger, Refused
 from codetortoise.llm.storyboard import _styled, _titled
 from codetortoise.llm.style import STYLE
 from codetortoise.llm.tiers import TiersFailed, done_text, tried_note, try_tiers
-from codetortoise.reading import MAX_FILES, MAX_MODULES, Reading
+from codetortoise.reading import MAX_FILES, MAX_MODULES, Reading, shown_checks
 from codetortoise.stories import StorySet
 
 NAME_WORDS = 6
@@ -70,7 +70,8 @@ def prompt(reading: Reading, ss: StorySet, cls: dict[int, str], files: dict[str,
     lines = ["THREADS (id | open checks | CLs | stories: id title: purpose):"]
     for t in reading.threads:
         stories = "; ".join(f"{s} {by[s].title}" + (f": {by[s].purpose}" if by[s].purpose else "") for s in t.stories)
-        lines.append(f"{t.id} | {t.open_checks} open checks | {', '.join(f'CL {c}' for c in t.cls) or '-'} | {stories}")
+        n = len(shown_checks(reading, t.id))
+        lines.append(f"{t.id} | {n} open checks | {', '.join(f'CL {c}' for c in t.cls) or '-'} | {stories}")
         fs = (files or {}).get(t.id, [])
         if fs:
             more = f" +{len(fs) - MAX_LISTED} more" if len(fs) > MAX_LISTED else ""

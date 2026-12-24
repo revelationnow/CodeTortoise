@@ -11,7 +11,7 @@ from codetortoise.reading import Check, RouteStep
 def _intro_reading():
     r, ss = _reading()
     r.threads[0].modules, r.threads[0].files = ["drv/"], ["drv/uart.c", "drv/regs.h"]
-    r.checks = [Check(key=f"confirm|{i}", kind="confirm", thread="T1", text=f"`send` row {i}") for i in range(7)]
+    r.checks = [Check(key=f"caller|{i}", kind="caller", thread="T1", text=f"`send` row {i}") for i in range(7)]
     r.route = [RouteStep(thread=t.id, reason="Nothing is open.") for t in r.threads]
     for t in r.threads:
         t.intro = f"Fixed intro of {t.id}."
@@ -40,13 +40,25 @@ def test_the_prompt_holds_each_threads_modules_files_stories_open_checks_and_the
     r, ss = _intro_reading()
     text = prompt(r, ss, {11: "Make send unsigned"})
     assert "THREAD DETAILS (id | name | purpose | CLs | open checks):" in text and "THREADS (id" not in text
-    assert "T1 | `send` in drv | s1 | CL 11 | 2" in text
+    assert "T1 | `send` in drv | s1 | CL 11 | 7" in text
     assert "  modules: drv/" in text and "  files: drv/uart.c, drv/regs.h" in text
     assert "  stories: S1 Send gains a length type: Sends bytes (behaviour)" in text
-    assert "  open checks: Confirm: `send` row 0; " in text and "Confirm: `send` row 5 +1 more" in text
+    assert "  open checks: Caller not updated: `send` row 0; " in text and "Caller not updated: `send` row 5 +1 more" in text
     assert "`send` row 6" not in text
     assert "T1 | T2 | caller | both run inside `main`" in text
     assert "CL 11 (a hint from its author, not the source of truth): Make send unsigned" in text
+
+
+def test_hidden_confirm_checks_are_neither_counted_nor_quoted():
+    r, ss = _intro_reading()
+    r.checks = [Check(key="confirm|a", kind="confirm", thread="T1", text="`send` sure"),
+                Check(key="caller|b", kind="caller", thread="T1", text="`main` passes int")]
+    text = prompt(r, ss, {})
+    assert "T1 | `send` in drv | s1 | CL 11 | 1" in text and "Confirm:" not in text and "`send` sure" not in text
+    assert "  open checks: Caller not updated: `main` passes int\n" in text
+    r.checks = r.checks[:1]
+    text = prompt(r, ss, {})
+    assert "T1 | `send` in drv | s1 | CL 11 | 0" in text and "  open checks:" not in text
 
 
 def test_an_accepted_answer_writes_the_whole_every_intro_and_the_route():

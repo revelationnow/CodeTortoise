@@ -4,7 +4,7 @@ from scripted_llm import ScriptedLlm
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import TIER1, Refused
 from codetortoise.llm.threads import write_threads
-from codetortoise.reading import Connection, Reading, Thread
+from codetortoise.reading import Check, Connection, Reading, Thread
 from codetortoise.stories import Story, StorySet
 
 
@@ -36,6 +36,7 @@ GOOD = {"threads": [{"id": "T1", "name": "UART send takes unsigned lengths", "pu
 
 def test_a_checked_answer_names_the_threads_writes_the_whole_and_rewords_connections():
     r, ss = _reading()
+    r.checks = [Check(key=f"caller|{i}", kind="caller", thread="T1", text="row") for i in range(2)]
     llm = ScriptedLlm(lambda s, u: GOOD)
     assert write_threads(llm, None, None, r, ss, {11: "Make send unsigned", 12: "Init and engine"}) == ([], "big")
     assert [(t.name, t.purpose, t.text_source) for t in r.threads] == [
@@ -49,6 +50,17 @@ def test_a_checked_answer_names_the_threads_writes_the_whole_and_rewords_connect
     assert "CL 11 (a hint from its author, not the source of truth): Make send unsigned" in prompt
     assert "T1 | 2 open checks | CL 11 | S1 Send gains a length type: Sends bytes" in prompt
     assert "T1 | T2 | caller | both run inside `main` | N9 N1 N2" in prompt
+
+
+def test_hidden_confirm_checks_are_not_counted():
+    r, ss = _reading()
+    r.checks = [Check(key="confirm|a", kind="confirm", thread="T1", text="sure"),
+                Check(key="caller|b", kind="caller", thread="T1", text="passes int"),
+                Check(key="confirm|c", kind="confirm", thread="T2", text="sure")]
+    llm = ScriptedLlm(lambda s, u: GOOD)
+    write_threads(llm, None, None, r, ss, {})
+    assert "T1 | 1 open checks | " in llm.prompts[0] and "T2 | 0 open checks | " in llm.prompts[0]
+    assert "Confirm:" not in llm.prompts[0]
 
 
 def test_answers_citing_unknown_ids_too_long_names_or_dropping_a_connections_fact_keep_the_fixed_text():

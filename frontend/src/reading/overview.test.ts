@@ -145,10 +145,13 @@ describe("the folded rows after the threads (§5.3)", () => {
     expect(foldTitles({ ...none, sinks: [sink, sink] }, []).coverage).toBe("Coverage · 1 note");
   });
 
-  it("counts top-level review and layer comments only", () => {
+  it("counts top-level comments, saying how many are on stories and code", () => {
     const c = (parent_id: number | null, anchor_kind: string) => ({ parent_id, anchor_kind });
     expect(foldTitles(none, [c(null, "review"), c(null, "chapter"), c(1, "review"), c(null, "function"), c(null, "story")]).discussion)
-      .toBe("Discussion · 2 comments");
+      .toBe("Discussion · 2 comments, 2 on stories and code");
+    expect(foldTitles(none, [c(null, "story"), c(null, "line")]).discussion).toBe("Discussion · 2 comments on stories and code");
+    expect(foldTitles(none, [c(null, "line")]).discussion).toBe("Discussion · 1 comment on stories and code");
+    expect(foldTitles(none, [c(null, "review"), c(null, "line")]).discussion).toBe("Discussion · 1 comment, 1 on stories and code");
     expect(foldTitles(none, [c(null, "review")]).discussion).toBe("Discussion · 1 comment");
   });
 });

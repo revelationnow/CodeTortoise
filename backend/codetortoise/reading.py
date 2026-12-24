@@ -263,6 +263,11 @@ class Reading(BaseModel):
     sinks: list[SinkHit] = Field(default_factory=list)          # shared sinks the change writes, hidden (spec 2026-10-09)
 
 
+def shown_checks(reading: Reading, thread: str) -> list[Check]:
+    """A thread's checks as people see them: Confirm ones are hidden everywhere, so no prompt counts or quotes them."""
+    return [k for k in reading.checks if k.thread == thread and k.kind != "confirm"]
+
+
 def rel_path(x: _Ctx, path: str | None) -> str:
     """A workspace-relative path (§12); paths outside the workspace stay as they are."""
     if not path:
