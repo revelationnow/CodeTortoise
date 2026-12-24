@@ -43,6 +43,11 @@ _LOOPS = {"for_statement", "while_statement", "do_statement", "for_range_loop"}
 _EXITS = {"return_statement", "goto_statement", "break_statement", "continue_statement"}
 _PLAIN = {"compound_statement", "labeled_statement", "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif",
           "preproc_elifdef"}                               # statements a return passes through and still ends the function
+# What may stand round a test that runs once, where it is written: the test's own expression, blocks, ifs, switches,
+# labels and preprocessor arms. A macro's `NAME(a) { … }` parses as a function_definition, so it isn't one.
+_ONCE = {"binary_expression", "unary_expression", "parenthesized_expression", "condition_clause", "compound_statement",
+         "if_statement", "else_clause", "switch_statement", "case_statement", "labeled_statement", "attributed_statement",
+         "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef"}
 _INDEXED = ("call_expression", "field_expression", "function_definition")
 
 
@@ -595,22 +600,29 @@ def _params(fn):
 
 
 def _comes_back(fn, src: bytes, at: int) -> bool:
-    """Whether the function may run byte `at` again: in a loop, or between a label and a later goto to it. One that
-    doesn't parse whole may hide a loop in a macro."""
-    up = fn.descendant_for_byte_range(at, at + 1)
+    """Whether the function may run the test at byte `at` again, or run it later than it is written: something round it
+    isn't known to run once in place (`_ONCE`), or a label before it is named after it, by a goto or a macro. A function
+    that doesn't parse whole may hide either."""
+    if fn.has_error:
+        return True
+    up = fn.descendant_for_byte_range(at, at + 1).parent   # past the test's first word
     while up is not None and up.id != fn.id:
-        if up.type in _LOOPS:
+        if up.type not in _ONCE:
             return True
         up = up.parent
-    before, jumps, stack = set(), [], [fn]
+    stack = [fn]
     while stack:
         n = stack.pop()
-        if n.type == "labeled_statement" and n.start_byte < at:
-            before.add(_txt(src, n.child_by_field_name("label")))
-        elif n.type == "goto_statement" and n.start_byte > at:
-            jumps.append(_txt(src, n.child_by_field_name("label")))
+        if n.start_byte >= at:
+            continue
+        if n.type == "labeled_statement" and _word(_txt(src, n.child_by_field_name("label"))).search(src, at, fn.end_byte):
+            return True
         stack.extend(n.named_children)
-    return fn.has_error or any(j in before for j in jumps)
+    return False
+
+
+def _word(name: str) -> re.Pattern[bytes]:
+    return re.compile(rb"(?<![A-Za-z0-9_])" + re.escape(name.encode()) + rb"(?![A-Za-z0-9_])")
 
 
 def _plain_read(n) -> bool:
@@ -656,8 +668,8 @@ def only_read(fn, src: bytes, name: str, at: int) -> bool:
     if params is None:
         return False
     end = fn.end_byte if _comes_back(fn, src, at) else at
-    word = re.compile(rb"(?<![A-Za-z0-9_])" + re.escape(name.encode()) + rb"(?![A-Za-z0-9_])")
-    return all(_plain_read(fn.descendant_for_byte_range(m.start(), m.end())) for m in word.finditer(src, params.end_byte, end))
+    return all(_plain_read(fn.descendant_for_byte_range(m.start(), m.end()))
+               for m in _word(name).finditer(src, params.end_byte, end))
 
 
 def _skips(b: Branch, last: int, labels: dict[str, int]) -> tuple[list[int], tuple[int, int] | None]:

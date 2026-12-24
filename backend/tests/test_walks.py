@@ -646,6 +646,41 @@ def test_a_macro_loop_the_parser_can_t_read_counts_as_a_loop():
     assert not _decides(["list_for_each(p, head) {", *BRANCH, "len += 100;", "} "])
 
 
+@pytest.mark.parametrize("rel, header", [
+    *(("drv/s.cpp", h) for h in ("list_for_each(p, head) {", "Q_FOREACH(const X &x, xs) {", "BOOST_FOREACH(int x, xs) {",
+                                 "foreach (int x, xs) {", "try {")),
+    *((rel, h) for rel in ("drv/s.c", "drv/s.cpp") for h in ("for_each_online_cpu(cpu) {", "WITH_LOCK(m) {"))])
+def test_a_block_under_a_macro_s_header_may_run_again(rel, header):
+    """tree-sitter reads `NAME(a) { … }` as a function of its own, with no error and no loop."""
+    end = "} catch (...) {} " if header == "try {" else "} "
+    assert not _decides([header, *BRANCH, "len += 100;", end], rel=rel)
+    assert _decides([header, *BRANCH, "x += 100;", end], rel=rel)
+
+
+def test_a_block_under_a_bare_macro_decides_nothing_when_the_parameter_is_written_after():
+    assert not _decides(["FOREVER {", *BRANCH, "len += 100;", "} "])      # C++ finds no condition in it at all
+
+
+def test_a_test_in_a_lambda_runs_when_the_lambda_is_called():
+    assert not _decides(["auto f = [&] {", *BRANCH, "}; ", "len = 100;", "f();"], rel="drv/s.cpp")
+
+
+@pytest.mark.parametrize("rel", ["drv/s.c", "drv/s.cpp"])
+def test_any_later_mention_of_an_earlier_label_may_jump_back(rel):
+    assert not _decides(["again:", *BRANCH, "len += 100;", "RETRY(again);"], rel=rel)
+    assert _decides(["again:", *BRANCH, "len += 100;", "RETRY(other);"], rel=rel)
+
+
+@pytest.mark.parametrize("rel", ["drv/s.c", "drv/s.cpp"])
+@pytest.mark.parametrize("around", [
+    ["{"], [" if (x) {"], [" if (x)", "\ty();", "else {"], ["switch (x) {", "case 1:"], ["switch (x) {", "case 1: {", "} "],
+    ["out:"], ["#if FAST", "#endif"], ["#ifdef FAST", "y();", "#else", "#endif"]])
+def test_a_test_in_a_block_that_runs_once_in_place_is_not_taken_to_come_back(rel, around):
+    ends = [r for r in around if r in ("} ", "#endif")] + ["} "] * (sum(r.count("{") for r in around) - around.count("} "))
+    heads = [r for r in around if r not in ("} ", "#endif")]
+    assert _decides([*heads, *BRANCH, "len += 100;", *ends], rel=rel)
+
+
 def test_a_case_is_decided_by_what_its_switch_reads():
     def on(*rows):
         return [*rows, "switch (len) {", "case 1:", "\tbreak;", "case 9:", "\tdrop();", "\tbreak;", "} "]
