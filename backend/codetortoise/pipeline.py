@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 from codetortoise import boardstore, filestore
 from codetortoise.attribution import changed_functions, unparsed
@@ -18,6 +19,7 @@ from codetortoise.brief import Brief, cache_key
 from codetortoise.cltext import prompt_text
 from codetortoise.config import seed_name
 from codetortoise.design import build_design
+from codetortoise.design_context import BLOB as CONTEXT
 from codetortoise.design_context import context_text, load_context
 from codetortoise.design_pins import BLOB as PINS
 from codetortoise.design_pins import apply_pins, load_pins, story_pieces, story_titles
@@ -77,6 +79,7 @@ def _read_text(path: str) -> str | None:
 
 STAGES = ["ingest", "swarm_read", "diffmap", "tu_select", "layers", "facts", "impact", "detectors", "pieces", "stories",
           "review", "verdicts", "board", "llm", "reading", "design", "finalize"]
+CHANGES_STAGES = ["ingest", "swarm_read", "finalize"]          # a run that reads the changes and stops
 DEPS = {"swarm_read": ["ingest"], "diffmap": ["ingest"], "tu_select": ["diffmap"], "facts": ["tu_select"],
         "impact": ["facts", "tu_select", "diffmap"], "detectors": ["impact"], "pieces": ["impact", "detectors"],
         "stories": ["pieces"], "review": ["stories"], "verdicts": ["detectors"], "board": ["impact", "detectors"],
@@ -230,11 +233,32 @@ def design_part(svc: Services, rid: int, x, ss, details, r: Reading, per, *, lin
     return msg, notes
 
 
-def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
-    """Run every stage of review `rid`. `fresh`: the strong model forms the stories again, even for a change it has
-    seen (no cached brief)."""
+Mode = Literal["changes", "full"]
+
+
+def run_mode(svc: Services) -> Mode:
+    """What a queued review of this workspace runs: the analysis when a model is configured or `analysis.without_ai`
+    asks for it, else the changes alone."""
+    return "full" if svc.llm is not None or svc.strong is not None else svc.cfg.analysis.without_ai
+
+
+def _drop_analysis(store, rid: int) -> None:
+    """Remove what an earlier full run stored: every blob but the mode, the change set and its files, and what people
+    wrote (the design context and the design pins), then the findings and the risk."""
+    keep = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS}
+    gone = [k for k in store.blob_keys(rid, "") if k not in keep and not k.startswith(filestore.FILE)]
+    store.replace_blobs(rid, gone, [], {})
+    store.put_findings(rid, [])
+    store.clear_risk(rid)
+
+
+def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full") -> None:
+    """Run every stage of review `rid`, or with `mode` "changes" only those that read its changelists. `fresh`: the
+    strong model forms the stories again, even for a change it has seen (no cached brief)."""
     store, cfg = svc.store, svc.cfg
-    store.reset_stages(rid, STAGES)
+    names = CHANGES_STAGES if mode == "changes" else STAGES
+    store.put_blob(rid, "mode", mode)          # submit_review has said it already; a direct caller has not
+    store.reset_stages(rid, names)
     if svc.ledger:
         svc.ledger.prune()                      # logged requests past llm.request_log_days
     store.clear_ticks(rid)                     # a re-run starts every reader's reading plan over
@@ -271,6 +295,8 @@ def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
         for meta in cs.cls:
             store.upsert_cl(rid, meta)
         filestore.save(store, rid, cs)
+        if mode == "changes":                  # only now: a failed ingest leaves the review what it had
+            _drop_analysis(store, rid)
         msg = f"{len(cs.files)} file(s), {len(cs.drift)} drift warning(s)"
         if cs.warnings:
             more = f" (+{len(cs.warnings) - 5} more)" if len(cs.warnings) > 5 else ""
@@ -280,7 +306,10 @@ def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
     def swarm_read():
         client = svc.swarm()
         if client is None:
-            raise Degraded("Swarm not configured or owner not logged in")
+            missing = "Swarm not configured or owner not logged in"
+            if mode == "changes":              # nothing here depends on Swarm, so its absence is no fault
+                return missing
+            raise Degraded(missing)
         errors = []
         for meta in ctx["cs"].cls:
             try:
@@ -701,6 +730,8 @@ def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
         sb = ctx.get("storyboard")
         if status.get("ingest") not in ("ok", "degraded"):
             store.set_review_status(rid, "failed")
+        elif mode == "changes":                # whatever Swarm answered, the changes are whole
+            store.set_review_status(rid, "done" if status["ingest"] == "ok" else "degraded")
         elif all(status.get(s) == "ok" for s in STAGES if s != "finalize"):
             store.set_review_status(rid, "done", sb.risk if sb else None)
         else:
@@ -709,13 +740,15 @@ def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
     from codetortoise.llm.ondemand import _lock
     # an explanation still writing this review's board or findings finishes first; new ones wait for the run
     with _lock(rid):
-        store.put_blob(rid, "file_summaries", {})       # they describe the old diff
+        if mode == "full":
+            store.put_blob(rid, "file_summaries", {})   # they describe the old diff
         for name, fn in [("ingest", ingest), ("swarm_read", swarm_read), ("diffmap", diffmap), ("tu_select", tu_select),
                          ("layers", layers), ("facts", facts), ("impact", impact), ("detectors", detectors),
                          ("pieces", pieces), ("stories", stories), ("review", review),
                          ("verdicts", verdicts), ("board", board), ("llm", llm), ("reading", reading),
                          ("design", design), ("finalize", finalize)]:
-            stage(name, fn)
+            if name in names:
+                stage(name, fn)
 
 
 QUEUED = "queued: the design context changed"
@@ -727,10 +760,13 @@ def run_design(rid: int, svc: Services, waiting: Callable[[], bool] = lambda: Fa
     stories, flows and checks stay as they are. Only the design stage's row changes, and the review's status moves only
     between done and degraded (`_settle`), so its page stays readable meanwhile. A re-run that breaks leaves no design,
     as a run's design stage that breaks does (§9). `waiting`: whether another re-run of the review waits in the queue;
-    the stage then stays pending, so the page waits on for it, and the review's status is left for it to settle."""
+    the stage then stays pending, so the page waits on for it, and the review's status is left for it to settle. A changes
+    review has no design to make again."""
     from codetortoise.llm.ondemand import _lock
     store = svc.store
     with _lock(rid):
+        if store.review_mode(rid) == "changes":
+            return
         store.ensure_stage(rid, "design")          # a review last run before the design stage existed has no row
         store.set_stage(rid, "design", "running")
         try:
@@ -905,13 +941,18 @@ class JobRunner:
         return None
 
     def submit_review(self, rid: int, fresh: bool = False) -> None:
+        mode = run_mode(self.svc)
+        self.svc.store.put_blob(rid, "mode", mode)      # before it runs, so a queued review opens on the right page
         self.svc.store.set_review_status(rid, "queued")
         self._count("review", 1)
-        self._q.put(("review", (rid, fresh)))
+        self._q.put(("review", (rid, fresh, mode)))
 
     def submit_design(self, rid: int) -> None:
         """Queue a re-run of review `rid`'s design stage alone (spec 2026-11-02 §8): its design context changed. The
-        stage reads pending at once, so the page knows to wait for it."""
+        stage reads pending at once, so the page knows to wait for it. Nothing to queue for a changes review: its next
+        full run reads the context."""
+        if self.svc.store.review_mode(rid) == "changes":
+            return
         self.svc.store.ensure_stage(rid, "design")      # a review last run before the design stage existed has no row
         self.svc.store.set_stage(rid, "design", "pending", QUEUED)
         with self._pending_lock:
@@ -950,7 +991,7 @@ class JobRunner:
         """Run one job the queue took."""
         try:
             if kind == "review":
-                run_review(arg[0], self.svc, fresh=arg[1])
+                run_review(arg[0], self.svc, fresh=arg[1], mode=arg[2])
             elif kind == "design":
                 with self._pending_lock:
                     self._designs[arg] -= 1

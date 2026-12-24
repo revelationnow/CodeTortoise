@@ -10,7 +10,7 @@ def make_config(fx, data_dir: Path, **overrides) -> Config:
         "server": {"data_dir": str(data_dir), "public_url": "http://tortoise.local:8765"},
         "workspace": {"vcs": "git", "root": str(fx.root), "compile_commands": str(fx.compile_commands)},
         "auth": {"mode": "dev"},
-        "analysis": {"module_min_files": 1, "workers": 1},
+        "analysis": {"module_min_files": 1, "workers": 1, "without_ai": "full"},   # the suites test the analysis
     }
     raw.update(overrides)
     return Config.model_validate(raw)

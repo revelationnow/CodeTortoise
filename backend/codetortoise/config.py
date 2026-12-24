@@ -149,6 +149,9 @@ class AnalysisConfig(BaseModel):
     walk_depth: int = 2             # unchanged calls a walk-through keeps either side of a changed function (§4.2)
     max_walks: int = 6              # walk-throughs per review (§4.2)
     design: bool = True             # false: no design stage, the overview as before it (§13)
+    # what a review is with no model configured (neither llm nor llm.strong): its changelists, diffs and comments, or
+    # with "full" the analysis by rules alone (spec 2026-12-24-guided-read)
+    without_ai: Literal["changes", "full"] = "changes"
     _own_sinks: bool = PrivateAttr(default=False)
 
     @property

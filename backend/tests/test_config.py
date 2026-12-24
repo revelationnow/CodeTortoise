@@ -254,3 +254,13 @@ def test_a_bad_value_in_a_workspaces_settings_is_a_config_error(tmp_path):
     base = load_config(write(tmp_path, "auth: {mode: dev}\n"))
     with pytest.raises(ConfigError):
         effective_config(base, {**ROW, "settings": "analysis: {workers: many}"})
+
+
+def test_without_ai_a_run_reads_the_changes_unless_the_file_or_a_workspace_asks_for_the_analysis(tmp_path):
+    base = load_config(write(tmp_path, "auth: {mode: dev}\n"))
+    assert base.analysis.without_ai == "changes"
+    assert effective_config(base, {**ROW, "settings": "analysis: {without_ai: full}"}).analysis.without_ai == "full"
+    full = load_config(write(tmp_path, "auth: {mode: dev}\nanalysis: {without_ai: full}\n"))
+    assert effective_config(full, ROW).analysis.without_ai == "full"          # a workspace takes the file's
+    with pytest.raises(ConfigError, match="without_ai"):
+        load_config(write(tmp_path, "auth: {mode: dev}\nanalysis: {without_ai: some}\n"))

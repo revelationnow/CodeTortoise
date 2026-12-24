@@ -215,7 +215,10 @@ def _same(svc: Services, rid: int, seen: str) -> None:
 
 
 def check_target(svc: Services, rid: int, kind: str, target: str) -> None:
-    """Fail fast (NotFound) before queueing an explanation of something that doesn't exist."""
+    """Fail fast (NotFound) before queueing an explanation of something that doesn't exist. A changes review has
+    nothing to explain, its files included: an explanation builds on the analysis."""
+    if svc.store.review_mode(rid) == "changes":
+        raise NotFound("this review has no analysis: re-run it")
     if kind == "flow":
         if boardstore.with_flow(svc.store, rid, target) is None:
             raise NotFound(f"flow {target} not found")

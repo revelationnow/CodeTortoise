@@ -176,6 +176,15 @@ class Store:
         else:
             self._exec("UPDATE reviews SET status=?, risk=? WHERE id=?", (status, risk, rid))
 
+    def clear_risk(self, rid: int) -> None:
+        """Take back an earlier run's risk; set_review_status keeps it when given none."""
+        self._exec("UPDATE reviews SET risk=NULL WHERE id=?", (rid,))
+
+    def review_mode(self, rid: int) -> str:
+        """What the review's last run was asked for: "changes" (its changelists alone) or "full" (the analysis, as every
+        review stored before modes)."""
+        return self.get_blob(rid, "mode") or "full"
+
     def upsert_cl(self, rid: int, meta: ClMeta) -> None:
         self._exec("INSERT INTO review_cls(review_id, cl, status, user, description) VALUES(?,?,?,?,?) "
                    "ON CONFLICT(review_id, cl) DO UPDATE SET status=excluded.status, user=excluded.user, "

@@ -35,6 +35,8 @@ def _holding(stories: list[Story], story: str | None, finding: Finding | None, f
 def brief_context(store: Store, rid: int, *, story: str | None = None, finding: Finding | None = None,
                   flow: str | None = None, nodes: Iterable[str] = (), overview: bool = False) -> str:
     """The brief's lines for one target ("" when the brief knows nothing of it)."""
+    if store.review_mode(rid) == "changes":   # its brief is an earlier run's, kept only for a full run to reuse
+        return ""
     brief = store.get_brief(rid)
     if brief is None:                   # a review stored before briefs existed: its prompts stay as they were
         return ""
