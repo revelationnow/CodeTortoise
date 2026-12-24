@@ -93,20 +93,25 @@ def _snippet(text: str, start: int, end: int, max_lines: int = 120) -> str:
     return "\n".join(f"{start + i:5d} {l}" for i, l in enumerate(chunk))
 
 
-def collect_snippets(impact: ImpactModel, cs: ChangeSet, after: list[Facts], limit: int = 40) -> dict[str, str]:
-    texts = {f.local: f.after for f in cs.files}
-    ends = {f.usr: f.end_line for facts in after for f in facts.functions}
+def collect_snippets(impact: ImpactModel, cs: ChangeSet, before: list[Facts], after: list[Facts],
+                     limit: int = 40) -> dict[str, str]:
+    """Node id -> its function's numbered lines: the after side's, or the before side's for a removed one."""
+    old, new = ({f.local: f.before for f in cs.files}, {f.local: f.after for f in cs.files})
+    # by definition, not usr alone: tree-sitter gives every definition of a name in a file one usr
+    old_ends, new_ends = ({(f.usr, f.file, f.start_line): f.end_line for facts in side for f in facts.functions}
+                          for side in (before, after))
     wanted = list(impact.changed) + [b.node for b in impact.blast[:limit]]
     out = {}
     for nid in wanted:
         n = impact.nodes[nid]
         if n.kind != "function" or not n.file or not n.line:
             continue
+        texts, ends = (old, old_ends) if n.status == "removed" else (new, new_ends)
         text = texts.get(n.file)
         if text is None:
             p = Path(n.file)
             text = p.read_text(errors="replace") if p.exists() else ""
-        out[nid] = _snippet(text, n.line, ends.get(n.key, n.line + 40))
+        out[nid] = _snippet(text, n.line, ends.get((n.key, n.file, n.line), n.line + 40))
     return out
 
 
@@ -486,7 +491,7 @@ def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
             return f"all {len(effects)} side effect(s) judged by the strong model"
         if svc.llm is None:
             return f"no LLM: {len(todo)} side effect(s) not assessed (shown neutral)"
-        snippets = collect_snippets(ctx["impact"], ctx["cs"], ctx["after"])
+        snippets = collect_snippets(ctx["impact"], ctx["cs"], ctx["before"], ctx["after"])
         aictx = AiContext(ctx["impact"], findings, snippets, cfg.llm.max_context_tokens)
         judged, error = judge_side_effects(svc.llm, aictx, findings, cfg.llm.upfront_side_effects, ledger=svc.ledger, rid=rid)
         renumber(findings)                     # a hazard is now high: ids follow severity again
@@ -540,7 +545,7 @@ def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
                 f = next((f for f in findings if f.id == target), None)
                 return brief_context(store, rid, finding=f) if f is not None else ""
             return brief_context(store, rid, **{kind: target})
-        snippets = collect_snippets(ctx["impact"], ctx["cs"], ctx["after"])
+        snippets = collect_snippets(ctx["impact"], ctx["cs"], ctx["before"], ctx["after"])
         bs = ctx.get("boards")
         b = None if bs is None else bs.board or boardstore.merge(list(bs.clusters.values()), bs.overview.about)
         top = [] if bs is None or bs.stories is None else [   # the riskiest behaviour stories get AI titles up front
@@ -644,8 +649,8 @@ def run_review(rid: int, svc: Services, fresh: bool = False) -> None:
                 notes = notes + inotes
                 told += itold
         if svc.llm is not None:                # each behaviour story's account (spec 2026-10-12 §1.4)
-            aictx = AiContext(ctx["impact"], x.c.findings, collect_snippets(ctx["impact"], ctx["cs"], ctx["after"]),
-                              cfg.llm.max_context_tokens, ctx.get("node_files"))
+            snippets = collect_snippets(ctx["impact"], ctx["cs"], ctx["before"], ctx["after"])
+            aictx = AiContext(ctx["impact"], x.c.findings, snippets, cfg.llm.max_context_tokens, ctx.get("node_files"))
             accounts, dropped, said = write_accounts(svc.llm, aictx, bs.story_details, per,
                                                      store.get_blob(rid, "story_account") or {}, fresh=fresh,
                                                      concurrency=cfg.llm.concurrency, ledger=svc.ledger, rid=rid)

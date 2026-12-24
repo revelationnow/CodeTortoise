@@ -1,9 +1,13 @@
 import pytest
 from helpers import make_services
 
+from codetortoise.config import AnalysisConfig
+from codetortoise.facts.model import Facts, Function, TuInfo
 from codetortoise.health import run_health
+from codetortoise.impact import build_impact
 from codetortoise.paths import canon
-from codetortoise.pipeline import run_review
+from codetortoise.pipeline import collect_snippets, run_review
+from codetortoise.tu_select import TuSelection
 from codetortoise.vcs.gitfixture import GitFixtureSource
 from codetortoise.vcs.model import ChangeSet, ClMeta, FileChange
 from codetortoise.vcs.p4runner import P4Error
@@ -1279,3 +1283,41 @@ def test_a_design_re_run_with_another_waiting_leaves_the_stage_pending(fx, tmp_p
     runner._run(*runner._q.get())
     assert {s["name"]: (s["status"], s["message"]) for s in svc.store.list_stages(rid)} == before
     assert runner.busy() is None
+
+
+def test_excerpts_start_at_their_function():
+    before = """int gone(int a)
+{
+    a += 1;
+    a += 2;
+    return a;
+}
+
+int stays(int a)
+{
+    return a;
+}
+"""
+    after = """/* one */
+/* two */
+/* three */
+/* four */
+/* five */
+int stays(int a)
+{
+    return a + 1;
+}
+"""
+
+    def facts(variant, *spans):
+        return Facts(tu=TuInfo(file="/ws/a.c", variant=variant), functions=[
+            Function(usr=f"c:@F@{name}", qualname=name, name=name, signature=f"int {name}(int)", return_type="int",
+                     file="/ws/a.c", start_line=start, end_line=end) for name, start, end in spans])
+
+    old, new = [facts("before", ("gone", 1, 6), ("stays", 8, 11))], [facts("after", ("stays", 6, 9))]
+    cs = ChangeSet(cls=[], files=[FileChange(depot="//d/a.c", local="/ws/a.c", action="edit", before=before, after=after)])
+    im = build_impact(old, new, cs, TuSelection(selected=["/ws/a.c"]), None, None, AnalysisConfig())
+    got = {im.nodes[nid].label: text.splitlines() for nid, text in collect_snippets(im, cs, old, new).items()}
+    assert "int stays(int a)" in got["stays"][0]          # line 6 after the change, 8 before it
+    assert got["gone"] == ["    1 int gone(int a)", "    2 {", "    3     a += 1;", "    4     a += 2;",
+                           "    5     return a;", "    6 }"]

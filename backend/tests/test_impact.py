@@ -251,3 +251,9 @@ def test_an_edit_in_a_file_no_parse_reached_marks_no_same_named_function_elsewhe
                       [Facts(tu=TuInfo(file="/w/b.c", variant="after"), functions=[beta])], cs,
                       TuSelection(selected=["/w/b.c"]), None, None, AnalysisConfig(module_min_files=1))
     assert im.changed == []            # a.c's beta was never parsed, and b.c's beta is another function
+
+
+def test_a_functions_line_is_the_after_sides(analysed):
+    line = {n.label: n.line for n in analysed.impact.nodes.values()}
+    assert line["uart_errors"] == 27          # 19 before the change: uart_send grew above it
+    assert line["uart_send"] == 11

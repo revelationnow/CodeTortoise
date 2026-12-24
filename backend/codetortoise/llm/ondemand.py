@@ -87,10 +87,11 @@ def context_for(svc: Services, rid: int) -> tuple[AiContext, Board, list[Finding
     store = svc.store
     impact = ImpactModel.model_validate(store.get_blob(rid, "impact") or {})
     cs = ChangeSet.model_validate(store.get_blob(rid, "changeset") or {"cls": [], "files": []})
-    after = [Facts.model_validate(f) for f in store.get_blob(rid, "facts_after") or []]
+    before, after = ([Facts.model_validate(f) for f in store.get_blob(rid, f"facts_{side}") or []]
+                     for side in ("before", "after"))
     findings = store.list_findings(rid)
     board = boardstore.combined(store, rid) or Board(about={"intent": ""})    # a split review: all its boards
-    snippets = collect_snippets(impact, cs, after) if impact.nodes else {}
+    snippets = collect_snippets(impact, cs, before, after) if impact.nodes else {}
     ctx = AiContext(impact, findings, snippets, svc.cfg.llm.max_context_tokens, store.get_blob(rid, "node_files"))
     return ctx, board, findings, cs
 

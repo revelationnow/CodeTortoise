@@ -128,6 +128,7 @@ class _Builder:
         self.edges: dict[tuple, dict] = {}               # (src_key, dst_key, kind) -> attrs
 
     def node(self, key: str, **attrs) -> None:
+        """Each attribute keeps the first value it gets."""
         cur = self.nodes.setdefault(key, {"key": key})
         for k, v in attrs.items():
             if v is not None and (k not in cur or cur[k] is None):
@@ -153,12 +154,16 @@ def build_impact(before: list[Facts], after: list[Facts], cs: ChangeSet, sel: Tu
     changed_status = changed_functions(before, after, cs)
 
     # 2. function nodes and call edges
+    placed: set[str] = set()  # parsed after: their place is the after side's, where excerpts are cut
     for variant, facts_list, funcs in (("before", before, fb), ("after", after, fa)):
         for facts in facts_list:
             heuristic = facts.tu.extractor == "treesitter"
             for f in facts.functions:
                 b.node(f.usr, kind="function", label=f.qualname, file=f.file, line=f.start_line,
                        confidence="heuristic" if heuristic else "precise")
+                if variant == "after" and f.usr not in placed:
+                    placed.add(f.usr)
+                    b.nodes[f.usr].update(file=f.file, line=f.start_line)
             for c in facts.calls:
                 callee = resolve(c.callee, c.file, c.callee_name)
                 b.node(callee, kind="function", label=c.callee_name)
