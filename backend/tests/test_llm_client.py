@@ -431,3 +431,17 @@ def test_a_raised_limit_the_server_rejects_is_sent_again_at_the_clients_own_limi
     with pytest.raises(LlmTruncated):        # sent again with no limit, cut off: no more raising in this call
         v.complete_json("s", "u", Out)
     assert bodies == [32768, None]
+
+
+@pytest.mark.parametrize("content", [[], None, [{"type": "text", "text": "I can't help with that."}]])
+def test_a_refused_request_fails_at_once_without_a_repair(content):
+    sent = []
+
+    def handler(req):
+        sent.append(req)
+        return httpx.Response(200, json={"content": content, "stop_reason": "refusal"})
+    c = client(handler, api="messages")
+    c.start_log()
+    with pytest.raises(LlmError, match="^the model declined the request$"):
+        c.complete_json("s", "u", Out)
+    assert len(sent) == 1 and c.take_log()[0]["stop_reason"] == "refusal"

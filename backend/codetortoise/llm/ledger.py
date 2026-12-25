@@ -19,7 +19,8 @@ from codetortoise.store import Store
 T = TypeVar("T")
 PIPELINE = "pipeline"
 # strong-model calls: their own budget (spec 2026-10-05 §9)
-TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design")
+TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design", "read_batches", "read_chapter",
+         "read_opening")
 _T1 = "(" + ",".join(f"'{p}'" for p in TIER1) + ")"
 
 

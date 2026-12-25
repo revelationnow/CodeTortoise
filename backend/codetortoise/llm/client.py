@@ -195,13 +195,16 @@ class LlmClient:
                     try:
                         data = r.json()
                         tokens = self._count(data)
-                        text = self._text(data)
                         stop, cut = self._stop(data)
+                        refused = self.api == "messages" and stop == "refusal"
+                        text = "" if refused else self._text(data)
                     except (KeyError, IndexError, ValueError, TypeError, AttributeError) as e:
                         raise LlmError(f"unexpected LLM response: {r.text[:300]}") from e
                     if rec is not None:
                         rec.update(stop_reason=stop, truncated=cut, prompt_tokens=tokens[0] if tokens else None,
                                    completion_tokens=tokens[1] if tokens else None)
+                    if refused:             # asking again, or for a repair, gets the same answer
+                        raise LlmError("the model declined the request")
                     if cut:
                         raise LlmTruncated(self._sent(body), tokens[1] if tokens else None)
                     return text
