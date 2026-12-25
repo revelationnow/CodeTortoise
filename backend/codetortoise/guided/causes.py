@@ -44,12 +44,13 @@ def declaration_key(x: _Ctx, t: TypeChange) -> str:
 
 
 def find_causes(x: _Ctx, src: Sources, nodes: list[str], decls: Collection[TypeChange],
-                files: Collection[str] = ()) -> list[Cause]:
+                files: Collection[str] = (), look: _Look | None = None) -> list[Cause]:
     """What the changed functions `nodes` and declarations `decls` do that code elsewhere may notice, in their order: a
     value a function did not return before, a field write it adds (not to a shared sink), a changed signature, a removed
     function; a changed function with none of these, its first changed line. Then each changed or removed declaration. `files`:
-    the workspace's C and C++ files, to find an included header in."""
-    look = _Look(x, src, files)
+    the workspace's C and C++ files, to find an included header in. `look`: made of these three before, for a caller who asks
+    more than once."""
+    look = look or _Look(x, src, files)
     out: list[Cause] = []
     for nid in dict.fromkeys(nodes):
         if x.im.nodes[nid].kind == "function":
@@ -302,12 +303,12 @@ def _writes(look: _Look, nid: str, fb: Function | None, fa: Function) -> list[Ca
     argument, and a write whose field is a guess (`_sure`)."""
     x, code, d = look.x, look.code(fa.file), look.definition(fa, "after")
     marks = look.src.marks(fa.file)
-    mine = {(a.line, a.field): a for a in x.fields_after
-            if a.fn == fa.usr and a.mode == "write" and a.root_kind != "local" and a.file == fa.file
+    mine = {(a.line, a.field): a for a in look.written.get(("after", fa.usr), ())
+            if a.root_kind != "local" and a.file == fa.file
             and fa.start_line <= a.line <= fa.end_line}
     old_rows = look.code(fb.file, "before").rows if fb is not None else []
-    old = {(a.line, a.field) for a in x.fields_before if fb is not None and a.fn == fb.usr and a.mode == "write"
-           and a.file == fb.file and fb.start_line <= a.line <= fb.end_line}
+    old = {(a.line, a.field) for a in (look.written.get(("before", fb.usr), ()) if fb is not None else ())
+           if a.file == fb.file and fb.start_line <= a.line <= fb.end_line}
     said = Counter(norm_ws(t) for t in old_rows[fb.start_line - 1:fb.end_line]) if fb is not None else Counter()
     had: dict[str, Counter[str]] = defaultdict(Counter)
     for line, f in old:

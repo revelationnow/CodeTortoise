@@ -18,7 +18,7 @@ _SYSTEM = re.compile(r"<((sys|linux|asm|net|netinet|arpa|bits)/)?\w+(\.h)?>")
 _COMMENT_BYTES = re.compile(_COMMENT.pattern.encode(), re.S)
 
 
-def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str]) -> bool:
+def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str], look: _Look | None = None) -> bool:
     """Whether every caller of a changed function is known, so that a text may say "nobody" or "every caller". `files`:
     every C and C++ file of the workspace, not only those a compile database names (a function that isn't static may be
     called or have its address taken in any). False whenever a caller can't be ruled out: one the symbol index knows from
@@ -28,7 +28,7 @@ def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str]) -> bool:
     isn't among `files` (a system header aside). A static function's callers are looked for in its file and those
     including it. A function this review leaves alone was never looked up in the index, and one whose key stands for
     several can't be told.
-    Calls from tests count as known; `find_places` lists none."""
+    Calls from tests count as known; `find_places` lists none. `look` as for `find_causes`."""
     n = x.im.nodes[nid]
     fn = x.fa.get(n.key) or x.fb.get(n.key)
     if nid not in x.changed or fn is None or fn.is_virtual or not _NAME.fullmatch(fn.name):
@@ -36,7 +36,7 @@ def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str]) -> bool:
     scope = fn.qualname.split("::")
     if len(scope) > 1 and scope[-2] == fn.name:            # a constructor's calls aren't recorded
         return False
-    look = _Look(x, src, files)
+    look = look or _Look(x, src, files)
     if x.outside_callers(nid) or fn.name in x.im.capped or look.several(nid) or look.versions(nid)[2:] != (None, False):
         return False
     if any(m != nid and x.label(m).split("::")[-1] == fn.name for m in x.changed):    # the index is searched by name

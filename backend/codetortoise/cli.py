@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import ipaddress
 import logging
 import os
@@ -133,6 +134,8 @@ def cmd_guided_read(args) -> int:
             print(f"guided-read: {why}", file=sys.stderr)
             return 1
     svc = _workspace(args, args.review).svc
+    often = gc.get_threshold()                             # a review's facts are a million objects that all stay: looking
+    gc.set_threshold(50_000, *often[1:])                   # through them for garbage as they load took a fifth of the time
     try:
         if args.dry_run:
             dry_run(svc, args.review)
@@ -155,6 +158,8 @@ def cmd_guided_read(args) -> int:
         print("guided-read: stopped" + ("" if args.dry_run else "; the answers so far are kept: run it again, without --fresh, "
                                         "to go on from there"), file=sys.stderr)
         return 130
+    finally:
+        gc.set_threshold(*often)
     return 0
 
 

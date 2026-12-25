@@ -155,6 +155,11 @@ class _Code:
         self.parsed: list[Function] = []                   # and the functions it parsed whole
 
     @functools.cached_property
+    def definitions(self) -> list[tuple[int, object]]:
+        """The functions defined in it, each with the line it starts on."""
+        return [(self.point(d.start_point)[0], d) for d in _within(self.tree.root_node, {"function_definition"})]
+
+    @functools.cached_property
     def arms(self) -> _Arms:
         return _Arms(self.rows, self.seen, is_header(self.path), self._unseen())
 

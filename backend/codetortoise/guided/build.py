@@ -18,6 +18,7 @@ from codetortoise.components import build_components
 from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
+from codetortoise.guided.lookup import _Look
 from codetortoise.guided.model import BLOB, Batch, Chapter, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
@@ -67,7 +68,7 @@ class Change:
     files: list[str]                  # every C and C++ file of the workspace
     cls_text: dict[int, str]          # changelist -> its author's words
     context: str                      # what the review's owner says the change is for
-    src: Sources
+    look: _Look                       # what the rules look up, made once for every part and batch
     includers: Callable[[str], set[str]]
     read_text: Callable[[str], str | None]
     from_disk: set[str]               # the files read as they are now, the run having stored no text of them
@@ -81,14 +82,18 @@ class Change:
         nodes = [n for n, pid in self.ps.node_piece.items() if pid in parts]
         mine = [p for p in self.parts if p.id in parts and p.kind == "declarations"]
         decls = [t for t in self.x.c.dm.types if any(t.name in p.names and rel_path(self.x, t.file) in p.files for p in mine)]
-        causes = find_causes(self.x, self.src, nodes, decls, self.files)
-        return nodes, causes, find_places(self.x, self.src, causes, checks, self.includers, self.read_text, self.files)
+        causes = find_causes(self.x, self.src, nodes, decls, self.files, self.look)
+        return nodes, causes, find_places(self.x, self.src, causes, checks, self.includers, self.read_text, self.files, self.look)
+
+    @property
+    def src(self) -> Sources:
+        return self.look.src
 
     def facts(self, batch: Batch) -> ChapterFacts:
         """Everything the batch's chapter may rest on."""
         checks = chapter_checks(batch, self.reading, self.x.c.findings, self.parts, self.ps.node_piece)
         nodes, causes, places = self.found(batch.parts, checks[0])
-        known = {n for n in nodes if complete(self.x, n, self.src, self.files)}
+        known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
         return gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
 
 
@@ -119,17 +124,18 @@ def gathered(svc: Services, rid: int) -> Change:
         return on_disk(path)
     ps = PieceSet.model_validate(store.get_blob(rid, "pieces"))
     parts, runs = split_change(x, ps, ss)
+    files = iter_source_files(svc.cfg.workspace.root, also=(".inc",))
     c = Change(ran=ran, x=x, ss=ss, ps=ps, details=details, reading=reading, per=per, lines=lines, parts=parts, runs=runs,
-               files=iter_source_files(svc.cfg.workspace.root, also=(".inc",)),
+               files=files,
                cls_text={m.cl: prompt_text(m.description) for m in x.c.cs.cls},
-               context=context_text(load_context(store, rid)), src=Sources(x, read_text),
+               context=context_text(load_context(store, rid)), look=_Look(x, Sources(x, read_text), files),
                includers=svc.index.transitive_includers, read_text=read_text, from_disk=from_disk, reach={}, uses=set())
     writers: dict[str, set[str]] = defaultdict(set)         # a newly written field's key -> the parts writing it
     for p in parts:
         _, causes, places = c.found([p.id], [])
         near = {function_id(q.node, q.at.path, q.label) for q in places     # a use outside functions is labelled by its file
                 if not q.changed and (q.node or q.label != q.at.path)}
-        c.reach[p.id] = count_users(x, c.src, causes, near, c.includers, read_text, c.files)
+        c.reach[p.id] = count_users(x, c.src, causes, near, c.includers, read_text, c.files, c.look)
         for e in causes:
             if e.field is not None:
                 writers[x.im.nodes[e.field].key].add(p.id)

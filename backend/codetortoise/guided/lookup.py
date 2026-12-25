@@ -2,6 +2,7 @@
 versions, definition and calls, and what decides whether an expression of it runs."""
 from __future__ import annotations
 
+import functools
 import re
 from collections import defaultdict
 from collections.abc import Collection, Iterator
@@ -11,8 +12,8 @@ from codetortoise import linediff
 from codetortoise.attribution import _definitions
 from codetortoise.board import _Ctx
 from codetortoise.cparse import _negate, _txt, is_header, norm_ws
-from codetortoise.facts.model import CallEdge, Function
-from codetortoise.gates import _LOOPS, Branch, Sources, _case_branch, _cond_text, _if_branch, _integer, _switch
+from codetortoise.facts.model import CallEdge, FieldAccess, Function
+from codetortoise.gates import _LOOPS, Branch, Sources, _case_branch, _cond_text, _if_branch, _integer, _Spans, _switch
 from codetortoise.guided.macros import _Macros
 from codetortoise.guided.source import _LAST_NAME, Expr, _call_of, _cast_to, _Code, _declared_by, _nested, _within
 from codetortoise.reading import rel_path
@@ -30,7 +31,8 @@ _IN_TEST = re.compile(r"#\s*(if|elif|else|endif)")        # a condition some of 
 
 
 class _Look(_Macros):
-    """A review's facts and files, each looked up once."""
+    """A review's facts and files, each looked up once. Making one goes through every parsed file, so a read makes one and
+    hands it to each rule; it only remembers, and no answer hangs on what was asked before."""
 
     def __init__(self, x: _Ctx, src: Sources, files: Collection[str] = ()):
         super().__init__(x, src, files)
@@ -125,21 +127,43 @@ class _Look(_Macros):
     @contextmanager
     def passing(self) -> Iterator[None]:
         """The same as `Sources.passing`, for the files looked up inside too."""
-        held = set(self._code)
+        kept = [(cache, set(cache)) for cache in (self._code, self._def, self._leaves)]      # the last two hold nodes
         try:
             with self.src.passing():
                 yield
         finally:
-            for key in self._code.keys() - held:
-                del self._code[key]
+            for cache, held in kept:
+                for key in cache.keys() - held:
+                    del cache[key]
+
+    @functools.cached_property
+    def written(self) -> dict[tuple[str, str], list[FieldAccess]]:
+        """Each side's plain field writes, by the key of the function making them."""
+        out = defaultdict(list)
+        for side, found in (("after", self.x.fields_after), ("before", self.x.fields_before)):
+            for a in found:
+                if a.mode == "write":
+                    out[(side, a.fn)].append(a)
+        return out
+
+    @functools.cached_property
+    def accesses(self) -> tuple[dict[str, list[FieldAccess]], dict[str, list[FieldAccess]]]:
+        """Every field access after the change: by the field's node key, and by its bare name."""
+        keys, names = defaultdict(list), defaultdict(list)
+        for a in self.x.fields_after:
+            keys[f"field:{a.field}"].append(a)
+            names[a.field_name].append(a)
+        return keys, names
+
+    @functools.cached_property
+    def spans(self) -> _Spans:
+        return _Spans(self.x)
 
     def definition(self, fn: Function, side: str):
         """A function's definition in its file's tree; None when tree-sitter finds none on its lines."""
         at = (fn.file, fn.start_line, fn.end_line, side)
         if at not in self._def:
-            code = self.code(fn.file, side)
-            found = [d for d in _within(code.tree.root_node, {"function_definition"})
-                     if fn.start_line <= code.point(d.start_point)[0] <= fn.end_line]
+            found = [d for line, d in self.code(fn.file, side).definitions if fn.start_line <= line <= fn.end_line]
             self._def[at] = min(found, key=lambda d: d.start_byte, default=None)
         return self._def[at]
 

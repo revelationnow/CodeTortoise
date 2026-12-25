@@ -20,7 +20,7 @@ from codetortoise.cparse import _txt
 from codetortoise.diffmap import TypeChange
 from codetortoise.facts.model import CallEdge, FieldAccess
 from codetortoise.facts_prep import call_handling
-from codetortoise.gates import Sources, _Spans
+from codetortoise.gates import Sources
 from codetortoise.guided.causes import Cause, declaration_key, find_causes
 from codetortoise.guided.coverage import complete
 from codetortoise.guided.handling import (
@@ -73,14 +73,15 @@ def joins(c: Cause, p: Place, via: Place | None) -> bool:
 
 def find_places(x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
                 includers: Callable[[str], Collection[str]] | None,
-                read_text: Callable[[str], str | None] | None, files: Collection[str] = ()) -> list[Place]:
+                read_text: Callable[[str], str | None] | None, files: Collection[str] = (),
+                look: _Look | None = None) -> list[Place]:
     """The code outside the tests that uses what the causes change: calls to the functions, reads of the fields newly
     written (elsewhere than in the one function writing them), uses of the declarations in files including their header
     (USES a name); and, where such a value is in a `return`, the calls that receive it (hop 2; there is no hop 3). Only
     parsed code gives calls and reads: callers known from the symbol index alone make `complete` false instead. `checks`
     are the open checks the reader may see. Order: one of each shape first, changed behaviour before a changed body,
-    then path and line. `files` as for `find_causes`."""
-    f = _Finder(x, src, causes, checks, files)
+    then path and line. `files` and `look` as for `find_causes`."""
+    f = _Finder(x, src, causes, checks, look or _Look(x, src, files))
     f.first_hop()
     f.uses(includers, read_text)
     f.second_hop()
@@ -94,17 +95,16 @@ def function_id(node: str | None, path: str, name: str) -> str:
 
 def count_users(x: _Ctx, src: Sources, causes: list[Cause], known: Collection[str],
                 includers: Callable[[str], Collection[str]] | None, read_text: Callable[[str], str | None] | None,
-                files: Collection[str] = ()) -> set[str]:
+                files: Collection[str] = (), look: _Look | None = None) -> set[str]:
     """`known`, functions the change leaves alone (as `function_id` names them), and those using the declarations it changes,
     however many `find_places` lists, up to MOST_REACHED. A type may be named in thousands of files: each is dropped before
     the next, and none is read once there are enough."""
-    return _Finder(x, src, causes, [], files).users(includers, read_text, known)
+    return _Finder(x, src, causes, [], look or _Look(x, src, files)).users(includers, read_text, known)
 
 
 class _Finder:
-    def __init__(self, x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
-                 files: Collection[str] = ()):
-        self.x, self.src, self.causes, self.look = x, src, causes, _Look(x, src, files)
+    def __init__(self, x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check], look: _Look):
+        self.x, self.src, self.causes, self.look = x, src, causes, look
         self.checks: dict[str | None, list[Check]] = defaultdict(list)
         for k in checks:
             self.checks[k.node].append(k)
@@ -196,19 +196,21 @@ class _Finder:
     def reads(self, field: str, writers: set[str]) -> None:
         x = self.x
         key, name = x.im.nodes[field].key, x.label(field)
+        by_key, by_name = self.look.accesses
+        every = by_key.get(key, ())
         # C gives one key to the fields of two files' own structs of one name: the declaration tells them apart
-        where = {(a.record_file, a.decl_line) for a in x.fields_after if f"field:{a.field}" == key and a.mode != "read"
+        where = {(a.record_file, a.decl_line) for a in every if a.mode != "read"
                  and x.id_of.get(a.fn) in writers and self.look.is_changed(x.id_of[a.fn], a.file)}
         if len(where) != 1:
             return
-        mine = [a for a in x.fields_after if f"field:{a.field}" == key and a.mode == "read" and a.confidence != "heuristic"
+        mine = [a for a in every if a.mode == "read" and a.confidence != "heuristic"
                 and (a.record_file, a.decl_line) in where]
-        shared = {(a.file, a.line) for a in x.fields_after if f"field:{a.field}" == key and a.mode == "may_write"}
+        shared = {(a.file, a.line) for a in every if a.mode == "may_write"}
         array = bool(mine) and re.search(rf"\b{re.escape(mine[0].field_name)}\s*\[", self.src.line(*next(iter(where))))
         field_name = mine[0].field_name if mine else ""
         at_line: dict[tuple[str, int], list[FieldAccess]] = {(a.file, a.line): [] for a in mine}
-        for a in x.fields_after:                           # another record's field of that name may share the line
-            if a.mode == "read" and a.field_name == field_name and (a.file, a.line) in at_line:
+        for a in by_name.get(field_name, ()):              # another record's field of that name may share the line
+            if a.mode == "read" and (a.file, a.line) in at_line:
                 at_line[(a.file, a.line)].append(a)
         for path, line in sorted(at_line):
             every = at_line[(path, line)]
@@ -344,7 +346,6 @@ class _Finder:
         """The lines naming a changed declaration, one place a line. A line a call place already covers is left to it."""
         names = self.declarations()
         called = {(p.at.path, p.at.line, self.x.label(p.about).split("::")[-1]) for p, _ in self.found if p.kind == "call"}
-        spans = _Spans(self.x) if names else None
         for header, want in names.items():
             left = Counter(dict.fromkeys(want, USES))
             for path in self.including(header, includers):
@@ -354,7 +355,7 @@ class _Finder:
                     code = self.look.code(path)
                     if left[name] <= 0 or (code.rel, line, name) in called:
                         continue
-                    holder, label = self.holder(spans, code, line, node)
+                    holder, label = self.holder(code, line, node)
                     self.add(path, holder, label or code.rel, want[name][0], "use",
                              code.expr(_call_of(node) or node) or code.line(line), "used", True)
                     left[name] -= 1
@@ -363,7 +364,7 @@ class _Finder:
         """`known` and the other functions left alone that name a changed declaration, MOST_REACHED at most. A file is looked
         through once for every declaration it may name, and nothing but the functions' names is kept of it."""
         out = set(known)
-        spans, wants = _Spans(self.x), self.declarations()
+        wants = self.declarations()
         by: dict[str, list[str]] = defaultdict(list)       # file -> the headers it includes
         for header in wants:
             for path in self.including(header, includers):
@@ -372,16 +373,16 @@ class _Finder:
             if len(out) >= MOST_REACHED:
                 break
             with self.look.passing():
-                found = self.users_in(path, [wants[h] for h in by[path]], read_text, spans)
+                found = self.users_in(path, [wants[h] for h in by[path]], read_text)
             out.update(sorted(found - out)[:MOST_REACHED - len(out)])
         return out
 
-    def users_in(self, path: str, wants: list[dict[str, tuple[str, TypeChange]]], read_text, spans: _Spans) -> set[str]:
+    def users_in(self, path: str, wants: list[dict[str, tuple[str, TypeChange]]], read_text) -> set[str]:
         out = set()
         for want in wants:
             for line, _, node in self.uses_in(path, want, read_text):
                 code = self.look.code(path)
-                holder, label = self.holder(spans, code, line, node)
+                holder, label = self.holder(code, line, node)
                 if (holder or label) and not self.look.is_changed(holder, path):
                     out.add(function_id(holder, code.rel, label))
         return out
@@ -394,20 +395,23 @@ class _Finder:
         """Each line of a file that surely uses one of the declarations, with its name and the node naming it."""
         fc = self.x.texts.get(path)
         text = fc.after if fc is not None else (read_text(path) if read_text is not None else None) or ""
-        here = want.keys() & set(_NAME.findall(text))
+        here = {n for n in want if n in text}              # most files name none: they aren't split into words
+        here &= set(_NAME.findall(text)) if here else set()
         if not here:
             return
         code = self.look.code(path)
         for line, row in enumerate(code.rows, 1):
+            if not any(n in row for n in here):
+                continue
             for name in sorted(here & set(_NAME.findall(row))):
                 t = want[name][1]
                 node = next((n for n in code.mentions(name, line) if _is_use(n, t, code, self.alike(t, path))), None)
                 if node is not None and code.built(line) is not False:
                     yield line, name, node
 
-    def holder(self, spans: _Spans, code: _Code, line: int, node) -> tuple[str | None, str]:
+    def holder(self, code: _Code, line: int, node) -> tuple[str | None, str]:
         """The function a use is in: its id, when the file was parsed, and its name; "" outside functions."""
-        nid = spans.holder(code.path, line)
+        nid = self.look.spans.holder(code.path, line)
         return nid, self.x.label(nid) if nid else _function_name(node, code.src)
 
     def declared(self, path: str, name: str, kind: str) -> frozenset:

@@ -40,6 +40,8 @@ class _Macros:
         self._macros: dict[tuple[str, str], tuple[dict[str, list[tuple[str, str]]], bool]] = {}
         self._found: dict[str, bool] = {}
         self._reach: dict[tuple[str, str], list[str]] = {}
+        self._included: dict[tuple[str, str], list[str]] = {}
+        self._defined: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
 
     def reach(self, path: str, side: str = "after") -> list[str]:
         """A file and the headers it includes, transitively, as far as they can be found. A name that fits several files
@@ -58,10 +60,16 @@ class _Macros:
     def included(self, path: str, inc: str) -> list[str]:
         """The files an `#include` may name: beside the file, or below a folder of the workspace above it (or its
         `include` folder), or any known one whose path ends that way: a build may name any folder with `-I`."""
+        key = (posixpath.dirname(path), inc)               # all of a folder's files see the same
+        if key not in self._included:
+            self._included[key] = self._find(*key)
+        return self._included[key]
+
+    def _find(self, d: str, inc: str) -> list[str]:
         m = re.match(r"""["<]([^">]+)[">]""", inc)
         if m is None:
             return []
-        root, d = self.x.c.root.rstrip("/"), posixpath.dirname(path)
+        root = self.x.c.root.rstrip("/")
         dirs = [d]
         while root and (d == root or d.startswith(root + "/")):
             dirs += [d, d + "/include"]
@@ -81,10 +89,18 @@ class _Macros:
         if (path, side) not in self._macros:
             out: dict[str, list[tuple[str, str]]] = defaultdict(list)
             for f in self.reach(path, side):
-                for name, params, body in _DEFINE.findall(self.src.text(f, side)):
-                    out[name].append((params, _QUOTED.sub(" ", body.replace("\\\r\n", " ").replace("\\\n", " "))))
+                for name, params, body in self._own(f, side):
+                    out[name].append((params, body))
             self._macros[(path, side)] = dict(out)
         return self._macros[(path, side)]
+
+    def _own(self, path: str, side: str) -> list[tuple[str, str, str]]:
+        """The macros one file itself defines, each on one line and without its strings."""
+        if (path, side) not in self._defined:
+            self._defined[(path, side)] = [
+                (name, params, _QUOTED.sub(" ", body.replace("\\\r\n", " ").replace("\\\n", " ")))
+                for name, params, body in _DEFINE.findall(self.src.text(path, side))]
+        return self._defined[(path, side)]
 
     def stays(self, path: str, name: str, side: str = "after", quiet: bool = True, over: tuple[str, ...] = ()) -> bool:
         """Whether a macro surely can't leave the function, nor decide what runs after it: each definition found holds no

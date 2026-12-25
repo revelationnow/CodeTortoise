@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import weakref
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +17,7 @@ from scripted_llm import READ_TITLES, ScriptedLlm, read_answer, read_step
 from test_guided_parts import _change
 
 from codetortoise.cli import main
-from codetortoise.gates import Sources
+from codetortoise.gates import Sources, _Spans
 from codetortoise.guided import build, lookup
 from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
 from codetortoise.guided.facts import ChapterFacts
@@ -178,6 +179,29 @@ def test_counting_users_keeps_no_tree_and_stops_at_200(tmp_path, monkeypatch):
     read.clear()
     full = {str(i) for i in range(200)}
     assert count_users(s.x, src, causes, full, lambda h: paths, _on_disk) == full and read == []
+
+
+def test_what_no_part_changes_is_looked_up_once(open_, monkeypatch):
+    """A real review has thousands of parsed files and dozens of parts: what is indexed of the files is shared."""
+    svc, built = open_(), Counter()
+    for owner, name in ((lookup._Look, "__init__"), (_Spans, "__init__"), (lookup, "_definitions")):
+        def count(*args, real=getattr(owner, name), what=(owner.__name__, name), **kw):
+            built[what] += 1
+            return real(*args, **kw)
+        monkeypatch.setattr(owner, name, count)
+    c = build.gathered(svc, 1)
+    batches = build.by_story(c.parts, c.ss, c.runs, c.reach, c.uses, c.cls_text)
+    assert len(c.parts) == 8 and len([c.facts(b) for b in batches]) > 3
+    assert built == {("_Look", "__init__"): 1, ("_Spans", "__init__"): 1, (lookup.__name__, "_definitions"): 2}
+
+
+def test_a_shared_lookup_forgets_what_it_passed_through(demo):
+    """Nothing of a dropped tree stays: a node of it is no node of the tree parsed next."""
+    look = lookup._Look(demo.x, Sources(demo.x, demo.read_text))
+    f = next(f for f in demo.x.fa.values() if f.name == "uart_errors")
+    with look.passing():
+        assert look._leaving(look.code(f.file), f, look.definition(f, "after"))
+    assert not look._code and not look._def and not look._leaves and not look.src._trees
 
 
 def test_a_reach_of_200_is_told_as_200_or_more():
