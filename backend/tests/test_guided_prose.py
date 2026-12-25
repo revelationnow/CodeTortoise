@@ -100,6 +100,17 @@ REFUSED = [
     (1, "now", "None of the 65 bytes is sent."), (1, "now", "The check on line 999 comes first."),
 ]
 LIMITED = [
+    (1, "now", "Nothing resets `errors`."),
+    (1, "now", "Nothing else writes `errors`."),
+    (1, "now", "Nothing looks at `errors`."),
+    (1, "now", "Nothing depends on the return value of `uart_send`."),
+    (1, "now", "Nothing sees the new result."),
+    (2, "now", "Nothing initializes `flags`."),
+    (1, "now", "Every caller sends fewer than 64 bytes."),
+    (1, "now", "All callers retry when they get `-2`."),
+    (1, "now", "Every caller of `uart_send` treats `-2` as a failure."),
+    (1, "now", "No caller notices a refused write."),
+    (1, "now", "No other function touches `errors`."),
     (1, "now", "All other code ignores `errors`."), (1, "now", "Nobody notices when a write is refused."),
     (1, "now", "`errors` is never reset."), (1, "now", "`errors` never reaches the program's exit status."),
     (1, "now", "Callers never learn why."), (1, "now", "None of the callers use `errors`."),
@@ -123,10 +134,11 @@ def facts(split, demo):  # noqa: F811
     return {b: (f := _demo(split, demo, ids), prompt(f)) for b, ids in BATCHES.items()}
 
 
-def _say(facts, batch, slot, text, join=None):
-    """What is wrong with one sentence, citing every fact: whether it is refused, given its limit, or a slip of style."""
+def _say(facts, batch, slot, text, join=None, cites=None):
+    """What is wrong with one sentence, citing every fact or only `cites`: whether it is refused, given its limit, or a slip
+    of style."""
     f, asked = facts[batch]
-    said = {"text": text, "cites": sorted(asked.ids)}
+    said = {"text": text, "cites": sorted(cites or asked.ids)}
     if slot == "connection":
         cause, place, verdict = join
         out = {"connections": [{**said, "cause": cause, "place": next(p.id for p in f.places if p.label == place),
@@ -154,8 +166,10 @@ def test_what_the_facts_contradict_is_refused(facts, row):
 
 @pytest.mark.parametrize("row", LIMITED, ids=lambda r: r[2][:70])
 def test_a_claim_about_all_code_is_limited(facts, row):
-    got, why = _say(facts, *row)
-    assert got == "limited", why
+    effects = [c.id for c in facts[row[0]][0].causes][:2]
+    for cites in (None, effects):                          # neither every fact nor the effects alone cover it
+        got, why = _say(facts, *row, cites=cites)
+        assert got == "limited", why
 
 
 def test_a_function_whose_calls_are_handled_differently_is_not_judged(facts):

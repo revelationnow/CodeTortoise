@@ -22,8 +22,11 @@ HANDLED: dict[str, dict[str, bool]] = {
     r"handl(e|es|ed|ing)|us(e|es|ed|ing)|cop(e|es|ed|ing)( with)?":
         {"ignored": False, "compared": True, "returned": True, "stored": True, "used": True},
 }
-_USE = r"read(s|ing)?|call(s|ed|ing)?|us(e|es|ed|ing)|check(s|ed|ing)?|handl(e|es|ed|ing)|set(s|ting)?"
-_ANY_USE = "|".join([_USE, *HANDLED])
+_USE = r"read(s|ing)?|call(s|ed|ing)?|us(e|es|ed|ing)|check(s|ed|ing)?|handl(e|es|ed|ing)|set(s|ting)?" \
+       r"|writ(e|es|ing|ten)|touch(es|ed|ing)?|reset(s|ting)?|clear(s|ed|ing)?|initiali[sz](e|es|ed|ing)" \
+       r"|depend(s|ed|ing)? on|look(s|ed|ing)? at|notic(e|es|ed|ing)|see(s|n|ing)? the new"
+# what callers do besides. "get", "reach", "go through" and a plain "see" are left out: "every caller gets it" is ordinary prose
+_ANY_USE = "|".join([_USE, r"send(s|ing)?|sent|treat(s|ed|ing)?|retr(y|ies|ied|ying)", *HANDLED])
 # the words that may stand between who does something and the verb; code in backticks is blanked to x's
 _LINK = (r"(?: (?:of|in|from|outside|that|which|who|now|still|already|also|else|ever|yet|them|it|is|are|\w+ly|tests|x+|this batch"
          r"|(?:the )?(?:other |parsed |listed |shown |\d+ |two |three |four )*(?:code|callers|readers|places|users|functions)))*")
