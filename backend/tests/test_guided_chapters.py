@@ -778,6 +778,10 @@ def test_a_reason_the_description_leaves_out_is_a_gap(uart, text):
     ("Check `uart_send`: nobody calls it.", False), ("Check why every caller of `uart_send` ignores the result.", False),
     ("Check that nobody calls `uart_send`.", False), ("Check the reader of `errors`, which is missing.", False),
     ("Check whether `main` copes, since nobody calls `uart_send`.", False), ("Check `main`: its test doesn't exist.", False),
+    ("Check how `logger_flush` checks the result.", False),
+    ("Check how every caller of `uart_send` ignores the result.", False),
+    ("Check whether `main` copes and nobody calls `uart_send`.", False),
+    ("Check whether `main` copes when nobody calls `uart_send`.", False), ("Check how `main` handles the error.", True),
     ("Check what `main` does when the count is missing.", True), ("Look at who calls `uart_send`, `main` first.", True)])
 def test_what_is_worth_checking_says_where_to_look(uart, text, right):
     ch, problems = _check(uart, _with(uart, to_check=[{"text": text, "cites": [uart.refused]}]))
@@ -825,7 +829,11 @@ def test_a_function_that_returns_nothing_has_no_result_to_ignore(uart, text, ok)
 @pytest.mark.parametrize("text, ok", [
     ("This happens on every call.", False), ("Each call now fails.", False), ("It fails every time.", False),
     ("The write is always refused.", False), ("Every write now drops the line.", False),
-    ("Every write over 64 bytes drops the line.", True),
+    ("Every write over 64 bytes drops the line.", True), ("Every write with `len > 64` drops the line.", True),
+    ("Every write longer than 64 bytes fails.", True), ("A write here is now always refused.", False),
+    ("Every write over the UART now fails.", False), ("Every write with this driver now fails.", False),
+    ("Every line is now dropped.", False), ("Each message is dropped.", False), ("Any write now fails here.", False),
+    ("Each byte is counted.", True),
     ("This doesn't happen on every call.", True), ("Until now `uart_send` always returned 0.", True),
     ("A long write now drops the line.", True)])
 def test_an_effect_under_a_condition_does_not_happen_every_time(uart, text, ok):
@@ -834,6 +842,14 @@ def test_an_effect_under_a_condition_does_not_happen_every_time(uart, text, ok):
     free = _changed(uart, cause={"when": "", "conditional": False})
     problems = _check(free, _join(free, uart.refused, "logger_write", "copes", text))[1]
     assert not any("only happens under" in p.reason for p in problems)
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("It always gets `-2` now.", False), ("It always sends 1 byte.", True), ("It always passes 1.", True),
+    ("The result it throws away is still always 0.", True), ("The line is always dropped.", False)])
+def test_always_may_tell_what_a_caller_passes_that_the_effect_cannot_reach(uart, text, ok):
+    got = _check(uart, _join(uart, uart.refused, "logger_flush", "ignores", text))[1]
+    assert (not any("only happens under" in p.reason for p in got)) is ok, got
 
 
 def test_a_long_sentence_of_now_is_a_slip(uart):
@@ -847,6 +863,11 @@ def test_a_long_sentence_of_now_is_a_slip(uart):
     ("add(-DLIMIT=1)", "`LIMIT 1`", True), ("add(-DLIMIT)", "`LIMIT`", True), ("#define LIMIT 2", "`LIMIT=1`", False),
     ("if (LIMIT - 1)", "`LIMIT=-1`", False), ("#define LIMIT 1 << 4", "`LIMIT=1`", False), ("LIMIT = 1.5", "`LIMIT=1`", False),
     ("LIMIT = 1;", "`LIMIT=1`", True),
+    ("s = { .LIMIT = 1 };", "`LIMIT=1`", True), ("enum { LIMIT = 1 }", "`LIMIT=1`", True), ("a[LIMIT = 1]", "`LIMIT=1`", True),
+    ("Set LIMIT=1.", "`LIMIT=1`", True), ("Set LIMIT=1. Then build.", "`LIMIT=1`", True), ("Use `LIMIT=1` here", "`LIMIT=1`", True),
+    ("LIMIT = 1 \\", "`LIMIT=1`", True), ("LIMIT = 64u;", "`LIMIT=64`", True), ("LIMIT = 64UL;", "`LIMIT=64`", True),
+    ("LIMIT = 0x1f;", "`LIMIT=0x1`", False), ("LIMIT=1 << 4;", "`LIMIT=1`", False), ("LIMIT=1  + n;", "`LIMIT=1`", False),
+    ("LIMIT=1.5", "`LIMIT=1`", False), ("cc -DLIMIT=1 -O2 a.c", "`LIMIT=1`", True),
     ("LIMIT = 1 + n;", "`LIMIT=1`", False), ("cc -DLIMIT=1 a.c", "`LIMIT=1`", True),
     ("#define LIMIT 1 /* one */", "`LIMIT=1`", True), ("set(LIMIT 1)", "`LIMIT=1`", True), ("f(LIMIT 1)", "`LIMIT=1`", False),
     ("if (LIMIT == 1)", "`LIMIT=1`", False), ("return 0;", "`return 0`", True), ("LIMIT = 1.5", "`LIMIT=1.5`", True),

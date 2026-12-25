@@ -121,15 +121,21 @@ _OPEN_POINT = re.compile(r" ?(?:why\b|(?:(?:the|a|any|no) )?reasons?\b|what (?:p
                          r"|what (?:\S+ ){1,6}?(?:means?|stands? for|(?:is|are|was|were) (?:\w+ )?for)\b"
                          r"|which values? (?:\S+ ){1,4}?(?:can|may)\b"
                          r"|whether (?:\S+ ){1,8}?(?:should|(?:is|are|was|were) (?:\w+ )?(?:meant|intended))\b)", re.I)
-# where to look: what the question right behind the verb asks claims nothing; "why" and "that" take something for true
-_ASKED = re.compile(r"\w+(?: (?:at|for|in|into|through))? (?:whether|if|who|which|what|how)\b.*?"
-                    r"(?=[,:;]|\b(?:because|since|as)\b|$)", re.I)
+# "when the file is missing" says it of no file
+_SUPPOSED = re.compile(r"\b(?:when|if|whether|where|while)\b[^,:;]*", re.I)
+# where to look: what the question right behind the verb asks claims nothing; "why", "how" and "that" take something for true
+_ASKED = re.compile(r"\w+(?: (?:at|for|in|into|through))? (?:whether|if|who|which|what)\b.*?"
+                    r"(?=[,:;]|\b(?:because|since|as|and|when|where|while)\b|$)", re.I)
 # "on every call", said of an effect that happens only under a condition; "every write over 64 bytes" names one
-_EVERY_TIME = re.compile(r"\b(?:every|each|all) (?:single )?(?:calls?|times?|writes?|reads?|runs?|sends?|uses?|opens?|loads?"
-                         r"|saves?|requests?|attempts?|operations?)\b"
-                         r"(?! (?:over|above|below|under|past|beyond|longer|larger|shorter|smaller|of more|of less|with|whose)\b)"
-                         r"|\balways\b", re.I)
-_ALWAYS_WAS = re.compile(r"(?<!\bis )(?<!\bare )(?<!\bbe )always (?:\w+ed|was|were|gave|sent)\b", re.I)
+_EVERY_TIME = re.compile(r"\b(?:every|each|all|any) (?:single )?(?:calls?|times?|writes?|reads?|runs?|sends?|uses?|opens?|loads?"
+                         r"|saves?|requests?|attempts?|operations?|lines?|messages?)\b"
+                         r"(?! (?:over|above|below|under|past|beyond|longer|larger|shorter|smaller|of|with|whose)"
+                         r"(?: \w+){0,2}? (?:-?\d|x{3,}))|\balways\b", re.I)
+# "always" about the time before; and about what a caller passes in
+_ALWAYS_WAS = re.compile(r"always (?:\w+ed|was|were|gave|sent)\b", re.I)
+_IS = re.compile(r"\b(?:is|are|be|been|being|gets?)(?: \w+)? $", re.I)
+_NOW = re.compile(r"(?<!\buntil )\bnow\b", re.I)
+_ALWAYS_PASSES = re.compile(r"always (?:sends?|pass(?:es)?|gives?|writes?|asks? for)\b", re.I)
 _POINTS = re.compile(r"(?:Check|Look|See|Find|Search|Compare|Confirm|Read|Trace|Follow|Test)\b")
 READ = "in the code this review has read"
 READ_NOT_TESTS = "in the code outside tests that this review has read"
@@ -217,21 +223,25 @@ def check_slip(text: str) -> str:
     """What is wrong with a text on what is worth checking: it says where to look, never that something isn't there."""
     if not points(text):
         return 'doesn\'t start with what to look at: "Check whether …"'
-    if _NOT_THERE.search(mask(text)) or any(_MISSING.search(mask(held(s))) for s in sentences(text)):
+    if _NOT_THERE.search(mask(text)) or any(_MISSING.search(_SUPPOSED.sub("", mask(held(s)))) for s in sentences(text)):
         return "says that something isn't there or isn't shown; say only where to look"
     return ""
 
 
 def every_time(sentence: str, cannot: bool) -> str:
     """The words by which a sentence says that something happens on every call; "" when it denies that. "Always" may tell of
-    the time before, or of a place that the effect can't reach (`cannot`)."""
+    the time before or, at a place that the effect can't reach (`cannot`), of what is passed in or stays as it was."""
     bare = mask(sentence)
-    for m in _EVERY_TIME.finditer(bare):
-        if re.search(r"(?:\bnot|n't)(?: \w+){0,2} $", bare[:m.start()], re.I) or \
-                m.group().lower() == "always" and (cannot or _ALWAYS_WAS.match(bare, m.start())):
-            continue
-        return m.group()
-    return ""
+
+    def fine(m: re.Match) -> bool:
+        before = bare[:m.start()]
+        if re.search(r"(?:\bnot|n't)(?: \w+){0,2} $", before, re.I):
+            return True
+        if m.group().lower() != "always":
+            return False
+        was = _ALWAYS_WAS.match(bare, m.start()) and not _IS.search(before) and not _NOW.search(bare)
+        return bool(was or cannot and (_ALWAYS_PASSES.match(bare, m.start()) or before.lower().endswith("still ")))
+    return next((m.group() for m in _EVERY_TIME.finditer(bare) if not fine(m)), "")
 
 
 def our_limit(sentence: str) -> int | None:

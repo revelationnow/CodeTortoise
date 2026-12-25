@@ -182,7 +182,8 @@ _JOINED = re.compile(r"\w*[^\W_]_\w+|\w+(?:(?:::|->)\w+)+|\b[a-z]+[A-Z]\w*|\b(?:
                      r"|\b[^\W\d]\w+(?:\.[^\W\d]\w+)+")
 # NAME=1, NAME 1, -DNAME=1
 _SETTING = re.compile(r"(?:-D ?)?(?P<name>[^\W\d]\w*)(?:(?P<sign> ?= ?| )(?P<value>-?\w+(?:\.\w+)?|\"[^\"]*\"))?")
-_VALUE_ENDS = r"(?=\s*(?:$|[,;)\"']|//|/\*))"
+_VALUE_ENDS = r"""(?=[ \t]*(?:$|[,;)}\]"'`]|//|/\*|\\\s*$|\.(?:\s|$)))"""
+_NO_MORE = r"(?=\s)(?![ \t]+(?!//|/\*)[-+*/%<>=&|^?])"      # a space, and no operator that goes on with the value
 _LISTED_ID = re.compile(r"[A-Z]\d+")                    # only one the prompt lists counts as ours
 _ASIDE = re.compile(r"\s*[(\[]((?:[A-Z]\d+)(?:(?:,| and|, and|;)\s*[A-Z]\d+)*)[)\]]")
 _CL = re.compile(r"\bCLs?\s*#?(\d+)", re.I)
@@ -216,8 +217,11 @@ class Shown:
     def set_to(self, name: str, value: str) -> bool:
         """Whether a line shown gives a name this very value, whichever way it writes them."""
         n, v = re.escape(name), re.escape(value)
-        return re.search(rf"#\s*define\s+{n}\s+{v}{_VALUE_ENDS}|(?:(?<!\w)|(?<!\w)-D){n}(?:={v}(?:(?=\s)|{_VALUE_ENDS})"
-                         rf"|\s*=\s*{v}{_VALUE_ENDS})|\bset\s*\(\s*{n}\s+{v}(?=[\s)])", self.asked.shown, re.M) is not None
+        if value.lstrip("-")[:1].isdigit():                # 64u is 64, but 0x1f isn't 0x1
+            v += "[uUlL]*" if "x" in value.lower() else "[uUlLfF]*"
+        return re.search(rf"#\s*define\s+{n}\s+{v}{_VALUE_ENDS}|(?<!\w)-D{n}={v}(?=\s)"
+                         rf"|(?:(?<!\w)|(?<!\w)-D){n}(?:={v}(?:{_NO_MORE}|{_VALUE_ENDS})|\s*=\s*{v}{_VALUE_ENDS})"
+                         rf"|\bset\s*\(\s*{n}\s+{v}(?=[\s)])", self.asked.shown, re.M) is not None
 
     def unseen(self, text: str) -> list[str]:
         """The names, expressions and quotations that weren't shown. Whole words count: `send` isn't shown by `uart_send`."""
