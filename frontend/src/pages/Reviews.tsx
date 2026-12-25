@@ -112,7 +112,8 @@ export default function Reviews() {
 }
 
 /** New review (spec 2026-10-31 §9): with several workspaces owned, a picker of them (the last used first); `only`: the one
- * workspace owned, while the list loads. */
+ * workspace owned, while the list loads. The picked workspace's `ai` says what the form promises: unknown until listed, so
+ * the form then shows neither the design context box nor what opens. */
 function StartReview({ owned, only }: { owned: WorkspaceRow[] | null; only?: number }) {
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
@@ -122,16 +123,18 @@ function StartReview({ owned, only }: { owned: WorkspaceRow[] | null; only?: num
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const cls = parseCls(text);
-  const chars = [...context.trim()].length;          // what the server counts of it: characters, as sent (trimmed)
   const choices = owned ?? [];
   const target = choices.length > 1 ? picked ?? choices[0].id : choices[0]?.id ?? only;
+  const ai = choices.find((w) => w.id === target)?.ai;
+  const design = ai ? context.trim() : "";           // what is sent: nothing typed into a box since taken away
+  const chars = [...design].length;                  // what the server counts of it: characters, as sent (trimmed)
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);                                // a new attempt clears the last refusal, so a repeat is told again
     try {
-      const r = await api.createReview(cls, title.trim() || undefined, target, context.trim() || undefined);
+      const r = await api.createReview(cls, title.trim() || undefined, target, design || undefined);
       if (target !== undefined) savePref(keys.lastWorkspace, target);
       navigate(`/r/${r.id}`);
     } catch (err) {
@@ -156,18 +159,21 @@ function StartReview({ owned, only }: { owned: WorkspaceRow[] | null; only?: num
       <label>Changelists (shelved or submitted)
         <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="12345 12346" />
       </label>
-      <div className="hint">{cls.length ? `Will analyse: ${cls.join(", ")}` : "Enter one or more CL numbers."}</div>
+      <div className="hint">{cls.length ? `Will ${ai ? "analyse" : "review"}: ${cls.join(", ")}` : "Enter one or more CL numbers."}</div>
       <label>Title (optional)<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-      <label>Design context (optional)
-        <textarea rows={3} value={context} onChange={(e) => setContext(e.target.value)}
-                  placeholder="What the change is for, and what the code can't say" />
-      </label>
-      <div className="hint">The AI's opening reads it; checks never do. More can be added later from the review's ⋯ menu.</div>
-      {chars > 0 && <div className={`hint rv-ctx-count${chars > CAP ? " over" : ""}`}>
-        {chars.toLocaleString("en-US")} of {CAP.toLocaleString("en-US")} characters</div>}
+      {ai && <>
+        <label>Design context (optional)
+          <textarea rows={3} value={context} onChange={(e) => setContext(e.target.value)}
+                    placeholder="What the change is for, and what the code can't say" />
+        </label>
+        <div className="hint">The AI's opening reads it; checks never do. More can be added later from the review's ⋯ menu.</div>
+        {chars > 0 && <div className={`hint rv-ctx-count${chars > CAP ? " over" : ""}`}>
+          {chars.toLocaleString("en-US")} of {CAP.toLocaleString("en-US")} characters</div>}
+      </>}
       {error && <div className="err" role="alert">{error}</div>}
       <button className="go" disabled={!cls.length || busy || chars > CAP}>{busy ? "Starting…" : "Start review"}</button>
-      <div className="hint">The board opens on its own when the analysis finishes.</div>
+      {ai !== undefined && <div className="hint">
+        {ai ? "The review opens on its own when the analysis finishes." : "The changes open as soon as they are read."}</div>}
     </form>
   );
 }

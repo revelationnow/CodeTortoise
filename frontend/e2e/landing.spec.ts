@@ -1,5 +1,5 @@
 import { devices, expect } from "@playwright/test";
-import { login, railReady, startReview, test } from "./helpers";
+import { hold, login, railReady, startReview, test } from "./helpers";
 
 test.describe("desktop", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -54,6 +54,58 @@ test.describe("desktop", () => {
     await page.goto("/new");
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { name: "Review a change" })).toBeVisible();
+  });
+
+  test("where the analysis runs, the start form has the design context box and says the review opens after it", async ({ page }) => {
+    await login(page);
+    const form = page.locator(".rv-hello form");
+    await expect(form.getByLabel("Design context (optional)")).toBeVisible();
+    await expect(form.locator(".hint").last()).toHaveText("The review opens on its own when the analysis finishes.");
+    await form.getByLabel("Changelists (shelved or submitted)").fill("101 102");
+    await expect(form).toContainText("Will analyse: 101, 102");
+  });
+
+  test("until the workspaces are listed, the form promises neither the box nor what opens", async ({ page }) => {
+    await login(page);
+    const { held, release } = await hold(page, "**/api/workspaces");
+    await page.reload();
+    await held;
+    const form = page.locator(".rv-hello form");
+    await form.getByLabel("Changelists (shelved or submitted)").fill("101 102");
+    await expect(form).toContainText("Will review: 101, 102");
+    await expect(form.getByLabel("Design context (optional)")).toHaveCount(0);
+    await expect(form).not.toContainText(/opens? /);
+    release();
+    await expect(form.getByLabel("Design context (optional)")).toBeVisible();
+    await expect(form).toContainText("The review opens on its own when the analysis finishes.");
+  });
+
+  test("the form follows the picked workspace, and keeps text for a box it doesn't show to itself", async ({ page }) => {
+    const one = { server: "local", vcs: "git", ready: true, reason: "", is_owner: true, can_manage: false, client: "c" };
+    await page.route("**/api/workspaces", (route) => route.fulfill({ json: [
+      { ...one, id: 1, name: "analysed", seed: true, ai: true }, { ...one, id: 2, name: "plain", seed: false, ai: false }] }));
+    let sent: Record<string, unknown> | undefined;
+    await page.route("**/api/reviews", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      sent = route.request().postDataJSON();
+      return route.fulfill({ status: 500, json: { detail: "not this time" } });
+    });
+    await login(page);
+    const form = page.locator(".rv-hello form"), box = form.getByLabel("Design context (optional)");
+    const pick = form.getByLabel("Workspace"), start = form.getByRole("button", { name: "Start review" });
+    await form.getByLabel("Changelists (shelved or submitted)").fill("101");
+    await pick.selectOption("analysed");
+    await box.fill("x".repeat(12_001));                               // over the limit: it holds the button back
+    await expect(start).toBeDisabled();
+    await pick.selectOption("plain");
+    await expect(box).toHaveCount(0);
+    await expect(form).toContainText("The changes open as soon as they are read.");
+    await expect(form.locator(".rv-ctx-count")).toHaveCount(0);
+    await start.click();
+    await expect(form.getByRole("alert")).toHaveText("not this time");
+    expect(sent).toEqual({ cls: [101], workspace_id: 2 });
+    await pick.selectOption("analysed");
+    await expect(box).toHaveValue("x".repeat(12_001));                // still there where it is read
   });
 
   test("viewers who are not the owner see a welcome instead of the form", async ({ page }) => {

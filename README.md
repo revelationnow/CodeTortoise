@@ -1,6 +1,11 @@
 # CodeTortoise
 
-Deep, layered code review for C/C++ Perforce changelists. CodeTortoise turns one or more CLs into a **review board**:
+Code review for C/C++ Perforce changelists, one or several together. Without an AI configured, a review is the
+**Changes** page: each changelist, its files, each file's diff and the comments, with a **Viewed** tick of your own on
+each file. It shows no analysis.
+
+With an AI, CodeTortoise also analyses the change, and the AI writes about what it finds. The rest of this introduction
+describes such a review. It turns the CLs into a **review board**:
 a lensed map of the call graph, by architectural layer or by call depth, with numbered **flows** that trace
 *entry → change → where the side effect lands*. The board covers contract changes (new return values a caller
 ignores), state changes (fields written through local pointer/reference aliases and who reads them) and signature
@@ -79,7 +84,12 @@ uv run --project backend codetortoise serve --config /tmp/tortoise-demo/tortoise
 # open http://127.0.0.1:8765, sign in as "demo", and review CLs "101 102" from the landing page
 ```
 
-Headless run, which prints the findings: `uv run --project backend codetortoise review --config /tmp/tortoise-demo/tortoise.yaml 101 102`
+The demo has no AI, so the review opens the **Changes** page. To add a model, add an `llm` block with `base_url` and
+`model` to `/tmp/tortoise-demo/tortoise.yaml` (see [Every setting](#every-setting)), set `TORTOISE_LLM_KEY` if your
+endpoint needs a key, and restart `serve`. **Re-run** a review to analyse it.
+
+To see what the detectors find without an AI, run a review headless. It always runs the full analysis and prints the
+findings: `uv run --project backend codetortoise review --config /tmp/tortoise-demo/tortoise.yaml 101 102`
 
 One server hosts any number of workspaces: the one in `tortoise.yaml` is the first, and its owner adds more on the
 **Workspaces** page (see [More workspaces on one server](#5-more-workspaces-on-one-server)).
@@ -99,7 +109,7 @@ Perforce call goes through a read-only allowlist: `describe`, `print`, `where`, 
 | A Perforce user for the **owner** | The owner is the person who runs the server and creates reviews. Their `read` access defines everything the app can show (see [Access and protections](#access-and-protections)). |
 | A synced **base workspace** on this host | A normal client whose `Root` is on local disk. Sync it to the revisions your changes are based on, typically the head of the branch under review. CodeTortoise compares each CL's base revision with the workspace's have revision and warns about drift. |
 | `compile_commands.json` for that workspace | It tells libclang how each file is compiled. See [Compile database](#compile-database). |
-| Optional: Swarm URL, LLM endpoint | Neither is required; both degrade gracefully. |
+| Optional: Swarm URL, LLM endpoint | Neither is required. Without an LLM endpoint, a review is its changes and comments. |
 
 ### 2. Prepare the environment the server runs in
 
@@ -182,7 +192,8 @@ Whether you start from `init` or from scratch, check these values in order.
    set `public_url` to the address colleagues open, and set `tls_cert` and `tls_key` so sign-ins aren't sent in plain
    text. `data_dir` holds the database and caches; back it up.
 7. **Optional: `swarm.url` and `llm`.** Add Swarm to read and post Swarm reviews. Add an `llm`
-   endpoint for AI-written narratives; code is sent to it (see [LLM and data egress](#llm-and-data-egress)).
+   endpoint for analysed reviews with AI-written text; code is sent to it
+   (see [LLM and data egress](#llm-and-data-egress)).
 
 #### Minimal example
 
@@ -233,7 +244,7 @@ toolchain:
                                     #   files, after the compiler's own (relative ones from the workspace root)
 swarm:
   url: "https://swarm.example.com"  # optional
-llm:                                # optional; without it, narratives use built-in templates
+llm:                                # optional; without an AI a review is its changes and comments
   base_url: "https://llm.example.com/v1"
   model: "your-model"
   api: chat                         # chat (OpenAI-compatible /chat/completions), responses (OpenAI Responses API)
@@ -267,6 +278,7 @@ analysis:
   walk_depth: 2                     # unchanged calls a walk-through shows either side of a changed function
   max_walks: 6                      # walk-throughs per review
   design: true                      # false: no design overview (no walk-throughs, no condition fold)
+  without_ai: changes               # full: with no AI configured, still run the analysis (built-in text, no AI's)
 ```
 
 A **shared sink** is a field like a log buffer, a trace ring or a statistics counter that so many functions touch that a
@@ -286,8 +298,8 @@ uv run --project backend codetortoise serve --config tortoise.yaml
 ```
 
 Open **Workspaces**, then your workspace's **Health**, as the owner. Reviews can only be created when the hard checks pass: workspace root,
-`p4 client` (Root matches), `compile_commands`, and libclang. The LLM endpoint, the driver query and Swarm are warnings
-only. After a restart, the owner signs in once in the browser; that sign-in also gives CodeTortoise the owner's Swarm
+`p4 client` (Root matches), `compile_commands`, and libclang. This holds without an AI too. The LLM endpoint, the
+driver query and Swarm are warnings only. After a restart, the owner signs in once in the browser; that sign-in also gives CodeTortoise the owner's Swarm
 access (the ticket is kept in memory only).
 
 Colleagues open the shared link and sign in with their own Perforce credentials. The app checks them with
@@ -525,8 +537,9 @@ another host.
 With `llm` configured, snippets of changed functions and their callers, plus the analysis findings, are sent to that
 endpoint. Use an on-prem or contractually approved endpoint: any OpenAI-compatible server (vLLM, LM Studio, Azure
 OpenAI, …) with `api: chat`, the OpenAI Responses API with `api: responses`, or the Anthropic Messages API with
-`api: messages`. `llm.strong` takes the same `api` and `max_output_tokens` keys. Leave `llm` out to keep everything on the host. Reviews then use deterministic text and still show every
-flow and annotation.
+`api: messages`. `llm.strong` takes the same `api` and `max_output_tokens` keys. Leave `llm` out to keep everything on
+the host. A review is then its changes and comments; with `analysis.without_ai: full` it still shows every flow and
+annotation, in built-in text.
 
 LLM text follows a house style: the Microsoft Writing Style Guide (you, active voice, short sentences, plain words) and
 one Diátaxis mode per output (narratives and explanations are explanation, verification steps are a how-to, flow
@@ -537,8 +550,8 @@ favour of the deterministic text, and the LLM stage says how many outputs were d
 
 A function that newly writes a field other code uses is a *side effect*: normal, and shown neutral. When a review runs
 the AI judges up to `upfront_side_effects` of them and marks one red only when the code shows a clear hazard or breaks
-an assumption other code makes, with its reason; **Explain** in a side effect's `Explain ▾` menu judges it too. Without
-an AI they stay neutral, marked "not yet assessed".
+an assumption other code makes, with its reason; **Explain** in a side effect's `Explain ▾` menu judges it too. With
+`without_ai: full` and no AI, they stay neutral, marked "not yet assessed".
 
 When a review runs, the AI writes only the change summary and the first `upfront_flows` flow narratives. Everything
 else is written when someone asks, once, and shown to everyone: **Explain** in a flow's or a finding's `Explain ▾`

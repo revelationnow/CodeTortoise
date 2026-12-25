@@ -51,6 +51,22 @@ test("without AI a review is its changelists, files and comments", async ({ page
   await expectNamed(page);
 });
 
+test("the start form promises the changes, with no design context box, and the finished row has no risk", async ({ page }) => {
+  await login(page);
+  const form = page.locator(".rv-hello form"), title = "plain row without a risk";
+  await expect(form.locator(".hint").last()).toHaveText("The changes open as soon as they are read.");
+  await expect(form.getByLabel("Design context (optional)")).toHaveCount(0);
+  await form.getByLabel("Changelists (shelved or submitted)").fill("101 102");
+  await expect(form).toContainText("Will review: 101, 102");
+  await form.getByLabel("Title (optional)").fill(title);
+  await form.getByRole("button", { name: "Start review" }).click();
+  await expect(files(page).getByRole("link").first()).toBeVisible({ timeout: 60_000 });
+  await page.goto("/");
+  const row = page.locator(".rv-list .rv-row", { hasText: title }).first();
+  await expect(row.locator(".rv-status")).toHaveText("done", { timeout: 60_000 });
+  await expect(row.locator(".rv-risk, .rv-headline")).toHaveCount(0);
+});
+
 test("a line comment, its reply and Resolve work and survive a reload", async ({ page }) => {
   await startChanges(page, ALL);
   const uart = diff(page, "driver/uart.c in CL 101");
