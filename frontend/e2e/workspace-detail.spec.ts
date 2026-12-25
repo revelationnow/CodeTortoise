@@ -33,7 +33,7 @@ test.describe("desktop", () => {
     await startReview(page);
     await openIndex(page, "Files");
     await expect.poll(() => lists.length).toBeGreaterThan(0);
-    expect(lists[0]).toEqual(["action", "base_rev", "cls", "depot", "local"]);
+    expect(lists[0]).toEqual(["action", "base_rev", "cls", "depot", "local", "per_cl"]);
     expect(texts).toEqual([]);
     await page.getByRole("link", { name: "Open uart.c's diff" }).click();
     const panel = page.getByRole("complementary", { name: "Code: uart.c" });

@@ -24,6 +24,8 @@ interface Props {
   /** Which root comments belong here (default: same kind and anchor fields). */
   match?: (c: Comment) => boolean;
   autoFocus?: boolean;
+  /** What the compact view's button says. */
+  add?: string;
 }
 
 /** What a refused action says, under the thread or composer it came from: the server's own words, else the action's sentence.
@@ -51,12 +53,12 @@ function Failure({ said }: { said: string | null }) {
 /** All threads for one anchor plus a composer. A comment, reply, Resolve, Reopen, delete or edit the server refuses says so beside
  * the thread or composer it came from, and a draft stays in its box. One it took, whose list will not reload, says that instead,
  * and the draft goes. */
-export default function Comments({ reviewId, comments, kind, anchor, onChange, compact, match, autoFocus }: Props) {
+export default function Comments({ reviewId, comments, kind, anchor, onChange, compact, match, autoFocus, add = "+ comment" }: Props) {
   const roots = comments.filter((c) => c.parent_id === null && (match ? match(c) : anchorMatches(c, kind, anchor)));
   const [open, setOpen] = useState(!compact);
   const post = useFailure(onChange);
   if (!open && roots.length === 0)                  // a thread that arrives later (an Ask…) shows without a click
-    return <button className="link small" onClick={() => setOpen(true)}>+ comment</button>;
+    return <button className="link small" onClick={() => setOpen(true)}>{add}</button>;
   return (
     <div className="comments">
       {roots.map((root) => (
@@ -70,7 +72,8 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
   );
 }
 
-function Thread({ root, replies, reviewId, onChange }: { root: Comment; replies: Comment[]; reviewId: number; onChange: Reload }) {
+/** One thread, with Reply and Resolve: also for a list of threads with no place to start another. */
+export function Thread({ root, replies, reviewId, onChange }: { root: Comment; replies: Comment[]; reviewId: number; onChange: Reload }) {
   const act = useFailure(onChange);                  // a reply, Resolve or Reopen that was refused
   return (
     <div className={`thread ${root.resolved ? "resolved" : ""}`}>

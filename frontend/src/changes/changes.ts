@@ -1,6 +1,7 @@
 /** What the Changes page shows (spec 2026-12-24-guided-read): a review's CLs, their files, and where each comment
  * lands. Pure, so it is tested without the page. */
-import type { AnchorKind, ChangedFile, ClRow, Comment } from "../api";
+import type { AnchorKind, ChangedFile, ClRow, Comment, PerCl } from "../api";
+import { codeItems, type Line, lineKey, type Side } from "../board/codeRows";
 import type { ReadTicks } from "../reading/plan";
 
 /** One file as one CL changed it. */
@@ -30,6 +31,29 @@ export function nextFile(groups: ClGroup[], from: FileAt): FileAt | null {
   return i < 0 ? null : all[i + 1] ?? null;
 }
 
+/** The folder every file is under ("//depot/fw/"), which their names on the page leave out; "" when they share none. */
+export function sharedFolder(files: ChangedFile[]): string {
+  const up = (path: string) => path.slice(0, path.lastIndexOf("/", path.length - 2) + 1);
+  let folder = files.length ? up(files[0].depot) : "";
+  for (const f of files) while (!f.depot.startsWith(folder)) folder = up(folder);
+  return folder === "//" ? "" : folder;
+}
+
+/** What one CL did to a file: the review's own word for it, or, for a file several CLs touch, what this CL's texts show. */
+export function actionOf(file: ChangedFile, step: PerCl): string {
+  if (file.cls.length < 2) return file.action;
+  return !step.before && step.after ? "add" : step.before && !step.after ? "delete" : "edit";
+}
+
+/** What to say of a CL's change to a file when no line differs, as the server counts them (linediff.py: line endings and
+ * the final newline aside); null: there are lines to show. */
+export function unchangedNote(before: string, after: string): string | null {
+  const lines = (text: string) => text.replace(/\r\n?/g, "\n").replace(/([^\n])$/, "$1\n");
+  if (!before && !after) return "This file is empty.";
+  if (lines(before) !== lines(after)) return null;
+  return before === after ? "This changelist left the file's text as it was." : "Only line endings or the final newline changed.";
+}
+
 /** The depot path a line or file comment names. M1 line anchors used `depot`; a file thread is matched by `path` only. */
 function pathOf(c: Comment): string | undefined {
   const p = c.anchor_kind === "line" ? c.anchor.path ?? c.anchor.depot : c.anchor_kind === "file" ? c.anchor.path : undefined;
@@ -42,8 +66,8 @@ export function placeOf(c: Comment, files: ChangedFile[]): FileAt | null {
   const depot = pathOf(c), file = files.find((f) => f.depot === depot);
   if (!file || file.cls.length === 0) return null;
   const at = (cl: number): FileAt => ({ depot: file.depot, cl });
-  if (c.anchor_kind === "file") return at(Math.min(...file.cls));
   const { side, line, cl } = c.anchor;
+  if (c.anchor_kind === "file") return at(file.cls.includes(cl as number) ? cl as number : Math.min(...file.cls));
   if ((side !== "new" && side !== "old") || typeof line !== "number") return null;      // no diff row would draw it
   if (cl != null) return file.cls.includes(cl as number) ? at(cl as number) : null;
   // made on the combined diff: its new side is the last CL's text, its old side the first CL's
@@ -77,6 +101,27 @@ export function commentsAt(comments: Comment[], files: ChangedFile[], at: FileAt
   return comments.filter((c) => here.has(c.parent_id ?? c.id)).map((c) =>
     // the diff matches a line thread by its CL (lib/anchors onLine)
     c.parent_id === null && c.anchor_kind === "line" && c.anchor.cl == null ? { ...c, anchor: { ...c.anchor, cl: at.cl } } : c);
+}
+
+const threadKey = (c: Comment) => lineKey(c.anchor.side as Side, c.anchor.line as number);
+const lineRoots = (here: Comment[]) => here.filter((c) => c.parent_id === null && c.anchor_kind === "line");
+
+/** The rows (indices into `lines`) with a thread, of `here` from `commentsAt`: the changes view never folds them. */
+export function threadRows(here: Comment[], lines: Line[]): Set<number> {
+  const keys = new Set(lineRoots(here).map(threadKey));
+  return new Set(lines.flatMap((l, i) => (l.n !== null && keys.has(lineKey("new", l.n)) ? [i] : [])));
+}
+
+/** The line threads of `here` the code view draws under no row, each with the line it was on: an old line a later CL
+ * removed is a context line in this CL's diff, a re-run can shorten the file, and side by side a removed line shares
+ * its replacement's row. */
+export function offDiff(here: Comment[], lines: Line[], mode: "unified" | "split"): { root: Comment; about: string }[] {
+  const roots = lineRoots(here);
+  if (!roots.length) return [];
+  const drawn = new Set(codeItems(lines, mode, [], new Set(roots.map(threadKey)))
+    .flatMap((i) => (i.kind === "thread" ? [lineKey(i.side, i.no)] : [])));
+  return roots.filter((c) => !drawn.has(threadKey(c)))
+    .map((root) => ({ root, about: `on ${root.anchor.side === "old" ? "old " : ""}line ${root.anchor.line}` }));
 }
 
 export function viewedText(groups: ClGroup[], ticks: ReadTicks | null): string {

@@ -1,9 +1,8 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, errorText } from "../api";
 import { useViewer } from "../viewer";
 import { SeverityBadge } from "../components/Badges";
 import Markdown from "../components/Markdown";
+import SwarmPanel from "../components/SwarmPanel";
 import { descriptionParts, plainTitle } from "../lib/markdown";
 import { tidy } from "../lib/tidy";
 import { clRewrites, gapText } from "../reading/story";
@@ -16,7 +15,6 @@ import { Ticks } from "./NameText";
  * and findings drawn from it. */
 export default function ClPage({ cl }: { cl: number }) {
   const ws = useWs(), d = ws.data, me = useViewer();
-  const [msg, setMsg] = useState<{ text: string; failed?: boolean } | null>(null);
   const c = d.detail!.cls.find((x) => x.cl === cl)!;
   const { title, body: rest } = descriptionParts(c.description ?? "");
   const files = d.about?.tree.flatMap((t) => t.files).filter((f) => f.cls.includes(cl)) ?? [];
@@ -31,10 +29,6 @@ export default function ClPage({ cl }: { cl: number }) {
     return <><Link className="mono" to={ws.link(ws.opened({ file: r.file, line: r.line, all: true }))} title={label} aria-label={label}>{name}</Link>
       {" "}({r.lines} line{r.lines === 1 ? "" : "s"})</>;
   };
-  const run = (act: () => Promise<unknown>, ok: string, failed: string) => {    // a new press clears the last answer; `failed`: said when the server says nothing
-    setMsg(null);
-    act().then(() => { setMsg({ text: ok }); d.loadDetail(); }).catch((e) => setMsg({ text: errorText(e, failed), failed: true }));
-  };
   return (
     <div className="ws-page"><div className="ws-text ws-finding">
       <header className="ws-story-head">
@@ -42,27 +36,7 @@ export default function ClPage({ cl }: { cl: number }) {
         <p className="ws-story-meta"><span className="muted">{c.user}</span><span className="ws-badge">{c.status}</span></p>
         {rest && <Markdown className="ws-desc" text={rest} />}
       </header>
-      <section aria-labelledby="ws-swarm" className="ws-swarm">
-        <h3 id="ws-swarm">Swarm</h3>
-        {msg && <div className="banner" role={msg.failed ? "alert" : undefined}>{msg.text}</div>}
-        {c.swarm ? (
-          <p><a href={c.swarm.url} target="_blank" rel="noreferrer" title={`Open Swarm review ${c.swarm.id}`}>Review #{c.swarm.id}</a>{" "}
-            <span className="ws-badge">{c.swarm.state_label ?? c.swarm.state}</span>
-            {Object.keys(c.swarm.votes).length > 0 && <span className="muted small"> · votes {Object.entries(c.swarm.votes)
-              .map(([u, v]) => `${u} ${v > 0 ? "+" : ""}${v}`).join(", ")}</span>}</p>
-        ) : <p className="muted">No Swarm review.</p>}
-        {me?.is_owner && (
-          <p className="ws-tools">
-            <button onClick={() => run(() => api.swarmRefresh(d.id, cl), "Swarm state refreshed", "The Swarm state could not be refreshed.")}>Refresh</button>
-            {!c.swarm && c.status === "pending" && <button onClick={() => run(() => api.swarmCreate(d.id, cl), "Swarm review created",
-                                                                               "The Swarm review could not be created.")}>Create review</button>}
-            {c.swarm && <button onClick={() => run(() => api.swarmPost(d.id, cl).catch((e) => {
-              if (e.status === 409 && window.confirm("A summary was already posted. Post again?")) return api.swarmPost(d.id, cl, true);
-              throw e;
-            }), "Summary link posted to Swarm", "The summary link could not be posted to Swarm.")}>Post summary link</button>}
-          </p>
-        )}
-      </section>
+      <SwarmPanel reviewId={d.id} row={c} isOwner={!!me?.is_owner} onChange={d.loadDetail} />
       <section aria-labelledby="ws-clf">
         <h3 id="ws-clf">Files in this CL</h3>
         {files.length ? <ul className="ws-fx">{files.map((f) => (

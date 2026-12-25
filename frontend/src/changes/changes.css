@@ -1,0 +1,53 @@
+/* The Changes page (spec 2026-12-24-guided-read §4): the files on the left, one file's diff and the comments on the right.
+   The page is a size container, so the file list can be as tall as what is on screen under the top bar and any banner. */
+.ch-page { container-type: size; overflow-wrap: anywhere; }
+.ch-in { max-width: 1180px; margin: 0 auto; padding: 26px 28px 60px; }
+.ch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.ch-head h1 { font-size: 25px; line-height: 1.25; margin: 0; min-width: 0; text-wrap: balance; }
+.ch-where, .ch-viewed { color: var(--muted); }
+.ch-viewed { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ch-refused { flex-basis: 100%; margin: 0; }
+.ch-lead { margin: 6px 0 0; font-size: 15px; }
+.ch-lead .mono { font-size: .92em; }
+.ch-cols { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 34px; align-items: start; margin-top: 18px; }
+
+.ch-files { position: sticky; top: 16px; max-height: calc(100cqh - 32px); overflow: auto; }
+.ch-files ol, .ch-files ul { list-style: none; margin: 0; padding: 0; }
+.ch-files ol > li { margin-bottom: 20px; }
+.ch-files h2 { font-size: 15px; }
+.ch-title { margin: 0 0 5px; color: var(--muted); font-size: 13.5px; }
+.ch-desc { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.ch-files ul a { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 3px 8px; border-radius: 5px; font: 13px/1.5 var(--mono); text-decoration: none; }
+.ch-files ul a:hover { background: var(--gap-bg); }
+.ch-files ul a[aria-current] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ch-name { min-width: 0; }
+.ch-count { color: var(--muted); white-space: nowrap; }
+.ch-tick { margin-left: auto; color: var(--ok); font-weight: 700; }
+.ch-swarm { margin: 4px 0 0 8px; font-size: 13px; }
+.ch-swarm summary { color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.ch-swarm h3 { display: none; }                            /* the summary says it; the heading still names the section */
+
+.ch-main { min-width: 0; scroll-margin-top: 12px; }
+.ch-file { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: clip; }
+.ch-file-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 13px; border-bottom: 1px solid var(--line); }
+.ch-file-head h2 { font-size: 15px; min-width: 0; }
+.ch-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ch-check input { width: auto; margin: 0; }
+.ch-modes { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.ch-file-talk { padding: 4px 13px; border-bottom: 1px solid var(--line); }
+.ch-file-talk > .link { padding: 0; }
+.ch-file .bd-code { padding: 7px 0; }
+.ch-off { padding: 4px 13px 12px; border-top: 1px solid var(--line); }
+.ch-about { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.ch-whole { margin-top: 26px; padding: 14px 20px 18px; background: var(--surface); border: 2px solid var(--ink); border-radius: 10px; }
+
+@media (max-width: 760px) {
+  .ch-in { padding: 18px 16px 40px; }
+  .ch-head h1 { font-size: 24px; flex-basis: 100%; }
+  .ch-cols { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .ch-files { position: static; max-height: none; overflow: visible; }
+  .ch-main { min-height: 100cqh; }                         /* room to bring a short diff to the top of the screen */
+  .ch-check { margin-left: auto; }
+  .ch-modes { order: 1; flex-basis: 100%; }
+  .ch-whole { padding: 12px 14px 14px; }
+}

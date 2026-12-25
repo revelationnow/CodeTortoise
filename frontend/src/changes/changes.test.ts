@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { AnchorKind, ChangedFile, ClRow, Comment } from "../api";
 import { anchorMatches } from "../components/Comments";
 import { lineAnchor, onLine } from "../lib/anchors";
-import { clGroups, commentsAt, elsewhere, firstFile, nextFile, placeOf, tickKey, viewedText } from "./changes";
+import { lineDiff } from "../board/codeRows";
+import { actionOf, clGroups, commentsAt, elsewhere, firstFile, nextFile, offDiff, placeOf, sharedFolder, threadRows, tickKey, unchangedNote,
+  viewedText } from "./changes";
 
 const UART = "//d/uart.c", LOG = "//d/logger.c";
 const cl = (n: number) => ({ cl: n }) as ClRow;
@@ -40,6 +42,31 @@ describe("the changelists and their files", () => {
     expect(firstFile(clGroups(cls, []))).toBeNull();
   });
 
+  it("names files from the folder they share", () => {
+    expect(sharedFolder([file("//d/fw/a/x.c", 1), file("//d/fw/ab/y.c", 1)])).toBe("//d/fw/");
+    expect(sharedFolder([file("//d/fw/a/x.c", 1)])).toBe("//d/fw/a/");
+    expect(sharedFolder([file("//d/x.c", 1), file("//e/x.c", 1)])).toBe("");
+    expect(sharedFolder([])).toBe("");
+  });
+
+  it("says what one CL did to a file several CLs touch", () => {
+    const added = { ...file(LOG, 103, 104), action: "add" }, gone = { ...file(LOG, 103, 104), action: "delete" };
+    expect(actionOf(added, { cl: 103, before: "", after: "a\n" })).toBe("add");
+    expect(actionOf(added, { cl: 104, before: "a\n", after: "b\n" })).toBe("edit");
+    expect(actionOf(gone, { cl: 104, before: "a\n", after: "" })).toBe("delete");
+    expect(actionOf({ ...file(UART, 101), action: "move/add" }, { cl: 101, before: "", after: "a\n" })).toBe("move/add");
+  });
+
+  it("explains a diff with no differing line", () => {
+    const endings = "Only line endings or the final newline changed.";
+    expect(unchangedNote("a\r\nb\r\n", "a\nb\n")).toBe(endings);
+    expect(unchangedNote("a\nb", "a\nb\n")).toBe(endings);
+    expect(unchangedNote("a\n", "a\n")).toBe("This changelist left the file's text as it was.");
+    expect(unchangedNote("", "")).toBe("This file is empty.");
+    expect(unchangedNote("", "\n")).toBeNull();                      // a blank line came
+    expect(unchangedNote("a\n", "b\n")).toBeNull();
+  });
+
   it("counts the file diffs viewed, ignoring ticks on files no longer there", () => {
     const many = clGroups(cls, [file("//d/a.c", 101, 102, 103, 104, 105), file("//d/b.c", 101, 102, 103, 104)]);
     const ticks = { stories: [], checks: [], files: [tickKey({ depot: "//d/a.c", cl: 101 }), "101|//d/gone.c"] };
@@ -63,7 +90,12 @@ describe("where a comment shows", () => {
     expect(placeOf(comment("line", { depot: LOG, cl: null, side: "old", line: 3 }), files)).toEqual({ depot: LOG, cl: 103 });
   });
 
-  it("puts a file comment at the file's first CL, and no reply anywhere", () => {
+  it("puts a file comment at the CL it names when that CL touches the file, else at the first", () => {
+    expect(placeOf(comment("file", { path: LOG, cl: 105 }), files)).toEqual({ depot: LOG, cl: 105 });
+    expect(placeOf(comment("file", { path: LOG, cl: 101 }), files)).toEqual({ depot: LOG, cl: 103 });
+  });
+
+  it("puts a file comment without a CL at the file's first CL, and no reply anywhere", () => {
     expect(placeOf(comment("file", { path: LOG }), files)).toEqual({ depot: LOG, cl: 103 });
     expect(placeOf(comment("line", lineAnchor(LOG, "new", 12), 1), files)).toBeNull();
   });
@@ -82,7 +114,7 @@ describe("where a comment shows", () => {
     const anchors: [AnchorKind, Record<string, unknown>][] = [
       ["story", { id: "S1" }], ["check", { key: "k" }], ["finding", { kind: "x", title: "t" }], ["flow", { id: "F1" }],
       ["function", { key: "f" }], ["chapter", { level: 0 }], ["review", {}],
-      ["file", { path: LOG }], ["file", { path: UART }], ["file", { path: "//d/gone.h" }], ["file", { depot: LOG }],
+      ["file", { path: LOG }], ["file", { path: LOG, cl: 104 }], ["file", { path: LOG, cl: 999 }], ["file", { path: UART }], ["file", { path: "//d/gone.h" }], ["file", { depot: LOG }],
       ...[LOG, UART, "//d/unchanged.h"].flatMap((p) => ["new", "old"].flatMap((side): [AnchorKind, Record<string, unknown>][] =>
         [undefined, null, p === LOG ? 104 : 101, 999].flatMap((n): [AnchorKind, Record<string, unknown>][] => [
           ["line", { path: p, side, line: 4, ...(n === undefined ? {} : { cl: n }) }],
@@ -120,5 +152,34 @@ describe("the comments of one file's diff", () => {
     expect(at103.map((c) => c.id)).toEqual([other.id, whole.id]);
     expect(onLine(at103[0], LOG, "old", 2, 103)).toBe(true);
     expect(anchorMatches(at103[1], "file", { path: LOG })).toBe(true);
+  });
+});
+
+describe("line comments the diff has no row for", () => {
+  // CL 103 changes line 1, and CL 104 then removes line 3: a comment on the combined diff's old line 3 is placed at 103
+  const first = lineDiff("a\nb\nc\nd\n", "A\nb\nc\nd\n");
+  const place = (...list: Comment[]) => commentsAt(list, files, { depot: LOG, cl: 103 });
+
+  it("lists one on a line a later CL removed, which is a context line here", () => {
+    const removed = comment("line", lineAnchor(LOG, "old", 3)), drawn = comment("line", lineAnchor(LOG, "old", 1));
+    const here = place(removed, drawn, comment("line", lineAnchor(LOG, "new", 3, 103)));
+    expect(offDiff(here, first, "unified")).toEqual([{ root: here[0], about: "on old line 3" }]);
+  });
+
+  it("lists one past the file's end, and every one on a file with no lines", () => {
+    const here = place(comment("line", lineAnchor(LOG, "new", 99, 103)), comment("line", lineAnchor(LOG, "new", 2, 103)));
+    expect(offDiff(here, first, "unified").map((t) => t.about)).toEqual(["on line 99"]);
+    expect(offDiff(here, [], "unified").map((t) => t.about)).toEqual(["on line 99", "on line 2"]);
+  });
+
+  it("lists one on a removed line drawn beside its replacement, whose row is the new line's", () => {
+    const here = place(comment("line", lineAnchor(LOG, "old", 1, 103)));
+    expect(offDiff(here, first, "unified")).toEqual([]);
+    expect(offDiff(here, first, "split").map((t) => t.about)).toEqual(["on old line 1"]);
+  });
+
+  it("keeps the rows of threads out of the folds", () => {
+    const here = place(comment("line", lineAnchor(LOG, "new", 4, 103)), comment("file", { path: LOG }));
+    expect([...threadRows(here, first)].map((i) => first[i].n)).toEqual([4]);
   });
 });

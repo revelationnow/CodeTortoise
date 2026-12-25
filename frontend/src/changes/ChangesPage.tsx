@@ -1,0 +1,102 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { api, errorText, type Stage } from "../api";
+import Comments, { Thread } from "../components/Comments";
+import { useViewer } from "../viewer";
+import type { ReviewData } from "../workspace/useReview";
+import { clGroups, elsewhere, type FileAt, firstFile, nextFile, sharedFolder, tickKey, viewedText } from "./changes";
+import ChangesFile from "./ChangesFile";
+import FileList from "./FileList";
+import "./changes.css";
+
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+/** A review read without AI (spec 2026-12-24-guided-read §4): its changelists and their files, the diff of the file the
+ * address names (else the first), and the comments. Nothing on it comes from an analysis, also when an earlier run made one. */
+export default function ChangesPage({ data }: { data: ReviewData }) {
+  const { files, comments } = data, d = data.detail!, me = useViewer();
+  const [q] = useSearchParams(), location = useLocation(), navigate = useNavigate();
+  const groups = useMemo(() => clGroups(d.cls, files ?? []), [d.cls, files]);
+  const viewed = useMemo(() => new Set(data.ticks?.files), [data.ticks]);
+  const folder = useMemo(() => sharedFolder(files ?? []), [files]);
+  const off = useMemo(() => (files ? elsewhere(comments, files) : []), [comments, files]);   // until the list is in, any line comment would look lost
+  const to = (at: FileAt) => `/r/${data.id}?${new URLSearchParams({ file: at.depot, cl: String(at.cl) })}`;
+
+  const named = groups.flatMap((g) => g.files).find((f) => f.at.depot === q.get("file") && String(f.at.cl) === q.get("cl"))?.at;
+  const at = named ?? firstFile(groups);
+  const next = at && nextFile(groups, at);
+  const diff = useRef<HTMLDivElement>(null);
+  const picked = named ? tickKey(named) : null;
+  useEffect(() => {                                        // a file picked is brought into view: on a phone its diff is far below the list
+    const el = diff.current, page = el?.closest("main");
+    if (!picked || !el || !page) return;
+    const top = el.getBoundingClientRect().top - page.getBoundingClientRect().top;
+    if (top < 0 || top > page.clientHeight / 2) el.scrollIntoView({ block: "start" });
+  }, [picked, location.key]);                              // the key: picking the same file again goes there too
+
+  return (
+    <main className="ch-page">
+      <div className="ch-in">
+        <header className="ch-head">
+          <h1>{d.review.title}</h1>
+          <span className="ch-where" title={`Workspace ${d.workspace.name} on ${d.workspace.server}`}>{d.workspace.name}</span>
+          <span className="ch-viewed">{data.ticks && viewedText(groups, data.ticks)}</span>
+          {me?.is_owner && <Rerun data={data} />}
+        </header>
+        {!data.ready && <div className="banner" role="status">Reading the changelists…</div>}
+        {d.stages.map((s) => <StageNote key={s.name} stage={s} />)}
+        {files && files.length > 0 && (
+          <p className="ch-lead muted">{count(d.cls.length, "changelist")}, {count(files.length, "file")}
+            {folder && <> under <span className="mono">{folder}</span></>}. Click any line to comment.</p>
+        )}
+        <div className="ch-cols">
+          <FileList data={data} groups={groups} folder={folder} at={at} viewed={viewed} to={to} />
+          <div className="ch-main" ref={diff}>
+            {at ? <ChangesFile data={data} at={at} onNext={next ? () => navigate(to(next)) : null} />
+              : files === undefined ? data.ready && <p className="muted">Loading…</p>
+              : data.ready && !failed(d.stages) && <p className="muted">No files changed.</p>}
+            <section className="ch-whole" aria-labelledby="ch-whole">
+              <h2 id="ch-whole">Comments on the whole review</h2>
+              <Comments reviewId={data.id} comments={comments} kind="review" anchor={{}} onChange={data.loadComments} />
+              {off.length > 0 && <h3>Comments on other things</h3>}
+              {off.map(({ root, about }) => (
+                <div key={root.id}>
+                  <p className="ch-about">{about}</p>
+                  <Thread root={root} replies={comments.filter((c) => c.parent_id === root.id)} reviewId={data.id} onChange={data.loadComments} />
+                </div>
+              ))}
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+const failed = (stages: Stage[]) => stages.some((s) => s.name === "ingest" && s.status === "failed");
+
+/** What went wrong reading the changelists or their Swarm reviews, in the server's words; nothing for a stage that went well. */
+function StageNote({ stage: s }: { stage: Stage }) {
+  if (s.status !== "failed" && s.status !== "degraded") return null;
+  const what = s.name === "ingest" ? "The changelists" : s.name === "swarm_read" ? "The Swarm reviews" : "The review";
+  const bad = s.status === "failed";
+  return (
+    <div className={`banner ${bad ? "error" : "warn"}`} role={bad ? "alert" : undefined}>
+      <strong>{what} could not be {bad ? "" : "fully "}read</strong>{s.message.trim() && `: ${s.message}`}
+    </div>
+  );
+}
+
+function Rerun({ data }: { data: ReviewData }) {
+  const [refused, setRefused] = useState("");
+  const run = () => {
+    setRefused("");
+    api.rerun(data.id).then(data.loadDetail).catch((e) => setRefused(errorText(e, "The server did not accept the re-run.")));
+  };
+  return (
+    <>
+      <button disabled={!data.ready} onClick={run}>Re-run</button>
+      {refused && <div className="banner error ch-refused" role="alert">{refused}</div>}
+    </>
+  );
+}

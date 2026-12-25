@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Comment } from "../api";
 import CodeView from "../board/CodeView";
 import { lineDiff, plainLines } from "../board/codeRows";
+import DiffModes, { type DiffMode } from "../board/DiffModes";
 import { expandRange, foldRuns, type Range, revealRange } from "../board/fold";
-import { keys, loadViewerView, save, type ViewerView } from "../board/prefs";
+import { loadViewerView, type ViewerView } from "../board/prefs";
 import type { Annotation } from "../board/types";
 import { isChange, useEnsureSource } from "../board/useSources";
 import Comments from "../components/Comments";
@@ -34,7 +35,7 @@ export default function FileDiff({ path, line, anns, cl: firstCl = null, wide }:
   const [picked, setCl] = useState<number | null | undefined>(undefined);
   const cl = picked !== undefined ? picked : firstCl !== null && cls.includes(firstCl) ? firstCl : null;
   const [view, setView] = useState<ViewerView>(loadViewerView);
-  const [chosen, setMode] = useState<"unified" | "split" | null>(null);      // until the reader picks, the panel's width does
+  const [chosen, setMode] = useState<DiffMode | null>(null);      // until the reader picks, the panel's width does
   const mode = chosen ?? (wide ? "split" : "unified");
   const [shown, setShown] = useState<Range[]>([]);
   const box = useRef<HTMLDivElement>(null);
@@ -86,20 +87,7 @@ export default function FileDiff({ path, line, anns, cl: firstCl = null, wide }:
         {folding && shown.length > 0 && (
           <button className="bd-ibtn" title="Fold the lines you opened" onClick={() => setShown([])}>Fold again</button>
         )}
-        {change && (
-          <span className="bd-seg">
-            <button className={`bd-ibtn${view === "changes" ? " on" : ""}`} aria-pressed={view === "changes"}
-                    onClick={() => { setView("changes"); save(keys.viewerView, "changes"); }}>Changes</button>
-            <button className={`bd-ibtn${view === "full" ? " on" : ""}`} aria-pressed={view === "full"}
-                    onClick={() => { setView("full"); save(keys.viewerView, "full"); }}>Full file</button>
-          </span>
-        )}
-        {change && (
-          <span className="bd-seg">
-            <button className={`bd-ibtn${mode === "unified" ? " on" : ""}`} aria-pressed={mode === "unified"} onClick={() => setMode("unified")}>Stacked</button>
-            <button className={`bd-ibtn${mode === "split" ? " on" : ""}`} aria-pressed={mode === "split"} onClick={() => setMode("split")}>Side by side</button>
-          </span>
-        )}
+        {change && <DiffModes view={view} onView={setView} mode={mode} onMode={setMode} />}
       </div>
       {change && <FileSummaryView path={path} />}
       <div className="ws-file-talk">

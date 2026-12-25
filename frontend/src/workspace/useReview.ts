@@ -7,6 +7,7 @@ import { useAiState } from "../lib/ai";
 import type { ReadTicks } from "../reading/plan";
 
 const TERMINAL = new Set(["done", "degraded", "failed"]);
+const INGESTED = new Set(["ok", "degraded"]);
 const NONE: Finding[] = [];
 const missing = <T,>(fallback: T) => (e: unknown): T => {
   if (e instanceof ApiError && e.status === 404) return fallback;
@@ -46,24 +47,28 @@ export function useReview(id: number) {
   const loadReading = useCallback(() => api.reading(id).then(setReading, (e) => setReading(missing(null)(e))), [id]);
   /** The reader's ticks; a failure reaches the caller, and the last ticks stay on screen. */
   const loadTicks = useCallback(() => api.ticks(id).then(setTicks), [id]);
-  /** Tick or untick a story or check for the reader, then show what the server holds. */
-  const tick = useCallback((kind: "story" | "check", key: string, on: boolean) => api.tick(id, kind, key, on).then(loadTicks), [id, loadTicks]);
+  /** Tick or untick a story, check or file for the reader, then show what the server holds. */
+  const tick = useCallback((kind: "story" | "check" | "file", key: string, on: boolean) => api.tick(id, kind, key, on).then(loadTicks), [id, loadTicks]);
   const loadBoard = useCallback(() => api.board(id).then(setBoard, (e) => setBoard(missing(null)(e))), [id]);
   // asked in this order: what the layout and a page wait on first (the reading, the stories), then the list of changed
   // files a panel waits on; the names, the slowest, last. The old list is dropped at once, and a finished run's texts with it.
-  const loadResults = useCallback(() => (setReload((k) => k + 1), setFiles(undefined), Promise.all([
+  // A review without AI has files, comments and ticks alone; its old list stays up until the new one is in.
+  const changes = detail?.mode === "changes";
+  const loadResults = useCallback(() => changes ? Promise.all([
+    api.files(id).then(setFiles), loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
+  ]).catch(fail) : (setReload((k) => k + 1), setFiles(undefined), Promise.all([
     loadReading(), loadStories(), api.files(id).then(setFiles),
     loadTicks().catch(() => { /* no reading plan until the ticks load */ }),
     api.overview(id).then((ov) => { setOverview(ov); setBoard(null); },
                           (e) => { setOverview(missing(null)(e)); return loadBoard(); }),
     loadFindings(), loadComments(), loadNames(),
-  ]).catch(fail)), [id, loadBoard, loadStories, loadFindings, loadComments, loadNames, loadReading, loadTicks, fail]);
+  ]).catch(fail)), [id, changes, loadBoard, loadStories, loadFindings, loadComments, loadNames, loadReading, loadTicks, fail]);
 
   useEffect(() => { loadDetail(); }, [loadDetail]);
   const status = detail?.review.status;
   useEffect(() => {
     if (!status) return;
-    if (TERMINAL.has(status)) { loadResults(); return; }
+    if (TERMINAL.has(status)) { if (!changes) loadResults(); return; }
     const es = new EventSource(`/api/reviews/${id}/events`);
     let later: ReturnType<typeof setTimeout> | undefined;
     es.onmessage = (ev) => {
@@ -78,7 +83,16 @@ export function useReview(id: number) {
       later = setTimeout(() => loadDetail().then((d) => { if (d?.review.status === status) setStream((k) => k + 1); }), 1000);
     };
     return () => { es.close(); clearTimeout(later); };
-  }, [id, status, stream, loadResults, loadDetail]);
+  }, [id, status, stream, changes, loadResults, loadDetail]);
+  // a review without AI is ready to read once its ingest is over, before the run's end: the files are listed then, and the
+  // CLs have their descriptions. Once per ingest, so that the run's end takes no draft away.
+  const ingest = changes ? detail?.stages.find((s) => s.name === "ingest") : undefined;
+  const listed = ingest && (INGESTED.has(ingest.status) || TERMINAL.has(status ?? "")) ? ingest.finished_at ?? "unknown" : null;
+  useEffect(() => {
+    if (listed !== null) loadResults();
+  }, [listed, loadResults]);
+  const early = !!ingest && INGESTED.has(ingest.status) && !TERMINAL.has(status ?? "");
+  useEffect(() => { if (early) loadDetail(); }, [early, loadDetail]);
 
   // a design context saved re-runs the design stage alone (spec 2026-11-02 §8): the review stays done, so no stream
   // tells of it. The stage is polled while it waits or runs — from the save on (`awaitDesign`), as it may be done before

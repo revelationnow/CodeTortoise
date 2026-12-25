@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useRefreshMe } from "../App";
 import { keys, load, save } from "../board/prefs";
 import Resizer from "../board/Resizer";
+import ChangesPage from "../changes/ChangesPage";
 import AiPill, { Usage } from "../components/AiPill";
 import HeadlinePill from "../components/HeadlinePill";
 import SignInForm from "../components/SignInForm";
@@ -110,7 +111,8 @@ export default function Workspace() {
   const hash = location.hash.slice(1) || null;
 
   // an address from before the workspace goes to where that thing lives now (§2.3)
-  const settled = data.ready && data.stories !== undefined && data.board !== undefined;
+  const changes = d?.mode === "changes";                   // without AI every address of the review opens its one page
+  const settled = !changes && data.ready && data.stories !== undefined && data.board !== undefined;
   const old = useMemo(() => settled ? legacy(`/${params["*"] ?? ""}`, q, {
     base: root, nodeStory: data.stories?.node_story ?? {}, oneBoard: !!data.board,
   }) : null, [settled, params, q, root, data.stories, data.board]);
@@ -126,10 +128,10 @@ export default function Workspace() {
   }, [old, id, root, navigate, setOutline]);
   // an old `?check=` (a check key, or a finding id from an old finding address) opens the stepper there (§5.2)
   useEffect(() => {
-    if (!addr.check || !r?.causes) return;
+    if (changes || !addr.check || !r?.causes) return;
     const hit = causeOfCheck(r.causes, addr.check);
     go({ ...addr, check: null, ...(hit ? { open: { cause: hit.cause.id, at: hit.at } } : {}) }, true);
-  }, [addr, r, go]);
+  }, [changes, addr, r, go]);
   const scrolled = useRef(false);                          // #map or #checks scrolls once, when it is there to scroll to
   useEffect(() => {
     if (hash !== "map" && hash !== "checks") { scrolled.current = false; return; }
@@ -149,6 +151,12 @@ export default function Workspace() {
     );
   if (data.error) return <main className="page error"><div role="alert">{data.error}</div></main>;
   if (!d || old) return <main className="page muted">Loading…</main>;
+  if (changes)
+    return (
+      <AiProvider value={data.ai}>
+        <ViewerContext.Provider value={viewer}><ChangesPage data={data} /></ViewerContext.Provider>
+      </AiProvider>
+    );
   if (anchored) return <Navigate replace to={href(root, at(anchored))} />;
   return (
     <AiProvider value={data.ai}>

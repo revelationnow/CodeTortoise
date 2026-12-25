@@ -25,6 +25,8 @@ export const SINKS = "http://127.0.0.1:8794";
 /** One server for two workspaces (e2e/serve-multi.sh): the fixture as `ws` on `local`; e2e/multi-workspace.spec.ts adds a
  * second copy as `second` on second:1666. */
 export const MULTI = "http://127.0.0.1:8793";
+/** The fixture with no model (e2e/serve-plain.sh): a review is its changes and comments. */
+export const PLAIN = "http://127.0.0.1:8792";
 
 export async function login(page: Page, user = "demo") {
   await page.goto("/login");
@@ -53,6 +55,16 @@ export async function startReview(page: Page, cls = "101 102"): Promise<string> 
   await page.getByLabel("Changelists (shelved or submitted)").fill(cls);
   await page.getByRole("button", { name: "Start review" }).click();
   await railReady(page);
+  return page.url().match(/\/r\/\d+/)![0];
+}
+
+/** On the server with no model (`PLAIN`): log in as the demo owner, review fixture CLs and wait for the Changes page's file list;
+ * returns the review's address. */
+export async function startChanges(page: Page, cls = "101 102"): Promise<string> {
+  await login(page);
+  await page.getByLabel("Changelists (shelved or submitted)").fill(cls);
+  await page.getByRole("button", { name: "Start review" }).click();
+  await expect(page.getByRole("region", { name: "Changed files" }).getByRole("link").first()).toBeVisible({ timeout: 60_000 });
   return page.url().match(/\/r\/\d+/)![0];
 }
 
@@ -155,15 +167,18 @@ export async function flowStripHolds(page: Page) {
  * layout spec pins that each is there once on a story page with a panel open, so a renamed scroller cannot drop out of it unseen. */
 export const SCROLLERS = [".ws-page", ".ws-rail-scroll", ".ws-detail-body"];
 
+/** The Changes page's: the page itself, and its file list on a wide screen. */
+const CHANGES_SCROLLERS = [".ch-page", ".ch-files"];
+
 /** How far the page scrolls sideways at most: the largest `scrollWidth - clientWidth` over the document and over each of the workspace's
- * `SCROLLERS` on the page. In the workspace the document never scrolls (`main` and the centre clip), so the document alone measures
+ * `SCROLLERS` and the Changes page's on the page. In the workspace the document never scrolls (`main` and the centre clip), so the document alone measures
  * nothing there; the overflow is on these. A scroller that clips (`overflow-x: hidden`) counts too: what it hides is still too wide.
  * Above zero is a real overflow: fix the CSS, never the check. */
 export async function sideways(page: Page): Promise<number> {
   return page.evaluate((selector) => {
     const scrollers = [document.documentElement, ...document.querySelectorAll(selector)];
     return Math.max(...scrollers.map((e) => e.scrollWidth - e.clientWidth));
-  }, SCROLLERS.join(", "));
+  }, [...SCROLLERS, ...CHANGES_SCROLLERS].join(", "));
 }
 
 /** WCAG contrast ratio between an element's text colour and the first opaque background behind it. */

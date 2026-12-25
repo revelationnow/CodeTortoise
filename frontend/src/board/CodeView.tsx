@@ -60,7 +60,7 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
       if (onLine(c, path, side, line, cl)) keys.add(lineKey(side, line));
     }
     return keys;
-  }, [comments, opened, path]);
+  }, [comments, opened, path, cl]);
   const [extra, setExtra] = useState({ above: 0, below: 0, focus });
   const grow = extra.focus === focus ? extra : { above: 0, below: 0, focus };       // a new focus starts a new window
   const win = useMemo(() => (windowed && !runs ? windowAround(lines, mine, focus ?? null, grow) : { start: 0, end: lines.length }),
