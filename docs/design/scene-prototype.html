@@ -1,0 +1,174 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Moving pictures of a change: prototype</title>
+<style>
+:root{--bg:#faf9f6;--surface:#fff;--ink:#1d1b16;--muted:#6b665b;--line:#e3dfd6;--accent:#2451b8;--bad:#b3261e;--warn:#86650a;--ok:#2f7d32;--add:#e7f5e7;--del:#fbe9e8;--ai:#ddd3fb;--stage:#f3f5fa;--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.bar{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:11px 28px;background:var(--surface);border-bottom:1px solid var(--line);font-size:14px}
+.bar label{margin-left:auto}select{font:inherit;padding:5px 8px;border:1px solid #bdb7aa;border-radius:6px;background:var(--surface);color:var(--ink);max-width:100%}
+main{max-width:1080px;margin:0 auto;padding:32px 28px 80px}
+h1{font-size:29px;line-height:1.22;margin:0 0 10px;text-wrap:balance;max-width:24em}h2{font-size:21px;line-height:1.3;margin:0 0 6px}h3{font-size:16px;margin:0 0 2px;line-height:1.35}
+p{margin:0 0 12px;max-width:66ch}.muted{color:var(--muted)}.s{font-size:14px}code{font:.9em var(--mono)}
+.ai{border-left:2px solid var(--ai);padding-left:14px}
+button{font:600 15px system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);border:1px solid #bdb7aa;background:var(--surface);border-radius:7px;padding:9px 15px;cursor:pointer;min-height:42px}
+button.p{background:var(--accent);border-color:var(--accent);color:#fff}button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #8fabec;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ideas{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin:22px 0 0}
+.idea{text-align:left;padding:0;border:0;background:none;font-weight:400;display:flex;flex-direction:column;gap:9px;border-radius:8px}
+.idea svg{border:1px solid var(--line);border-radius:8px}.idea[aria-pressed=true] svg{outline:3px solid var(--accent);outline-offset:-1px}
+.idea b{display:block;line-height:1.3}.idea span{font-size:14.5px;line-height:1.45}
+.ph{font-weight:650;font-size:14px}.ph.b{color:var(--bad)}.ph.n{color:var(--ok)}
+svg.st{display:block;width:100%;background:var(--stage)}
+.big{margin-top:34px;padding-top:26px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:18px 32px;align-items:start}
+.big>header{grid-column:1/-1}.stages{display:grid;gap:14px}.stages figure{margin:0}.stages svg{border:1px solid var(--line);border-radius:10px}
+figcaption{min-height:3.2em;padding-top:8px;font-size:17px;line-height:1.45}
+.src{display:block;font-size:14px;color:var(--muted)}
+.seg{display:inline-flex;border:1px solid #bdb7aa;border-radius:7px;overflow:hidden}.seg button{border:0;border-radius:0;font-weight:500}.seg button+button{border-left:1px solid #bdb7aa}.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.ctl{margin-top:12px}.ctl input{flex:1 1 130px;min-width:110px;accent-color:var(--accent)}
+pre{margin:6px 0 18px;padding:8px 0;background:var(--surface);border:1px solid var(--line);border-radius:8px;font:13px/1.65 var(--mono);overflow-x:auto}
+pre span{display:block;white-space:pre;padding:0 12px;border-left:4px solid transparent}pre .a{background:var(--add)}pre .d{background:var(--del)}pre .on{border-left-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.facts{margin:4px 0 0;padding-left:20px}.facts li{margin-bottom:6px;font-size:15px}
+.say{margin-top:26px;grid-column:1/-1;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+textarea{width:100%;max-width:640px;display:block;font:inherit;padding:10px 12px;border:1px solid #bdb7aa;border-radius:8px;margin:6px 0 10px;background:var(--bg);color:var(--ink)}
+.chip{font-weight:500;text-align:left;margin-bottom:8px}.note{background:var(--add);border-radius:8px;padding:10px 14px;margin:0 0 12px}.note.w{background:#fbf3d9}
+.proto{font-size:14px;background:#fbf3d9;padding:8px 28px}
+text{font:13px system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--ink)}
+@media(max-width:800px){.bar,.proto{padding-left:16px;padding-right:16px}.bar label{margin-left:0}main{padding:22px 16px 60px}h1{font-size:24px}.ideas{grid-template-columns:1fr;gap:28px}.big{grid-template-columns:minmax(0,1fr)}.say{padding:16px}}
+</style>
+<div class="bar"><b>CodeTortoise</b><span id="build" class="muted"></span><label>Example <select id="ex"></select></label></div>
+<div class="proto">Prototype. Both changes are made up, and the ideas, code and replies were written by hand to show the experience.</div>
+<main id="app"></main>
+<script>
+/* ---------- the player: a scene is data; what is on stage at second t is worked out from it, so any moment can be shown ---------- */
+const NS="http://www.w3.org/2000/svg",$=(q,r=document)=>r.querySelector(q),still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const LOOK={base:["#fff","#5d6b86"],main:["#dfe7f8","#2451b8"],neu:["#2451b8","#2451b8","#fff"],bad:["#f7d2cf","#b3261e","#7c1510"],ok:["#cfeacf","#2f7d32","#1d5420"],wait:["#fbf3d9","#b08b1c"],ghost:["#f3f5fa","#a9b1c0","#77808f"],tag:["#1d1b16","#1d1b16","#fff"],hot:["#b3261e","#b3261e","#fff"],none:["none","none"]};
+const el=(n,a={})=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e};
+function at(act,t){const s={};for(const o of act.things)s[o.id]={o:1,...o};
+ for(const [t0,d,id,to,lin] of act.moves){if(t<t0)continue;let p=d?Math.min(1,(t-t0)/d):1;if(!lin)p=p*p*(3-2*p);const c=s[id];if(!c)throw Error("no thing "+id);
+  for(const k in to)c[k]=typeof to[k]=="number"?(c[k]??0)+(to[k]-(c[k]??0))*p:to[k]}
+ return s}
+function stage(svg,h){svg.setAttribute("viewBox",`0 0 400 ${h}`);svg.setAttribute("class","st");svg.setAttribute("aria-hidden","true");svg.replaceChildren();const els={};
+ return (act,t)=>{const s=at(act,t);if(svg._a!==act){svg.replaceChildren();for(const k in els)delete els[k];svg._a=act}
+  for(const id in s){const o=s[id];let g=els[id];if(!g){g=els[id]=el("g");const sh=o.type=="link"?el("line"):o.type=="dot"?el("circle"):el("rect");g.append(sh,el("text"));svg.append(g)}
+   const [sh,tx]=g.children,c=LOOK[o.look||"base"];g.setAttribute("opacity",o.o);
+   if(o.type=="link"){const a=s[o.a],b=s[o.b],dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy)||1,r=16;for(const [k,v] of [["x1",a.x+dx/l*r],["y1",a.y+dy/l*r],["x2",b.x-dx/l*r],["y2",b.y-dy/l*r]])sh.setAttribute(k,v);sh.setAttribute("opacity",l<2*r?0:Math.min(a.o,b.o));sh.setAttribute("stroke",c[1]);sh.setAttribute("stroke-width",2);continue}
+   const w=Math.max(0,o.w||0),hh=o.h||0,left=o.type=="bar"||o.type=="text";
+   if(o.type=="dot"){sh.setAttribute("cx",o.x);sh.setAttribute("cy",o.y);sh.setAttribute("r",o.r||14)}
+   else for(const [k,v] of [["x",left?o.x:o.x-w/2],["y",o.y-hh/2],["width",w],["height",hh],["rx",o.rx??4]])sh.setAttribute(k,v);
+   sh.setAttribute("fill",o.type=="text"?"none":c[0]);sh.setAttribute("stroke",o.type=="text"?"none":c[1]);sh.setAttribute("stroke-width",1.5);if(o.dash)sh.setAttribute("stroke-dasharray","4 3");
+   const words=o.label&&(o.type!="bar"||w>o.label.length*7)?o.label:"";if(tx.textContent!==words)tx.textContent=words;
+   tx.setAttribute("x",o.type=="text"?o.x:left?o.x+w/2:o.x);tx.setAttribute("y",o.y+4.5);tx.setAttribute("text-anchor",o.type=="text"?(o.end||"start"):"middle");
+   tx.style.fill=o.type=="text"?(o.look?c[1]:""):(c[2]||"");tx.style.fontWeight=o.bold?650:"";if(o.size)tx.style.fontSize=o.size+"px"}}}
+const step=(act,t)=>act.steps.findLastIndex(s=>t>=s[0]-.001);
+
+/* ---------- example 1: a version control tool ---------- */
+const box=(id,x,y,w,h,label,look,m={})=>({id,type:"box",x,y,w,h,label,look,...m}),dot=(id,x,y,label,look,m={})=>({id,type:"dot",x,y,label,look,...m}),txt=(id,x,y,label,m={})=>({id,type:"text",x,y,label,...m}),bar=(id,x,y,w,h,label,look,m={})=>({id,type:"bar",x,y,w,h,label,look,...m}),link=(a,b,look)=>({id:a+b,type:"link",a,b,look});
+const graph=()=>[link("A","B"),link("B","C"),link("B","X"),link("X","Y"),link("Y","Z"),link("C","X2","main"),link("X2","Y2","main"),link("Y2","Z2","main"),
+ dot("A",36,70,"A"),dot("B",92,70,"B"),dot("C",148,70,"C"),dot("X2",150,150,"X′","neu",{o:0}),dot("Y2",206,150,"Y′","neu",{o:0}),dot("Z2",262,150,"Z′","neu",{o:0}),
+ dot("X",150,150,"X","main"),dot("Y",206,150,"Y","main"),dot("Z",262,150,"Z","main"),
+ box("main",148,36,46,22,"main","ghost"),box("topic",262,184,48,22,"topic","tag"),box("cut",316,186,92,26,"Power fails","hot",{o:0})];
+const copy=(n,x,t)=>[[t,.2,n,{o:1}],[t,1.3,n,{x,y:70}]];
+function gitGraph(log){const h=log?300:222,lines=(a)=>log?[box("pane",200,262,376,64,"","base",{rx:8}),txt("cmd",24,246,"You type: log topic",{bold:1}),txt("out",24,272,a)]:[],full="Z, Y, X, B, A";
+ const L=(t,label,look)=>log?[[t,0,"out",{label,...(look?{look}:{})}]]:[];
+ return {h,before:{len:13,things:[...graph(),...lines(full)],moves:[...copy("X2",204,2.6),[4,.6,"topic",{x:204,y:104}],...L(4.4,"X′, C, B, A"),...copy("Y2",260,5.6),[7,.6,"topic",{x:260}],...L(7.4,"Y′, X′, C, B, A"),[8.4,.3,"cut",{o:1}],[10.4,.8,"X",{o:.4}],[10.4,.8,"Y",{o:.4}],[10.4,.5,"Z",{look:"bad"}],...L(10.4,"Y′, X′, C, B, A (Z is missing)","bad")],
+  steps:[[0,"The topic branch holds commits X, Y and Z. Its label points at the newest, Z.","d"],[2.6,"Rebase copies X onto main, then moves the label straight away.","c",4],[5.6,"It does the same for Y.","c",4],[8.4,"The power fails before Z is copied.","d"],[10.4,log?"When you look at the branch again, Z isn't in the list. Nothing points to it any more.":"The label is stuck on Y′. Nothing points to Z any more, so that work looks lost.","d"]]},
+ now:{len:17,things:[...graph(),...lines(full)],moves:[...copy("X2",204,2.6),...copy("Y2",260,5.2),[7.6,.3,"cut",{o:1}],[11.8,.3,"cut",{o:0}],...copy("Z2",316,11.9),[14,.8,"topic",{x:316,y:104}],[14.4,.8,"X",{o:.35}],[14.4,.8,"Y",{o:.35}],[14.4,.8,"Z",{o:.35}],...L(14.4,"Z′, Y′, X′, C, B, A")],
+  steps:[[0,"The same branch. The label points at Z.","d"],[2.6,"Rebase copies X and Y, but leaves the label where it is.","c",3],[7.6,"The power fails at the same moment.","d"],[9.4,log?"Look at the branch: X, Y and Z are all still listed.":"The label still points at Z, so the branch is whole.","d"],[11.8,"You run it again. Z is copied too, and only now does the label move, once.","c",7]]}}}
+const disk=(b)=>{const th=[box("f1",112,66,196,64,"","base",{rx:6}),txt("name1",22,48,"refs/heads/topic",{bold:1}),txt("v1",22,78,"points to Z"),box("f2",112,164,196,84,"","base",{rx:6}),txt("name2",22,138,"objects/",{bold:1}),
+ ...["X","Y","Z"].map((n,i)=>box("o"+n,42+i*34,164,28,24,n,"main")),...["X′","Y′","Z′"].map((n,i)=>box("n"+i,310,100,30,24,n,"neu",{o:0})),box("rb",310,60,120,34,"Rebase","ghost"),box("w",310,100,70,24,"write","neu",{o:0}),box("cut",310,190,92,26,"Power fails","hot",{o:0})];
+ const put=(i,t)=>[[t,.2,"n"+i,{o:1}],[t,1.1,"n"+i,{x:42+i*34,y:192}]],wr=(v,t)=>[[t,.2,"w",{o:1}],[t,.9,"w",{x:176,y:78}],[t+.9,0,"v1",{label:v}],[t+.9,.2,"w",{o:0}],[t+1.2,0,"w",{x:310,y:100}]];
+ return b?{len:12,things:th,moves:[...put(0,2.4),...wr("points to X′",3.8),...put(1,5.4),...wr("points to Y′",6.8),[8.4,.3,"cut",{o:1}],[10,0,"v1",{label:"points to Y′ (Z is lost)",look:"bad"}],[10,0,"oZ",{look:"bad"}]],steps:[[0,"A branch is a small file that names its newest commit.","d"],[2.4,"Rebase writes a new commit, then rewrites the branch file.","c",4],[5.4,"And again for the next one: two writes that belong together, each on its own.","c",4],[8.4,"The power fails between the writes.","d"],[10,"The branch file on disk now names a half-finished result.","d"]]}
+ :{len:13,things:th,moves:[...put(0,2.4),...put(1,4),[5.6,.3,"cut",{o:1}],[8.6,.3,"cut",{o:0}],...put(2,8.8),...wr("points to Z′",10.4)],steps:[[0,"The same files.","d"],[2.4,"New commits are added beside the old ones. The branch file isn't touched.","c",3],[5.6,"If the power fails here, the file still names Z, and the new commits do no harm.","d"],[8.6,"Once all are there, the branch file is rewritten a single time.","c",7]]}};
+const fetch_=(b)=>{const X=t=>90+t*24,th=[txt("l1",10,60,"Rebase",{bold:1}),txt("l2",10,160,"Dana",{bold:1}),bar("r1",88,60,300,1,"","ghost"),bar("r2",88,160,300,1,"","ghost"),bar("c0",X(1),60,0,30,"copy X","neu"),bar("c1",X(4),60,0,30,"copy Y","neu"),bar("c2",X(8.2),60,0,30,"copy Z","neu"),bar("play",90,110,1,170,"","bad"),box("ask",X(7),160,54,28,"fetch","main",{o:0}),box("ans",X(7),76,64,24,b?"topic = Y′":"topic = Z",b?"bad":"ok",{o:0,w:76}),txt("got",X(7)+38,192,b?"Dana gets 2 of 3 commits":"Dana gets all 3 commits",{o:0,look:b?"bad":"ok",bold:1,end:"middle"})];
+ const g=(id,t)=>[t,2.4,id,{w:58},1];return {len:12.4,things:th,moves:[[0,12.4,"play",{x:X(12.4)},1],g("c0",1),g("c1",4),g("c2",8.2),[6.8,.4,"ask",{o:1}],[7.4,.3,"ans",{o:1}],[7.6,1,"ans",{y:130}],[8.8,.4,"got",{o:1}]],
+ steps:[[0,"Rebase copies three commits. It takes a while on a big branch.","d"],[4,b?"After each copy the branch label moves.":"The branch label stays where it was.","c",b?4:3],[6.8,"Dana fetches the branch while it is running.","d"],[8.8,b?"She receives a branch that never really existed, with Z missing.":"She receives the old branch, whole. Next time she gets the new one, whole.","d"]]}};
+
+/* ---------- example 2: Wi-Fi ---------- */
+const lanes=(note)=>[txt("a",8,44,"Station A",{bold:1}),txt("p",8,112,"Access",{bold:1}),txt("p2",8,128,"point",{bold:1}),txt("b",8,196,"Station B",{bold:1}),bar("ra",80,62,312,1,"","ghost"),bar("rp",80,138,312,1,"","ghost"),bar("rb",80,214,312,1,"","ghost"),bar("play",84,130,1,196,"","ghost"),...(note?[box("wall",236,244,260,24,"A and B can't hear each other","wait",{rx:12})]:[])];
+const S=24,T=x=>(x-84)/S;
+function air(b,far){const th=lanes(far),mv=[[0,12.6,"play",{x:84+12.6*S},1]];let n=0;
+ const b1=(y,x,w,l,k,h=30)=>{const id="k"+n++;th.push(bar(id,x,y,0,h,l,k));mv.push([T(x),w/S,id,{w},1]);return id},off=far?18:0;
+ const A=x=>b1(44,x,46,"data","neu"),B=x=>b1(196,x,46,"data","neu"),noise=x=>b1(120,x,46+off,"noise","bad"),got=(x,w)=>b1(120,x,46,w+" ✓","ok",30),ack=x=>b1(120,x+48,12,"","ok",16);
+ if(b){for(const x of [100,172,244,316]){A(x);B(x+off);noise(x)}}
+ else{A(100);B(100+off);noise(100);b1(44,150,18,"","wait",10);b1(196,150+off,(far?92:84)-0,"","wait",10);A(172);got(172,"A");ack(172);const x=far?262:238;B(x);got(x,"B");ack(x)}
+ const steps=b?[[0,far?"A and B both want to send. A wall hides them from each other.":"Two stations have a packet for the same access point.","d"],[T(100),far?"A starts. B can't hear that, so it starts too, on top of A.":"Both start at the same moment. Their signals mix, and the access point hears only noise.","d"],[T(152+off),"No reply comes, so each waits a fixed gap, the same for both, and sends again.","c",3],[T(172+off+20),"The same gap leads to the same clash.","d"],[T(316+30),"Every try is spoiled in the same way. Neither packet arrives.","d"]]
+ :[[0,far?"The same two stations, with the same wall between them.":"The same two stations, and the same first clash.","d"],[T(152+off),"Now each waits a random gap, and the range doubles after every loss.","c",5],[T(174),"A drew a short gap. B is still waiting, so the channel is free and A gets through.","d"],[T(far?264:240),"Then B's gap ends and it gets through as well.","d"],[11,far?"Neither had to hear the other: different gaps were enough here.":"One clash instead of four.","d"]];
+ return {len:12.6,things:th,moves:mv,steps}}
+const life=(b)=>{const th=[box("q",62,92,92,46,"Queue","base"),box("air",200,92,92,46,"On the air","base"),box("rx",338,92,92,46,"Received","base"),box("wt",200,186,92,40,"Waiting","wait"),box("dr",62,186,92,40,"Given up","ghost"),txt("n",392,24,"Tries: 0",{end:"end",bold:1}),dot("k",62,54,"","neu",{r:9})],mv=[];let t=1.5,n=0;
+ const go=(x,y,d=.8)=>{mv.push([t,d,"k",{x,y}]);t+=d},tryIt=()=>{go(200,54);n++;mv.push([t,0,"n",{label:"Tries: "+n}])},lose=(w)=>{mv.push([t+.2,0,"k",{look:"bad"}]);t+=.7;go(200,152);t+=w;mv.push([t,0,"k",{look:"neu"}])};
+ const m=[];if(b){tryIt();m.push(t+.2);lose(.4);tryIt();lose(.4);m.push(t);tryIt();lose(.4);tryIt();mv.push([t+.2,0,"k",{look:"bad"}]);t+=.9;m.push(t);go(62,152,1);mv.push([t,0,"dr",{look:"bad"}])}else{tryIt();m.push(t+.2);lose(2.2);m.push(t);tryIt();t+=.5;go(338,54);m.push(t);mv.push([t,0,"k",{look:"ok"}],[t,0,"rx",{look:"ok"}])}
+ return {len:t+2.4,things:th,moves:mv,steps:b?[[0,"Follow one packet. It waits in the queue, then goes out.","d"],[m[0],"It clashes and is lost. After a short fixed gap it is sent again.","c",3],[m[1],"The other station waited just as long, so it clashes again.","d"],[m[2],"After four tries the sender gives up. The packet is gone.","c",1]]:[[0,"The same packet.","d"],[m[0],"It clashes once, then waits a random gap. This wait is the price: it can be longer than before.","c",5],[m[1],"The other station has moved on, so the air is free.","d"],[m[2],"It arrives on the second try.","d"]]}};
+const busy=(b)=>{const p=b?"xxxgxxxxgxxx.xxxxgxxxxxgxxxxxxxgxxxxgxxx":"xx.g..g.xg.g.g..gx.g.g.g..gg.g.xg.g..g.g",th=[txt("h",20,28,"One channel, moment by moment",{bold:1}),txt("c1",20,214,"Delivered: 0",{look:"ok",bold:1}),txt("c2",150,214,"Spoiled: 0",{look:"bad",bold:1}),txt("c3",270,214,"Silent: 0",{bold:1})],mv=[];let g=0,x=0,z=0;[...p].forEach((c,i)=>{const id="s"+i,t=.8+i*.24;th.push(box(id,38+(i%10)*36,64+Math.floor(i/10)*36,31,29,"",c=="g"?"ok":c=="x"?"bad":"ghost",{o:0}));mv.push([t,.2,id,{o:1}]);c=="g"?g++:c=="x"?x++:z++;mv.push([t,0,"c1",{label:"Delivered: "+g}],[t,0,"c2",{label:"Spoiled: "+x}],[t,0,"c3",{label:"Silent: "+z}])});
+ return {len:13,things:th,moves:mv,steps:b?[[0,"Twenty stations share a channel. Each square is a moment.","d"],[3.5,"With one fixed gap for all, they keep sending on top of each other.","c",3],[10.6,"Most of the air time is spoiled.","d"]]:[[0,"The same twenty stations.","d"],[3.5,"With random gaps there is more silence, and far fewer clashes.","c",5],[10.6,"More silence, and still more delivered. The counts illustrate the idea: nobody measured them.","d"]]}};
+
+const EX={git:{pick:"Commit history: interrupted rebase",file:"rebase.c",title:"A rebase that is interrupted no longer leaves the branch half moved",why:"A user lost sight of a commit when their laptop shut down during a rebase.",who:"Robin, who created this review",
+ code:[[" ","for (i = 0; i < n; i++) {"],[" ","    id = copy_commit(c[i], tip);"],[" ","    tip = id;"],["-","    branch_set(b, id);"],[" ","}"],[" ",""],["+","branch_set(b, tip);"]],
+ ideas:[{name:"The commit graph",pitch:"Watch commits being copied and see where the branch label points when the power fails.",ask:["Commits that no label leads to don't show up in the log.","The old commits stay on disk until a cleanup."],b:()=>gitGraph(),
+   tweak:{chip:"Show what the user sees when they look at the branch afterwards",what:"Added what “log topic” prints at every moment, under the graph.",make:()=>gitGraph(1)}},
+  {name:"Files on disk",pitch:"The same moment as files: one small file names the branch, and it matters when it is written.",ask:["A branch is stored as one small file that names a commit."],b:()=>({h:222,before:disk(1),now:disk(0)})},
+  {name:"A colleague fetches halfway",pitch:"Nothing crashes. Somebody else just reads the branch at the wrong moment.",ask:["Others can read the branch while a rebase runs."],b:()=>({h:222,before:fetch_(1),now:fetch_(0)})}]},
+wifi:{pick:"Wi-Fi: waiting after a lost packet",file:"mac_tx.c",title:"After a lost packet, stations wait a random and growing time before they send again",why:"Two test devices next to each other stopped getting any packets through.",who:"Sam, who created this review",
+ code:[[" ","if (tries++ == MAX_TRIES)"],[" ","    return tx_give_up(p);"],[" ",""],["-","wait_slots(FIXED_GAP);"],["+","win = min(win * 2, WIN_MAX);"],["+","wait_slots(random_below(win));"],[" ","tx_start(p);"]],
+ ideas:[{name:"Two stations on one channel",pitch:"Time runs from left to right. See two stations clash again and again, then get out of each other's way.",ask:["Two signals at the same time spoil each other at the access point.","A station learns of a loss only because no reply comes."],b:()=>({h:236,before:air(1),now:air(0)}),
+   tweak:{chip:"Good, but B can't hear A. That's the whole point",what:"A and B can't hear each other now, so B starts while A is still sending.",make:()=>({h:262,before:air(1,1),now:air(0,1)})}},
+  {name:"One packet's life",pitch:"Follow a single packet from the queue to the receiver, and see what the new wait costs.",ask:["The packet is given up after the fourth try."],b:()=>({h:222,before:life(1),now:life(0)})},
+  {name:"A busy channel",pitch:"Many stations at once: how much of the air time is delivered, spoiled or silent.",ask:["More silence can still mean more packets delivered."],b:()=>({h:230,before:busy(1),now:busy(0)})}]}};
+
+for(const k in EX)for(const i of EX[k].ideas)for(const s of [i.b(),...(i.tweak?[i.tweak.make()]:[])])for(const a of [s.before,s.now])if(new Set(a.things.map(x=>x.id)).size<a.things.length)throw Error("two things share a name in "+i.name);
+/* ---------- the page ---------- */
+const esc=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+let ex="git",sel=null,ver=0,made={},view="before",t=0,playing=false,speed=1,mode="ideas",paint=[],last=0,used=null;
+const app=$("#app"),E_=()=>EX[ex],scene=(i=sel,v=ver)=>made[ex+i+"/"+v]??=(v?E_().ideas[i].tweak.make():E_().ideas[i].b());
+$("#ex").innerHTML=Object.entries(EX).map(([k,v])=>`<option value="${k}">${v.pick}</option>`).join("");
+$("#ex").onchange=e=>{ex=e.target.value;sel=null;ver=0;tweaked=false;used=null;mode="ideas";draw()};
+let tweaked=false;
+const len=()=>view=="both"?Math.max(scene().before.len,scene().now.len):scene()[view].len;
+function player(){return `<div><div class="stages"></div>
+ <div class="row ctl"><button id="play" class="p" style="min-width:86px"></button><button id="prev">Back a step</button><button id="next">Next step</button><input id="seek" type="range" min="0" max="1000" aria-label="Moment in the scene"></div>
+ <div class="row ctl"><span class="seg" role="group" aria-label="Which version of the code">${[["before","Before"],["now","Now"],["both","Both"]].map(([k,l])=>`<button data-view="${k}">${l}</button>`).join("")}</span><button id="speed">Speed: normal</button></div></div>`}
+const codeBox=()=>`<h3>${E_().file}</h3><pre id="code">${E_().code.map(([k,l])=>`<span class="${k=="+"?"a":k=="-"?"d":""}">${k} ${esc(l)}</span>`).join("")}</pre>`;
+function draw(){const e=E_();$("#build").textContent=mode=="reader"?"What a reviewer sees":"Your review is being built. You can answer while it runs.";
+ if(mode=="reader")return reader();
+ app.innerHTML=`<h1>How should reviewers picture this change?</h1><p class="ai"><b>${e.title}.</b> ${e.why}</p><p>Here are three ideas. Pick the one you would draw on a whiteboard, and say what to change.</p>
+ <div class="ideas">${e.ideas.map((x,i)=>`<button class="idea" data-i="${i}" aria-pressed="${sel===i}"><svg></svg><span><span class="ph"></span><b>${x.name}</b>${x.pitch}</span></button>`).join("")}</div>
+ <div class="row" style="margin-top:18px"><button id="none">None of these</button><button id="skip">Skip this</button></div><div id="big"></div>`;
+ thumbs=[...app.querySelectorAll(".idea")].map((b,i)=>{const s=scene(i,0);b.onclick=()=>open(i);return {go:stage($("svg",b),s.h),s,ph:$(".ph",b),i}});thumbs.forEach(th=>thumb(th,sel===null&&!still?0:th.s.before.len-.1));
+ $("#none").onclick=()=>{sel=null;playing=false;draw();$("#big").innerHTML=`<div class="say"><h2>What would you draw instead?</h2><label for="own">A sentence or two is enough. Say what moves, and what goes wrong.</label><textarea id="own" rows="3"></textarea><button class="p" id="sendown">Suggest new ideas</button><p id="ownsaid" class="muted" style="margin:10px 0 0"></p></div>`;$("#own").focus();$("#sendown").onclick=()=>$("#ownsaid").textContent="In the real thing, three new ideas would be drawn from this. The prototype can't do that."};
+ $("#skip").onclick=()=>{used={i:0,v:0,ok:false};mode="reader";draw();scrollTo(0,0)};
+ if(sel!==null)big()}
+let thumbs=[];
+function thumb(th,x){const both=th.s.before.len+th.s.now.len+2,u=x%both,b=u<th.s.before.len+1;th.go(b?th.s.before:th.s.now,b?Math.min(u,th.s.before.len):Math.min(u-th.s.before.len-1,th.s.now.len));th.ph.textContent=b?"Before":"Now";th.ph.className="ph "+(b?"b":"n")}
+function open(i){sel=i;ver=0;tweaked=false;view="before";t=0;playing=!still;draw();$("#big").scrollIntoView({behavior:still?"auto":"smooth",block:"start"})}
+function big(){const x=E_().ideas[sel];
+ $("#big").innerHTML=`<section class="big"><header><h2>${x.name}</h2>${tweaked?`<div class="note"><b>Redrawn.</b> ${x.tweak.what}</div><span class="seg" role="group" aria-label="Which drawing"><button data-ver="0" aria-pressed="${ver==0}">First drawing</button><button data-ver="1" aria-pressed="${ver==1}">Redrawn</button></span>`:""}</header>
+ ${player()}<div>${codeBox()}<h3>Is this right? The code doesn't say</h3><ul class="facts">${x.ask.map(a=>`<li>${a}</li>`).join("")}</ul></div>
+ <div class="say"><p><b>Would this help a reviewer see it?</b></p><div class="row"><button class="p" id="use">Use this</button><button id="chg">Change something</button></div><div id="chgbox" hidden style="margin-top:14px"></div></div></section>`;
+ wire();$("#use").onclick=()=>{used={i:sel,v:ver,ok:true};mode="reader";draw();scrollTo(0,0)};
+ app.querySelectorAll("[data-ver]").forEach(b=>b.onclick=()=>{ver=+b.dataset.ver;t=0;playing=!still;big()});
+ $("#chg").onclick=()=>{const c=$("#chgbox");c.hidden=!c.hidden;if(c.hidden)return;c.innerHTML=`<label for="fb">Say it as you would to a colleague.</label><textarea id="fb" rows="2"></textarea>${x.tweak&&!tweaked?`<p class="s muted" style="margin-bottom:6px">Try this one, which the prototype can redraw:</p><button class="chip" id="chip">${x.tweak.chip}</button><br>`:""}<button class="p" id="send">Redraw</button><p id="said" class="muted" role="status" style="margin:10px 0 0"></p>`;
+  $("#fb").focus();if($("#chip"))$("#chip").onclick=()=>{$("#fb").value=x.tweak.chip;$("#send").focus()};
+  $("#send").onclick=()=>{if(x.tweak&&!tweaked&&$("#fb").value.trim()==x.tweak.chip){$("#said").textContent="Redrawing…";playing=false;setTimeout(()=>{if(mode!="ideas"||sel===null||E_().ideas[sel]!==x)return;tweaked=true;ver=1;view="before";t=0;playing=!still;big();$("#big").scrollIntoView({block:"start"})},900)}else $("#said").textContent=$("#fb").value.trim()?"In the real thing, the scene would be redrawn from this. The prototype can only redraw its own suggestion.":"Write what should be different first."}}}
+function reader(){const e=E_();sel=used.i;ver=used.v;view="before";t=0;playing=!still;
+ app.innerHTML=`<div class="row" style="margin-bottom:18px"><button id="back">Back to the creator's page</button></div><h1>${e.title}</h1><p class="ai"><b>Why this change exists.</b> ${e.why}</p>
+ <section class="big" style="margin-top:20px"><header><h2>${e.ideas[sel].name}</h2>${used.ok?`<p class="note">Picture confirmed by ${e.who}.</p>`:`<p class="note w">Suggested by AI. Not confirmed by the creator.</p>`}</header>${player()}<div>${codeBox()}<h3>Something looks wrong?</h3><p class="s">A comment remembers this moment of the scene.</p><button id="cm">Comment on this step</button><div id="cmb"></div></div></section>`;
+ wire();$("#back").onclick=()=>{mode="ideas";sel=null;ver=0;tweaked=false;draw();scrollTo(0,0)};
+ $("#cm").onclick=()=>{playing=false;ui();const k=view=="both"?"now":view,a=scene()[k],n=step(a,t);$("#cmb").innerHTML=`<p class="s" style="margin:12px 0 4px"><b>${k=="now"?"Now":"Before"}, step ${n+1}:</b> ${a.steps[n][1]}</p><label class="s" for="cmt">Your comment</label><textarea id="cmt" rows="2"></textarea><button id="cms">Add comment</button>`;$("#cmt").focus();$("#cms").onclick=()=>{const v=$("#cmt").value.trim();if(v){$("#cmb").innerHTML=`<p class="note" style="margin-top:12px"></p>`;$("#cmb p").textContent=`${k=="now"?"Now":"Before"}, step ${n+1}: ${v}`}}}}
+function wire(){const s=$(".stages");
+ const lay=()=>{const ks=view=="both"?["before","now"]:[view];s.innerHTML=ks.map(k=>`<figure><span class="ph ${k=="now"?"n":"b"}">${k=="now"?"Now":"Before"}</span><svg></svg><figcaption></figcaption></figure>`).join("");paint=ks.map((k,i)=>{const f=s.children[i];return {k,go:stage($("svg",f),scene().h),cap:$("figcaption",f),n:-1}});app.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view==view));show()};
+ app.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{view=b.dataset.view;t=0;playing=!still;lay()});
+ $("#play").onclick=()=>{if(!playing&&t>=len())t=0;playing=!playing;ui()};
+ const marks=()=>[...new Set((view=="both"?["before","now"]:[view]).flatMap(k=>scene()[k].steps.map(x=>x[0])))].sort((a,b)=>a-b);
+ $("#next").onclick=()=>{playing=false;t=marks().find(m=>m>t+.05)??len();show()};
+ $("#prev").onclick=()=>{playing=false;t=marks().findLast(m=>m<t-.05)??0;show()};
+ $("#seek").oninput=e=>{playing=false;t=e.target.value/1000*len();show()};
+ $("#speed").onclick=e=>{speed=speed==1?.5:1;e.target.textContent=speed==1?"Speed: normal":"Speed: half"};lay()}
+function ui(){const p=$("#play");if(p){p.textContent=playing?"Pause":t>=len()?"Play again":"Play"}}
+function show(){for(const p of paint){const a=scene()[p.k],n=step(a,t);p.go(a,Math.min(t,a.len));if(n!==p.n){p.n=n;const [,say,k]=a.steps[n];p.cap.innerHTML=`${esc(say)}<span class="src">Step ${n+1} of ${a.steps.length}. ${k=="c"?"From the code, line marked.":mode=="reader"&&used.ok?"Confirmed by the creator.":"Not in the code: the creator confirms it."}</span>`}}
+ const on=new Set(paint.map(p=>scene()[p.k].steps[p.n]).filter(s=>s[2]=="c").map(s=>s[3]));document.querySelectorAll("#code span").forEach((l,i)=>l.classList.toggle("on",on.has(i+1)));
+ $("#seek").value=t/len()*1000;ui()}
+let born=0;
+function tick(now){const d=Math.min(.1,(now-last)/1000);last=now;
+ if(mode=="ideas"&&sel===null&&!still){born+=d;thumbs.forEach(th=>thumb(th,born))}else born=0;
+ if(playing&&sel!==null&&$("#play")){t+=d*speed;if(t>=len()+1.4&&view=="before"){view="now";t=0;app.querySelector('[data-view="now"]').click()}else if(view!="before"&&t>=len()){t=len();playing=false}show()}
+ requestAnimationFrame(tick)}
+draw();requestAnimationFrame(n=>{last=n;tick(n)});
+</script></html>
