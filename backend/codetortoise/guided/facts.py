@@ -16,7 +16,7 @@ from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
 from codetortoise.guided.model import Batch, Snippet
 from codetortoise.guided.parts import Part, Run, Side
-from codetortoise.guided.places import Cause, Place, declaration_key
+from codetortoise.guided.places import Cause, Place, declaration_key, joins
 from codetortoise.reading import Check, Reading, rel_path
 from codetortoise.sequence import FileLines
 
@@ -63,11 +63,8 @@ class ChapterFacts(BaseModel):
         return next((c for c in self.causes if c.id == cid), None)
 
     def joins(self, c: Cause, p: Place) -> bool:
-        """Whether a cause belongs to what a place uses or, for a value that comes through another place, to what that
-        one uses. A cause the other place's arguments rule out doesn't come through it."""
-        via = self.place(p.via)
-        about = {p.about, via.about} if via is not None else {p.about}
-        return bool(about & {c.node, c.field}) and (via is None or c.id not in via.unreachable)
+        """`places.joins`, by the place's own `via`."""
+        return joins(c, p, self.place(p.via))
 
 
 # ------------------------------------------------------------------ checks

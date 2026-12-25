@@ -40,7 +40,7 @@ from codetortoise.reading import Check, rel_path
 from codetortoise.walks import call_args, never_meets, node_args
 
 __all__ = ["MOST_REACHED", "USES", "Cause", "Expr", "Place", "call_handling", "complete", "count_users", "declaration_key",
-           "find_causes", "find_places", "function_id"]
+           "find_causes", "find_places", "function_id", "joins"]
 
 USES = 5                              # places kept for each changed declaration's name
 MOST_REACHED = 200                    # functions counted; that many means "200 or more"
@@ -62,6 +62,13 @@ class Place(BaseModel):
     via: str | None = None            # hop 2: the place whose value it receives
     shape: str                        # equal for places alike: about, kind, handling, unreachable
     checks: list[str] = Field(default_factory=list)        # keys of open checks at this function about this change
+
+
+def joins(c: Cause, p: Place, via: Place | None) -> bool:
+    """Whether a cause belongs to what a place uses or, for a value that comes through another place (`via`, that of
+    `p.via`), to what that one uses. A cause the other place's arguments rule out doesn't come through it."""
+    about = {p.about, via.about} if via is not None else {p.about}
+    return bool(about & {c.node, c.field}) and (via is None or c.id not in via.unreachable)
 
 
 def find_places(x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],

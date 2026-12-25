@@ -865,10 +865,24 @@ def test_the_command_writes_the_report(open_, command, capsys, tmp_path):
 
 def test_a_report_that_cannot_be_written_is_told_before_anything_is_asked(open_, command, capsys, tmp_path):
     svc = open_()
-    for args in (("--out", str(tmp_path / "none" / "read.html")), ("--out", str(tmp_path)), ("--dry-run", "--out", "x.html")):
-        assert command(svc, "1", *args) == 1
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    shut.chmod(0o555)
+    if os.geteuid() == 0:
+        pytest.skip("root can write everywhere")
+    for args in (("--out", str(tmp_path / "none" / "read.html")), ("--out", str(tmp_path)), ("--dry-run", "--out", "x.html"),
+                 ("--out", ""), ("--out", str(shut / "read.html"))):
+        assert command(svc, "1", *args) == 1, args
         assert "guided-read: " in capsys.readouterr().err
-    assert svc.big.prompts == []
+    assert svc.big.prompts == [] and list(shut.iterdir()) == []
+
+
+def test_only_the_reports_own_failure_is_called_that(open_, command, tmp_path, monkeypatch):
+    def broken(*a, **kw):
+        raise OSError("the disk is gone")
+    monkeypatch.setattr(build, "build_read", broken)
+    with pytest.raises(OSError, match="the disk is gone"):
+        command(open_(), "1", "--out", str(tmp_path / "read.html"))
 
 
 def test_a_report_broken_off_leaves_the_old_one(open_, command, capsys, tmp_path, monkeypatch):

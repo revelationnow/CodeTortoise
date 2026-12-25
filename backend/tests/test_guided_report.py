@@ -165,7 +165,7 @@ def _with(cause, place, *snippets):
     """A read whose one connection joins a cause and a place."""
     ch = Chapter(batch="B1", now=Said(text="x"), causes=[cause], places=[place], snippets=list(snippets),
                  connections=[Connection(cause=cause.id, place=place.id, verdict="copes", text="Fine.")])
-    return _read(chapters=[ch], batches=[Batch(id="B1", title="One", parts=["P1"], files=["a.c"])], systems=[], passes=[])
+    return _read(chapters=[ch], batches=[Batch(id="B1", title="One", parts=["P1"], files=["a.c"])], systems=[], passes=[], runs=[])
 
 
 def _marked(el):
@@ -378,6 +378,8 @@ def _evil():
     for ch in read.chapters:
         ch.rewritten = ch.left_out = ch.dropped = [f"`{EVIL}`"]
         ch.unknown = [Said(text=f"`{EVIL}` {EVIL}")]
+        for q in ch.questions:
+            q.checks = [f"result|{EVIL}|{EVIL}|x"]
         for part in (ch.before, ch.now, *ch.connections, *ch.questions, *ch.also):
             if part is not None:
                 part.text = f"`{EVIL}` {EVIL}"
@@ -449,11 +451,41 @@ def test_each_chapter_can_be_judged():
         assert any(la.at.get("for") == note.at["id"] for la in box.all("label"))
 
 
-def test_judgements_belong_to_the_review_and_the_read():
-    def key(read, title="t"):
-        return _tree(render(read, title)).one("body").at["data-key"]
-    assert key(_read()) == key(_read(calls=0, tokens=(0, 0)))              # the same read, all its answers kept
-    assert len({key(_read()), key(_read(), "u"), key(_read(headline="Other"))}) == 3
+def _keys(read, title="t"):
+    return [j.at["data-key"] for j in _tree(render(read, title)).all("div", "judge")]
+
+
+def test_a_judgement_is_kept_for_as_long_as_its_chapter_says_the_same():
+    was = _keys(_read())
+    assert len(set(was)) == 2 and all(k not in was for k in _keys(_read(), "u"))
+    assert _keys(_read(calls=0, tokens=(0, 0), notes=["new"], headline="Other", whole="Other")) == was
+    read = _read()
+    read.chapters[0].now.text = "Another sentence."
+    assert _keys(read)[0] != was[0] and _keys(read)[1] == was[1]
+    read = _read()
+    read.chapters[0].snippets[0].rows[1] = "{ // new"
+    assert _keys(read)[0] != was[0]
+
+
+def test_a_chapter_that_only_moved_keeps_its_judgement():
+    """Another batch before it, new node ids, and lines added above its code."""
+    was = _keys(_read())
+    read = _read()
+    ch = read.chapters[0]
+    for e in (*ch.causes, *ch.places):
+        e.node, e.at.line, e.at.end_line = "N77", e.at.line + 5, e.at.end_line + 5
+    for p in ch.places:
+        p.about = p.shape = "N77"
+    for sn in ch.snippets:
+        sn.first, sn.changed, sn.others = sn.first + 5, [n + 5 for n in sn.changed], [n + 5 for n in sn.others]
+    ch.batch, read.batches[0].id = "B9", "B9"
+    read.batches.reverse()
+    assert _keys(read) == was[::-1]
+
+
+def test_chapters_that_say_the_same_have_keys_of_their_own():
+    b = [Batch(id=f"B{i}", title="Same", parts=[]) for i in range(3)]
+    assert len(set(_keys(_read(batches=b, chapters=[])))) == 3
 
 
 def test_headings_are_in_order_and_ids_are_unique():
@@ -473,3 +505,199 @@ def test_a_big_review_renders_quickly():
     start = time.monotonic()
     page = render(_read(batches=batches, chapters=chapters, runs=runs), "t")
     assert time.monotonic() - start < 3 and page.count("line_49(") == 120 and len(page) < 2_000_000
+
+
+# ------------------------------------------------------------------ folded places and the change they meet
+def _groups(el):
+    return list(el.all("div", "group"))
+
+
+def _nums(el):
+    return [b.text for b in el.all("b", "k")]
+
+
+def test_a_folded_place_says_which_change_it_meets_in_its_colour():
+    read = _read()
+    ch = read.chapters[0]
+    ch.causes[0].field, ch.causes[1].node = "N3", "N1"
+    ch.causes[0].node = "N2"
+    ch.places[4].about, ch.places[4].at.text = "N3", "send(5)"
+    fold = [d for d in _chapter(render(read, "t")).all("details", "more")][1]
+    groups = _groups(fold)
+    assert len(groups) == 2
+    assert "from errors += 1 when n > 64" in _flat(groups[0].one(cls="why").text) and "send(5)" in groups[0].text
+    assert "from return -2; when n > 64" in _flat(groups[1].one(cls="why").text) and "send(6)" in groups[1].text
+    assert set(_nums(groups[0])) == {"2"} and set(_nums(groups[1])) == {"1"}
+    assert groups[0].one("mark").at["class"] == "k2" and groups[1].one("mark").at["class"] == "k1"
+
+
+def test_a_folded_place_that_meets_an_effect_without_a_number_has_a_neutral_colour():
+    read = _read()
+    ch = read.chapters[0]
+    ch.causes.append(_cause("E3", 7, 4, "return 0;").model_copy(update={"node": "N5"}))
+    ch.places[3].about = "N5"
+    group = _groups(_chapter(render(read, "t")))[0]
+    assert "from return 0;" in _flat(group.one(cls="why").text) and _nums(group) == [] and group.one("mark").at["class"] == "k0"
+
+
+def test_a_folded_place_nothing_is_known_of_claims_nothing():
+    read = _read()
+    read.chapters[0].places[3].about = "N404"
+    group = _groups(_chapter(render(read, "t")))[0]
+    assert not list(group.all(cls="why")) and _nums(group) == [] and group.one("mark").at["class"] == "k0"
+
+
+def test_a_value_that_comes_through_another_place_names_its_change():
+    read = _read()
+    ch = read.chapters[0]
+    ch.causes[0].node, ch.causes[0].field = "N2", "N3"
+    ch.places[2].about, ch.places[2].kind = "N3", "reads"
+    ch.places[3].about, ch.places[3].via = "N9", "L3"
+    assert "from errors += 1" in _flat(_groups(_chapter(render(read, "t")))[0].one(cls="why").text)
+
+
+def test_a_write_does_not_come_through_a_returned_result():
+    read = _read()
+    ch = read.chapters[0]
+    ch.places[3].about, ch.places[3].via = "N9", "L1"      # what `writer` returns
+    said = _flat(_groups(_chapter(render(read, "t")))[0].one(cls="why").text)
+    assert "return -2;" in said and "errors += 1" not in said
+
+
+def test_an_effect_the_arguments_rule_out_is_not_said_to_arrive():
+    read = _read()
+    read.chapters[0].places[3].unreachable = ["E1", "E2"]
+    group = _groups(_chapter(render(read, "t")))[0]
+    said = _flat(group.one(cls="why").text)
+    assert "its arguments rule out" in said and "from" not in said and group.one("mark").at["class"] == "k0"
+
+
+def test_two_places_of_one_function_show_how_they_differ():
+    read = _read()
+    ch = read.chapters[0]
+    for p, how in zip(ch.places[4:], ("compared with !=0", "ignored"), strict=True):
+        p.label, p.handling = "same", how
+    heads = [_flat(h.text) for h in [d for d in _chapter(render(read, "t")).all("details", "more")][1].all("header")]
+    assert "line 50" in heads[0] and "result compared with !=0" in heads[0]
+    assert "line 60" in heads[1] and "result not used" in heads[1]
+
+
+def _unconnected(n):
+    """A chapter with no open connection: `n` places meet its first effect, one its second."""
+    places = [_place(f"L{i}", i, 0, f"send({i})", label=f"user{i}") for i in range(1, n + 1)]
+    places.append(_place("L99", 99, 0, "errors", label="reader").model_copy(update={"about": "N3", "kind": "reads"}))
+    ch = Chapter(batch="B1", now=Said(text="x"), places=places, more=[More(places=[p.id for p in places], differs=True)],
+                 causes=[_cause("E1", 5, 8, "return -2;"), _cause("E2", 4, 8, "errors += 1").model_copy(
+                     update={"node": "N2", "field": "N3", "kind": "writes"})],
+                 snippets=[_snip("C1", "a.c", 1, SEND, [3, 4, 5, 6], label="send"),
+                           *(_snip(p.id, "b.c", p.at.line, [p.at.text + ";"]) for p in places)])
+    return _chapter(render(_read(chapters=[ch], batches=_read().batches[:1]), "t"))
+
+
+def _open(el):
+    """What is read without opening a fold."""
+    return "".join(k if isinstance(k, str) else "" if k.tag == "details" else _open(k) for k in el.kids)
+
+
+def test_without_an_open_connection_the_changed_code_and_its_first_places_are_open():
+    ch = _unconnected(5)
+    seen = _open(ch)
+    assert seen.index("return -2;") < seen.index("user1") and "user3" in seen and "user4" not in seen and "reader" not in seen
+    left = ch.one(cls="from-code")
+    assert _marked(left) == ["return -2;"] and _nums(left) == ["1"]
+    folds = [_flat(d.one("summary").text) for d in ch.all("details", "fold")]
+    assert folds == ["2 more like this", "1 place that meets errors += 1"]
+    assert "user4" in ch.text and "reader" in ch.text
+    assert "more like this" not in _unconnected(3).text
+
+
+# ------------------------------------------------------------------ long functions
+def _long(n):
+    rows = ["int f(int a,", "      int b)", "{", *(f"    a{i}();" for i in range(n)), "    return -2;", "}"]
+    page = render(_with(_cause("E1", n + 4, 4, "return -2;"), _place("L1", 5, 0, "f()"),
+                        _snip("C1", "a.c", 1, rows, range(1, n + 6), label="f"), _snip("L1", "b.c", 5, ["f();"])), "t")
+    return _chapter(page).one(cls="from-code")
+
+
+def test_a_long_new_function_shows_its_head_and_what_matters():
+    left = _long(400)
+    seen = _open(left)
+    assert all(t in seen for t in ("int f(int a,", "int b)", "{", "return -2;", "a399();")) and "a200();" not in seen
+    assert _flat(left.one("details", "gap").one("summary").text) == "397 more changed lines" and "a200();" in left.text
+    assert len(list(left.all("div", "l"))) == 405 and seen.count("();") == 3
+
+
+def test_a_fold_of_mixed_lines_says_how_many_changed():
+    rows = ["int f(void)", "{", *(f"    a{i}();" for i in range(60)), "    return -2;", "}"]
+    page = render(_with(_cause("E1", 63, 4, "return -2;"), _place("L1", 5, 0, "f()"),
+                        _snip("C1", "a.c", 1, rows, range(10, 40)), _snip("L1", "b.c", 5, ["f();"])), "t")
+    assert _flat(_chapter(page).one("details", "gap").one("summary").text) == "57 more lines, 30 of them changed"
+
+
+# ------------------------------------------------------------------ nothing goes missing
+def test_what_belongs_nowhere_is_shown_at_the_end():
+    read = _read()
+    read.runs.append(Run(path="z.c", side="after", first=1, last=1, cl=9, part="P404", rows=["stray_line();"]))
+    read.chapters[0].more[0].places.append("L77")
+    read.chapters[0].places.append(_place("L8", 80, 4, "send(8)", label="forgotten"))
+    read.chapters.append(Chapter(batch="B404", now=Said(text="A lost sentence."), connections=[
+        Connection(cause="E1", place="L1", verdict="copes", text="A lost connection.")], left_out=["9 more callers"]))
+    root = _tree(render(read, "t"))
+    end = next(e for e in root.all("section") if e.at.get("id") == "rest")
+    for t in ("stray_line();", "z.c", "forgotten", "send(8)", "A lost sentence.", "A lost connection.", "9 more callers",
+              "1 place named for batch 1", "Places of batch 1 that it doesn't show"):
+        assert t in _flat(end.text), t
+    lone = next(g for g in _groups(end) if "forgotten" in g.text)
+    assert _nums(lone) == [] and "from return -2;" in _flat(lone.text)
+    assert not any(e.at.get("id") == "rest" for e in _tree(render(_read(), "t")).all("section"))
+    assert not re.search(r"\b[BELKPCAX]\d+\b", _outside_the_last(render(read, "t")))
+
+
+# ------------------------------------------------------------------ small things
+def test_line_ends_of_an_authors_text_do_not_show():
+    read = _read()
+    read.batches[0].cls[0].author_text = "uart: refuse\r\nBecause.\r\n"
+    page = render(read, "t")
+    assert "U+000D" not in page and "“uart: refuse”" in page and "Because." in page
+
+
+def test_an_effect_under_unknown_conditions_says_so():
+    read = _read()
+    for c in read.chapters[0].causes:
+        c.when, c.conditional = "", True
+    card = _chapter(render(read, "t")).one("article")
+    assert "return -2; under some conditions" in _flat(card.one(cls="why").text)
+
+
+def test_without_scripts_the_page_says_how_to_answer():
+    root = _tree(render(_read(), "t"))
+    said = [n.text for n in root.all("noscript")]
+    assert said == ["Open this file in a browser to keep and copy your answers."]
+
+
+def test_backticks_in_a_title_are_code():
+    read = _read()
+    read.batches[0].title = read.batches[1].title = "`send` refuses"
+    root = _tree(render(read, "t"))
+    assert "`" not in root.one("body").text and "send" in [c.text for c in _chapter(render(read, "t")).one("h2").all("code")]
+
+
+def test_a_question_says_what_it_is_about():
+    read = _read()
+    ch = read.chapters[0]
+    ch.questions = [Question(text="One?", checks=["result|service/logger.c|logger_flush|uart_send", "result|x.c|logger_flush|y",
+                                                  "result|service/logger.c|logger_flush|other"]),
+                    Question(text="Two?", checks=["target|a.h||", "k9", "result|b.c|operator||uart_send"])]
+    one, two = _chapter(render(read, "t")).one(cls="ask").all("li")
+    assert "about logger_flush, service/logger.c; logger_flush, x.c" in _flat(one.text) and "logger_flush" in one.one("code").text
+    assert _flat(two.text) == "Two?"
+
+
+def test_of_many_effects_a_place_meets_the_numbered_ones_are_named_first():
+    read = _read()
+    ch = read.chapters[0]
+    ch.causes = [_cause(f"E{i}", 7, 4, "return 0;") for i in range(3, 8)] + ch.causes
+    group = _groups(_chapter(render(read, "t")))[0]
+    why = _flat(group.one(cls="why").text)
+    assert why.startswith("1 from return -2;") and "2 from errors += 1" in why and why.endswith("and 4 more")
+    assert _nums(group.one(cls="snip")) == ["1", "2"]

@@ -92,9 +92,29 @@ def cmd_stories_check(args) -> int:
         return 1
 
 
+def _beside(out: Path) -> Path:
+    """Where a file is written before it takes its place."""
+    return out.with_name(f".{out.name}.{os.getpid()}")
+
+
+def _cannot_write(out: Path) -> str:
+    """Why a file can't be written there, found by trying; "" when it can."""
+    if out.is_dir():
+        return f"{out} is a folder"
+    if not out.parent.is_dir():
+        return f"there is no folder {out.parent}"
+    new = _beside(out)
+    try:
+        new.touch()
+        new.unlink()
+    except OSError as e:
+        return f"nothing can be written in {out.parent}: {e.strerror}"
+    return ""
+
+
 def _write_whole(out: Path, text: str) -> None:
     """Replaces a file, or leaves it as it was when anything goes wrong."""
-    new = out.with_name(f".{out.name}.{os.getpid()}")
+    new = _beside(out)
     try:
         new.write_text(text, encoding="utf-8", newline="\n")
         os.replace(new, out)
@@ -105,12 +125,13 @@ def _write_whole(out: Path, text: str) -> None:
 def cmd_guided_read(args) -> int:
     from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
     from codetortoise.guided.report import render
-    out = Path(args.out).resolve() if args.out else None
-    if out is not None and (args.dry_run or out.is_dir() or not out.parent.is_dir()):     # told before a model is paid
-        why = "a dry run writes no report" if args.dry_run else f"{out} is a folder" if out.is_dir() else \
-            f"there is no folder {out.parent}"
-        print(f"guided-read: {why}", file=sys.stderr)
-        return 1
+    out = None
+    if args.out is not None:                               # told before a model is paid
+        out = Path(args.out).resolve()
+        why = "a dry run writes no report" if args.dry_run else "--out needs a file name" if not args.out else _cannot_write(out)
+        if why:
+            print(f"guided-read: {why}", file=sys.stderr)
+            return 1
     svc = _workspace(args, args.review).svc
     try:
         if args.dry_run:
@@ -119,16 +140,16 @@ def cmd_guided_read(args) -> int:
             read = build_read(svc, args.review, fresh=args.fresh)
             print("\n".join(["", *summary(read)]))
             if out is not None:
-                _write_whole(out, render(read, f"Review {args.review}: {svc.store.get_review(args.review)['title']}"))
+                page = render(read, f"Review {args.review}: {svc.store.get_review(args.review)['title']}")
+                try:
+                    _write_whole(out, page)
+                except OSError as e:
+                    print(f"guided-read: the report was not written: {e}. The answers are kept: run it again, without --fresh, "
+                          "and nothing is asked again", file=sys.stderr)
+                    return 1
                 print(f"wrote {out}")
     except ReadFailed as e:
         print(f"guided-read: {e}", file=sys.stderr)
-        return 1
-    except OSError as e:
-        if out is None:
-            raise
-        print(f"guided-read: the report was not written: {e}. The answers are kept: run it again, without --fresh, and "
-              "nothing is asked again", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("guided-read: stopped" + ("" if args.dry_run else "; the answers so far are kept: run it again, without --fresh, "

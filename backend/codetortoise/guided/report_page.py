@@ -77,6 +77,7 @@ user-select:none;-webkit-user-select:none}
 .h{font:600 14px/1.5 system-ui,sans-serif;color:var(--muted);padding:12px 14px 4px;position:sticky;left:0;
 width:max-content}
 mark{color:inherit;border-radius:3px;padding:2px 1px}
+.k0{background:color-mix(in srgb,var(--muted) 24%,transparent)}
 .k1{background:var(--k1)}.k2{background:var(--k2)}.k3{background:var(--k3)}.k4{background:var(--k4)}
 b.k{display:inline-block;min-width:1.55em;padding:0 .3em;margin-right:4px;border-radius:1em;background:var(--ink);
 color:var(--surface);
@@ -93,6 +94,10 @@ summary h3{margin:0;font-size:17px}summary .s{font-weight:400;color:var(--muted)
 .gap>summary{font:14px/1.4 system-ui,sans-serif;padding-left:14px;position:sticky;left:0;width:max-content}
 .fold{border-top:1px solid var(--line);margin-top:14px}.fold+.fold{margin-top:0}
 .fold .snip{margin:0 0 14px}
+.group>.why{border:0;padding:4px 0 10px;font-size:15px}.group>.why p{margin:0 0 4px}.group{min-width:0}
+.group>.snip+.snip{margin-top:14px}.group>.fold{border-bottom:0}.left{display:grid;gap:14px;min-width:0}
+.fold .group+.group,#rest .group+.group{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+noscript p{font-weight:600}
 .changes{margin-top:34px;border:1px solid var(--line);border-width:1px 0}.changes .snip{margin:6px 0 18px}
 .changes .snip .tap{font-size:15px;margin-right:14px}
 
@@ -100,7 +105,7 @@ summary h3{margin:0;font-size:17px}summary .s{font-weight:400;color:var(--muted)
 .rows>li:last-child{border-bottom:0}
 .rows p{margin:0}.rows .tag{display:block;font-size:14px;font-weight:650;color:var(--warn)}
 .ask{margin-top:30px;border:2px solid var(--ink);border-radius:12px;background:var(--surface);padding:16px 20px}
-.ask h3{margin:0 0 6px}.ask li{padding:6px 0;font-weight:600}.ask p{margin:0}
+.ask h3{margin:0 0 6px}.ask li{padding:6px 0;font-weight:600}.ask p{margin:0}.ask .s{font-weight:400;padding:4px 0 0 16px}
 
 .judge{margin-top:34px;border-radius:12px;border:1px solid var(--line);background:var(--surface);
 padding:16px 20px 18px;max-width:720px}
@@ -140,7 +145,7 @@ margin-right:9px}
 .code{font-size:13px}.l i{width:4.6em;padding-right:.6em}
 .ask,.judge{padding:14px 14px 16px}.seg label{max-width:none}.answers button{width:100%}
 }
-@media(min-width:861px){.pair>.from-code{position:sticky;top:16px}.tall .pass b{transform:rotate(90deg);
+@media(min-width:861px){.pair>.from-code,.pair>.left{position:sticky;top:16px}.tall .pass b{transform:rotate(90deg);
 display:inline-block;margin-right:9px}}
 """
 
@@ -148,7 +153,7 @@ display:inline-block;margin-right:9px}}
 SCRIPT = """
 (() => {
   const $ = (id) => document.getElementById(id);
-  const judges = [...document.querySelectorAll('.judge')], key = document.body.dataset.key;
+  const judges = [...document.querySelectorAll('.judge')];
   const box = $('copied'), told = $('told');
   const read = (j) => {
     const [good, teaches] = [...j.querySelectorAll('fieldset')].map((f) => f.querySelector(':checked')?.value || '');
@@ -158,17 +163,17 @@ SCRIPT = """
   const count = () => {
     $('count').textContent = judges.filter((j) => read(j).good).length + ' of ' + judges.length + ' judged';
   };
-  let saved = [];
-  try { saved = JSON.parse(stored((s) => s.getItem(key)) || '[]'); } catch { /* not ours: start anew */ }
-  judges.forEach((j, i) => {
-    const was = (Array.isArray(saved) && saved[i]) || {};
+  judges.forEach((j) => {
+    let was = {};
+    try { was = JSON.parse(stored((s) => s.getItem(j.dataset.key))) || {}; } catch { /* not ours: start anew */ }
     [was.good, was.teaches].forEach((v, k) => j.querySelectorAll('fieldset')[k].querySelectorAll('input')
       .forEach((r) => { if (r.value === v) r.checked = true; }));
     if (typeof was.note === 'string' && was.note) j.querySelector('textarea').value = was.note;
     j.addEventListener('input', () => {
-      stored((s) => s.setItem(key, JSON.stringify(judges.map(read))));
-      told.textContent = '';
+      stored((s) => s.setItem(j.dataset.key, JSON.stringify(read(j))));
       count();
+      told.textContent = '';
+      if (!box.hidden) box.value = text();
     });
   });
   count();
