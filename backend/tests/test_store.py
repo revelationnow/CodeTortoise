@@ -159,12 +159,13 @@ def test_read_ticks_belong_to_one_reader_and_a_run_clears_them_all(store):
     store.set_tick(rid, "ana", "check", "caller|a.c|f|g")
     store.set_tick(rid, "ana", "story", "S1")                                  # ticking again changes nothing
     store.set_tick(rid, "bob", "story", "S2")
-    assert store.list_ticks(rid, "ana") == {"stories": ["S1"], "checks": ["caller|a.c|f|g"]}
-    assert store.list_ticks(rid, "bob") == {"stories": ["S2"], "checks": []}
+    store.set_tick(rid, "bob", "file", "1|//d/a.c")
+    assert store.list_ticks(rid, "ana") == {"stories": ["S1"], "checks": ["caller|a.c|f|g"], "files": []}
+    assert store.list_ticks(rid, "bob") == {"stories": ["S2"], "checks": [], "files": ["1|//d/a.c"]}
     store.clear_tick(rid, "ana", "story", "S1")
-    assert store.list_ticks(rid, "ana") == {"stories": [], "checks": ["caller|a.c|f|g"]}
+    assert store.list_ticks(rid, "ana") == {"stories": [], "checks": ["caller|a.c|f|g"], "files": []}
     store.clear_ticks(rid)
-    assert store.list_ticks(rid, "ana") == store.list_ticks(rid, "bob") == {"stories": [], "checks": []}
+    assert store.list_ticks(rid, "ana") == store.list_ticks(rid, "bob") == {"stories": [], "checks": [], "files": []}
 
 def test_comments_can_be_anchored_to_a_check(store):
     rid = store.create_review("t", "a", [1])

@@ -27,7 +27,7 @@ from codetortoise.llm import ondemand, request_log, tortoise
 from codetortoise.llm.design import MAX_INSTRUCTION
 from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
-from codetortoise.pipeline import end_design_reruns
+from codetortoise.pipeline import end_design_reruns, run_mode
 from codetortoise.provenance import tag_board
 from codetortoise.reading import Check, Reading, headline_from, with_marks
 from codetortoise.services import Services
@@ -412,8 +412,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.get("/api/reviews/{rid}")
     def get_review(rid: int, a: Access = Depends(in_review)):
-        """The review, its CLs and stages, its workspace, and who the session is inside it (§8)."""
-        return {"review": a.review, "cls": store.list_cls(rid), "stages": store.list_stages(rid),
+        """The review, what its run was asked for, its CLs and stages, its workspace, and who the session is inside it
+        (§8)."""
+        return {"review": a.review, "mode": store.review_mode(rid), "cls": store.list_cls(rid), "stages": store.list_stages(rid),
                 "workspace": ws_ref(a.ws), "viewer": {"user": a.user, "is_owner": a.is_owner}}
 
     @app.post("/api/reviews/{rid}/rerun")
@@ -438,8 +439,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.put("/api/reviews/{rid}/design-context", status_code=202)
     def put_design_context(rid: int, body: DesignContext, request: Request, a: Access = Depends(owner_in_review)):
-        """Save the review's design context and re-run its design stage alone (§8, §11). A document given as a link with
-        no text yet is read now, once, and only from a site the host lists; refused while its workspace isn't ready."""
+        """Save the review's design context and re-run its design stage alone (§8, §11); `queued` is false when there is
+        none to re-run, as for a changes review. A document given as a link with no text yet is read now, once, and only
+        from a site the host lists; refused while its workspace isn't ready."""
         sites = list(reg.base.server.design_links)
         docs = []
         for d in body.documents:
@@ -457,8 +459,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             a = owner_in_review(in_review(rid, request))     # as it is now: still its owner
             ready(a.ws, wait=False)
             store.put_blob(rid, CONTEXT_BLOB, c.model_dump())
-            a.ws.runner.submit_design(rid)
-        return {"queued": True, "chars": len(context_text(c)), "context": c}     # as stored: a link's text read once
+            queued = a.ws.runner.submit_design(rid)
+        return {"queued": queued, "chars": len(context_text(c)), "context": c}     # as stored: a link's text read once
 
     @app.get("/api/reviews/{rid}/events")
     async def events(rid: int, request: Request, a: Access = Depends(in_review)):
@@ -586,24 +588,28 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     # ---- the reading plan (spec 2026-10-07-review-reading-phase2 §6) --------
     @app.get("/api/reviews/{rid}/ticks")
     def ticks(rid: int, a: Access = Depends(in_review)):
-        if not store.has_blob(rid, "reading"):
-            return {"stories": [], "checks": []}
-        return store.list_ticks(rid, a.user)
+        """The reader's own ticks; without a reading, as on a changes review, the files alone."""
+        got = store.list_ticks(rid, a.user)
+        return got if store.has_blob(rid, "reading") else {**got, "stories": [], "checks": []}
 
     def tick_or_404(rid: int, kind: str, key: str) -> None:
+        if kind == "file":                                  # "<cl>|<depot>": a file is viewed in each CL that touches it
+            if not any(key == f"{cl}|{f['depot']}" for f in filestore.listing(store, rid) for cl in f["cls"]):
+                raise HTTPException(404, "That file is not in that changelist of this review.")
+            return
         raw = store.get_blob(rid, "reading") or {}          # the stored keys alone: no need to build the whole model
         known = raw.get("order", []) if kind == "story" else [k.get("key") for k in raw.get("checks", [])]
         if key not in known:
             raise HTTPException(404, "That story or check is not in this review's reading.")
 
     @app.put("/api/reviews/{rid}/ticks/{kind}/{key:path}")
-    def tick(rid: int, kind: Literal["story", "check"], key: str, a: Access = Depends(in_review)):
+    def tick(rid: int, kind: Literal["story", "check", "file"], key: str, a: Access = Depends(in_review)):
         tick_or_404(rid, kind, key)
         store.set_tick(rid, a.user, kind, key)
         return {"ok": True}
 
     @app.delete("/api/reviews/{rid}/ticks/{kind}/{key:path}")
-    def untick(rid: int, kind: Literal["story", "check"], key: str, a: Access = Depends(in_review)):
+    def untick(rid: int, kind: Literal["story", "check", "file"], key: str, a: Access = Depends(in_review)):
         tick_or_404(rid, kind, key)
         store.clear_tick(rid, a.user, kind, key)
         return {"ok": True}
@@ -750,12 +756,14 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     # ---- workspaces (spec 2026-10-31 §8) ----------------------------------------------
     def ws_row(ws: Workspace, logins: dict[str, str]) -> dict:
-        """A workspace as the Workspaces page lists it; whoever may edit it (its owner, or the seed's) also gets its
-        fields."""
+        """A workspace as the Workspaces page lists it, with whether its reviews are analysed (`ai`: taken as yes until
+        its bundle has loaded); whoever may edit it (its owner, or the seed's) also gets its fields."""
         mine = logins.get(ws.server) == ws.owner
         manage = mine or hosts(logins)
+        svc = ws.svc                                 # read once: not waited for or built just to list it
         out = {**ws_ref(ws), "client": ws.cfg.workspace.client, "vcs": ws.cfg.workspace.vcs, "ready": ws.ready,
-               "reason": ws.reason, "seed": ws.seed, "is_owner": mine, "can_manage": manage}
+               "reason": ws.reason, "seed": ws.seed, "is_owner": mine, "can_manage": manage,
+               "ai": svc is None or run_mode(svc) == "full"}
         row = store.get_workspace(ws.id) if manage else None
         if row is not None:
             cc = json.loads(row["compile_commands"])
@@ -1071,9 +1079,13 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             raise HTTPException(409, "CL has no Swarm review")
         if any(p["kind"] == "summary" for p in store.swarm_posts(rid, cl)) and not body.confirm_repeat:
             raise HTTPException(409, "summary already posted; resend with confirm_repeat")
-        sb = store.get_blob(rid, "storyboard") or {}
         link = f"{reg.base.server.public_url.rstrip('/')}/r/{rid}"
-        text = f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"
+        if store.review_mode(rid) == "changes":      # no risk or summary to give
+            cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
+            text = f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
+        else:
+            sb = store.get_blob(rid, "storyboard") or {}
+            text = f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"
         try:
             cid = swarm_client(a).post_comment(row["swarm"]["id"], text)
         except SwarmError as e:

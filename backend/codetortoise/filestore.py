@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 
+from codetortoise import linediff
 from codetortoise.store import Store
 from codetortoise.vcs.model import ChangeSet
 
@@ -16,10 +17,17 @@ FILE = "changed_file:"
 _lock = threading.Lock()                # a first use's split never writes over the files a re-run stored meanwhile
 
 
+def _count(p: dict) -> dict:
+    """How many lines one CL adds to a file and removes from it, a replaced line counting as both."""
+    edits = [op for op in linediff.opcodes(p["before"], p["after"]) if op[0] != "equal"]
+    return {"cl": p["cl"], "add": sum(j2 - j1 for _, _, _, j1, j2 in edits), "rem": sum(i2 - i1 for _, i1, i2, _, _ in edits)}
+
+
 def _entry(f: dict) -> dict:
-    """A changed file as the list shows it: no text, and the CLs that touch it."""
+    """A changed file as the list shows it: no text, the CLs that touch it and each one's line counts (a list stored
+    before the counts has none)."""
     return {"depot": f["depot"], "local": f["local"], "action": f["action"], "base_rev": f.get("base_rev"),
-            "cls": [p["cl"] for p in f.get("per_cl", [])]}
+            "cls": [p["cl"] for p in f.get("per_cl", [])], "per_cl": [_count(p) for p in f.get("per_cl", [])]}
 
 
 def save(store: Store, rid: int, cs: ChangeSet) -> None:

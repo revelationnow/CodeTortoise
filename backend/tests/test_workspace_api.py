@@ -86,6 +86,18 @@ def test_a_workspace_on_another_server_is_listed_to_those_signed_in_there(app, f
     assert [w["server"] for w in owner.get("/api/workspaces").json()] == ["second:1666", "local"]
 
 
+def test_a_workspace_row_says_whether_its_reviews_are_analysed(app, fx, fx_b, tmp_path):
+    owner = login(app, "owner")
+    owner.post("/api/workspaces", json=body(fx_b.root, settings="analysis: {without_ai: changes}"))
+    broken = tmp_path / "compile_commands.json"
+    broken.write_text("not json")
+    owner.post("/api/workspaces", json=body(tmp_path, name="c", compile_commands=str(broken),
+                                            settings="analysis: {without_ai: changes}"))
+    rows = {w["name"]: w for w in owner.get("/api/workspaces").json()}
+    assert rows["c"]["reason"].startswith("could not load")                   # no bundle to ask, and none built for this
+    assert {n: w["ai"] for n, w in rows.items()} == {"b": False, "c": True, fx.root.name: True}
+
+
 def test_detect_fills_the_add_form_from_what_is_at_a_root(app, tmp_path, monkeypatch):
     owner = login(app, "owner")
     root = tmp_path / "w"

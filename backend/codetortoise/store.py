@@ -389,7 +389,7 @@ class Store:
 
     # ---- read ticks (spec 2026-10-07-review-reading-phase2 §6) -----------
     def set_tick(self, rid: int, user: str, kind: str, key: str) -> None:
-        """`user` has read the story or check `key`; nobody else sees it."""
+        """`user` has read the story, check or file `key`; nobody else sees it."""
         self._exec("INSERT OR IGNORE INTO read_ticks(review_id, user, kind, key, at) VALUES(?,?,?,?,?)",
                    (rid, user, kind, key, _now()))
 
@@ -399,7 +399,8 @@ class Store:
     def list_ticks(self, rid: int, user: str) -> dict[str, list[str]]:
         rows = self._all("SELECT kind, key FROM read_ticks WHERE review_id=? AND user=? ORDER BY at, key", (rid, user))
         return {"stories": [r["key"] for r in rows if r["kind"] == "story"],
-                "checks": [r["key"] for r in rows if r["kind"] == "check"]}
+                "checks": [r["key"] for r in rows if r["kind"] == "check"],
+                "files": [r["key"] for r in rows if r["kind"] == "file"]}
 
     def clear_ticks(self, rid: int) -> None:
         """A run starts every reader over (§6.5)."""

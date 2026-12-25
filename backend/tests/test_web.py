@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from helpers import make_app, make_services
 
 from codetortoise import boardstore
-from codetortoise.pipeline import JobRunner, run_review
+from codetortoise.pipeline import JobRunner, run_mode, run_review
 from codetortoise.web.app import make_authenticator
 from codetortoise.workspaces import Registry
 
@@ -19,12 +19,22 @@ class InlineRunner(JobRunner):
     def submit_design(self, rid):
         from codetortoise.pipeline import run_design
         run_design(rid, self.svc)
+        return True
 
     def submit_index(self):
         self.svc.build_index()
 
     def _dispatch_ai(self, job, fn):
         self._run_ai(job, fn)
+
+
+class ModeRunner(InlineRunner):
+    """Runs each review in its workspace's mode, as the real queue does."""
+
+    def submit_review(self, rid, fresh=False):
+        run_review(rid, self.svc, fresh=fresh, mode=run_mode(self.svc))
+
+    submit_design = JobRunner.submit_design
 
 
 class FakeSwarm:
@@ -49,6 +59,14 @@ def env(fx, tmp_path):
     svc.swarm_override = lambda: swarm
     app = make_app(svc, InlineRunner(svc))
     return svc, app, swarm
+
+
+@pytest.fixture
+def changes_env(env):
+    """A server without AI, whose reviews read their changes only."""
+    svc, _, swarm = env
+    svc.cfg.analysis.without_ai = "changes"
+    return svc, make_app(svc, ModeRunner(svc)), swarm
 
 
 def login(app, user):
@@ -266,7 +284,7 @@ def test_files_list_the_changed_files_without_their_text(env):
     owner, rid = _review(app)
     files = owner.get(f"/api/reviews/{rid}/files").json()
     uart = next(f for f in files if f["depot"] == "//fixture/driver/uart.c")
-    assert set(uart) == {"depot", "local", "action", "base_rev", "cls"} and set(uart["cls"]) <= {101, 102} and uart["cls"]
+    assert set(uart) == {"depot", "local", "action", "base_rev", "cls", "per_cl"} and set(uart["cls"]) <= {101, 102} and uart["cls"]
     assert all(set(f) == set(uart) for f in files)
 
 
@@ -626,11 +644,11 @@ def test_read_ticks_are_each_readers_own_looks_fine_ticks_the_check_and_a_rerun_
     assert TestClient(app).get(f"/api/reviews/{rid}/ticks").status_code == 401
     assert owner.put(f"/api/reviews/{rid}/ticks/story/{story}").json() == {"ok": True}
     assert owner.put(f"/api/reviews/{rid}/ticks/check/{quote(check, safe='')}").status_code == 200
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [story], "checks": [check]}
-    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": []}      # private to each reader
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [story], "checks": [check], "files": []}
+    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}      # private to each reader
     other = r["checks"][1]["key"]
     bob.post(f"/api/reviews/{rid}/checks/{quote(other, safe='')}/mark")                    # Looks fine: read by bob
-    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [other]}
+    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [other], "files": []}
     bob.delete(f"/api/reviews/{rid}/checks/{quote(other, safe='')}/mark")                  # undoing it keeps the tick
     assert bob.get(f"/api/reviews/{rid}/ticks").json()["checks"] == [other]
     assert owner.delete(f"/api/reviews/{rid}/ticks/story/{story}").json() == {"ok": True}
@@ -640,10 +658,10 @@ def test_read_ticks_are_each_readers_own_looks_fine_ticks_the_check_and_a_rerun_
     assert owner.put(f"/api/reviews/{rid}/ticks/flow/F1").status_code == 422
     assert owner.delete(f"/api/reviews/{rid}/ticks/story/S99").status_code == 404           # review M4: as PUT
     owner.post(f"/api/reviews/{rid}/rerun")
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": []}
-    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": []}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
+    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
     svc.store.replace_blobs(rid, ["reading", "reading_head"], ["story_reading:"], {})        # a review run before the reading
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": []}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
     assert owner.put(f"/api/reviews/{rid}/ticks/story/{story}").status_code == 404
 
 
@@ -652,7 +670,7 @@ def test_ticks_do_not_load_the_reading(env, monkeypatch):
     owner, rid = _review(app)
     real, keys = svc.store.get_blob, []
     monkeypatch.setattr(svc.store, "get_blob", lambda r, k: keys.append(k) or real(r, k))
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": []}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
     assert "reading" not in keys
 
 
@@ -962,3 +980,84 @@ def test_a_field_over_its_own_limit_is_refused_in_a_sentence_without_the_text_se
     assert put({"notes": 5}).json()["detail"] == "Notes: Input should be a valid string."
     assert owner.put(f"/api/reviews/{rid}/design-context", content=b"{", headers={"content-type": "application/json"}
                      ).json()["detail"] == "The request is not valid JSON."
+
+
+UART = "//fixture/driver/uart.c"
+
+
+def _file_tick(rid: int, key: str) -> str:
+    """The address the page's `api.tick` sends: the key goes through encodeURIComponent."""
+    from urllib.parse import quote
+    return f"/api/reviews/{rid}/ticks/file/{quote(key, safe='')}"
+
+
+def test_a_review_says_its_mode_and_one_stored_before_modes_is_full(changes_env):
+    svc, app, _ = changes_env
+    owner, rid = _review(app)
+    assert owner.get(f"/api/reviews/{rid}").json()["mode"] == "changes"
+    svc.store.replace_blobs(rid, ["mode"], [], {})
+    assert owner.get(f"/api/reviews/{rid}").json()["mode"] == "full"
+
+
+def test_a_changes_review_has_files_but_no_analysis_to_serve(changes_env):
+    _, app, _ = changes_env
+    owner, rid = _review(app)
+    for part in ("reading", "stories", "stories/S1", "board", "overview"):
+        assert owner.get(f"/api/reviews/{rid}/{part}").status_code == 404, part
+    assert owner.get(f"/api/reviews/{rid}/findings").json() == []
+    assert owner.get(f"/api/reviews/{rid}/names").json() == {}
+    uart = next(f for f in owner.get(f"/api/reviews/{rid}/files").json() if f["depot"] == UART)
+    assert uart["per_cl"] == [{"cl": 101, "add": 9, "rem": 1}]
+
+
+def test_a_viewed_file_is_ticked_for_its_reader_only_and_a_rerun_clears_it(changes_env):
+    _, app, _ = changes_env
+    owner, rid = _review(app)
+    bob = login(app, "bob")
+    ticks, key = f"/api/reviews/{rid}/ticks", f"101|{UART}"
+    none = {"stories": [], "checks": [], "files": []}
+    assert "%7C%2F%2F" in _file_tick(rid, key)
+    assert TestClient(app).put(_file_tick(rid, key)).status_code == 401
+    r = bob.put(_file_tick(rid, key))
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert bob.get(ticks).json() == none | {"files": [key]} and owner.get(ticks).json() == none
+    for bad in (f"102|{UART}", "101|//fixture/nope.c", UART, "101"):              # not in that CL, or no file's key
+        assert bob.put(_file_tick(rid, bad)).status_code == bob.delete(_file_tick(rid, bad)).status_code == 404, bad
+    assert bob.put(_file_tick(rid, f"102|{UART}")).json()["detail"] == "That file is not in that changelist of this review."
+    assert bob.put(f"{ticks}/story/S1").status_code == bob.put(f"{ticks}/check/k").status_code == 404
+    assert bob.delete(_file_tick(rid, key)).status_code == 200 and bob.get(ticks).json() == none
+    bob.put(_file_tick(rid, key))
+    owner.post(f"/api/reviews/{rid}/rerun")
+    assert bob.get(ticks).json() == none
+
+
+def test_a_full_review_lists_viewed_files_beside_its_stories(env):
+    svc, app, _ = env
+    owner, rid = _review(app)
+    key = f"101|{UART}"
+    owner.put(f"/api/reviews/{rid}/ticks/story/S1")
+    assert owner.put(_file_tick(rid, key)).status_code == 200
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": ["S1"], "checks": [], "files": [key]}
+    svc.store.replace_blobs(rid, ["reading", "reading_head"], ["story_reading:"], {})     # no reading: its files still are
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [key]}
+
+
+def test_the_swarm_post_of_a_changes_review_names_its_changelists_and_a_full_ones_its_risk(changes_env):
+    svc, app, swarm = changes_env
+    owner = login(app, "owner")
+    rid = owner.post("/api/reviews", json={"cls": [102, 101], "title": "UART stats"}).json()["id"]
+    link = f"http://tortoise.local:8765/r/{rid}"
+    assert owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json={}).status_code == 200
+    assert swarm.posts[-1] == (42, f"Review in CodeTortoise: UART stats\nChangelists: 101, 102\n\n{link}")
+    run_review(rid, svc)
+    assert owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json={"confirm_repeat": True}).status_code == 200
+    sb = svc.store.get_blob(rid, "storyboard")
+    assert swarm.posts[-1][1] == f"CodeTortoise review (risk: high): {sb['summary']}\n\nFull storyboard: {link}"
+
+
+def test_a_design_context_saved_on_a_changes_review_is_stored_and_says_nothing_was_queued(changes_env):
+    _, app, _ = changes_env
+    owner, rid = _review(app)
+    r = owner.put(f"/api/reviews/{rid}/design-context", json={"notes": "Never drop a byte."})
+    assert r.status_code == 202 and r.json()["queued"] is False
+    assert owner.get(f"/api/reviews/{rid}/design-context").json()["context"]["notes"] == "Never drop a byte."

@@ -942,18 +942,19 @@ class JobRunner:
         self._count("review", 1)
         self._q.put(("review", (rid, fresh, mode)))
 
-    def submit_design(self, rid: int) -> None:
+    def submit_design(self, rid: int) -> bool:
         """Queue a re-run of review `rid`'s design stage alone (spec 2026-11-02 §8): its design context changed. The
-        stage reads pending at once, so the page knows to wait for it. Nothing to queue for a changes review: its next
-        full run reads the context."""
+        stage reads pending at once, so the page knows to wait for it. False, with nothing queued, for a changes review:
+        its next full run reads the context."""
         if self.svc.store.review_mode(rid) == "changes":
-            return
+            return False
         self.svc.store.ensure_stage(rid, "design")      # a review last run before the design stage existed has no row
         self.svc.store.set_stage(rid, "design", "pending", QUEUED)
         with self._pending_lock:
             self._designs[rid] += 1
         self._count("design", 1)
         self._q.put(("design", rid))
+        return True
 
     def submit_index(self) -> None:
         self._count("index", 1)

@@ -20,6 +20,8 @@ export interface WorkspaceRow extends WorkspaceRef {
   client: string | null; vcs: "p4" | "git"; ready: boolean; reason: string | null; seed: boolean; is_owner: boolean;
   /** May edit or remove it: its owner, or the owner of the seed (one saved with a server or user nobody can sign in as). */
   can_manage: boolean;
+  /** Its reviews are analysed; false: without AI they read their changes only. True until its bundle has loaded. */
+  ai: boolean;
   fields?: WorkspaceFields;
   /** Its checks, with `fields`: what a save answers, once its bundle has loaded in the background. */
   checks?: HealthCheck[];
@@ -43,8 +45,11 @@ export interface Stage { name: string; status: StageStatus; message: string; sta
 export interface SwarmInfo { id: number; state: string; state_label?: string; url: string; votes: Record<string, number>; author?: string }
 export interface ClRow { review_id: number; cl: number; status: string; user: string | null; description: string | null; swarm: SwarmInfo | null }
 /** A review, its CLs and stages, its workspace, and who the session is inside it: its sign-in on the review's server
- * (spec 2026-10-31 §8). */
-export interface ReviewDetail { review: ReviewRow; cls: ClRow[]; stages: Stage[]; workspace: WorkspaceRef; viewer: { user: string; is_owner: boolean } }
+ * (spec 2026-10-31 §8). `mode` "changes": it read its changelists only, and has no analysis (spec 2026-12-24-guided-read). */
+export interface ReviewDetail {
+  review: ReviewRow; mode: "changes" | "full"; cls: ClRow[]; stages: Stage[]; workspace: WorkspaceRef;
+  viewer: { user: string; is_owner: boolean };
+}
 
 export interface Evidence { text: string; file: string | null; line: number | null; severity: Severity }
 export interface Cited { text: string; cites: string[]; verified: boolean }
@@ -69,7 +74,11 @@ export interface Neighbour extends NodeName { id: string; changed: boolean; test
 export interface Neighbours { node: Neighbour; callers: { total: number; items: Neighbour[] }; callees: { total: number; items: Neighbour[] } }
 export interface PerCl { cl: number; before: string; after: string }
 /** A changed file as the review lists it: no text, which comes with `api.file` when the file is shown. */
-export interface ChangedFile { depot: string; local: string; action: string; base_rev: string | null; cls: number[] }
+export interface ChangedFile {
+  depot: string; local: string; action: string; base_rev: string | null; cls: number[];
+  /** The lines each CL adds and removes; absent on a list stored before the counts. */
+  per_cl?: { cl: number; add: number; rem: number }[];
+}
 export interface FileChange {
   depot: string; local: string; action: string; before: string; after: string; base_rev: string | null; per_cl: PerCl[];
   /** Who wrote each line, for a file several CLs of the review edit (spec 2026-10-07-review-reading-phase2 §4). */
@@ -192,7 +201,8 @@ export const api = {
   unmarkChecks: (id: number, keys: string[]) => call("POST", `/api/reviews/${id}/checks/unmarks`, { keys }),
   /** The signed-in reader's own ticks (spec 2026-10-07-review-reading-phase2 §6). */
   ticks: (id: number) => call<ReadTicks>("GET", `/api/reviews/${id}/ticks`),
-  tick: (id: number, kind: "story" | "check", key: string, on: boolean) =>
+  /** A file's key is `<cl>|<depot>`: it is viewed in each CL that touches it. */
+  tick: (id: number, kind: "story" | "check" | "file", key: string, on: boolean) =>
     call(on ? "PUT" : "DELETE", `/api/reviews/${id}/ticks/${kind}/${encodeURIComponent(key)}`),
   locate: (id: number, q: { node?: string; flow?: string; finding?: string }) =>
     call<{ cluster: string | null; story?: string | null }>("GET", `/api/reviews/${id}/locate?${new URLSearchParams(q)}`),
