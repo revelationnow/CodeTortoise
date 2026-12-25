@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -91,16 +92,43 @@ def cmd_stories_check(args) -> int:
         return 1
 
 
+def _write_whole(out: Path, text: str) -> None:
+    """Replaces a file, or leaves it as it was when anything goes wrong."""
+    new = out.with_name(f".{out.name}.{os.getpid()}")
+    try:
+        new.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(new, out)
+    finally:
+        new.unlink(missing_ok=True)
+
+
 def cmd_guided_read(args) -> int:
     from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
+    from codetortoise.guided.report import render
+    out = Path(args.out).resolve() if args.out else None
+    if out is not None and (args.dry_run or out.is_dir() or not out.parent.is_dir()):     # told before a model is paid
+        why = "a dry run writes no report" if args.dry_run else f"{out} is a folder" if out.is_dir() else \
+            f"there is no folder {out.parent}"
+        print(f"guided-read: {why}", file=sys.stderr)
+        return 1
     svc = _workspace(args, args.review).svc
     try:
         if args.dry_run:
             dry_run(svc, args.review)
         else:
-            print("\n".join(["", *summary(build_read(svc, args.review, fresh=args.fresh))]))
+            read = build_read(svc, args.review, fresh=args.fresh)
+            print("\n".join(["", *summary(read)]))
+            if out is not None:
+                _write_whole(out, render(read, f"Review {args.review}: {svc.store.get_review(args.review)['title']}"))
+                print(f"wrote {out}")
     except ReadFailed as e:
         print(f"guided-read: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        if out is None:
+            raise
+        print(f"guided-read: the report was not written: {e}. The answers are kept: run it again, without --fresh, and "
+              "nothing is asked again", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("guided-read: stopped" + ("" if args.dry_run else "; the answers so far are kept: run it again, without --fresh, "
@@ -249,12 +277,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--runs", type=int, default=3)
     s.set_defaults(fn=cmd_stories_check)
     s = sub.add_parser("guided-read", help="explain a finished review: its changes in batches, a chapter for each, and an "
-                                           "opening (a trial: no page shows it yet)")
+                                           "opening (a trial: --out writes it as a page to read and judge)")
     s.add_argument("--config", required=True)
     s.add_argument("--workspace", help="the workspace's name (default: the review's)")
     s.add_argument("review", type=int)
     s.add_argument("--fresh", action="store_true", help="ask again also for what an earlier read answered")
     s.add_argument("--dry-run", action="store_true", help="send nothing: print the change's parts and what a read would send")
+    s.add_argument("--out", metavar="FILE", help="also write the read as one HTML file, with room to judge each chapter; what an "
+                                                 "earlier read answered is not asked again")
     s.set_defaults(fn=cmd_guided_read)
     s = sub.add_parser("llm-log", help="print a review's logged AI requests, and write them out as JSON files")
     s.add_argument("--config", required=True)

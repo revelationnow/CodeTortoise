@@ -846,3 +846,40 @@ def test_a_stopped_command_says_what_is_kept(open_, command, capsys):
     assert command(svc, "1") == 130
     assert "answers so far are kept" in capsys.readouterr().err
     assert len(_replies(svc)) == 1 and {c["outcome"] for c in svc.ledger.usage(1)["calls"]} == {"ok", "failed"}
+
+
+def test_the_command_writes_the_report(open_, command, capsys, tmp_path):
+    svc = open_()
+    out = tmp_path / "out" / "read.html"
+    out.parent.mkdir()
+    out.write_text("old")
+    assert command(svc, "1", "--out", str(out)) == 0
+    page = out.read_text(encoding="utf-8")
+    assert page.startswith("<!doctype html>") and all(t in page for t in READ_TITLES) and "demo" in page
+    assert str(out) in capsys.readouterr().out
+    out.unlink()
+    assert command(svc, "1", "--out", str(out)) == 0       # the stored read's: nothing is asked again
+    assert len(svc.big.prompts) == 6 and all(t in out.read_text(encoding="utf-8") for t in READ_TITLES)
+    assert [p.name for p in out.parent.iterdir()] == ["read.html"]
+
+
+def test_a_report_that_cannot_be_written_is_told_before_anything_is_asked(open_, command, capsys, tmp_path):
+    svc = open_()
+    for args in (("--out", str(tmp_path / "none" / "read.html")), ("--out", str(tmp_path)), ("--dry-run", "--out", "x.html")):
+        assert command(svc, "1", *args) == 1
+        assert "guided-read: " in capsys.readouterr().err
+    assert svc.big.prompts == []
+
+
+def test_a_report_broken_off_leaves_the_old_one(open_, command, capsys, tmp_path, monkeypatch):
+    svc = open_()
+    out = tmp_path / "read.html"
+    out.write_text("old")
+
+    def full(*a):
+        raise OSError("no space left")
+    monkeypatch.setattr("os.replace", full)
+    assert command(svc, "1", "--out", str(out)) == 1
+    err = capsys.readouterr().err
+    assert "no space left" in err and "kept" in err and out.read_text() == "old"
+    assert [p.name for p in tmp_path.glob("*read.html*")] == ["read.html"]
