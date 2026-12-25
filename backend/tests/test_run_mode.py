@@ -106,6 +106,7 @@ def test_a_failed_ingest_fails_the_review_and_deletes_nothing(fx, tmp_path, monk
     run_review(rid, svc)
     svc.store.put_blob(rid, "file_summaries", {"//a": {"summary": "s"}})
     before = {k: svc.store.get_blob(rid, k) for k in svc.store.blob_keys(rid, "")}
+    svc.store.set_tick(rid, "bob", "story", "S1")
     found, risk = svc.store.list_findings(rid), svc.store.get_review(rid)["risk"]
 
     def load(cls):
@@ -117,6 +118,49 @@ def test_a_failed_ingest_fails_the_review_and_deletes_nothing(fx, tmp_path, monk
     r = svc.store.get_review(rid)
     assert (r["status"], r["risk"]) == ("failed", risk) and svc.store.list_findings(rid) == found
     assert {k: svc.store.get_blob(rid, k) for k in svc.store.blob_keys(rid, "")} == before | {"mode": "changes"}
+    assert svc.store.list_ticks(rid, "bob")["stories"] == ["S1"]
+
+
+def _states(svc, rid) -> dict:
+    return {(f.kind, f.title): f.state for f in svc.store.list_findings(rid)}
+
+
+def test_finding_states_come_back_with_the_next_full_run_and_only_once(fx, tmp_path, monkeypatch):
+    svc = make_services(fx, tmp_path)
+    rid = _review(svc)
+    run_review(rid, svc)
+    acked, dismissed = list(_states(svc, rid))[:2]
+    ids = {(f.kind, f.title): f.id for f in svc.store.list_findings(rid)}
+    svc.store.set_finding_state(rid, ids[acked], "ack")
+    svc.store.set_finding_state(rid, ids[dismissed], "dismissed")
+    decided = _states(svc, rid)
+    run_review(rid, svc, mode="changes")
+    run_review(rid, svc, mode="changes")
+    assert not svc.store.list_findings(rid)
+
+    def load(cls):
+        raise RuntimeError("no such changelist")
+    with monkeypatch.context() as m:                 # a full run that never reaches the findings keeps them waiting
+        m.setattr(svc.source, "load", load)
+        run_review(rid, svc)
+    run_review(rid, svc)
+    assert _states(svc, rid) == decided
+    fid = next(f.id for f in svc.store.list_findings(rid) if (f.kind, f.title) == acked)
+    svc.store.set_finding_state(rid, fid, "open")
+    run_review(rid, svc)
+    assert _states(svc, rid) == decided | {acked: "open"}
+    run_review(rid, svc, mode="changes")
+    run_review(rid, svc)
+    assert _states(svc, rid) == decided | {acked: "open"}       # the newer decision, not the first one kept
+
+
+def test_a_changes_run_keeps_the_design_wording_readers_chose(fx, tmp_path):
+    svc = make_services(fx, tmp_path)
+    rid = _review(svc, [101])
+    chosen = {"key": "k", "parts": {"verdict": {"by": "bob", "instruction": "shorter"}}}
+    svc.store.put_blob(rid, "design_chosen", chosen)
+    run_review(rid, svc, mode="changes")
+    assert svc.store.get_blob(rid, "design_chosen") == chosen
 
 
 def test_an_ingest_warning_degrades_a_changes_review(fx, tmp_path, monkeypatch):

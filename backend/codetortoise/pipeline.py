@@ -242,14 +242,8 @@ def run_mode(svc: Services) -> Mode:
     return "full" if svc.llm is not None or svc.strong is not None else svc.cfg.analysis.without_ai
 
 
-def _drop_analysis(store, rid: int) -> None:
-    """Remove what an earlier full run stored: every blob but the mode, the change set and its files, and what people
-    wrote (the design context and the design pins), then the findings and the risk."""
-    keep = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS}
-    gone = [k for k in store.blob_keys(rid, "") if k not in keep and not k.startswith(filestore.FILE)]
-    store.replace_blobs(rid, gone, [], {})
-    store.put_findings(rid, [])
-    store.clear_risk(rid)
+# the blobs a changes run keeps, beside each file's: its own, and what people wrote or chose
+CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen"}
 
 
 def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full") -> None:
@@ -261,7 +255,8 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
     store.reset_stages(rid, names)
     if svc.ledger:
         svc.ledger.prune()                      # logged requests past llm.request_log_days
-    store.clear_ticks(rid)                     # a re-run starts every reader's reading plan over
+    if mode == "full":
+        store.clear_ticks(rid)                 # a re-run starts every reader's reading plan over
     store.set_review_status(rid, "running")
     status: dict[str, str] = {}
     ctx: dict = {}
@@ -296,7 +291,7 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
             store.upsert_cl(rid, meta)
         filestore.save(store, rid, cs)
         if mode == "changes":                  # only now: a failed ingest leaves the review what it had
-            _drop_analysis(store, rid)
+            store.drop_analysis(rid, CHANGES_KEEP, filestore.FILE)     # with the ticks: a re-run starts readers over
         msg = f"{len(cs.files)} file(s), {len(cs.drift)} drift warning(s)"
         if cs.warnings:
             more = f" (+{len(cs.warnings) - 5} more)" if len(cs.warnings) > 5 else ""

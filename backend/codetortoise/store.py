@@ -63,6 +63,8 @@ ANCHOR_KINDS = {"line", "function", "finding", "chapter", "review", "story", "fl
 WORKSPACE_FIELDS = ("name", "vcs", "p4port", "client", "p4user", "root", "compile_commands", "build_root", "swarm_url",
                     "settings")
 
+FINDING_STATES = "finding_states"    # blob: the states people gave findings that drop_analysis deleted
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -176,10 +178,6 @@ class Store:
         else:
             self._exec("UPDATE reviews SET status=?, risk=? WHERE id=?", (status, risk, rid))
 
-    def clear_risk(self, rid: int) -> None:
-        """Take back an earlier run's risk; set_review_status keeps it when given none."""
-        self._exec("UPDATE reviews SET risk=NULL WHERE id=?", (rid,))
-
     def review_mode(self, rid: int) -> str:
         """What the review's last run was asked for: "changes" (its changelists alone) or "full" (the analysis, as every
         review stored before modes)."""
@@ -259,14 +257,38 @@ class Store:
 
     # ---- findings --------------------------------------------------------
     def put_findings(self, rid: int, findings: list[Finding]) -> None:
-        """Replace findings; keep ack/dismiss state for findings with the same (kind, title)."""
-        old = {(r["kind"], r["title"]): r["state"] for r in
-               self._all("SELECT kind, title, state FROM findings WHERE review_id=?", (rid,))}
-        self._exec("DELETE FROM findings WHERE review_id=?", (rid,))
-        for f in findings:
-            f.state = old.get((f.kind, f.title), f.state)
-            self._exec("INSERT INTO findings(review_id, id, severity, kind, title, json, state) VALUES(?,?,?,?,?,?,?)",
-                       (rid, f.id, f.severity, f.kind, f.title, f.model_dump_json(), f.state))
+        """Replace findings; keep ack/dismiss state for findings with the same (kind, title). The states a dropped
+        analysis left are applied the same way, once: from then on the rows hold them."""
+        with self._lock, self._db:
+            old = {(kind, title): state for kind, title, state in self.get_blob(rid, FINDING_STATES) or []}
+            old |= self._finding_states(rid)
+            self._db.execute("DELETE FROM blobs WHERE review_id=? AND key=?", (rid, FINDING_STATES))
+            self._db.execute("DELETE FROM findings WHERE review_id=?", (rid,))
+            for f in findings:
+                f.state = old.get((f.kind, f.title), f.state)
+                self._db.execute(
+                    "INSERT INTO findings(review_id, id, severity, kind, title, json, state) VALUES(?,?,?,?,?,?,?)",
+                    (rid, f.id, f.severity, f.kind, f.title, f.model_dump_json(), f.state))
+
+    def _finding_states(self, rid: int) -> dict[tuple[str, str], str]:
+        return {(r["kind"], r["title"]): r["state"] for r in
+                self._all("SELECT kind, title, state FROM findings WHERE review_id=? ORDER BY rowid", (rid,))}
+
+    def drop_analysis(self, rid: int, keep: set[str], keep_prefix: str) -> None:
+        """In one transaction: remove the review's findings, risk, read ticks and every blob but those named in `keep` or
+        starting with `keep_prefix`. The states people gave findings wait in a blob for the next put_findings."""
+        with self._lock, self._db:
+            decided = [[kind, title, state] for (kind, title), state in self._finding_states(rid).items()
+                       if state != "open"]
+            for key in self.blob_keys(rid, ""):
+                if key not in keep and key != FINDING_STATES and not key.startswith(keep_prefix):
+                    self._db.execute("DELETE FROM blobs WHERE review_id=? AND key=?", (rid, key))
+            if decided:                          # none: an earlier drop's still wait, or every finding was open
+                self._db.execute("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)",
+                                 (rid, FINDING_STATES, _dump(decided)))
+            self._db.execute("DELETE FROM findings WHERE review_id=?", (rid,))
+            self._db.execute("UPDATE reviews SET risk=NULL WHERE id=?", (rid,))
+            self._db.execute("DELETE FROM read_ticks WHERE review_id=?", (rid,))
 
     def list_findings(self, rid: int) -> list[Finding]:
         out = []

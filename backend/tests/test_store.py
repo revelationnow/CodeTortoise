@@ -219,3 +219,23 @@ def test_a_workspaces_store_entries_go_with_it(store):
         store.kv_put(key, [1])
     store.kv_delete_scope("ws1")
     assert [k for k in keys if store.kv_get(k) is not None] == ["sink_marks:ws12", "sink_marks", "strip_flags:/w/ws1"]
+
+
+def test_dropping_an_analysis_is_all_or_nothing(tmp_path):
+    """A stop part way must not leave findings or a risk without the analysis they came from."""
+    store = Store(tmp_path / "t.db")
+    rid = store.create_review("t", "owner", [1])
+    store.put_blob(rid, "impact", {})
+    store.put_blob(rid, "kept", 1)
+    store.put_findings(rid, [Finding(id="F1", kind="contract", severity="high", title="a", summary="s")])
+    store.set_review_status(rid, "done", "high")
+    store.set_tick(rid, "bob", "story", "S1")
+    store._db.execute("CREATE TRIGGER no BEFORE DELETE ON read_ticks BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="stopped"):
+        store.drop_analysis(rid, {"kept"}, "changed_file:")
+    assert store.blob_keys(rid, "") == ["impact", "kept"] and len(store.list_findings(rid)) == 1
+    assert store.get_review(rid)["risk"] == "high" and store.list_ticks(rid, "bob")["stories"] == ["S1"]
+    store._db.execute("DROP TRIGGER no")
+    store.drop_analysis(rid, {"kept"}, "changed_file:")
+    assert store.blob_keys(rid, "") == ["kept"] and not store.list_findings(rid)
+    assert store.get_review(rid)["risk"] is None and store.list_ticks(rid, "bob")["stories"] == []
