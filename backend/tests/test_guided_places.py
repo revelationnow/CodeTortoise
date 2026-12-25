@@ -73,6 +73,7 @@ def test_the_uart_batchs_causes_say_the_condition_they_sit_under(uart, demo):
     assert [(c.kind, c.at.text, c.when, demo.x.label(c.field) if c.field else None) for c in uart.causes] == [
         ("writes", "*err += 1", "len > 64", "Uart::errors"), ("returns", "return -2", "len > 64", None),
         ("writes", "st->tx++", "i < len", "Stats::tx")]
+    assert [(c.new_value, c.conditional) for c in uart.causes] == [(False, False), (True, False), (False, True)]
 
 
 def test_a_literal_length_rules_out_the_long_write_causes(uart):
@@ -419,9 +420,9 @@ def test_a_static_function_needs_only_its_own_file(tmp_path):
     text = "static int send(int n)\n{\n    return %s;\n}\nvoid b(void)\n{\n    send(1);\n}\n%s"
     (tmp_path / "1").mkdir()
     (tmp_path / "2").mkdir()
-    assert _complete(_ws(tmp_path / "1", ["send"], {"s.c": text % ("0", "")}, {"s.c": text % ("n", "")}), files=[])
+    assert _complete(_ws(tmp_path / "1", ["send"], {"s.c": text % ("0", "")}, {"s.c": text % ("n", "")}))
     taken = "int (*op)(int) = send;\n"
-    assert not _complete(_ws(tmp_path / "2", ["send"], {"s.c": text % ("0", taken)}, {"s.c": text % ("n", taken)}), files=[])
+    assert not _complete(_ws(tmp_path / "2", ["send"], {"s.c": text % ("0", taken)}, {"s.c": text % ("n", taken)}))
 
 
 # ------------------------------------------------------------------ one key for several functions
@@ -471,6 +472,9 @@ def test_a_condition_the_build_leaves_out_is_not_stated(tmp_path):
     assert s.p["b"].unreachable == [] and not _complete(s)
 
 
+TRY = "#define TRY(e) ({ int r_ = (e); if (r_ < 0) return; r_; })\n"
+
+
 @pytest.mark.parametrize("body, when, conditional", [
     ("    d->errors = 1;\n", "", False),
     ("    while (n > 64)\n        d->errors = 1;\n", "n > 64", False),
@@ -488,11 +492,63 @@ def test_a_condition_the_build_leaves_out_is_not_stated(tmp_path):
     ("    while (n--) {\n        if (n == 3)\n            continue;\n        d->errors = 1;\n    }\n", "n--", True),
     ("    while (n--)\n        if (n == 3)\n            break;\n    d->errors = 1;\n", "", False),
     ("#define NEED(x) if (!(x)) return\n    NEED(n);\n    d->errors = 1;\n", "", True),
-    ("#define SET(x) if (n) x = 1\n    SET(d->errors);\n", "", True)])
+    ("#define SET(x) if (n) x = 1\n    SET(d->errors);\n", "", True),
+    (TRY + "    int v = TRY(n);\n    d->errors = v;\n", "", True),
+    ("#define OUT (n ? leave() : 0)\n    int v = OUT;\n    d->errors = v;\n", "", True),
+    (TRY + "#define ALSO(e) TRY(e)\n    int v = ALSO(n);\n    d->errors = v;\n", "", True),
+    ("    assert(n);\n    d->errors = 1;\n", "", True),
+    ("#define TWICE(x) ((x) + (x))\n    int v = TWICE(n);\n    d->errors = v;\n", "", False),
+    ("#define ADD(x) do { n += (x); } while (0)\n    ADD(2);\n    d->errors = 1;\n", "", False),
+    (TRY + "    d->errors = 1;\n    n = TRY(n);\n", "", False),
+    ("    if (n > 0\n#ifdef FOO\n        && n > 64\n#endif\n        )\n        d->errors = 1;\n", "", True)])
 def test_a_cause_says_what_decides_whether_it_runs(tmp_path, body, when, conditional):
-    text = "struct dev { int errors; int count; int *p; };\nvoid f(struct dev *d, int n)\n{\n%s}\n"
+    text = ("#include <assert.h>\nstruct dev { int errors; int count; int *p; };\nint leave(void);\n"
+            "void f(struct dev *d, int n)\n{\n%s}\n")
     s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % body})
     assert [(c.kind, c.when, c.conditional) for c in s.causes if c.kind == "writes"] == [("writes", when, conditional)]
+
+
+G = "int g(struct dev *d)\n{\n    return f(d, 1);\n}\nint h(struct dev *d)\n{\n    return g(d);\n}\n"
+FIRST = "#ifdef FOO\n    if (n > 64)\n        %s;\n#else\n    if (n > 0)\n        %s;\n#endif\n"
+
+
+@pytest.mark.parametrize("body, causes, hop", [
+    (FIRST % (("return -2",) * 2), [("returns", 9, "n > 0", False)], True),
+    (FIRST % (("d->errors = 1",) * 2), [("writes", 9, "n > 0", False)], False),
+    ("#if 0\n    return -2;\n#endif\n    if (n > 0)\n        return -2;\n", [("returns", 8, "n > 0", False)], True),
+    ("#ifdef FOO\n    if (n > 0)\n        return -2;\n#elif defined(BAR)\n    return -2;\n#elif !defined(BAZ)\n"
+     "    if (n > 0)\n        return -2;\n#else\n    return -2;\n#endif\n", [("returns", 11, "n > 0", False)], True),
+    ("#ifndef FOO\n#if defined(BAR) && BAR > 1\n    return -2;\n#else\n    if (n > 0)\n        return -2;\n#endif\n#else\n"
+     "    return -2;\n#endif\n", [("returns", 9, "n > 0", False)], True),
+    ("#ifdef FOO\n    return n;\n#endif\n", [("body", 5, "", True)], False),
+    ("#ifdef FOO\n    return -2;\n#endif\n", [("body", 5, "", True)], False),
+    ("#ifdef FOO\n    return 0;\n#endif\n    d->errors = 1;\n", [("body", 5, "", True), ("writes", 7, "", True)], False),
+    ("#ifdef FOO\n    if (n > 1)\n        return 0;\n#else\n    d->count = 1;\n#endif\n    d->errors = 1;\n",
+     [("writes", 8, "", False), ("writes", 10, "", False)], False),
+    ("#if 0\n    return n;\n#endif\n", [], False)])
+def test_code_the_build_leaves_out_gives_no_fact(tmp_path, body, causes, hop):
+    text = "struct dev { int errors; int count; };\nint f(struct dev *d, int n)\n{\n%s    return 0;\n}\n" + G
+    s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % body})
+    assert [(c.kind, c.at.line, c.when, c.conditional) for c in s.causes] == causes
+    assert ("h" in s.p) is hop
+
+
+def test_a_headers_branch_may_be_left_out_for_another_file(tmp_path):
+    head = "struct dev { int errors; };\nstatic inline void f(struct dev *d)\n{\n%s}\n"
+    user = '#include "h.h"\nvoid %s(struct dev *d)\n{\n    f(d);\n}\n'
+    base = {"h.h": head % "", "a.c": "#define FOO\n" + user % "a", "b.c": user % "b"}
+    s = _ws(tmp_path, ["f"], base, {"h.h": head % "#ifdef FOO\n    d->errors = 1;\n#endif\n"})
+    assert [(c.kind, c.when, c.conditional) for c in s.causes] == [("writes", "", True)]
+
+
+@pytest.mark.parametrize("before, conditional", [
+    ("#if 0\n    if (n)\n        return;\n#endif\n", False), ("#ifdef FOO\n    if (n)\n        return;\n#endif\n", True),
+    ("#ifdef FOO\n    if (n)\n        return;\n#else\n    d->count = 1;\n#endif\n", False),
+    ("    /*\n#if 0\n    */\n    if (n)\n        return;\n    /*\n#endif\n    */\n", True)])
+def test_a_jump_the_build_leaves_out_keeps_nothing_from_running(tmp_path, before, conditional):
+    text = "struct dev { int errors; int count; };\nvoid f(struct dev *d, int n)\n{\n" + before + "%s}\n"
+    s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % "    d->errors = 1;\n"})
+    assert [(c.kind, c.conditional) for c in s.causes] == [("writes", conditional)]
 
 
 def test_a_macro_before_the_test_may_change_what_it_tests(tmp_path):
@@ -513,9 +569,18 @@ def test_a_macro_before_the_test_may_change_what_it_tests(tmp_path):
     ("    int *q = &d->errors;\n    q++;\n    *q = 1;\n", False),
     ("    int *q = &d->errors;\n    move(&q);\n    *q = 1;\n", False),
     ("    int *q = &d->errors;\n    MOVE(q);\n    *q = 1;\n", False),
-    ("    int *errors = &d->errors;\n    errors = &other;\n    *errors = 1;\n", False)])
+    ("    int *errors = &d->errors;\n    errors = &other;\n    *errors = 1;\n", False),
+    ("    int *q = &d->errors;\n    q[0] = 1;\n", True),
+    ("    int *q = &d->errors;\n    (*q)++;\n", True),
+    ("    int *q = &d->errors;\n    q[1] = 1;\n", False),
+    ("    int *q = &d->errors;\n    q[n] = 1;\n", False),
+    ("    int *q = &d->errors;\n    *(q + 1) = 1;\n", False),
+    ("    int *q = &d->errors;\n    PUT(q[1]);\n", False),
+    ("    (&d->errors)[1] = 1;\n", False),
+    ("    int *q = d->cells;\n    q[1] = 1;\n", True)])
 def test_a_write_through_a_pointer_counts_only_when_it_can_lead_nowhere_else(tmp_path, body, found):
-    text = ("struct dev { int errors; };\nint other;\nvoid fill(int *);\nvoid move(int **);\n#define MOVE(p) p = &other\n"
+    text = ("struct dev { int errors; int cells[4]; };\nint other;\nvoid fill(int *);\nvoid move(int **);\n"
+            "#define MOVE(p) p = &other\n#define PUT(x) x = 1\n"
             "void f(struct dev *d, int n)\n{\n%s}\n")
     s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % body})
     assert [c.kind for c in s.causes] == (["writes"] if found else ["body"])
@@ -532,12 +597,37 @@ def test_taking_a_fields_address_is_no_read(tmp_path, row, read):
     assert [p.kind for p in s.places] == (["reads"] if read else [])
 
 
-@pytest.mark.parametrize("before", ["    int r = 0;\n    if (n > 64)\n        r = -2;\n    return r;\n",
-                                    "    return n > 64 ? -2 : 0;\n"])
-def test_a_value_the_function_could_already_return_is_not_new(tmp_path, before):
-    text = '#include "send.h"\nint send(int n)\n{\n%s}\n'
-    s = _ws(tmp_path, ["send"], {**CALLER, "a/send.c": text % before}, {"a/send.c": text % (LONG_BODY + "    return 0;\n")})
-    assert [c.kind for c in s.causes] == ["body"]
+INNER = "int inner(int n)\n{\n    if (n > 64)\n        return -2;\n    return 0;\n}\nvoid fill(int *);\nenum { BAD = -2 };\n"
+TRIES = "#define FAIL(c, v) do { if (c) return v; } while (0)\n#define TWICE(x) ((x) + (x))\n"
+
+
+@pytest.mark.parametrize("before, new", [
+    ("    int r = 0;\n    if (n > 64)\n        r = -2;\n    return r;\n", False),
+    ("    return n > 64 ? -2 : 0;\n", False),
+    ("    return inner(n);\n", False),                       # its callee may return it
+    ("    int r;\n    fill(&r);\n    return r;\n", False),
+    ("    int r = -0x2;\n    return r;\n", False),
+    ("    FAIL(n < 0, n);\n    return 0;\n", False),          # a macro may return anything
+    ("    assert(n);\n    return 0;\n", False),              # one whose definition isn't found
+    ("    MAYBE(n);\n    return 0;\n", True),
+    ("#ifdef FOO\n    return n;\n#endif\n    return 0;\n", False),
+    ("#if 0\n    return n;\n#endif\n    return 0;\n", True),
+    ("    n = TWICE(n);\n    return 0;\n", True),
+    ("    if (n == 1)\n        return 0x7;\n    return 0;\n", True),
+    ("    return 0;\n", True)])
+def test_a_return_is_of_a_new_value_only_when_every_old_one_is_known(tmp_path, before, new):
+    text = '#include "send.h"\n#include <assert.h>\n' + INNER + TRIES + "#define MAYBE(n)\nint send(int n)\n{\n%s}\n"
+    s = _ws(tmp_path, ["send"], {**CALLER, "a/send.c": text % before}, {"a/send.c": text % (LONG_BODY + before)})
+    assert [(c.kind, c.new_value) for c in s.causes if c.at.text == "return -2"] == [("returns", new)]
+
+
+@pytest.mark.parametrize("kind, old, now, new", [
+    ("int", "0x10", "16", None), ("unsigned", "0xffffffff", "-1", False), ("unsigned char", "255", "-1", False),
+    ("_Bool", "1", "2", False), ("int", "255", "-1", True)])
+def test_values_are_compared_not_their_spelling(tmp_path, kind, old, now, new):
+    text = f"{kind} f(int n)\n{{\n    if (n)\n        return %s;\n    return 0;\n}}\n"
+    s = _ws(tmp_path, ["f"], {"d.c": text % old}, {"d.c": text % now})
+    assert [c.new_value for c in s.causes if c.kind == "returns"] == ([] if new is None else [new])
 
 
 def test_a_return_taken_away_is_a_change_beside_a_new_one(tmp_path):
@@ -596,8 +686,8 @@ def test_two_functions_one_macro_line_calls_are_two_places(tmp_path):
 
 
 # ------------------------------------------------------------------ uses of a type or function by its last name
-def _uses(tmp_path, before, after, user):
-    s = _change(tmp_path, {"a.hpp": before, "u.cpp": '#include "a.hpp"\n' + user}, {"a.hpp": after})
+def _uses(tmp_path, before, after, user, more=()):
+    s = _change(tmp_path, {"a.hpp": before, "u.cpp": '#include "a.hpp"\n' + user, **dict(more)}, {"a.hpp": after})
     src = Sources(s.x, _on_disk)
     causes = pl.find_causes(s.x, src, [], s.x.c.dm.types)
     return causes, [p.label for p in pl.find_places(s.x, src, causes, [], lambda h: {str(tmp_path / "ws" / "u.cpp")}, _on_disk)]
@@ -607,6 +697,34 @@ def test_a_type_of_another_scope_is_no_use(tmp_path):
     text = "namespace a { struct Cfg {\n int x;\n%s}; }\nnamespace b { struct Cfg {\n int x;\n}; }\n"
     user = "int g(b::Cfg &c) { return c.x; }\nint h(a::Cfg &c) { return c.x; }\nusing namespace b;\nint i(Cfg &c) { return c.x; }\n"
     assert _uses(tmp_path, text % "", text % " int y;\n", user)[1] == ["h"]
+
+
+CFG = "struct Cfg {\n int x;\n%s};\n"
+A_CFG, B_CFG = "namespace a { " + CFG + "}\n", "namespace b { " + CFG % "" + "}\n"
+B_G = "namespace b { int g(Cfg &c) { return c.x; } }\n"
+
+
+@pytest.mark.parametrize("before, after, more, user, used", [
+    (A_CFG % "", A_CFG % " int y;\n", {"o.hpp": B_CFG}, '#include "o.hpp"\n' + B_G + "int h(a::Cfg &c) { return c.x; }\n", ["h"]),
+    (CFG % "", CFG % " int y;\n", {"o.hpp": B_CFG}, '#include "o.hpp"\n' + B_G, []),
+    (CFG % "", CFG % " int y;\n", {"o.hpp": '#include "in/p.hpp"\n', "in/p.hpp": B_CFG}, '#include "o.hpp"\n' + B_G, []),
+    (CFG % "", CFG % " int y;\n", {"o.hpp": "namespace b { using Cfg = int; }\n"},
+     '#include "o.hpp"\nnamespace b { int g(Cfg c) { return c; } }\n', []),
+    (CFG % "", CFG % " int y;\n", {"o.hpp": "namespace b { struct Cfg; int k(Cfg *); }\n"},
+     '#include "o.hpp"\nnamespace b { int g(Cfg *c) { return k(c); } }\n', []),
+    (CFG % "", CFG % " int y;\n", {}, '#include "gone.hpp"\nint g(Cfg &c) { return c.x; }\n', []),
+    (CFG % "", CFG % " int y;\n", {"o.hpp": "struct Cfg;\n"},
+     '#include <vector>\n#include "o.hpp"\nint g(Cfg &c) { return c.x; }\n', ["g"]),
+    ("int send(int n);\n", "int send(int n, int k = 0);\n", {"o.hpp": "int send(double d);\n"},
+     '#include "o.hpp"\nint g() { return send(1.5); }\n', []),
+    ("int send(int n);\n", "int send(int n, int k = 0);\n", {}, "int g() { return send(1); }\n", ["g"])])
+def test_a_second_declaration_in_any_header_in_reach_leaves_a_plain_name_out(tmp_path, before, after, more, user, used):
+    assert _uses(tmp_path, before, after, user, more)[1] == used
+
+
+def test_a_use_the_build_leaves_out_is_no_use(tmp_path):
+    user = "#if 0\nint g(Cfg &c) { return c.x; }\n#endif\nint h(Cfg &c) { return c.x; }\n"
+    assert _uses(tmp_path, CFG % "", CFG % " int y;\n", user)[1] == ["h"]
 
 
 def test_an_overloads_use_is_not_guessed(tmp_path):
@@ -679,3 +797,45 @@ def test_a_functions_own_struct_is_read_only_when_another_may_have_set_it(tmp_pa
     text = "struct dev { int errors; };\nvoid f(struct dev *d)\n{\n%s}\nint g(struct dev *d)\n{\n" + body + "}\n"
     s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % "    d->errors = 1;\n"})
     assert ("reads" in {p.kind for p in s.places}) is read
+
+
+@pytest.mark.parametrize("more, whole", [
+    ("int (*tab[])(int) = { send };\nint z(void)\n{\n    return tab[0](700);\n}\n", False),
+    ("#define CALL(x) se##x(700)\nint z(void)\n{\n    return CALL(nd);\n}\n", False),
+    ("int z(void)\n{\n    return send(700);\n}\n", True)])
+@pytest.mark.parametrize("by", ["s.c", "mid.inc"])
+def test_a_file_that_includes_a_statics_file_may_use_it_too(tmp_path, more, whole, by):
+    own = "int q(void)\n{\n    return send(3);\n}\n"
+    base = {"s.c": _twins("static ", "", own), "t.c": f'#include "{by}"\n' + more}
+    if by != "s.c":
+        base["mid.inc"] = '#include "s.c"\n'
+    s = _ws(tmp_path, ["send"], base, {"s.c": _twins("static ", LONG_BODY, own)})
+    assert _complete(s) is (whole and by == "s.c")          # a .inc is never parsed by itself
+
+
+REFS = ("struct dev { int errors; int cells[4]; };\nstruct S { S(int &x); S(int x, int y); };\n"
+        "struct T { int *p; void put(int &x); };\n"
+        "void fill(int &x);\nvoid look(int x);\nvoid mix(int &x);\nvoid mix(double x);\nextern int other;\n")
+
+
+@pytest.mark.parametrize("row, handling", [
+    ("int &r = d->errors;", None), ("const auto &r = d->errors;", None), ("int &r{d->errors};", None),
+    ("int &r = (n ? d->errors : other);", None), ("int &r = static_cast<int &>(d->errors);", None),
+    ("fill(d->errors);", None), ("T t; t.put(d->errors);", None), ("for (int &c : d->cells) c++;", None),
+    ("unseen(d->errors);", "unknown"), ("S s(d->errors);", "unknown"), ("S s{d->errors};", "unknown"),
+    ("mix(d->errors);", "unknown"), ("auto l = [&r = d->errors] { return r; };", None),
+    ("look(d->errors);", "used"), ("int k = d->errors;", "stored"), ("int k = static_cast<int>(d->errors);", "stored"),
+    ("if (d->errors > 5) n++;", "compared with >5")])
+def test_a_reference_bound_to_a_field_is_no_read(tmp_path, row, handling):
+    text = REFS + "void f(struct dev *d)\n{\n%s}\nvoid g(struct dev *d, int n)\n{\n    " + row + "\n}\n"
+    s = _ws(tmp_path, ["f"], {"d.cpp": text % ""}, {"d.cpp": text % "    d->errors = 1;\n    d->cells[0] = 1;\n"})
+    assert [p.handling for p in s.places] == ([] if handling is None else [handling])
+
+
+@pytest.mark.parametrize("head, hop", [("int &g(struct dev *d)", False), ("auto g(struct dev *d) -> int &", False),
+                                       ("int g(struct dev *d)", True)])
+def test_a_field_returned_by_reference_is_no_read(tmp_path, head, hop):
+    text = (REFS + "void f(struct dev *d)\n{\n%s}\n" + head + "\n{\n    return d->errors;\n}\n"
+            "int k(struct dev *d)\n{\n    return g(d);\n}\n")
+    s = _ws(tmp_path, ["f"], {"d.cpp": text % ""}, {"d.cpp": text % "    d->errors = 1;\n"})
+    assert {p.label for p in s.places} == ({"g", "k"} if hop else set())
