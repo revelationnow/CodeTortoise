@@ -16,16 +16,20 @@ from codetortoise.guided.places import Cause, Place
 from codetortoise.llm.chapter_prompt import Asked, check_ids, flat, label_of
 from codetortoise.llm.chapter_words import (
     RULES,
+    Claim,
+    claims,
     code_in,
+    denies,
     handled,
     in_parsed_code,
     is_named,
+    lines_named,
     mask,
     names_in,
     numbers,
     numbers_shown,
-    quantity,
     sentences,
+    speaks_of_handling,
 )
 from codetortoise.llm.style import check_style, internal_words
 from codetortoise.reading import Check
@@ -36,7 +40,6 @@ MAX_UNKNOWN = 3
 SENTENCES = {"before": 4, "now": 4, "connection": 3, "question": 2, "unknown": 2}
 VERDICTS = ("copes", "ignores", "side_effect", "unclear")
 QUOTED_WORDS = 3                      # a quotation of this many words has to be one
-RESULT_KINDS = ("returns", "body", "signature")            # causes that change what a caller gets back
 _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
 Slot = Literal["before", "now", "connection", "question", "unknown"]
@@ -170,10 +173,13 @@ class Shown:
         return list(dict.fromkeys([*out, *(f"CL {n}" for n in _CL.findall(rest) if n not in self.tokens)]))
 
     def uncounted(self, text: str) -> list[str]:
-        """The numbers that weren't shown and are no plain count of the listed places (R26)."""
+        """The numerals that weren't shown and are no plain count of the listed places (R26, R29). A line number has to be
+        one of a line shown."""
         most = max(1, sum(i[0] == "L" for i in self.asked.ids))
-        return list(dict.fromkeys(said for said, n in numbers(_CL.sub(" ", _CODE.sub(" ", text)))
-                                  if n not in self.numbers and not (0 <= n <= most and n == int(n))))
+        rest, lines = lines_named(_CL.sub(" ", _CODE.sub(" ", text)))
+        return list(dict.fromkeys([*(f"line {n}" for n in sorted(lines - self.asked.lines)),
+                                   *(said for said, n in numbers(rest)
+                                     if n not in self.numbers and not (0 <= n <= most and n == int(n)))]))
 
     def internal(self, text: str) -> list[str]:
         """The words only we use: those of `internal_words`, and every id the prompt lists."""
@@ -194,6 +200,7 @@ class _Checker:
         self.facts, self.asked, self.shown = facts, asked, Shown(asked)
         self.keys = {i: k for i, k in check_ids(facts).items() if i in asked.ids}
         self.called = {c.node for c in facts.causes} | {q.about for q in facts.places if q.kind == "call"}
+        self.functions = {c.node for c in facts.causes if c.kind != "declaration"}
 
     def pieces(self, out: Answer) -> list[Piece]:
         found: list[Piece] = []
@@ -240,7 +247,8 @@ class _Checker:
             self.unknown_result(p, s)
             self.values(p, s, cause)
             if p.slot != "question" or not s.rstrip("\"')]”’").endswith("?"):       # a question claims nothing
-                self.claim(p, i, s, cause)
+                self.known_result(p, s)
+                self.claimed(p, i, s, cause)
 
     def words(self, p: Piece, said: _Said) -> None:
         text = said.text
@@ -277,11 +285,11 @@ class _Checker:
                                                      "it handles the result isn't known."})
         return cause
 
-    @staticmethod
-    def verdict(verdict: str, cause: Cause, place: Place) -> str:
+    def verdict(self, verdict: str, cause: Cause, place: Place) -> str:
         """What is wrong with a verdict, by what is known of the place; "" when nothing is."""
         ruled = cause.id in place.unreachable
-        drops = place.handling == "ignored" and cause.kind in RESULT_KINDS
+        result = cause.kind in ("returns", "body") or cause.id in self.facts.new_type       # it changes what comes back (R30)
+        drops = place.handling == "ignored" and result
         if verdict not in VERDICTS:
             return f'has the verdict "{flat(verdict, 40)}"; it has to be one of {", ".join(VERDICTS)}'
         if ruled and verdict in ("side_effect", "unclear"):
@@ -290,10 +298,10 @@ class _Checker:
             return f'how {place.id} handles the result is unknown, so the verdict can only be "unclear"'
         if verdict == "ignores" and not drops:
             return f'"ignores" is for a result that is thrown away; at {place.id} the result is "{place.handling}" and ' \
-                   f"{cause.id} " + ("changes it" if cause.kind in RESULT_KINDS else "is not a change of it")
+                   f"{cause.id} " + ("changes it" if result else "is not a change of it")
         if verdict == "copes" and drops:
             return f'the result at {place.id} is ignored, so the verdict is "ignores", also when its arguments rule the effect out'
-        if verdict == "copes" and not ruled and (cause.kind == "writes" or place.handling == "unknown"):
+        if verdict == "copes" and not ruled and (cause.kind == "writes" or result and place.handling == "unknown"):
             return f"nothing listed shows that {place.id} copes with {cause.id}"
         return ""
 
@@ -310,9 +318,24 @@ class _Checker:
         for q in self.facts.places:
             here = isinstance(p.said, _Connection) and p.said.place == q.id
             if q.handling == "unknown" and q.kind != "use" and (here or any(is_named(n, q.label) for n in named)) and \
-                    handled(s, ()) is not None:
+                    speaks_of_handling(s):
                 self.wrong(p, f"says how the result is handled in `{q.label}`, which is unknown")
                 return
+
+    def known_result(self, p: Piece, s: str) -> None:
+        """A caller's own handling is known: a sentence that says the opposite of it is wrong. Not asked of a function whose
+        calls are handled differently, or of one this review changes when the sentence is about before."""
+        calls: dict[str, list[Place]] = defaultdict(list)
+        for q in self.facts.places:
+            if q.kind == "call":
+                calls[q.label].append(q)
+        for label, mine in calls.items():
+            if len({q.handling.split()[0] for q in mine}) > 1 or p.slot == "before" and mine[0].changed:
+                continue
+            here = isinstance(p.said, _Connection) and any(p.said.place == q.id for q in mine)
+            values = [_value(c.at.text) for c in self.facts.causes if c.kind == "returns" and c.node in {q.about for q in mine}]
+            if any(denies(s, label, q.handling, self.facts.names[q.about], values, here) for q in mine):
+                self.wrong(p, f'says the opposite of what `{label}` does with the result, which is "{mine[0].handling}"')
 
     def values(self, p: Piece, s: str, cause: Cause | None) -> None:
         """What a sentence says of returned values: one that may be old isn't new, and a new one was not returned before."""
@@ -333,43 +356,44 @@ class _Checker:
                 not RULES["negative"].search(bare) and (new := [c for c in said if c.new_value]):
             self.wrong(p, f"says that the value of `{flat(new[0].at.text, 80)}` was returned before this change; it never was")
 
-    def claim(self, p: Piece, i: int, s: str, cause: Cause | None) -> None:
-        """A claim about all code has to agree with the listed places, and needs a cited fact about that very thing, or the
-        words "parsed code"."""
-        kind, word = quantity(s)
-        bare = mask(s)
-        if not kind:
-            if self.local(p, s):
-                return
-            word = RULES["ever"].search(bare).group()
+    def claimed(self, p: Piece, i: int, s: str, cause: Cause | None) -> None:
+        """What a sentence claims about all code has to agree with the listed places. It also needs a cited fact about that very
+        thing, or words that limit it to what is listed or parsed (R31)."""
+        found = claims(s)
         ids = self.ids_named(s)
         fns = {j for hits in ids.values() for j in hits if j in self.called}
-        fn_names = {n for n, hits in ids.items() if fns.intersection(hits)}
         at = [q for q in self.facts.places if q.kind == "call" and q.about in
               (fns or ({cause.node} if cause is not None else {c.node for c in self.facts.causes}))]
-        read = [q for q in self.facts.places if q.kind == "reads" and any(q.about in hits for hits in ids.values())]
-        about = "calls" if RULES["calls"].search(bare) else "reads" if RULES["reads"].search(bare) else ""
-        others = RULES["others"].search(bare) or RULES["except"].search(bare)
+        fn_names = {n for n, hits in ids.items() if fns.intersection(hits)}
         # a variable or field in backticks isn't the result: "nobody checks `len`"
-        said = _CODE.sub(lambda m: "a name" if (n := names_in(m.group())) and n[0] not in fn_names else m.group(),
-                         RULES["not tests"].sub(" ", s))
-        does = list(d) if kind and (d := handled(said, [q.handling for q in at])) is not None else None
-        if RULES["tests"].search(RULES["not tests"].sub(" ", bare)):
-            self.wrong(p, f'says "{word}" of tests too, which the facts leave out')
-            return
-        if does is not None and at:
-            if RULES["not"].search(bare) and kind == "every":
-                kind = "none"
-            if None in does or not {"every": all(does), "none": not any(does), "one": sum(map(bool, does)) == 1}[kind]:
-                self.wrong(p, f'says "{word}" about what is done with the result, but the listed places don\'t bear it out')
+        plain = _CODE.sub(lambda m: "a name" if (n := names_in(m.group())) and n[0] not in fn_names else m.group(), s)
+        does = [handled(c, [q.handling for q in at]) if at and c.kind != "ever" else None for c in claims(plain)]
+        does += [None] * (len(found) - len(does))
+        for c, what in zip(found, does, strict=False):
+            if wrong := self.contradicted(c, what, s, ids, at if fns else []):
+                self.wrong(p, f'says "{c.word}"{", " if wrong.startswith("but") else " "}{wrong}')
                 return
-        elif kind == "none" and not others and (about == "calls" and fns and at or about == "reads" and read):
-            self.wrong(p, f'says "{word}", but {(read if about == "reads" else at)[0].id} is one')
-            return
-        if "parsed code" in bare.lower() or self.covered(p.said.cites, kind, does is not None, about, ids, s):
-            return
-        p.uncovered.append(i)
-        self.wrong(p, f'says "{word}" without citing an A fact about that very thing', absolute=True)
+        bare = mask(s)
+        open_ = [c for c, what in zip(found, does, strict=False) if not self.covered(p.said.cites, c, what is not None, ids, s)]
+        word = open_[0].word if open_ else "" if self.local(p, s) else RULES["ever"].search(bare).group()
+        if word and not RULES["limited"].search(bare):
+            p.uncovered.append(i)
+            self.wrong(p, f'says "{word}" without citing an A fact about that very thing', absolute=True)
+
+    def contradicted(self, c: Claim, does: list[bool | None] | None, s: str, ids: dict[str, list[str]],
+                     called: list[Place]) -> str:
+        """How a claim goes against what is listed; "" when it doesn't. `does`: whether each listed caller does what it says."""
+        if c.kind != "ever" and RULES["tests"].search(RULES["not tests"].sub(" ", mask(s))):
+            return "of tests too, which the facts leave out"
+        if does is not None:
+            fits = {"every": all(does), "none": not any(does), "one": sum(map(bool, does)) == 1}[c.kind]
+            return "" if fits and None not in does else \
+                "about what is done with the result, but the listed places don't bear it out"
+        if c.kind != "none" or RULES["others"].search(mask(s)) or RULES["except"].search(mask(s)):
+            return ""
+        reads = [q for q in self.facts.places if q.kind == "reads" and any(q.about in hits for hits in ids.values())]
+        one = {"call": called, "read": reads}.get(c.verb.lower()[:4])
+        return f"but {one[0].id} is one" if one else ""
 
     def local(self, p: Piece, s: str) -> bool:
         """Whether "always" and "never", if a sentence has them, are about one function whose whole code is shown, or about
@@ -378,7 +402,9 @@ class _Checker:
         if m is None:
             return True
         place = self.facts.place(p.said.place) if isinstance(p.said, _Connection) else None
-        for name in names_in(s[:m.start()]):               # the first function or field before the word is what it is about
+        by = re.match(r" \w+ by (`[^`]*`)", s[m.end():])   # "was never written by `f`" is about f
+        before = re.sub(r", (?:as|like) [^,]*,", " ", s[:m.start()])     # an example is not what it is about
+        for name in names_in(by.group(1) if by else before):             # else the first function or field before the word
             if place is not None and is_named(name, place.label):
                 return any(_LITERAL.match(a) for a in place.args) or any(is_named(name, w) for w in self.asked.whole)
             hits = [i for i, full in self.facts.names.items() if is_named(name, full)]
@@ -388,22 +414,25 @@ class _Checker:
                 return False
         return True
 
-    def covered(self, cites: list[str], kind: str, does: bool, about: str, ids: dict[str, list[str]], s: str) -> bool:
+    def covered(self, cites: list[str], c: Claim, does: bool, ids: dict[str, list[str]], s: str) -> bool:
         """Whether the cited facts cover a claim: a callers fact who calls its function, and what those callers do with the
         result once the listed ones agree; a reads fact that nobody reads its field, one fact for each name."""
-        facts = {a.about: a.kind for a in self.asked.covered if a.id in cites}
-        full = {a.about: a.names for a in self.asked.covered if a.id in cites}
+        cited = [a for a in self.asked.covered if a.id in cites]
 
         def by(name: str, want: str) -> bool:
-            return len(ids[name]) <= 1 and any(k == want and any(is_named(name, f) for f in full[i]) for i, k in facts.items())
-        fns = [n for n in ids if any(i in self.called for i in ids[n]) or by(n, "callers")]
-        rest = [n for n in ids if n not in fns]
+            return len(ids[name]) <= 1 and any(a.kind == want and any(is_named(name, f) for f in a.names) for a in cited)
         if RULES["except"].search(mask(s)):
             return False
-        if does or about == "calls":
-            return bool(fns) and not (rest and about == "calls") and all(by(n, "callers") for n in fns) and \
-                (does or kind == "none")
-        return about == "reads" and kind == "none" and bool(rest) and all(by(n, "reads") for n in rest)
+        fns = [n for n in ids if any(i in self.called for i in ids[n]) or by(n, "callers")]
+        rest = [n for n in ids if n not in fns]
+        if does:
+            changed = {k.node for k in self.facts.causes if k.node in self.functions}
+            alone = not fns and len(changed) == 1 and any(a.kind == "callers" and a.about in changed for a in cited)
+            return alone or bool(fns) and all(by(n, "callers") for n in fns)
+        verb = c.verb.lower()[:4]
+        if verb == "call":
+            return c.kind == "none" and bool(fns) and not rest and all(by(n, "callers") for n in fns)
+        return verb == "read" and c.kind == "none" and bool(rest) and all(by(n, "reads") for n in rest)
 
 
 def not_known(cause: Cause, place: Place) -> bool:

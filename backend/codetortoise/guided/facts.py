@@ -16,7 +16,7 @@ from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
 from codetortoise.guided.model import Batch, Snippet
 from codetortoise.guided.parts import Part, Run, Side
-from codetortoise.guided.places import Cause, Place
+from codetortoise.guided.places import Cause, Place, declaration_key
 from codetortoise.reading import Check, Reading, rel_path
 from codetortoise.sequence import FileLines
 
@@ -46,6 +46,8 @@ class ChapterFacts(BaseModel):
     code: list[Snippet] = Field(default_factory=list)      # C1…: the old and new code of its changes
     whole: list[str] = Field(default_factory=list)         # the changed functions whose new code is there from end to end
     causes: list[Cause] = Field(default_factory=list)      # E1…
+    new_type: list[str] = Field(default_factory=list)      # those that change a function's return type: a changed signature
+                                                           # or declaration is about the result only then
     places: list[Place] = Field(default_factory=list)      # L1…, one of each shape first
     around: list[Snippet] = Field(default_factory=list)    # the lines round each place, under the place's id
     names: dict[str, str] = Field(default_factory=dict)    # a cause's `node` or `field`, or a place's `about` -> its name
@@ -283,6 +285,25 @@ def _covered(x: _Ctx, src: Sources, causes: list[Cause], complete: Collection[st
     return out
 
 
+def _new_type(x: _Ctx, causes: list[Cause]) -> list[str]:
+    """The changed signatures and declarations whose return type changed."""
+    out = []
+    decls = {declaration_key(x, t): t for t in x.c.dm.types if t.kind.startswith("decl")}
+    for c in causes:
+        if c.kind == "signature":
+            key = x.im.nodes[c.node].key
+            was, now = x.fb.get(key), x.fa.get(key)
+            differs = was is not None and now is not None and _flat(was.return_type) != _flat(now.return_type)
+        elif c.kind == "declaration" and (t := decls.get(c.node)) is not None and t.before and t.after:
+            before = re.compile(rf"(.*?)\b{re.escape(t.name.split('::')[-1])}\s*\(")
+            was, now = before.match(t.before), before.match(t.after)
+            differs = was is not None and now is not None and _flat(was.group(1)) != _flat(now.group(1))
+        else:
+            continue
+        out += [c.id] * differs
+    return out
+
+
 def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Cause], places: list[Place],
            checks: tuple[list[Check], list[Check]], complete: Collection[str], lines: dict[str, FileLines],
            context: str = "") -> ChapterFacts:
@@ -295,7 +316,7 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
     code, whole = _code(rows)
     names = {i: x.label(i) if i in x.im.nodes else i.rsplit("#", 1)[-1] for i in _ids(causes, places)}
     return ChapterFacts(
-        batch=batch, context=context, code=code, whole=whole, causes=causes, names=names,
+        batch=batch, context=context, code=code, whole=whole, causes=causes, new_type=_new_type(x, causes), names=names,
         places=[p.model_copy(update={"checks": [k for k in p.checks if k in open_keys]}) for p in places],
         around=[rows.cut(p.id, p.at.path, "after", p.at.line - AROUND, min(p.at.end_line, p.at.line + LONG_CALL) + AROUND)
                 for p in places],

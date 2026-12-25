@@ -333,8 +333,8 @@ def test_nobody_without_a_covering_fact_says_in_the_parsed_code(uart):
 @pytest.mark.parametrize("text, cites, flagged", [
     ("Nothing in the parsed code reads `tx`.", None, False), ("Nobody reads `tx`.", "reads", False),
     ("Nobody reads `tx`.", "callers", True),               # a fact about something else
-    ("It returns `-2`, and nothing is sent.", None, True), ("It sends nothing.", None, False),
-    ("Every caller of `uart_send` gets it.", None, True), ("Every byte is counted.", None, False),
+    ("It returns `-2`, and nothing is sent.", None, False), ("It sends nothing.", None, False),
+    ("Every caller of `uart_send` gets it.", None, False), ("Every byte is counted.", None, False),
     ("The code that logs is `always`.", None, True)])
 def test_which_absolute_words_need_a_fact(uart, text, cites, flagged):
     if "`always`" in text:                                 # inside code it is no claim, only an unknown name
@@ -382,8 +382,8 @@ def test_a_claim_about_every_caller_stands_when_the_whole_list_bears_it_out(uart
 
 
 @pytest.mark.parametrize("text, cites, flagged", [
-    ("None of the bytes go out.", None, True), ("A long write is refused, with nothing reading the count.", None, True),
-    ("There is nothing to undo.", None, True), ("It does nothing for a long write.", None, False),
+    ("None of the bytes go out.", None, False), ("A long write is refused, with nothing reading the count.", None, True),
+    ("There is nothing to undo.", None, False), ("It does nothing for a long write.", None, False),
     ("It told them nothing.", None, False), ("Nobody checks `len`.", None, True), ("Nobody uses `tx`.", "reads", True),
     ("Nobody outside tests reads `tx`.", "reads", False), ("Nobody else calls `uart_send` or `uart_errors`.", "callers", True),
     ("Nobody except `logger_write` calls `uart_send`.", "callers", True)])
@@ -432,8 +432,9 @@ def test_the_new_value_was_not_returned_before(uart):
 
 def test_a_number_has_to_be_shown_or_be_a_small_count(uart):
     for text, bad in (("Writes longer than 128 bytes fail.", "128"), ("It returns -3.", "-3"), ("It returns 2 or -1.", None),
-                      ("With 65 bytes it returns `-2`.", "65"), ("Seven places see it.", "Seven"), ("Four places see it.", None),
-                      ("More than 0x40 bytes fail.", None), ("More than 0x41 bytes fail.", "0x41"), 
+                      ("With 65 bytes it returns `-2`.", "65"), ("Seven places see it.", None),
+                      ("7 places see it.", "7"), ("Four places see it.", None),
+                      ("More than 0x40 bytes fail.", None), ("More than 0x41 bytes fail.", "0x41"),
                       ("It sends 1,000 bytes.", "1,000"), ("CL 101 stops at 64.", None)):
         problems = _check(uart, _now(uart, text))[1]
         assert [p.reason for p in problems] == ([f"says {bad}, a number the facts don't show"] if bad else []), text
@@ -670,6 +671,16 @@ def test_places_not_opened_are_folded_with_the_unlike_ones_first():
     assert [(x.differs, x.places) for x in ch.more] == [(True, ["L3", "L6", "L9"]), (False, ["L2", "L4", "L5", "L7", "L8"])]
 
 
+def test_a_new_return_type_is_gathered(tmp_path):
+    for new, typed in (("long send(int n)", True), ("int send(long n)", False)):
+        ws = tmp_path / str(typed)
+        ws.mkdir()
+        s = _change(ws, SEND, {p: t.replace("int send(int n)", new) for p, t in SEND.items()})
+        f = _facts(s, Sources(s.x, _on_disk), [p.id for p in s.parts], Reading(), [])
+        assert {c.kind for c in f.causes} == {"signature", "declaration"}
+        assert set(f.new_type) == ({c.id for c in f.causes} if typed else set())
+
+
 def test_two_calls_in_one_function_are_not_counted_as_callers():
     m = _many(300)
     for p in m.f.places:
@@ -804,7 +815,7 @@ def test_a_hostile_answer_never_gets_through(split, demo):
         for p in (*mine, *ch.connections, *ch.questions):
             assert p.text and not re.search(r"uart_reset|uart_nope|CL 7|story|\bE1\b", p.text) and p.text.count("`") % 2 == 0
             for s in sentences(re.sub('"[^"]*"|`[^`]*`', "x", p.text)):
-                if re.search(r"\b(nobody|none|every caller)\b", s, re.I) and not s.endswith("?"):
+                if re.search(r"\b(nobody|none|every caller (calls|reads|ignores))\b", s, re.I) and not s.endswith("?"):
                     assert "in the parsed code" in s or set(p.cites) & of_all
                 assert not re.search(r"\b99\b|-7", s)
             for s in sentences(p.text):                    # a cited fact has to be about what the sentence names

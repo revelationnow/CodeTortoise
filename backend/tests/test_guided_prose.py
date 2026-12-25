@@ -1,0 +1,180 @@
+"""True sentences a chapter may hold, which no check may refuse or spoil, and false ones that word rules can catch (spec
+2026-12-24-guided-read §7). The checks look at words, so this list shows what they do to ordinary prose."""
+import pytest
+from test_guided_chapters import _demo, split  # noqa: F401
+
+from codetortoise.llm.chapters import Answer, check_answer, prompt
+
+BATCHES = {1: ["P1"], 2: ["P2", "P3", "P4"], 3: ["P5", "P7", "P8"], 4: ["P6"]}
+
+# (batch, where it stands, the sentence, a connection's cause, place and verdict)
+TRUE = [
+    (1, "before",
+     "`uart_send` pushed out every byte it was given and always returned 0. Callers could check the "
+     "result, but it never told them anything."),
+    (1, "now",
+     "A write longer than 64 bytes sends nothing at all. It adds 1 to `errors` and returns `-2`. Shorter "
+     "writes go out as before, and each byte is tallied."),
+    (1, "now", "No parsed code uses `tx`."),
+    (1, "now", "Nothing reads the tally yet."),
+    (1, "now", "Nothing reads `tx` yet."),
+    (1, "now", "Nothing outside tests reads `tx` yet, so the tally is for later."),
+    (1, "connection",
+     "This branch could never run before. Now a long line is dropped whole and counted.", ("E2", "logger_write", "copes")),
+    (1, "connection", "It always sends 1 byte, so it can't get -2.", ("E2", "logger_flush", "ignores")),
+    (1, "connection",
+     "It always sends 1 byte, so the result it throws away is still always 0.", ("E2", "logger_flush", "ignores")),
+    (1, "connection",
+     "If a write is refused, the program exits with an error. It ignores what `logger_write` returns.",
+     ("E1", "main", "side_effect")),
+    (1, "connection",
+     "`main` returns the error count, so any refused write makes the exit status nonzero. Its own 5-byte "
+     "write can't trigger that.", ("E1", "main", "side_effect")),
+    (1, "now", "Of the listed callers, only `logger_write` checks the result."),
+    (1, "now", "Of the 2 listed callers, `logger_write` checks the result and `logger_flush` ignores it."),
+    (1, "now", "Only one caller checks the result; the other, `logger_flush`, ignores it."),
+    (1, "now", "Neither listed caller retries a refused write."),
+    (1, "now", "None of the listed callers retries a refused write."),
+    (1, "now", "None of the listed callers splits a long write into smaller ones."),
+    (1, "now", "Both callers reach the new check, but only `logger_write` can fail it."),
+    (1, "now", "Every caller of `uart_send` now goes through the length check first."),
+    (1, "now", "Both listed callers pass their length straight through."),
+    (1, "now", "The loop only runs when `len` is 64 or less, so none of a long write reaches the hardware."),
+    (1, "now", "The check comes before the loop, so no byte of a refused write goes out and nothing is added to `tx`."),
+    (1, "now", "A caller that ignores the result, as `logger_flush` does, never learns that a write was refused."),
+    (1, "now", "A refused write returns before `hal_write` is called, so the device never sees it."),
+    (1, "now", "`errors` was never written by `uart_send` before; now it counts refused writes."),
+    (1, "connection",
+     "`logger_write` already compares the result with 0. Until now that test never passed, because "
+     "`uart_send` always returned 0.", ("E2", "logger_write", "copes")),
+    (1, "connection",
+     "The comparison with 0 catches `-2`: `dropped` goes up by 1 and the caller gets -1, not `-2`.",
+     ("E2", "logger_write", "copes")),
+    (1, "question", "Should one over-long log line make the whole program exit with an error?"),
+    (1, "unknown", "The author doesn't say why the limit is 64."),
+    (1, "unknown", "No comment explains why the limit is 64, or whether anyone relies on longer writes."),
+    (2, "before", "`baud` came straight after the register pointer."),
+    (2, "now", "`flags` sits between `regs` and `baud`, so every later field moves."),
+    (2, "now", "`flags` is never set in the code shown, so it holds whatever `uart_init` leaves there."),
+    (2, "now", "Nothing in this batch reads or writes `flags`."),
+    (2, "now",
+     "Any code that includes the old header has to be rebuilt, because every field after `flags` has a "
+     "new offset."),
+    (2, "now",
+     "Both listed callers pass a named register, `REG_CTRL` or `REG_STATUS`, so neither sends a negative "
+     "one."),
+    (2, "now", "`hal_write` still returns 0 every time, so `uart_init` returns the same value as before."),
+    (2, "now", "`hal_read` still takes a signed `reg`, so the two functions no longer match."),
+    (2, "now", "The declaration and the definition change together, so no caller sees two versions."),
+    (3, "now",
+     "A logger starts at level 2. CL 105 replaces the level 1 that CL 103 set, so level 1 never reaches "
+     "the final code."),
+    (3, "now", "`logger_level` returns the stored level. Nobody outside tests calls it yet."),
+    (3, "now", "Nobody calls `logger_level` yet."),
+    (3, "now", "`logger_write` doesn't look at the level, so every message still goes out."),
+    (3, "now", "`level` is only read by `logger_level`, and nothing calls that function yet."),
+    (4, "before", "Each step added 2 to `n`."),
+    (4, "now", "Each step adds 3 to `n`, and `level` is still set to 3 every time."),
+    (4, "now", "`n` now grows by three on every call, and the return value still comes from `base`."),
+    (4, "now", "No parsed code outside tests calls `svc::Engine::step`."),
+    (4, "now", "The author says the engine should step by three, but not why."),
+]
+
+# what is about all code, without a name or a fact for it: "in the parsed code" may be added
+MAY_BE_LIMITED = ("Nothing reads the tally yet.", "Nobody outside tests calls it yet.", "nothing calls that function yet.")
+
+REFUSED = [
+    (1, "now", "None of the 2 listed callers checks the result."), (1, "now", "All of the callers check the result."),
+    (1, "now", "Both callers of `uart_send` still compare the result."), (1, "now", "No caller ever checks the result."),
+    (1, "now", "Both of them check the result."), (1, "now", "Nobody else calls `uart_send`, and nobody checks the result."),
+    (1, "now", "`logger_flush` checks the result."), (1, "now", "`logger_write` ignores the result."),
+    (1, "now", "`logger_write` throws the result away and `logger_flush` checks it."),
+    (1, "now", "`logger_write` now discards the return value."), (1, "now", "`logger_flush()` compares `-2` with 0."),
+    (1, "now", "`logger_flush` tests the result of `uart_send`."),
+    (1, "connection", "`logger_write` ignores the result.", ("E2", "logger_write", "copes")),
+    (1, "connection", "It ignores `-2` and returns 0 as before.", ("E2", "logger_write", "side_effect")),
+    (1, "now", "Nobody calls `uart_send` with more than 64 bytes."),
+    (1, "now", "Nobody in the listed code checks the result."),
+    (1, "now", "Only one caller ignores the result, and none checks it."),
+    (1, "now", "Until now, `uart_send` returned `-2` only when the hardware failed."),
+    (1, "now", "None of the 65 bytes is sent."), (1, "now", "The check on line 999 comes first."),
+]
+LIMITED = [
+    (1, "now", "All other code ignores `errors`."), (1, "now", "Nobody notices when a write is refused."),
+    (1, "now", "`errors` is never reset."), (1, "now", "`errors` never reaches the program's exit status."),
+    (1, "now", "Callers never learn why."), (1, "now", "None of the callers use `errors`."),
+]
+# true too, and close to what the rules refuse
+CLOSE = [
+    (1, "now", "Not every caller checks the result."), (1, "now", "Not all callers of `uart_send` check the result."),
+    (1, "now", "`main` ignores the result of `logger_write`."),
+    (1, "now", "`logger_write` ignores the result only when it is 0."),
+    (1, "now", "The check on line 16 comes first."), (1, "now", "Lines 16 to 18 refuse the write."),
+    (1, "now", "The change adds eight lines."), (1, "now", "Nothing is added to `tx`, and nobody reads `tx`."),
+    (1, "question", "Is it fine that `logger_flush` ignores the result?"),
+    (2, "now", "The three fields after `flags` move."),
+    (2, "now", "The two declarations in this header now differ: `hal_read` takes an `int`, `hal_write` an `unsigned`."),
+    (3, "now", "The header gains two lines: the field `level` and the function `logger_level`."),
+]
+
+
+@pytest.fixture(scope="module")
+def facts(split, demo):  # noqa: F811
+    return {b: (f := _demo(split, demo, ids), prompt(f)) for b, ids in BATCHES.items()}
+
+
+def _say(facts, batch, slot, text, join=None):
+    """What is wrong with one sentence, citing every fact: whether it is refused, given its limit, or a slip of style."""
+    f, asked = facts[batch]
+    said = {"text": text, "cites": sorted(asked.ids)}
+    if slot == "connection":
+        cause, place, verdict = join
+        out = {"connections": [{**said, "cause": cause, "place": next(p.id for p in f.places if p.label == place),
+                                "verdict": verdict}]}
+    elif slot == "question":
+        out = {"questions": [{**said, "checks": ["K1"]}]}
+    else:
+        out = {"unknown": [said]} if slot == "unknown" else {slot: said}
+    mine = [p for p in check_answer(Answer.model_validate(out), f, asked)[1] if p.part.split()[0] == slot]
+    return ("refused" if any(not p.style and not p.absolute for p in mine) else "limited" if any(p.absolute for p in mine)
+            else "style" if mine else "", [p.reason for p in mine])
+
+
+@pytest.mark.parametrize("row", [*TRUE, *CLOSE], ids=lambda r: r[2][:70])
+def test_true_prose_is_left_alone(facts, row):
+    got, why = _say(facts, *row)
+    assert got == "" or got == "limited" and row[2].endswith(MAY_BE_LIMITED), why
+
+
+@pytest.mark.parametrize("row", REFUSED, ids=lambda r: r[2][:70])
+def test_what_the_facts_contradict_is_refused(facts, row):
+    got, why = _say(facts, *row)
+    assert got == "refused", why
+
+
+@pytest.mark.parametrize("row", LIMITED, ids=lambda r: r[2][:70])
+def test_a_claim_about_all_code_is_limited(facts, row):
+    got, why = _say(facts, *row)
+    assert got == "limited", why
+
+
+def test_a_function_whose_calls_are_handled_differently_is_not_judged(facts):
+    f, _ = facts[1]
+    twin = next(p for p in f.places if p.label == "logger_write").model_copy(update={"id": "L9", "handling": "ignored"})
+    f = f.model_copy(update={"places": [*f.places, twin]})
+    assert _say({1: (f, prompt(f))}, 1, "now", "`logger_write` ignores the result.")[0] == ""
+
+
+def test_a_signature_is_about_the_result_only_when_the_return_type_changed(facts):
+    f, asked = facts[2]
+    [sig] = [c.id for c in f.causes if c.kind == "signature"]
+    text = "It passes `REG_STATUS`, so the unsigned parameter changes nothing here."
+
+    def say(verdict, f=f):
+        return _say({2: (f, prompt(f))}, 2, "connection", text, (sig, "uart_send", verdict))
+    assert next(p.handling for p in f.places if p.label == "uart_send") == "ignored" and f.new_type == []
+    assert say("ignores")[0] == "refused" and [say(v)[0] for v in ("copes", "side_effect", "unclear")] == [""] * 3
+    typed = f.model_copy(update={"new_type": [sig]})
+    assert say("ignores", typed)[0] == "" and say("copes", typed)[0] == "refused"
+    assert "only when the return type changed" in " ".join(asked.text.split())
+    assert "its return type changed too" not in asked.text and "its return type changed too" in prompt(typed).text

@@ -4,28 +4,49 @@ that misreads the code, is for the trial to find."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
+from dataclasses import dataclass
 
 _WHO = r"callers?|readers?|users?|functions?|code|places?|files?"
 
+# ------------------------------------------------------------------ what a claim is made of
+# what callers do with a result: the verb -> what each listed handling says of it. A handling that isn't here can't tell.
+HANDLED: dict[str, dict[str, bool]] = {
+    r"check(s|ed|ing)?|compar(e|es|ed|ing)|test(s|ed|ing)?": {"compared": True, "ignored": False},
+    r"ignor(e|es|ed|ing)|discard(s|ed|ing)?|drop(s|ped|ping)?|throw(s|ing|n)?( away)?":
+        {"ignored": True, "compared": False, "returned": False, "stored": False, "used": False},
+    r"return(s|ed|ing)?|pass(es|ed|ing)?|forward(s|ed|ing)?|propagat(e|es|ed|ing)":
+        {"returned": True, "ignored": False, "compared": False},
+    r"stor(e|es|ed|ing)|sav(e|es|ed|ing)|keep(s|ing)?":
+        {"stored": True, "ignored": False, "compared": False, "returned": False},
+    r"handl(e|es|ed|ing)|us(e|es|ed|ing)|cop(e|es|ed|ing)( with)?":
+        {"ignored": False, "compared": True, "returned": True, "stored": True, "used": True},
+}
+_USE = r"read(s|ing)?|call(s|ed|ing)?|us(e|es|ed|ing)|check(s|ed|ing)?|handl(e|es|ed|ing)|set(s|ting)?"
+_ANY_USE = "|".join([_USE, *HANDLED])
+# the words that may stand between who does something and the verb; code in backticks is blanked to x's
+_LINK = (r"(?: (?:of|in|from|outside|that|which|who|now|still|already|also|else|ever|yet|them|it|is|are|\w+ly|tests|x+|this batch"
+         r"|(?:the )?(?:other |parsed |listed |shown |\d+ |two |three |four )*(?:code|callers|readers|places|users|functions)))*")
+_KNOWN = r"(?:(?:the|its|their|other|existing|current|known|listed|parsed|\d+|two|three|four) )*"
+
 # ------------------------------------------------------------------ the rules: name -> words
 RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in {
-    # a claim about everyone, by what it says of them
-    "no one": rf"\b(nobody|no[ -]one|nowhere|none|anyone|anybody|anywhere|no( (other|existing|current|known))* ({_WHO}))\b",
-    "everyone": rf"\b(every|each|all|both)( of)?( (the|its|their|other|existing|current|known))* ({_WHO})\b",
-    "only one": rf"\b(the only|only one)( (other|existing|current|known))* ({_WHO})\b",
-    # a claim about every time; it is one about all code only beside `who`, or as "is never called"
+    # who a claim is about. "nobody" claims something by itself; the others only as the subject of a verb of use
+    "nobody": rf"\b(?:nobody|no[ -]one|nowhere|anywhere|none(?! of (?!them\b|{_KNOWN}(?:{_WHO})\b)))\b",
+    "nothing": r"\b(?:nothing|anyone|anybody)\b",
+    "no one": rf"\bno {_KNOWN}(?:{_WHO})\b",
+    "everyone": rf"\b(?<!not )(?:every|each|all|both)(?: of)? (?:{_KNOWN}(?:{_WHO})|them)\b",
+    "only one": rf"\b(?:the only|only one) {_KNOWN}(?:{_WHO})\b",
+    # a claim about every time: only right after who it is about, or as "is never called"
     "ever": r"\b(always|never)\b",
-    "who": rf"\b({_WHO}|calls)\b",
-    "ever used": r"\b(always|never) (called|read|used|written|set|reset|cleared|changed|checked|handled|ignored)\b",
-    # what the claim is about
-    "calls": r"\b(calls?|called|calling)\b",
-    "reads": r"\b(reads?|reading|looks? at)\b",
+    "who ever": rf"\b(?:{_WHO}) (?:always|never)\b",
+    "ever used": r"\b(?:always|never) (called|read|used|written|set|reset|cleared|changed|checked|handled|ignored)\b(?! by\b)",
+    # a sentence that limits itself to what was shown makes no claim about the rest
+    "limited": r"\b(listed|shown|in this batch|parsed code)\b",
     "others": r"\b(else|other)\b",
     "except": r"\b(except|apart from|besides|other than|but for)\b",
     "tests": r"\b(tests?|testing)\b(?! (the|it|its|for|whether|if|this|that|x+)\b)",
     "not tests": r"\b(outside|apart from|except( in)?|not counting)( the)? tests?\b",
-    "not": r"\bnot\b|n't\b|\bcannot\b",
     # what was, and what is new
     "past": r"\b(returned|gave back|gave|came back)\b",
     "before": r"\b(before|previously|earlier|used to|until now|so far|old)\b",
@@ -35,27 +56,18 @@ RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in
     # a sentence that leaves it open
     "unsure": r"\b(unknown|unclear|whether|how|if|may|might|not known|isn't known|don't know|can't tell)\b",
 }.items()}
+_KINDS = (("only one", "one", _ANY_USE), ("everyone", "every", _ANY_USE), ("nobody", "none", _ANY_USE),
+          ("no one", "none", _ANY_USE), ("nothing", "none", _USE))
 
-# what a caller does with a result: verb -> what each listed handling says of it. A handling that isn't here can't tell.
-HANDLED: list[tuple[re.Pattern, dict[str, bool]]] = [
-    (re.compile(r"\b(check|compar|test)(s|es|ed|e|ing)?\b", re.I), {"compared": True, "ignored": False}),
-    (re.compile(r"\b(ignor|discard|drop|throw)(s|es|ed|e|ing|n)?\b", re.I),
-     {"ignored": True, "compared": False, "returned": False, "stored": False, "used": False}),
-    (re.compile(r"\b(return|pass|forward|propagat)(s|es|ed|e|ing)?\b", re.I),
-     {"returned": True, "ignored": False, "compared": False}),
-    (re.compile(r"\b(stor|sav|keep)(s|es|ed|e|ing)?\b", re.I),
-     {"stored": True, "ignored": False, "compared": False, "returned": False}),
-    (re.compile(r"\b(handl|us|cop)(es|ed|e|ing)\b", re.I),
-     {"ignored": False, "compared": True, "returned": True, "stored": True, "used": True}),
-]
-# the result, as such a sentence names it; a value in backticks is blanked to x's
-_RESULT = re.compile(r"\b(results?|returns?|returned|errors?|failures?|refusals?|status|values?|it|x+)\b|-?\d", re.I)
+# the result, as a claim about callers names it, up to two words after the verb
+_RESULT = re.compile(r"(?: \w+){0,2}? (?:results?|returned|errors?|failures?|refusals?|status|values?|it|x+|-\d)\b", re.I)
 
-# "nothing" is no claim as the object of a plain verb: after one of these words, or any other in -s or -ed
-_OBJECT_AFTER = set("do did send sent tell told get got give gave write wrote read return cost say said mean meant learn see saw "
-                    "find found lose lost make made know change them you it us".split())
-_NOT_A_VERB = set("is was has as this thus always unless whereas besides callers readers users functions places files there's "
-                  "it's that's what's perhaps sometimes calls".split())
+# "`f` ignores the result": the verbs that a known handling contradicts, and how such a sentence goes on
+_DOES = r"(?:\(\))? (?:(?:\w+ly|now|still|already|also) )?"
+_DENIES = {"compared": r"(?:ignores|discards|drops|throws away) (?:the result|the return value|VALUE)"
+                       r"(?= ?(?:[,.;:!]|$|and\b|but\b|OF))"
+                       r"|throws (?:the result|the return value|VALUE) away\b",
+           "ignored": r"(?:checks|compares|tests) (?:the result|the return value|VALUE)\b(?! of\b(?<! OF))"}
 
 _CODE = re.compile(r"`([^`]*)`")
 _QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')
@@ -66,8 +78,7 @@ _NAMED = re.compile(r"[&*]*(?:\w+(?:\[\w*\])?(?:->|\.))*((?:\w+::)*~?[^\W\d]\w*)
 
 _NUMBER = re.compile(r"(?<![\w.])(?<!\+\+)((?<![\w)\]])[-−])?(0[xX][0-9a-fA-F]+|\d+(?:,\d{3})*(?:\.\d+)?)")
 _SIZED = re.compile(r"\b\w*?int(8|16|32|64)")                        # uint32_t shows 32
-_WORDS = {w: i for i, w in enumerate("two three four five six seven eight nine ten eleven twelve".split(), 2)}
-_WORD = re.compile(rf"\b({'|'.join(_WORDS)})\b", re.I)
+_LINES = re.compile(r"\blines? \d+(?:(?:,| to| and|, and|-|–) ?\d+)*", re.I)
 
 
 # ------------------------------------------------------------------ reading a text
@@ -110,43 +121,78 @@ def is_named(given: str, full: str) -> bool:
     return given == full or full.endswith("::" + given)
 
 
-def quantity(sentence: str) -> tuple[str, str]:
-    """What a sentence claims of all code, "none", "every" or "one", and the word that does; ("", "") when it doesn't."""
-    bare = mask(sentence)
-    for kind, rule in (("one", "only one"), ("every", "everyone"), ("none", "no one")):
-        if m := RULES[rule].search(bare):
-            return kind, m.group()
-    words = re.findall(r"[\w'’]+|[^\w\s]", bare.lower().replace("’", "'"))
-    for i, w in enumerate(words):
-        last = words[i - 1] if i else ""
-        if w == "nothing" and not (last in _OBJECT_AFTER or last.endswith(("s", "ed")) and last not in _NOT_A_VERB):
-            return "none", w
-    m = RULES["ever used"].search(bare) or RULES["who"].search(bare) and RULES["ever"].search(bare)
-    return ("none" if "never" in m.group().lower() else "every", m.group()) if m else ("", "")
+@dataclass
+class Claim:
+    """What a sentence says of all code."""
+    kind: str                         # "none", "every", "one"; "ever": always or never, which is never held against places
+    word: str                         # the word that makes it one
+    verb: str = ""                    # what they do, right after who they are; "" when that is no verb of use
+    rest: str = ""                    # what follows the verb, to the end of its clause
 
 
-def handled(sentence: str, handlings: Iterable[str]) -> Iterator[bool | None] | None:
-    """For a sentence on what callers do with a result: whether each listed handling is that, None where it can't tell.
-    None at all when the sentence is about something else."""
+def claims(sentence: str) -> list[Claim]:
+    """The claims a sentence makes about all code. Who it is about has to be the subject of the verb: only linking words may
+    stand between them, no comma and no "but"."""
     bare = mask(sentence)
-    for verb, says in HANDLED:
-        m = verb.search(bare)
-        if m and _RESULT.search(bare, m.end()):
-            return (says.get(h.split()[0]) for h in handlings)
-    return None
+    out = []
+    for rule, kind, verbs in _KINDS:
+        for m in RULES[rule].finditer(bare):
+            v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", bare[m.end():], re.I)
+            if v:
+                out.append(Claim(kind, m.group(), v.group(1), v.groups()[-1]))
+            elif rule == "nobody":
+                out.append(Claim(kind, m.group()))
+    if m := RULES["ever used"].search(bare):
+        out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), bare[m.end():]))
+    if m := RULES["who ever"].search(bare):
+        out.append(Claim("ever", m.group()))
+    return out
+
+
+def handled(claim: Claim, handlings: Iterable[str]) -> list[bool | None] | None:
+    """For a claim on what callers do with a result: whether each listed handling is that, None where it can't tell. None
+    at all when the claim is about something else."""
+    says = next((says for verb, says in HANDLED.items() if re.fullmatch(verb, claim.verb, re.I)), None)
+    if says is None or not _RESULT.match(claim.rest):
+        return None
+    return [says.get(h.split()[0]) for h in handlings]
+
+
+def speaks_of_handling(sentence: str) -> bool:
+    """Whether a sentence tells what is done with a result."""
+    return any(_RESULT.match(m.group("rest")) for m in re.finditer(rf"\b(?:{'|'.join(HANDLED)})\b(?=(?P<rest>.*))", mask(sentence),
+                                                                  re.I))
+
+
+def denies(sentence: str, label: str, handling: str, about: str, values: Iterable[str], here: bool) -> bool:
+    """Whether a sentence says of a listed caller, right after its name, that it ignores a result it compares, or checks one
+    it ignores. `about`: the function whose result it is; `here`: a sentence starting with "It" is about this caller."""
+    verb = _DENIES.get(handling.split()[0])
+    if verb is None:
+        return False
+    s = re.sub(rf" of (?:the )?`{re.escape(about)}(?:\(\))?`", " OF", sentence)
+    for v in values:
+        s = re.sub(rf"`{re.escape(v)}`|(?<![\w.-]){re.escape(v)}(?![\w.])", "VALUE", s)
+    who = rf"`{re.escape(label)}(?:\(\))?`" + ("|^It\\b" if here else "")
+    return re.search(rf"(?:{who}){_DOES}(?:{verb})", s) is not None
 
 
 def numbers(text: str) -> list[tuple[str, float]]:
-    """The numbers of a text as written, and their values: 0x40 is 64, "two" is 2."""
+    """The numerals of a text as written, and their values: 0x40 is 64. Spelled-out counts are ordinary prose (R29)."""
     out = []
     for m in _NUMBER.finditer(text):
         n = m.group(2).replace(",", "")
         value = float(int(n, 16)) if n[:2].lower() == "0x" else float(n)
         out.append((m.group(), -value if m.group(1) else value))
-    return out + [(m.group(), float(_WORDS[m.group().lower()])) for m in _WORD.finditer(text)]
+    return out
 
 
 def numbers_shown(text: str) -> set[float]:
-    """The values that code and facts show; a spelled-out word in them counts too."""
-    # `return -2` shows -2, not 2; what a sentence may say of it is -2
+    """The values that code and facts show: `return -2` shows -2, not 2."""
     return {n for _, n in numbers(text)} | {float(n) for n in _SIZED.findall(text)}
+
+
+def lines_named(text: str) -> tuple[str, set[int]]:
+    """A text without its line numbers, "lines 14 to 16", and those numbers."""
+    found = [int(n) for m in _LINES.finditer(text) for n in re.findall(r"\d+", m.group())]
+    return _LINES.sub(" ", text), set(found)

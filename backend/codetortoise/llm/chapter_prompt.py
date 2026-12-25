@@ -45,7 +45,8 @@ arrives there, which branch runs, and what that branch does. Say who sees it nex
 values. Say what is different from before. The page shows the verdict before your text, so don't repeat it.
 - "verdict" is one of these:
   "ignores": the code there throws away the result that this effect changes. Use it at every place whose result is "ignored", \
-for a change to what is returned, to the signature or inside the function. If the arguments also rule the effect out, still \
+for a new or changed return or a change inside the function; for a changed signature or declaration only when the return type \
+changed. If the arguments also rule the effect out, still \
 use "ignores", and say in the text that it can't happen there.
   "copes": the code there already deals with this effect, or its arguments rule the effect out. For a write (E "now writes") \
 only when the arguments rule it out.
@@ -62,8 +63,8 @@ HOW TO WRITE IT
 it teaches something. Empty lists are good answers.
 3. Every entry lists in "cites" the ids it rests on; a connection's cause and place count as cited. Never write an id in \
 "text". Put code names and expressions in backticks, exactly as they are written below, and name nothing that isn't below.
-4. Use only numbers that you are given. Don't work out others, such as the first length that is refused. You may count the \
-listed places.
+4. Use only numbers that you are given, and don't work out others, such as the first length that is refused. You may count \
+what is listed.
 5. Call the places by their function names. Don't call anything a thread, story, piece, flow or part, unless the code or \
 the author does.
 
@@ -104,6 +105,7 @@ class Asked:
     shown: str = ""                   # those and every other name it shows
     covered: list[Coverage] = field(default_factory=list)  # the A facts it states
     whole: list[str] = field(default_factory=list)         # the changed functions whose new code it shows whole
+    lines: set[int] = field(default_factory=set)           # the line numbers of the code it shows
 
 
 def flat(text: str, cap: int = TEXT) -> str:
@@ -154,7 +156,8 @@ def _condition(c: Cause) -> str:
     return "whenever the function is entered" if c.kind != "body" else ""
 
 
-def _cause(c: Cause, names: dict[str, str]) -> str:
+def _cause(c: Cause, facts: ChapterFacts) -> str:
+    names = facts.names
     who, text = names[c.node], flat(c.at.text)
     what = {"returns": f"`{who}` has a new or changed return statement: `{text}`",
             "writes": f"`{who}` now writes `{names.get(c.field or '', '')}`: `{text}`",
@@ -164,6 +167,7 @@ def _cause(c: Cause, names: dict[str, str]) -> str:
             "removed": f"`{who}` is removed; it was `{text}`"}[c.kind]
     value = [] if c.kind != "returns" else ["a value it never returned before"] if c.new_value else \
         ["it may have returned this value before"]
+    value += ["its return type changed too"] * (c.id in facts.new_type)
     when = [_condition(c)] if _condition(c) else []
     return " | ".join([c.id, what, *when, *value, f"{c.at.path} line {c.at.line}"])
 
@@ -276,7 +280,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
     room = max(0, limit - len(ASK) - FRAME)
     blocks, texts, unread = _people(facts, room // 5)
     ranked = sorted(facts.causes, key=lambda c: not any(facts.joins(c, p) for p in facts.places))
-    fit = {c.id for c in ranked[:_within([_cause(c, facts.names) for c in ranked], room // 6)]}
+    fit = {c.id for c in ranked[:_within([_cause(c, facts) for c in ranked], room // 6)]}
     causes = [c for c in facts.causes if c.id in fit]
     ids = check_ids(facts)
     first = {k for p in facts.places for k in p.checks}
@@ -321,7 +325,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
         out += ["", "CODE OF THE BATCH (C; a function with no OLD code only gains lines):"]
         for s, (rows, _, _) in zip(code, cut, strict=True):
             out += [_code_head(s), *rows]
-        out += ["", "EFFECTS OF THE CHANGE (E):", *([_cause(c, facts.names) for c in causes] or
+        out += ["", "EFFECTS OF THE CHANGE (E):", *([_cause(c, facts) for c in causes] or
                                                     ["none is known, so there are no connections to write"])]
         out += ["", "PLACES THAT MEET THEM (L):", *(listing[:n] or ["none is known"])]
         if left:
@@ -346,8 +350,10 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
                  *(flat(t) for i in checks for t in (ids[i].text, ids[i].path)), *said, *(flat(a.text) for a in covered)]
         listed_ids = {*(f"D{i}" for i in range(1, len(blocks) + 1)), *(s.id for s in code), *fit, *(p.id for p in listed),
                       *checks, *(a.id for a in covered)}
+        body = "\n".join(out[1:])
+        lines = {int(n) for n in re.findall(r"^ *(\d+) [ +~-](?: CL \d+)? \|", body, re.M)}
         return Asked("\n".join(out), left, listed_ids, "\n".join(own), "\n".join(shown), covered,
-                     facts.whole if near is None else [])
+                     facts.whole if near is None else [], lines)
 
     fits = [k for k in NEARER if len(build(k, None, 0).text) <= limit]
     if not fits:                                           # not even the changed lines alone
