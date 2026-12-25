@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ValidationError
 
-from codetortoise.guided.model import REPLIES
+from codetortoise.guided.blobs import REPLIES
 from codetortoise.llm.client import LlmClient, LlmUnreachable
 from codetortoise.llm.ledger import Ledger, Refused
 from codetortoise.llm.tiers import TiersFailed, Tried, try_tiers
@@ -47,6 +47,7 @@ class Asker:
         self.ledger, self.rid, self.store, self.fresh = ledger, rid, store, fresh
         self.down = False                                  # the first model couldn't be reached: it is asked no more
         self.stopped = ""                                  # why nothing more is asked
+        self.refused = 0                                   # how many calls weren't made for that
 
     def kept[A: BaseModel](self, call: Call[A], text: str) -> A | None:
         """The first model's reply to this very prompt, from an earlier read."""
@@ -80,12 +81,14 @@ class Asker:
         if old is not None and right(old):
             return Tried((self.first.with_start(self.first.max_output_tokens), old), "strong", self.first.model)
         if self.stopped:
+            self.refused += 1
             raise Refused(self.stopped)
         try:
             tried = try_tiers(self.ledger, self.rid, call.purpose, call.target, lambda c: (c, self._send(c, call, text)),
                               self.first, self.fallback, skip_strong=self.down)
         except Refused as e:
             self.stopped = f"AI budget: {e.reason}"
+            self.refused += 1
             raise
         except TiersFailed as e:
             if e.strong_unreachable:
@@ -104,6 +107,7 @@ class Asker:
         if old is not None and right(old):
             return old
         if self.stopped:
+            self.refused += 1
             raise Refused(self.stopped)
         if mine and self.down:
             raise LlmUnreachable(f"{client.model} can't be reached")
@@ -114,6 +118,7 @@ class Asker:
                                     lambda c: self._send(c, call, text))
         except Refused as e:
             self.stopped = f"AI budget: {e.reason}"
+            self.refused += 1
             raise
         except LlmUnreachable:
             if mine:

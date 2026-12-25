@@ -21,7 +21,7 @@ from codetortoise.reading import rel_path
 _JUMPS = {"return_statement", "goto_statement", "break_statement", "continue_statement", "throw_statement",
           "co_return_statement"}
 _NO_RETURN = re.compile(r"exit$|longjmp|abort|terminate|panic|fatal|noreturn|unreachable|^(die|throw|fail)", re.I)     # by name
-# What runs whatever it holds, once it runs itself. Anything not here or in `_Look.conditions` may decide.
+# What runs whatever it holds, once it runs itself. Anything not here or in `Look.conditions` may decide.
 _PLAIN = {"compound_statement", "expression_statement", "declaration", "init_declarator", "assignment_expression",
           "update_expression", "parenthesized_expression", "unary_expression", "pointer_expression", "cast_expression",
           "comma_expression", "subscript_expression", "subscript_argument_list", "field_expression", "return_statement",
@@ -30,7 +30,7 @@ _PLAIN = {"compound_statement", "expression_statement", "declaration", "init_dec
 _IN_TEST = re.compile(r"#\s*(if|elif|else|endif)")        # a condition some of whose words an `#if` may leave out
 
 
-class _Look(_Macros):
+class Look(_Macros):
     """A review's facts and files, each looked up once. Making one goes through every parsed file, so a read makes one and
     hands it to each rule; it only remembers, and no answer hangs on what was asked before."""
 

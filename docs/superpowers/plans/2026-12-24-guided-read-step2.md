@@ -30,7 +30,7 @@ lists and writes the words. Every answer is checked, a failed part is asked for 
 - "One call per batch plus two, and at most one retry each." The strong → fresh → weak tries (`tiers.py`) apply to the first call only.
 - "Every part cites facts it was given. An invalid part is asked for once more with the reason, then dropped alone."
 - "A style slip never discards a true part: it is retried once, then kept."
-- "Nobody", "never", "always" (also "no one", "nothing", "none") need a fact that covers them, else the text says "in the parsed code".
+- "Nobody", "never", "always" (also "no one", "nothing", "none") need a fact that covers them, else the text says "in the code this review has read".
 - "Checks a model judged Confirm stay hidden and never reach a prompt."
 - "Far callers are cut first, then near ones. The batch's own old and new code is cut last, and the chapter says what was left out."
 - "With no strong model, the weak one does all three steps."
@@ -294,9 +294,9 @@ side), handling, arguments and "its arguments rule out E2, E3"; rewritten lines;
 
 Checks on the answer, each a `Problem` when it fails: cited ids were shown; a connection's cause belongs to what the place is
 about (or to the place its `via` names) and isn't in `unreachable` unless the verdict is `copes` or `ignores`; each name in backticks appears in the prompt; an absolute word
-has a cited `A` fact or the sentence says "parsed code"; a question names at least one open check, otherwise it moves to
+has a cited `A` fact or the sentence says "in the code this review has read"; a question names at least one open check, otherwise it moves to
 "Not known"; before and now are one to four sentences; house style (`_styled`, style problem only); no internal words. The retry
-sends the problems and takes only the failed parts from the new answer. An absolute word still uncovered gets ", in the parsed code" added
+sends the problems and takes only the failed parts from the new answer. An absolute word still uncovered gets ", in the code this review has read" added
 to its sentence by code; any other real failure drops that part and is named in `dropped`.
 
 `also` is computed by code: every offered check no kept connection or question names. A `confirm` check whose finding has no

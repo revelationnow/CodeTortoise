@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from codetortoise import linediff
 from codetortoise.board import _Ctx, is_test_path
+from codetortoise.cparse import norm_ws
 from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
 from codetortoise.guided.model import Batch, Snippet
@@ -330,10 +331,6 @@ def _round(rows: _Rows, places: list[Place], whole: list[str]) -> tuple[list[Sni
 
 
 # ------------------------------------------------------------------ rewritten lines, and what is known of all
-def _flat(text: str) -> str:
-    return " ".join(text.split())
-
-
 def _rewritten(rows: _Rows, batch: Batch, runs: list[Run], lines: dict[str, FileLines]) -> list[str]:
     """What a later changelist did to an earlier one's lines in the batch: with what stands there now only when that later
     one wrote it, else only that the line is gone."""
@@ -353,7 +350,7 @@ def _rewritten(rows: _Rows, batch: Batch, runs: list[Run], lines: dict[str, File
             if part is not None and part not in batch.parts or not 0 < m <= len(texts.get(a, ())):
                 continue
             wrote = line is not None and line <= len(fl.wrote) and fl.wrote[line - 1] == by
-            events[(a, by, line if wrote else None, None if wrote else i)].append(_flat(texts[a][m - 1]))
+            events[(a, by, line if wrote else None, None if wrote else i)].append(norm_ws(texts[a][m - 1]))
         for (a, by, line, _), old in events.items():
             old = [t for t in old if t]
             if not old:
@@ -362,7 +359,7 @@ def _rewritten(rows: _Rows, batch: Batch, runs: list[Run], lines: dict[str, File
             for n in range(line or 0, len(fl.wrote) + 1 if line else 0):
                 if fl.wrote[n - 1] != by or fl.over[n - 1] != a or n > len(now):
                     break
-                new.append(_flat(now[n - 1]))
+                new.append(norm_ws(now[n - 1]))
             new = [t for t in new if t]
             if not new:
                 out += [f"CL {by} takes out `{t}` (CL {a})" for t in old]
@@ -396,7 +393,7 @@ def _covered(x: _Ctx, src: Sources, causes: list[Cause], complete: Collection[st
             add("callers", c.node, f"every caller of `{names[c.node]}` outside tests is listed")
         if c.kind == "returns" and c.new_value:
             add("returns", c.node, f"before this change, `{names[c.node]}` returned known constants only, and never the "
-                                   f"value in `{_flat(c.at.text)}`")
+                                   f"value in `{norm_ws(c.at.text)}`")
         if c.field is not None and _unread(x, src, c.field):
             add("reads", c.field, f"no code outside tests reads `{names[c.field]}` by name, in the code this "
                                 "review has read")
@@ -411,11 +408,11 @@ def _new_type(x: _Ctx, causes: list[Cause]) -> list[str]:
         if c.kind == "signature":
             key = x.im.nodes[c.node].key
             was, now = x.fb.get(key), x.fa.get(key)
-            differs = was is not None and now is not None and _flat(was.return_type) != _flat(now.return_type)
+            differs = was is not None and now is not None and norm_ws(was.return_type) != norm_ws(now.return_type)
         elif c.kind == "declaration" and (t := decls.get(c.node)) is not None and t.before and t.after:
             before = re.compile(rf"(.*?)\b{re.escape(t.name.split('::')[-1])}\s*\(")
             was, now = before.match(t.before), before.match(t.after)
-            differs = was is not None and now is not None and _flat(was.group(1)) != _flat(now.group(1))
+            differs = was is not None and now is not None and norm_ws(was.group(1)) != norm_ws(now.group(1))
         else:
             continue
         out += [c.id] * differs

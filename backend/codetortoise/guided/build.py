@@ -17,9 +17,10 @@ from codetortoise.cltext import prompt_text
 from codetortoise.components import build_components
 from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
+from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
-from codetortoise.guided.lookup import _Look
-from codetortoise.guided.model import BLOB, Batch, Chapter, GuidedRead
+from codetortoise.guided.lookup import Look
+from codetortoise.guided.model import Batch, Chapter, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
 from codetortoise.guided.running import alone
@@ -68,7 +69,7 @@ class Change:
     files: list[str]                  # every C and C++ file of the workspace
     cls_text: dict[int, str]          # changelist -> its author's words
     context: str                      # what the review's owner says the change is for
-    look: _Look                       # what the rules look up, made once for every part and batch
+    look: Look                        # what the rules look up, made once for every part and batch
     includers: Callable[[str], set[str]]
     read_text: Callable[[str], str | None]
     from_disk: set[str]               # the files read as they are now, the run having stored no text of them
@@ -128,7 +129,7 @@ def gathered(svc: Services, rid: int) -> Change:
     c = Change(ran=ran, x=x, ss=ss, ps=ps, details=details, reading=reading, per=per, lines=lines, parts=parts, runs=runs,
                files=files,
                cls_text={m.cl: prompt_text(m.description) for m in x.c.cs.cls},
-               context=context_text(load_context(store, rid)), look=_Look(x, Sources(x, read_text), files),
+               context=context_text(load_context(store, rid)), look=Look(x, Sources(x, read_text), files),
                includers=svc.index.transitive_includers, read_text=read_text, from_disk=from_disk, reach={}, uses=set())
     writers: dict[str, set[str]] = defaultdict(set)         # a newly written field's key -> the parts writing it
     for p in parts:
@@ -199,12 +200,13 @@ class _Reader:
         self.notes: list[str] = []
 
     def told[T](self, name: str, step: Callable[[], T]) -> T:
-        """A step's result. Whoever waits is told that it starts, and when it needed no model."""
-        before = len(self.ledger.ids) if self.ledger is not None else -1
+        """A step's result. Whoever waits is told that it starts, and when no model was asked: it needed none, or
+        the call couldn't be made."""
+        before, refused = len(self.ledger.ids) if self.ledger is not None else -1, self.asker.refused
         self.say(f"{name} …")
         out = step()
         if self.ledger is not None and len(self.ledger.ids) == before:
-            self.say(f"{name}: nothing was asked")
+            self.say(f"{name}: nothing was asked" if self.asker.refused == refused else f"{name}: not asked: {self.asker.stopped}")
         return out
 
     def batches(self) -> list[Batch]:

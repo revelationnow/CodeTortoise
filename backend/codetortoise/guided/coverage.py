@@ -10,7 +10,7 @@ from collections.abc import Collection
 from codetortoise.board import _Ctx
 from codetortoise.cparse import is_header, is_source
 from codetortoise.gates import Sources
-from codetortoise.guided.lookup import _Look
+from codetortoise.guided.lookup import Look
 from codetortoise.guided.macros import _includes
 from codetortoise.guided.source import _COMMENT, _NAME, _call_of, _declared_by, _within
 
@@ -18,7 +18,7 @@ _SYSTEM = re.compile(r"<((sys|linux|asm|net|netinet|arpa|bits)/)?\w+(\.h)?>")
 _COMMENT_BYTES = re.compile(_COMMENT.pattern.encode(), re.S)
 
 
-def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str], look: _Look | None = None) -> bool:
+def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str], look: Look | None = None) -> bool:
     """Whether every caller of a changed function is known, so that a text may say "nobody" or "every caller". `files`:
     every C and C++ file of the workspace, not only those a compile database names (a function that isn't static may be
     called or have its address taken in any). False whenever a caller can't be ruled out: one the symbol index knows from
@@ -36,7 +36,7 @@ def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str], look: _Loo
     scope = fn.qualname.split("::")
     if len(scope) > 1 and scope[-2] == fn.name:            # a constructor's calls aren't recorded
         return False
-    look = look or _Look(x, src, files)
+    look = look or Look(x, src, files)
     if x.outside_callers(nid) or fn.name in x.im.capped or look.several(nid) or look.versions(nid)[2:] != (None, False):
         return False
     if any(m != nid and x.label(m).split("::")[-1] == fn.name for m in x.changed):    # the index is searched by name
@@ -65,7 +65,7 @@ def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str], look: _Loo
                for f in sorted(held))
 
 
-def _including(look: _Look, path: str, files: Collection[str]) -> set[str] | None:
+def _including(look: Look, path: str, files: Collection[str]) -> set[str] | None:
     """A file and those that include it, transitively: a static function is theirs too. None when a file includes
     something that can't be told or read, unless its name is a header's or a source's, which `files` would hold."""
     src, pool, into = look.src, list(files), defaultdict(set)      # into: base name -> the files including one of it
@@ -108,7 +108,7 @@ def _included(path: str, inc: str, known: dict[str, list[str]]) -> list[str] | N
     return [] if m.group(1) == "<" and (is_header(name) or "." not in posixpath.basename(name)) else None
 
 
-def _accounted(look: _Look, path: str, name: str, key: str, whole: bool) -> bool:
+def _accounted(look: Look, path: str, name: str, key: str, whole: bool) -> bool:
     """Whether each mention of a function's name in a file is its declaration or a parsed call to it, and no macro there
     can make the name out of pieces. `whole`: clang parsed all of the file, or it is a header; any other may not name the
     function at all, since nothing says what it does with it."""

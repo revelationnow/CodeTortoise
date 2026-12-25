@@ -1,6 +1,7 @@
 """The strong model groups the change into batches a reviewer reads one at a time (spec 2026-12-24-guided-read §5.2, §7).
 
-One tier-1 call per review, and one more with the reasons when its answer has problems. The model is given each part of
+One answer per review, and one more with the reasons when it has problems: a call each, or up to three for the first when a
+try gives none (`tiers.py`), and none for an answer that is kept (`replies.py`). The model is given each part of
 the change with its first changed lines, the links between parts, the changelists' descriptions and the design context;
 it answers with titles and ids. Rules then make sure that every part is in exactly one batch: what the model leaves out
 goes in "Other changes". They also put the batches in reading order.
@@ -24,6 +25,7 @@ from codetortoise.llm.ledger import Refused
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.stories import CHUNK_SHARE
 from codetortoise.llm.style import MODES, STYLE, check_style, internal_words, is_about_prompt
+from codetortoise.llm.texts import common_cap, quoted, shorten, shorten_all
 from codetortoise.llm.tiers import done_text, failure_text, tried_note
 from codetortoise.pieces import _KIND_TEXT, CL_CHARS, Piece, PieceLink, PieceSet
 from codetortoise.stories import StorySet
@@ -90,39 +92,13 @@ class Answer(BaseModel):
 
 
 # ------------------------------------------------------------------ the prompt
-def _cap(sizes: list[int], room: int) -> int | None:
-    """The length that sizes past it are cut to, so that all fit in `room` together; None when they do as they are."""
-    left = max(room, 0)
-    for i, n in enumerate(sorted(sizes)):
-        cap = left // (len(sizes) - i)
-        if n > cap:
-            return cap
-        left -= n
-    return None
-
-
-def _short(text: str, cap: int) -> str:
-    return text if len(text) <= cap else text[:cap - 1] + "…" if cap > 0 else ""
-
-
-def _cut(texts: list[str], room: int) -> list[str]:
-    """The texts within `room` characters together: the longest are cut, all to the same length."""
-    cap = _cap([len(t) for t in texts], room)
-    return texts if cap is None else [_short(t, cap) for t in texts]
-
-
-def _said(text: str) -> list[str]:
-    """What a person wrote, each line marked, so that none of it can pose as the prompt's own."""
-    return [f"> {row}".rstrip() for row in text.splitlines()]
-
-
 def _changed_rows(runs: list[Run]) -> dict[str, list[str]]:
     """Each part's changed lines in the order of `runs`, the blank ones left out, marked as a diff marks them. Any break
     inside a line goes, so that none can pose as the prompt's own."""
     out: dict[str, list[str]] = defaultdict(list)
     for r in runs:
         mark = "-" if r.side == "before" else "+"
-        out[r.part] += [f"    {mark} {_short(row, LINE_CHARS)}" for row in (" ".join(t.split()) for t in r.rows) if row]
+        out[r.part] += [f"    {mark} {shorten(row, LINE_CHARS)}" for row in (" ".join(t.split()) for t in r.rows) if row]
     return out
 
 
@@ -210,14 +186,14 @@ def prompt(parts: list[Part], ss: StorySet, ps: PieceSet, runs: list[Run], cls_t
     changed = _changed_rows(runs)
     cls = sorted({c for p in parts for c in p.cls} | set(cls_text))
     whole = [cls_text.get(c, "").strip() or "(no description)" for c in cls]
-    texts = _cut([_short(t, CL_CHARS) for t in whole], limit // 4)
+    texts = shorten_all([shorten(t, CL_CHARS) for t in whole], limit // 4)
     purpose = context.strip()
-    [about] = _cut([purpose], limit // 8)
+    [about] = shorten_all([purpose], limit // 8)
     tail = ["", "LINKS BETWEEN CHANGES:", *_links(ps, parts, changed, limit // 8), "", "CHANGELIST DESCRIPTIONS:"]
     for c, text in zip(cls, texts, strict=True):
-        tail += [f"CL {c}, in its author's words:", *_said(text)]
+        tail += [f"CL {c}, in its author's words:", *quoted(text)]
     if about:
-        tail += ["", "WHAT THE CHANGE IS FOR, in the words of the review's owner:", *_said(about)]
+        tail += ["", "WHAT THE CHANGE IS FOR, in the words of the review's owner:", *quoted(about)]
 
     def text(ends: list[str], code: list[str], note: list[str]) -> str:
         rows = [row for (start, _), end, c in zip(listed, ends, code, strict=True) for row in (start + end, c) if row]
@@ -232,11 +208,11 @@ def prompt(parts: list[Part], ss: StorySet, ps: PieceSet, runs: list[Run], cls_t
         return out, shown(code)
     room = limit - len(text(cards, none, [CUT]))
     if room >= 0:
-        cap = _cap([len(c) + 1 for c in code], room)        # with the line break before each
+        cap = common_cap([len(c) + 1 for c in code], room)  # with the line break before each
         if cap is not None:
             code = [_code(changed[p.id], cap - 1) for _, p in listed]
         return text(cards, code, [CUT]), shown(code)
-    return text(_cut(cards, limit - len(text(none, none, [CUT]))), none, [CUT]), shown(none)
+    return text(shorten_all(cards, limit - len(text(none, none, [CUT]))), none, [CUT]), shown(none)
 
 
 def _head(p: Part) -> str:
@@ -307,7 +283,7 @@ def settle(answer: Answer, parts: list[Part], ss: StorySet, shown: str) -> tuple
             problems.append(f"the batch of {_named(mine)} has no title")
         elif hidden or slips:
             wrong = ["uses " + ", ".join(f'"{w}"' for w in hidden)] if hidden else []
-            problems.append(f'the title "{_short(title, PROBLEM_CHARS // 2)}": {"; ".join(wrong + slips)}')
+            problems.append(f'the title "{shorten(title, PROBLEM_CHARS // 2)}": {"; ".join(wrong + slips)}')
         out.append((_rule_title(mine, by_id) if hidden or not title else title, mine))
     return out + ([(OTHER, sorted(left, key=_nat))] if left else []), problems
 
@@ -407,7 +383,7 @@ def make_batches(asker: Asker, parts: list[Part], ss: StorySet, ps: PieceSet, ru
             notes.append(f"batches: asked again: {failure_text(e)}; the first answer stands")
         if problems:
             more_of = f"; {len(problems) - NOTED} more" if len(problems) > NOTED else ""
-            told = "; ".join(_short(p, PROBLEM_CHARS) for p in problems[:NOTED])
+            told = "; ".join(shorten(p, PROBLEM_CHARS) for p in problems[:NOTED])
             notes.append(f"batches: problems in the answer used: {told}{more_of}")
     rank = {p.id: ((p.cls or [float("inf")])[0], i) for i, p in enumerate(parts)}
     groups.sort(key=lambda g: min(rank[i] for i in g[1]))   # by first changelist: what a tie in the order falls back to
@@ -432,13 +408,13 @@ def _again(answer: Answer, problems: list[str], limit: int) -> str:
     """What the retry adds to the prompt: the answer and its problems, each within an eighth of `limit`."""
     room, told = limit // 8, []
     for p in problems[:SHOWN]:
-        row = f"- {_short(p, PROBLEM_CHARS)}"
+        row = f"- {shorten(p, PROBLEM_CHARS)}"
         room -= len(row) + 1
         if room < 0:
             break
         told.append(row)
     more = [f"- and {len(problems) - len(told)} more"] if len(problems) > len(told) else []
-    return "\n".join(["", "", "Your previous answer was:", _short(answer.model_dump_json(), min(ANSWER_CHARS, limit // 8)),
+    return "\n".join(["", "", "Your previous answer was:", shorten(answer.model_dump_json(), min(ANSWER_CHARS, limit // 8)),
                       "", "It has these problems:", *told, *more, "Reply again with the whole answer, put right."])
 
 

@@ -151,7 +151,7 @@ class _Code:
         # parsed with some `#if` branches left out, maybe the ones the build compiles
         self.partial = self.src != self.text.encode("utf-8", "replace")
         self.memo: dict = {}                               # `gates._switch`'s
-        self.seen: set[int] = set()                        # lines clang compiled something of, set by `_Look.code`
+        self.seen: set[int] = set()                        # lines clang compiled something of, set by `Look.code`
         self.parsed: list[Function] = []                   # and the functions it parsed whole
 
     @functools.cached_property

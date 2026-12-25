@@ -198,7 +198,7 @@ def test_files_that_only_name_a_type_are_not_kept(tmp_path):
 def test_what_no_part_changes_is_looked_up_once(open_, monkeypatch):
     """A real review has thousands of parsed files and dozens of parts: what is indexed of the files is shared."""
     svc, built = open_(), Counter()
-    for owner, name in ((lookup._Look, "__init__"), (_Spans, "__init__"), (lookup, "_definitions")):
+    for owner, name in ((lookup.Look, "__init__"), (_Spans, "__init__"), (lookup, "_definitions")):
         def count(*args, real=getattr(owner, name), what=(owner.__name__, name), **kw):
             built[what] += 1
             return real(*args, **kw)
@@ -206,12 +206,12 @@ def test_what_no_part_changes_is_looked_up_once(open_, monkeypatch):
     c = build.gathered(svc, 1)
     batches = build.by_story(c.parts, c.ss, c.runs, c.reach, c.uses, c.cls_text)
     assert len(c.parts) == 8 and len([c.facts(b) for b in batches]) > 3
-    assert built == {("_Look", "__init__"): 1, ("_Spans", "__init__"): 1, (lookup.__name__, "_definitions"): 2}
+    assert built == {("Look", "__init__"): 1, ("_Spans", "__init__"): 1, (lookup.__name__, "_definitions"): 2}
 
 
 def test_a_shared_lookup_forgets_what_it_passed_through(demo):
     """Nothing of a dropped tree stays: a node of it is no node of the tree parsed next."""
-    look = lookup._Look(demo.x, Sources(demo.x, demo.read_text))
+    look = lookup.Look(demo.x, Sources(demo.x, demo.read_text))
     f = next(f for f in demo.x.fa.values() if f.name == "uart_errors")
     with look.passing():
         assert look._leaving(look.code(f.file), f, look.definition(f, "after"))
@@ -530,6 +530,19 @@ def test_the_budgets_note_names_only_what_it_stopped(open_):
     read = _read(svc)
     [note] = [n for n in read.notes if "budget" in n]
     assert note.endswith("; no explanation for B3, B4, the opening") and [n for n in read.notes if n.startswith("chapter B1: ")]
+
+
+def test_whoever_waits_is_told_why_a_step_was_not_asked(open_):
+    def told(svc):
+        said = []
+        build_read(svc, 1, say=said.append)
+        return [line for line in said if not line.endswith(" …")]
+    svc = open_(tier1_per_review=3)                        # the batches and two chapters
+    why = "AI budget: this review has used its 3 AI calls for analysis"
+    assert told(svc) == [f"{n}: not asked: {why}" for n in ("chapter B3", "chapter B4", "opening")]
+    svc.cfg.llm.budget.tier1_per_review = 2                # what is kept needs no budget
+    assert told(svc) == [*(f"{n}: nothing was asked" for n in ("batches", "chapter B1", "chapter B2")),
+                         *(f"{n}: not asked: {why.replace('3', '2')}" for n in ("chapter B3", "chapter B4", "opening"))]
 
 
 def _unreachable(*steps):

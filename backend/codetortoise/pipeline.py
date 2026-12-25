@@ -30,8 +30,8 @@ from codetortoise.facts.runner import build_requests, parse_summary, run_extract
 from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
-from codetortoise.guided.model import BLOB as GUIDED_READ
-from codetortoise.guided.model import REPLIES as READ_REPLIES
+from codetortoise.guided.blobs import BLOB as GUIDED_READ
+from codetortoise.guided.blobs import REPLIES as READ_REPLIES
 from codetortoise.impact import ImpactModel, build_impact
 from codetortoise.layers import LayerModel
 from codetortoise.llm.account import write_accounts

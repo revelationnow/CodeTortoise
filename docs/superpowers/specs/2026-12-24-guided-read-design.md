@@ -171,12 +171,12 @@ The analysis pipeline stays. Stories and threads remain internal working units; 
 
 | Step | Model | Given | Returns |
 |---|---|---|---|
-| 1. Batch | strong | Story cards, links between them, changelist texts, design context | Batches of story ids, titles, order |
+| 1. Batch | strong | Each part of the change with its first changed lines, links between them, changelist texts, design context | Batches of ids, with titles; rules set the order |
 | 2. Explain, once per batch | strong | Old and new code of its changes, code of the affected callers and readers, call arguments, return values handled, open checks, changelist texts, design context | The chapter's parts |
 | 3. Open | strong | The finished chapters, components and the calls between them | Headline, paragraph, system picture |
 
-If a story mixes purposes across a changelist, step 1 may split it by its pieces (`pieces.py`; a piece never spans two
-changelists).
+The parts are the pieces (`pieces.py`; a piece never spans two changelists) and what no piece holds. Stories are given as
+groups made by a program, a hint that step 1 may split.
 
 Rules:
 

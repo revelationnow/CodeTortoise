@@ -4,7 +4,7 @@ that misreads the code, is for the trial to find."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 _WHO = r"callers?|readers?|users?|functions?|code|places?|files?"
@@ -46,7 +46,7 @@ RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in
     "who ever": rf"\b(?P<who>{_WHO}) (?:always|never)\b",
     "ever used": r"\b(?:always|never) (called|read|used|written|set|reset|cleared|changed|checked|handled|ignored)\b(?! by\b)",
     # a sentence that limits itself to what was shown makes no claim about the rest
-    "limited": r"\b(listed|shown|in this batch|parsed code|this review has read|(nothing|nobody|no one|none|no code) here)\b",
+    "limited": r"\b(listed|shown|in this batch|this review has read|(nothing|nobody|no one|none|no code) here)\b",
     "others": r"\b(else|other)\b",
     "except": r"\b(except|apart from|besides|other than|but for)\b",
     "tests": r"\b(tests?|testing)\b(?! (the|it|its|for|whether|if|this|that|x+)\b)",
@@ -271,7 +271,8 @@ class Claim:
     kind: str                         # "none", "every", "one"; "ever": always or never, which is never held against places
     word: str                         # the word that makes it one
     verb: str = ""                    # what they do, right after who they are; "" when that is no verb of use
-    rest: str = ""                    # what follows the verb, to the end of its clause
+    between: str = ""                 # what stands between the word and the verb, as written
+    rest: str = ""                    # what follows the verb, to the end of its clause, as written
     not_tests: bool = False           # it leaves tests out: "no code outside tests"
     at: int | None = None             # where in the sentence "outside tests" can be put; None: nowhere
 
@@ -292,10 +293,10 @@ def claims(sentence: str) -> list[Claim]:
         return all_out or re.search(r"\boutside( the)? tests?,? $", bare[:m.start()], re.I) is not None or \
             RULES["not tests"].search(re.split(r"[,;:]", bare[m.end():end])[0]) is not None
     for rule, kind, verbs, m in found:
-        before, after = bare[:m.start()], bare[m.end():]
+        before, after, said = bare[:m.start()], bare[m.end():], sentence[m.end():]
         if rule == "ever used":
             at = _CALLED_AT.match(after)
-            out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), after,
+            out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), "", said,
                              leaves_out(m), m.end() + at.end() if at else None))
             continue
         telling = kind == "none" and (_TELLING.match(after, _WHOSE.match(after).end()) or _TELLING_BEFORE.search(before)
@@ -303,8 +304,9 @@ def claims(sentence: str) -> list[Claim]:
         if telling:
             if telling.group().lower().endswith("whether"):
                 continue
-            out += [Claim(kind, m.group(), u["verb"], u["rest"], leaves_out(m), m.end() + _WHOSE.match(after).end())
-                    for u in _AND_USES.finditer(after)]
+            who = _WHOSE.match(after)
+            out += [Claim(kind, m.group(), u["verb"], said[:who.end()], said[u.start("rest"):u.end("rest")],
+                          leaves_out(m), m.end() + who.end()) for u in _AND_USES.finditer(after)]
             continue
         v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", after, re.I)
         if v and re.search(r"\boutside( the)? $", after[:v.start(1)]):         # the "tests" of "outside tests" is no verb
@@ -312,9 +314,9 @@ def claims(sentence: str) -> list[Claim]:
         who = re.search(r"\b(call|read)ers?$", m.group(), re.I) if rule == "no one" else None
         told = {"not_tests": leaves_out(m), "at": m.end() + _WHOSE.match(after).end()}
         if v:
-            out.append(Claim(kind, m.group(), v.group(1), v.groups()[-1], **told))
+            out.append(Claim(kind, m.group(), v.group(1), said[:v.start(1)], said[v.end(1):v.end()], **told))
         elif who and RULES["has none"].search(before):
-            out.append(Claim(kind, m.group(), who.group(1) + "s", "", **told))
+            out.append(Claim(kind, m.group(), who.group(1) + "s", **told))
         elif rule == "nobody":
             out.append(Claim(kind, m.group(), **told))
     if m := RULES["who ever"].search(bare):
@@ -322,11 +324,15 @@ def claims(sentence: str) -> list[Claim]:
     return out
 
 
-def handled(claim: Claim, handlings: Iterable[str]) -> list[bool | None] | None:
+def handled(claim: Claim, handlings: Iterable[str], functions: Collection[str]) -> list[bool | None] | None:
     """For a claim on what callers do with a result: whether each listed handling is that, None where it can't tell. None
-    at all when the claim is about something else."""
+    at all when the claim is about something else, such as a name in backticks that isn't one of `functions`: "nobody checks
+    `len`", "no reader of `errors` checks it"."""
+    def other(m: re.Match) -> bool:
+        return bool(n := names_in(m.group())) and n[0] not in functions
     says = next((says for verb, says in HANDLED.items() if re.fullmatch(verb, claim.verb, re.I)), None)
-    if says is None or not _RESULT.match(claim.rest):
+    if claim.kind == "ever" or says is None or any(map(other, _CODE.finditer(claim.between))) or \
+            not _RESULT.match(mask(_CODE.sub(lambda m: "a name" if other(m) else m.group(), claim.rest))):
         return None
     return [says.get(h.split()[0]) for h in handlings]
 

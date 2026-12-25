@@ -174,7 +174,7 @@ def test_true_prose_is_left_alone(facts, row):
 
 
 def test_our_word_for_the_code_that_was_read_is_a_slip(facts):
-    for text in ("No parsed code uses `tx`.", "Nothing in the parsed code reads `tx`.", "The parsed files show `tx`."):
+    for text in ("No parsed code reads `tx`.", "Nothing in the parsed code reads `tx`.", "The parsed files show `tx`."):
         got, why = _say(facts, 1, "now", text)
         assert got == "style" and "parsed" in why[0], why
 
@@ -191,6 +191,24 @@ def test_a_claim_about_all_code_is_limited(facts, row):
     for cites in (None, effects):                          # neither every fact nor the effects alone cover it
         got, why = _say(facts, *row, cites=cites)
         assert got == "limited", why
+
+
+@pytest.mark.parametrize("text", [
+    "Every caller of `errors` reads it, and no caller of `uart_send` checks the result.",
+    "No caller of `uart_send` checks the result, and every caller of `errors` reads it."])
+def test_each_claim_of_a_sentence_is_held_against_its_own_places(facts, text):
+    f, asked = facts[1]
+    alone = f.model_copy(update={"places": [p for p in f.places if p.label != "logger_flush"]})     # every one compares it
+    for one, told in ((alone, prompt(alone)), (f, asked)):
+        got, [why] = _say({1: (one, told)}, 1, "now", text, cites=["E2"])
+        assert got == "refused" and why.lower().startswith('says "no caller" about what is done with the result'), why
+
+
+@pytest.mark.parametrize("text", [
+    "No reader of `errors` checks it.", "Every reader of `errors` ignores it.",
+    "Every caller of `errors` checks it, and nobody checks `len`."])
+def test_what_is_done_with_a_field_is_not_what_is_done_with_the_result(facts, text):
+    assert _say(facts, 1, "now", text)[0] == "limited"
 
 
 def test_a_function_whose_calls_are_handled_differently_is_not_judged(facts):

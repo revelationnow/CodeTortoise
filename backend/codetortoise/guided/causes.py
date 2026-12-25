@@ -17,7 +17,7 @@ from codetortoise.cparse import _find_function_declarator, _txt, norm_ws
 from codetortoise.diffmap import TypeChange
 from codetortoise.facts.model import FieldAccess, Function
 from codetortoise.gates import Sources, _integer, trivial
-from codetortoise.guided.lookup import _Look, _when
+from codetortoise.guided.lookup import Look, _when
 from codetortoise.guided.source import _COMMENT, _LAST_NAME, Expr, _address_of, _Code, _declared_by, _nested, _within
 from codetortoise.reading import rel_path
 
@@ -44,13 +44,13 @@ def declaration_key(x: _Ctx, t: TypeChange) -> str:
 
 
 def find_causes(x: _Ctx, src: Sources, nodes: list[str], decls: Collection[TypeChange],
-                files: Collection[str] = (), look: _Look | None = None) -> list[Cause]:
+                files: Collection[str] = (), look: Look | None = None) -> list[Cause]:
     """What the changed functions `nodes` and declarations `decls` do that code elsewhere may notice, in their order: a
     value a function did not return before, a field write it adds (not to a shared sink), a changed signature, a removed
     function; a changed function with none of these, its first changed line. Then each changed or removed declaration. `files`:
     the workspace's C and C++ files, to find an included header in. `look`: made of these three before, for a caller who asks
     more than once."""
-    look = look or _Look(x, src, files)
+    look = look or Look(x, src, files)
     out: list[Cause] = []
     for nid in dict.fromkeys(nodes):
         if x.im.nodes[nid].kind == "function":
@@ -62,7 +62,7 @@ def find_causes(x: _Ctx, src: Sources, nodes: list[str], decls: Collection[TypeC
     return out
 
 
-def _function_causes(look: _Look, nid: str) -> list[Cause]:
+def _function_causes(look: Look, nid: str) -> list[Cause]:
     n = look.x.im.nodes[nid]
     fa, fb, only, unknown = look.versions(nid)
     if unknown:
@@ -87,7 +87,7 @@ def _function_causes(look: _Look, nid: str) -> list[Cause]:
     return out or [_body(look, nid, fa, _first_change(look, fa))]
 
 
-def _body(look: _Look, nid: str, fa: Function, line: int) -> Cause:
+def _body(look: Look, nid: str, fa: Function, line: int) -> Cause:
     """A change inside a function, at one line of it. It stands for the whole edit, so it states no condition."""
     at, d = look.code(fa.file).line(line), look.definition(fa, "after")
     body = d.child_by_field_name("body") if d is not None else None
@@ -97,7 +97,7 @@ def _body(look: _Look, nid: str, fa: Function, line: int) -> Cause:
     return Cause(id="", node=nid, kind="body", at=at, conditional=bool(tests) or more)
 
 
-def _same_code(look: _Look, fb: Function, fa: Function) -> bool:
+def _same_code(look: Look, fb: Function, fa: Function) -> bool:
     """Whether a function's two versions are the same words, comments and what the build leaves out aside."""
     words = []
     for f, side in ((fb, "before"), (fa, "after")):
@@ -120,7 +120,7 @@ def _same_code(look: _Look, fb: Function, fa: Function) -> bool:
     return words[0] == words[1]
 
 
-def _other_return(look: _Look, fb: Function, fa: Function, given: list[Cause]) -> int | None:
+def _other_return(look: Look, fb: Function, fa: Function, given: list[Cause]) -> int | None:
     """The first changed line of a changed `return` that is no cause of its own, or where the function first changes
     when it has lost one of its returns; None when neither."""
     code, marks = look.code(fa.file), look.src.marks(fa.file)
@@ -138,7 +138,7 @@ def _other_return(look: _Look, fb: Function, fa: Function, given: list[Cause]) -
     return _first_change(look, fa) if gone.total() > new.total() else None
 
 
-def _own_returns(look: _Look, fn: Function, side: str) -> list:
+def _own_returns(look: Look, fn: Function, side: str) -> list:
     """A function's own `return` statements, not a lambda's, in order."""
     d = look.definition(fn, side)
     return sorted((r for r in _within(d, {"return_statement"}) if not _nested(r, d)),
@@ -150,7 +150,7 @@ def _value(code: _Code, r) -> str:
     return norm_ws(_txt(code.src, next((c for c in r.named_children if c.type != "comment"), None)))
 
 
-def _removed(look: _Look, nid: str, fb: Function) -> list[Cause]:
+def _removed(look: Look, nid: str, fb: Function) -> list[Cause]:
     """A removed function; none when the text after may still define it, in a form the parser could not read."""
     x = look.x
     if any(c.kind == "removed" and c.misread and (c.file, c.qualname) == (fb.file, fb.qualname) for c in x.c.dm.functions):
@@ -160,13 +160,13 @@ def _removed(look: _Look, nid: str, fb: Function) -> list[Cause]:
     return [Cause(id="", node=nid, kind="removed", at=_signature(look, fb, "before"))]
 
 
-def _signature(look: _Look, fn: Function, side: str) -> Expr:
+def _signature(look: Look, fn: Function, side: str) -> Expr:
     code, d = look.code(fn.file, side), look.definition(fn, side)
     end = _find_function_declarator(d.child_by_field_name("declarator")) if d is not None else None
     return (code.expr(d, end) if end is not None else None) or code.line(fn.start_line)
 
 
-def _first_change(look: _Look, fn: Function, marked_only: bool = False) -> int:
+def _first_change(look: Look, fn: Function, marked_only: bool = False) -> int:
     """A changed function's first new or changed line that says something, else its first one, else where lines went (0
     with `marked_only`)."""
     src, fc, code = look.src, look.x.texts.get(fn.file), look.code(fn.file)
@@ -181,7 +181,7 @@ def _first_change(look: _Look, fn: Function, marked_only: bool = False) -> int:
     return next((max(a, fn.start_line) for a, b in spans if a <= fn.end_line and b >= fn.start_line), fn.start_line)
 
 
-def _inner(look: _Look, nid: str, fa: Function, kind: str, node, last, line: int, field: str | None = None) -> Cause:
+def _inner(look: Look, nid: str, fa: Function, kind: str, node, last, line: int, field: str | None = None) -> Cause:
     """A cause at an expression of a function, or at its whole line when the expression isn't known: then a macro may
     decide whether it runs."""
     code = look.code(fa.file)
@@ -191,7 +191,7 @@ def _inner(look: _Look, nid: str, fa: Function, kind: str, node, last, line: int
     return Cause(id="", node=nid, kind=kind, at=at, when=_when(tests), conditional=more or exact is None, field=field)
 
 
-def _returns(look: _Look, nid: str, fb: Function, fa: Function) -> list[Cause]:
+def _returns(look: Look, nid: str, fb: Function, fa: Function) -> list[Cause]:
     """Each new or changed `return` of a constant clang saw the function return only after the change; whether the value
     is new too, `_new_value` says. Left out: one whose words a compiled old return had (the old parse may have missed the
     value), a lambda's own, and one nothing says the build compiles."""
@@ -230,7 +230,7 @@ def _returns(look: _Look, nid: str, fb: Function, fa: Function) -> list[Cause]:
     return list(out.values())
 
 
-def _old_values(look: _Look, fb: Function) -> set[str] | None:
+def _old_values(look: Look, fb: Function) -> set[str] | None:
     """The values a function returned before the change; None unless each of its returns is a known constant."""
     code, d = look.code(fb.file, "before"), look.definition(fb, "before")
     if d is None or code.partial or d.has_error or _hides_return(look, code, d):
@@ -256,7 +256,7 @@ def _old_values(look: _Look, fb: Function) -> set[str] | None:
     return out if all(w in words for w in open_) else None
 
 
-def _hides_return(look: _Look, code: _Code, d) -> bool:
+def _hides_return(look: Look, code: _Code, d) -> bool:
     """Whether a macro in an old definition may return from it."""
     known = look.macros(code.path, "before")
     for n in _within(d, {"identifier", "type_identifier", "call_expression"}):
@@ -297,7 +297,7 @@ def _target(node, src: bytes) -> tuple[str, bool]:
     return "", False
 
 
-def _writes(look: _Look, nid: str, fb: Function | None, fa: Function) -> list[Cause]:
+def _writes(look: Look, nid: str, fb: Function | None, fa: Function) -> list[Cause]:
     """The field writes the change adds to a function: on its new and changed lines, one it did not already make there
     or on the line moved or replaced. Left out: shared sinks, a local object's fields, a call that may write through its
     argument, and a write whose field is a guess (`_sure`)."""
@@ -407,7 +407,7 @@ def _of_element(node) -> bool:
     return node is not None and node.type == "subscript_expression"
 
 
-def _one_target(look: _Look, code: _Code, d, a: FieldAccess) -> bool:
+def _one_target(look: Look, code: _Code, d, a: FieldAccess) -> bool:
     """Whether each pointer or reference a write goes through leads to one place only: it is initialized where it is
     declared, and nothing assigns it, moves it, takes its address or may change it as an argument."""
     for name in (v for v in a.via if not v.startswith("call:")):
@@ -440,7 +440,7 @@ def _one_target(look: _Look, code: _Code, d, a: FieldAccess) -> bool:
     return True
 
 
-def _declaration_cause(look: _Look, t: TypeChange) -> list[Cause]:
+def _declaration_cause(look: Look, t: TypeChange) -> list[Cause]:
     """A changed declaration at its first changed line, a removed one at its old line; none for one added, or one another
     file of the change now declares (its users may well have followed it)."""
     x, (what, how) = look.x, t.kind.split("_")

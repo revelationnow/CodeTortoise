@@ -7,11 +7,13 @@ from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
+from codetortoise.cparse import norm_ws
 from codetortoise.guided.facts import ChapterFacts, Coverage, function_of, no_test_line
 from codetortoise.guided.model import Snippet
 from codetortoise.guided.places import Cause, Place
-from codetortoise.llm.batches import LIMIT, _cut, _said, _short
+from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.style import STYLE
+from codetortoise.llm.texts import fitting, quoted, shorten, shorten_all
 from codetortoise.pieces import CL_CHARS
 from codetortoise.reading import KIND_LABEL, Check
 
@@ -126,11 +128,11 @@ class Asked:
 
 def flat(text: str, cap: int = TEXT) -> str:
     """A text on one line, so that none of it can pose as the prompt's own."""
-    return _short(" ".join(text.split()), cap)
+    return shorten(norm_ws(text), cap)
 
 
 def _row(text: str) -> str:
-    return _short(_CONTROL.sub(" ", text), ROW)
+    return shorten(_CONTROL.sub(" ", text), ROW)
 
 
 def _snippet(s: Snippet, near: int | None, most: int | None, by_cl: bool,
@@ -229,42 +231,33 @@ def check_ids(facts: ChapterFacts) -> dict[str, Check]:
     return {f"K{i}": k for i, k in enumerate(facts.offered, 1)}
 
 
-def _within(rows: list[str], room: int) -> int:
-    """How many rows, the first ones, fit in `room` characters with their line breaks."""
-    for i, row in enumerate(rows):
-        room -= len(row) + 1
-        if room < 0:
-            return i
-    return len(rows)
-
-
 def _people(facts: ChapterFacts, room: int) -> tuple[list[list[str]], list[str], int]:
     """What the authors and the review's owner wrote, a block and a text each, and how many authors' texts are left out.
     Each block's id is its number: D1, D2, …"""
     heads = [f"CL {c.cl}" + (" (only some of its changes are in this batch)" if c.part else "") + ", in its author's words:"
              for c in facts.batch.cls]
-    texts = [_short(c.author_text.strip() or "(no description)", CL_CHARS) for c in facts.batch.cls]
+    texts = [shorten(c.author_text.strip() or "(no description)", CL_CHARS) for c in facts.batch.cls]
     half = room // 2 if facts.context.strip() else 0
-    n = _within([f"D{i} | {h} > …" for i, h in enumerate(heads, 1)], room - half)
+    n = fitting([f"D{i} | {h} > …" for i, h in enumerate(heads, 1)], room - half)
     gone, heads, texts = len(heads) - n, heads[:n], texts[:n]
     texts = _fitted(texts, room - half - sum(len(h) + 10 for h in heads))
     if half:
         heads.append("What the whole change is for, in the words of the review's owner:")
-        texts += _fitted([_short(facts.context.strip(), CL_CHARS)], half - 80)
-    return [[f"D{i} | {h}", *_said(t)] for i, (h, t) in enumerate(zip(heads, texts, strict=True), 1)], texts, gone
+        texts += _fitted([shorten(facts.context.strip(), CL_CHARS)], half - 80)
+    return [[f"D{i} | {h}", *quoted(t)] for i, (h, t) in enumerate(zip(heads, texts, strict=True), 1)], texts, gone
 
 
 def _fitted(texts: list[str], room: int) -> list[str]:
     """The texts cut evenly so that they fit with the mark that each of their lines gets."""
     def size(cut: list[str]) -> int:
-        return sum(len(row) + 1 for t in cut for row in _said(t))
+        return sum(len(row) + 1 for t in cut for row in quoted(t))
     if size(texts) <= room:
         return texts
     low, high = 0, max(room, 0)
     while low < high:
         mid = (low + high + 1) // 2
-        low, high = (mid, high) if size(_cut(texts, mid)) <= room else (low, mid - 1)
-    return _cut(texts, low)
+        low, high = (mid, high) if size(shorten_all(texts, mid)) <= room else (low, mid - 1)
+    return shorten_all(texts, low)
 
 
 def _missing(facts: ChapterFacts, listed: list[Place]) -> list[str]:
@@ -298,20 +291,20 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
     room = max(0, limit - len(ASK) - FRAME)
     blocks, texts, unread = _people(facts, room // 5)
     ranked = sorted(facts.causes, key=lambda c: not any(facts.joins(c, p) for p in facts.places))
-    fit = {c.id for c in ranked[:_within([_cause(c, facts) for c in ranked], room // 6)]}
+    fit = {c.id for c in ranked[:fitting([_cause(c, facts) for c in ranked], room // 6)]}
     causes = [c for c in facts.causes if c.id in fit]
     ids = check_ids(facts)
     first = {k for p in facts.places for k in p.checks}
     order = sorted(ids, key=lambda i: ids[i].key not in first)
-    checks = sorted(order[:_within([_check(i, ids[i]) for i in order], room // 8)], key=lambda i: int(i[1:]))
+    checks = sorted(order[:fitting([_check(i, ids[i]) for i in order], room // 8)], key=lambda i: int(i[1:]))
     keys = {ids[i].key: i for i in checks}
     rewritten = [flat(t) for t in facts.rewritten]
-    rewritten = rewritten[:_within(rewritten, room // 16)]
+    rewritten = rewritten[:fitting(rewritten, room // 16)]
     said = [flat(k.text) for k in facts.unknown if k.kind != "untested"][:FEW]
     if untested := [function_of(k) for k in facts.unknown if k.kind == "untested"]:
         said.insert(0, flat(no_test_line(untested)))
-    said = said[:_within(said, room // 16)]
-    certain = facts.covered[:_within([f"{a.id} | {flat(a.text)}" for a in facts.covered], room // 16)]
+    said = said[:fitting(said, room // 16)]
+    certain = facts.covered[:fitting([f"{a.id} | {flat(a.text)}" for a in facts.covered], room // 16)]
     around = {s.id: s for s in facts.around}
     usable = sorted((p for p in facts.places if any(facts.joins(c, p) for c in causes)), key=lambda p: p.via is not None)
     shapes: set[str] = set()

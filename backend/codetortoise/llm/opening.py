@@ -17,13 +17,14 @@ from codetortoise.design import Component
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, Chapter, Passes, System
 from codetortoise.guided.places import MOST_REACHED
-from codetortoise.llm.batches import LIMIT, _cut
-from codetortoise.llm.chapter_answer import Checker, Piece, Text, _list, _one, _Said
-from codetortoise.llm.chapter_prompt import CUT, FEW, FRAME, NAME, Asked, _within, flat
+from codetortoise.llm.batches import LIMIT
+from codetortoise.llm.chapter_answer import Checker, Piece, Statement, Text, statement, statements
+from codetortoise.llm.chapter_prompt import CUT, FEW, FRAME, NAME, Asked, flat
 from codetortoise.llm.chapter_words import lines_named, sentences
 from codetortoise.llm.chapters import ask_twice, left_out
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.style import STYLE
+from codetortoise.llm.texts import fitting, shorten_all
 
 PURPOSE = "read_opening"              # in the ledger
 HEADLINE_WORDS = 14
@@ -189,20 +190,20 @@ def prompt(f: OpeningFacts, limit: int = LIMIT) -> Asked:
     cut evenly."""
     room = max(0, limit - len(ASK) - FRAME)
     explained = {c.batch: c.source != "none" for c in f.chapters}
-    heads = _cut([_batch(b, explained[b.id]) for b in f.batches], room // 4)
+    heads = shorten_all([_batch(b, explained[b.id]) for b in f.batches], room // 4)
     comps = [" | ".join([b.id, flat(b.name, NAME), *([f"layer {flat(b.band, NAME)}"] if b.band else []),
                          f"changed by {', '.join(b.batches) or 'this review'}: {_few(b.files)}" if b.files else "not changed",
                          f"functions: {_few([f'`{n}`' for n in b.functions]) or 'none seen'}"]) for b in f.blocks]
-    comps = comps[:_within(comps, room // 6)]
+    comps = comps[:fitting(comps, room // 6)]
     blocks = f.blocks[:len(comps)]
     ids = {b.id for b in blocks}
     joints = [j for j in f.joints if {j.src, j.dst} <= ids]
     calls = [f"{j.id} | {j.src} to {j.dst} | {_few(j.texts, JOINED)}" for j in joints]
-    calls = calls[:_within(calls, room // 6)]
+    calls = calls[:fitting(calls, room // 6)]
     told = {c.batch: list(_told(c)) for c in f.chapters if explained[c.batch]}
     left = room - sum(len(r) + 1 for r in (*heads, *comps, *calls)) - sum(len(k) + 5 for t in told.values() for k, _ in t)
     whole = [t for b in f.batches for _, t in told.get(b.id, ())]
-    texts = _cut(whole, left)
+    texts = shorten_all(whole, left)
     cls = {c.cl for b in f.batches for c in b.cls}
     size = f"{len(cls)} changelist{'s' * (len(cls) != 1)}, in {len(f.batches)} batch{'es' * (len(f.batches) != 1)}"
     out = [ASK, *([CUT] if texts != whole or any(h.endswith("…") for h in heads) else []), "", f"THE CHANGE: {size}", "",
@@ -223,7 +224,7 @@ def prompt(f: OpeningFacts, limit: int = LIMIT) -> Asked:
 
 
 # ------------------------------------------------------------------ the answer
-class _System(_Said):
+class _System(Statement):
     component: Text = ""
 
     @property
@@ -231,7 +232,7 @@ class _System(_Said):
         return (self.component,)
 
 
-class _Pass(_Said):
+class _Pass(Statement):
     src: Text = ""
     dst: Text = ""
 
@@ -241,10 +242,10 @@ class _Pass(_Said):
 
 
 class Answer(BaseModel):
-    headline: Annotated[_Said | None, BeforeValidator(_one)] = None
-    whole: Annotated[_Said | None, BeforeValidator(_one)] = None
-    systems: Annotated[list[_System], BeforeValidator(_list)] = Field(default_factory=list)
-    passes: Annotated[list[_Pass], BeforeValidator(_list)] = Field(default_factory=list)
+    headline: Annotated[Statement | None, BeforeValidator(statement)] = None
+    whole: Annotated[Statement | None, BeforeValidator(statement)] = None
+    systems: Annotated[list[_System], BeforeValidator(statements)] = Field(default_factory=list)
+    passes: Annotated[list[_Pass], BeforeValidator(statements)] = Field(default_factory=list)
 
 
 class Opening(BaseModel):

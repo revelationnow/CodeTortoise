@@ -63,7 +63,8 @@ def _ids(v: Any) -> list[str]:
     return [i.strip() for i in (v if isinstance(v, list) else [v]) if isinstance(i, str) and i.strip()]
 
 
-def _list(v: Any) -> list:
+def statements(v: Any) -> list:
+    """The objects of a list in an answer; one object alone counts as a list of it."""
     return [i for i in v if isinstance(i, dict)] if isinstance(v, list) else [v] if isinstance(v, dict) else []
 
 
@@ -81,7 +82,10 @@ class _Said(BaseModel):               # a wrong type in any of these costs that 
         return (self.text,)
 
 
-class _Connection(_Said):
+Statement = _Said                     # for other modules: the model is given the class's own name, in the schema
+
+
+class _Connection(Statement):
     cause: Text = ""
     place: Text = ""
     verdict: Annotated[Text, WithJsonSchema({"type": "string", "enum": list(VERDICTS)})] = ""
@@ -92,7 +96,7 @@ class _Connection(_Said):
         return self.cause, self.place
 
 
-class _Question(_Said):
+class _Question(Statement):
     checks: Ids = Field(default_factory=list)
 
     @property
@@ -100,17 +104,18 @@ class _Question(_Said):
         return tuple(sorted(set(self.checks))) or super().key
 
 
-def _one(v: Any) -> Any:
-    return v if isinstance(v, dict | _Said) else {"text": v} if isinstance(v, str) else None
+def statement(v: Any) -> Any:
+    """An object of an answer; a bare text counts as one without cites."""
+    return v if isinstance(v, dict | Statement) else {"text": v} if isinstance(v, str) else None
 
 
 class Answer(BaseModel):
-    before: Annotated[_Said | None, BeforeValidator(_one)] = None
-    now: Annotated[_Said | None, BeforeValidator(_one)] = None
-    connections: Annotated[list[_Connection], BeforeValidator(_list)] = Field(default_factory=list)
-    questions: Annotated[list[_Question], BeforeValidator(_list)] = Field(default_factory=list)
-    to_check: Annotated[list[_Said], BeforeValidator(_list)] = Field(default_factory=list)
-    unknown: Annotated[list[_Said], BeforeValidator(_list)] = Field(default_factory=list)
+    before: Annotated[Statement | None, BeforeValidator(statement)] = None
+    now: Annotated[Statement | None, BeforeValidator(statement)] = None
+    connections: Annotated[list[_Connection], BeforeValidator(statements)] = Field(default_factory=list)
+    questions: Annotated[list[_Question], BeforeValidator(statements)] = Field(default_factory=list)
+    to_check: Annotated[list[Statement], BeforeValidator(statements)] = Field(default_factory=list)
+    unknown: Annotated[list[Statement], BeforeValidator(statements)] = Field(default_factory=list)
 
 
 @dataclass
@@ -129,7 +134,7 @@ class Piece:
     """One part of an answer with what is wrong with it."""
     slot: Slot
     name: str                         # as `Problem.part`
-    said: _Said | None                # None: it is missing
+    said: Statement | None                # None: it is missing
     problems: list[Problem] = field(default_factory=list)
     uncovered: dict[int, str] = field(default_factory=dict)         # sentence with an absolute word nothing covers -> its limit
     limits: dict[int, list[int]] = field(default_factory=dict)      # sentence -> where "outside tests" goes in it
@@ -257,6 +262,14 @@ class Shown:
 
 
 # ------------------------------------------------------------------ one part
+@dataclass
+class _Found:
+    """A claim a sentence makes about all code, and what the facts say of it."""
+    claim: Claim
+    does: list[bool | None] | None    # of what is done with a result: whether each listed caller does it. None: about other things
+    covered: bool                     # a cited fact is about that very thing
+
+
 class Checker:
     """Holds each part of an answer against the facts and against what the prompt showed."""
 
@@ -325,7 +338,7 @@ class Checker:
                 self.known_result(p, s)
                 self.claimed(p, i, s, cause)
 
-    def words(self, p: Piece, said: _Said) -> None:
+    def words(self, p: Piece, said: Statement) -> None:
         text = said.text
         if text.count("`") % 2:
             self.wrong(p, "has a backtick without its pair")
@@ -370,7 +383,7 @@ class Checker:
         """What is wrong with a verdict, by what is known of the place; "" when nothing is."""
         ruled = cause.id in place.unreachable
         result = cause.kind in ("returns", "body") or cause.id in self.facts.new_type       # it changes what comes back (R30)
-        carries = cause.kind == "returns" and bool(_value(cause.at.text)) or \
+        carries = cause.kind == "returns" and bool(_returned(cause.at.text)) or \
             cause.id in self.facts.new_type and not _VOID.search(cause.at.text)              # its result can tell of it (R52)
         drops = place.handling == "ignored" and carries
         if verdict not in VERDICTS:
@@ -416,20 +429,20 @@ class Checker:
             if len({q.handling.split()[0] for q in mine}) > 1 or p.slot == "before" and mine[0].changed:
                 continue
             here = isinstance(p.said, _Connection) and any(p.said.place == q.id for q in mine)
-            values = [_value(c.at.text) for c in self.facts.causes if c.kind == "returns" and c.node in {q.about for q in mine}]
+            values = [_returned(c.at.text) for c in self.facts.causes if c.kind == "returns" and c.node in {q.about for q in mine}]
             if any(denies(s, label, q.handling, self.facts.names[q.about], values, here) for q in mine):
                 self.wrong(p, f'says the opposite of what `{label}` does with the result, which is "{mine[0].handling}"')
 
     def values(self, p: Piece, s: str, cause: Cause | None) -> None:
         """What a sentence says of returned values: one that may be old isn't new, and a new one was not returned before."""
-        returns = [c for c in self.facts.causes if c.kind == "returns" and c.id in self.asked.ids and _value(c.at.text)]
+        returns = [c for c in self.facts.causes if c.kind == "returns" and c.id in self.asked.ids and _returned(c.at.text)]
         bare = mask(s)
         if not returns:
             return
         ids = {i for hits in self.ids_named(s).values() for i in hits}
-        given = {_value(c) for c in code_in(s)}
-        said = [c for c in returns if _value(c.at.text) in given or
-                re.search(rf"(?<![\w.-]){re.escape(_value(c.at.text))}(?![\w.])", _CODE.sub(" ", s))]
+        given = {_returned(c) for c in code_in(s)}
+        said = [c for c in returns if _returned(c.at.text) in given or
+                re.search(rf"(?<![\w.-]){re.escape(_returned(c.at.text))}(?![\w.])", _CODE.sub(" ", s))]
         if RULES["new"].search(bare):
             about = said or [c for c in returns if c.node in ids] or [c for c in returns if c is cause or c.id in p.said.cites] \
                 or returns
@@ -441,38 +454,41 @@ class Checker:
 
     def claimed(self, p: Piece, i: int, s: str, cause: Cause | None) -> None:
         """What a sentence claims about all code has to agree with the listed places. It also needs a cited fact about that very
-        thing, or words that limit it to what is listed or parsed (R31)."""
-        found = claims(s)
+        thing, or words that limit it to what is listed or to the code this review has read (R31)."""
         ids = self.ids_named(s)
         fns = {j for hits in ids.values() for j in hits if j in self.called}
         at = [q for q in self.facts.places if q.kind == "call" and q.about in
               (fns or ({cause.node} if cause is not None else {c.node for c in self.facts.causes}))]
         fn_names = {n for n, hits in ids.items() if fns.intersection(hits)}
-        # a variable or field in backticks isn't the result: "nobody checks `len`"
-        plain = _CODE.sub(lambda m: "a name" if (n := names_in(m.group())) and n[0] not in fn_names else m.group(), s)
-        does = [handled(c, [q.handling for q in at]) if at and c.kind != "ever" else None for c in claims(plain)]
-        does += [None] * (len(found) - len(does))
-        for c, what in zip(found, does, strict=False):
-            if wrong := self.contradicted(c, what, s, ids, at if fns else []):
+        found = []
+        for c in claims(s):
+            does = handled(c, [q.handling for q in at], fn_names) if at else None
+            if wrong := self.contradicted(c, does, s, ids, at if fns else []):
                 self.wrong(p, f'says "{c.word}"{", " if wrong.startswith("but") else " "}{wrong}', too_wide=i)
                 return
-        bare = mask(s)
-        known = [self.covered(p.said.cites, c, what is not None, ids, s) for c, what in zip(found, does, strict=False)]
-        open_ = [c for c, ok in zip(found, known, strict=False) if not ok]
-        ours, limited = our_limit(s), RULES["limited"].search(bare) is not None
-        wide = [(c, ok) for c, ok in zip(found, known, strict=False) if not c.not_tests]       # it says more than is known
-        if limited:                                        # by our own words, or by the code shown, which is what it is
-            wide = wide if ours is not None else []
-        nowhere = [(c, ok) for c, ok in wide if c.at is None]
-        if any(ok for _, ok in nowhere) and ours is None:
-            self.wrong(p, f'says "{nowhere[0][0].word}" of tests too, which the facts leave out', too_wide=i)
+            found.append(_Found(c, does, self.covered(p.said.cites, c, does is not None, ids, s)))
+        self.limited(p, i, s, found)
+
+    def limited(self, p: Piece, i: int, s: str, found: list[_Found]) -> None:
+        """What a sentence whose claims agree with the listed places still needs: "outside tests" where it says more than is
+        known, and a limit to the code that was read where no cited fact covers a claim."""
+        bare, ours = mask(s), our_limit(s)
+        by_words = RULES["limited"].search(bare) is not None                # our own, or the code shown, which is what it is
+        wide = [f for f in found if not f.claim.not_tests and (ours is not None or not by_words)]
+        nowhere = [f for f in wide if f.claim.at is None]
+        if any(f.covered for f in nowhere) and ours is None:
+            self.wrong(p, f'says "{nowhere[0].claim.word}" of tests too, which the facts leave out', too_wide=i)
             return
-        if at := {c.at for c, _ in wide if c.at is not None} if not nowhere else {ours} - {None}:
+        if at := {f.claim.at for f in wide} if not nowhere else {ours} - {None}:
             p.limits[i] = sorted(at)
-        never = any(ok and c.word.lower().startswith("never") for c, ok in zip(found, known, strict=False)) and \
+        if by_words:
+            return
+        word = next((f.claim.word for f in found if not f.covered), "")
+        never = any(f.covered and f.claim.word.lower().startswith("never") for f in found) and \
             len(RULES["ever"].findall(bare)) == 1          # "`tx` is never read", which a fact covers
-        word = open_[0].word if open_ else "" if never or self.local(p, s) else RULES["ever"].search(bare).group()
-        if word and not limited:
+        if not word and not never and not self.local(p, s):
+            word = RULES["ever"].search(bare).group()
+        if word:
             p.uncovered[i] = READ_NOT_TESTS if nowhere else READ
             self.wrong(p, f'says "{word}" without citing an A fact about that very thing', absolute=True)
 
@@ -540,7 +556,7 @@ def not_known(cause: Cause, place: Place) -> bool:
 _VOID = re.compile(r"\bvoid(?:\s+\w+)*?\s+[\w:~]+\s*\(")            # `void f(`, not `void *f(`
 
 
-def _value(code: str) -> str:
+def _returned(code: str) -> str:
     """What a `return` gives back."""
     return re.sub(r"^return\b\s*|\s*;$", "", " ".join(code.split()))
 
@@ -642,6 +658,7 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
 
 
 def check_answer(out: Answer, facts: ChapterFacts, asked: Asked) -> tuple[Chapter, list[Problem]]:
-    """The chapter an answer gives as it stands, and what is wrong with the answer."""
+    """The chapter an answer gives as it stands, and what is wrong with the answer. For tests: `write_chapter` takes the two
+    steps apart, to ask again in between."""
     pieces = read(out, facts, asked)
     return assemble(pieces, facts, asked), [q for p in pieces for q in p.problems]

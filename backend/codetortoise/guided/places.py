@@ -33,7 +33,7 @@ from codetortoise.guided.handling import (
     _takes_reference,
     _unevaluated,
 )
-from codetortoise.guided.lookup import _Look
+from codetortoise.guided.lookup import Look
 from codetortoise.guided.source import _LAST_NAME, _NAME, Expr, _call_of, _cast_to, _Code
 from codetortoise.guided.uses import _declared, _function_name, _is_use
 from codetortoise.reading import Check, rel_path
@@ -74,14 +74,14 @@ def joins(c: Cause, p: Place, via: Place | None) -> bool:
 def find_places(x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
                 includers: Callable[[str], Collection[str]] | None,
                 read_text: Callable[[str], str | None] | None, files: Collection[str] = (),
-                look: _Look | None = None) -> list[Place]:
+                look: Look | None = None) -> list[Place]:
     """The code outside the tests that uses what the causes change: calls to the functions, reads of the fields newly
     written (elsewhere than in the one function writing them), uses of the declarations in files including their header
     (USES a name); and, where such a value is in a `return`, the calls that receive it (hop 2; there is no hop 3). Only
     parsed code gives calls and reads: callers known from the symbol index alone make `complete` false instead. `checks`
     are the open checks the reader may see. Order: one of each shape first, changed behaviour before a changed body,
     then path and line. `files` and `look` as for `find_causes`."""
-    f = _Finder(x, src, causes, checks, look or _Look(x, src, files))
+    f = _Finder(x, src, causes, checks, look or Look(x, src, files))
     f.first_hop()
     f.uses(includers, read_text)
     f.second_hop()
@@ -95,15 +95,15 @@ def function_id(node: str | None, path: str, name: str) -> str:
 
 def count_users(x: _Ctx, src: Sources, causes: list[Cause], known: Collection[str],
                 includers: Callable[[str], Collection[str]] | None, read_text: Callable[[str], str | None] | None,
-                files: Collection[str] = (), look: _Look | None = None) -> set[str]:
+                files: Collection[str] = (), look: Look | None = None) -> set[str]:
     """`known`, functions the change leaves alone (as `function_id` names them), and those using the declarations it changes,
     however many `find_places` lists, up to MOST_REACHED. A type may be named in thousands of files: each is dropped before
     the next, and none is read once there are enough."""
-    return _Finder(x, src, causes, [], look or _Look(x, src, files)).users(includers, read_text, known)
+    return _Finder(x, src, causes, [], look or Look(x, src, files)).users(includers, read_text, known)
 
 
 class _Finder:
-    def __init__(self, x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check], look: _Look):
+    def __init__(self, x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check], look: Look):
         self.x, self.src, self.causes, self.look = x, src, causes, look
         self.checks: dict[str | None, list[Check]] = defaultdict(list)
         for k in checks:

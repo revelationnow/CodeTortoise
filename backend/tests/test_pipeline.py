@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 from helpers import make_services
 
@@ -1321,3 +1324,10 @@ int stays(int a)
     assert "int stays(int a)" in got["stays"][0]          # line 6 after the change, 8 before it
     assert got["gone"] == ["    1 int gone(int a)", "    2 {", "    3     a += 1;", "    4     a += 2;",
                            "    5     return a;", "    6 }"]
+
+
+def test_the_pipeline_loads_nothing_of_the_guided_read_but_the_names_it_keeps_it_under():
+    """`guided/build.py` imports the pipeline, and a server that starts has no use for the rest."""
+    code = "import sys, codetortoise.pipeline; print([m for m in sys.modules if m.startswith('codetortoise.guided.')])"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "['codetortoise.guided.blobs']"
