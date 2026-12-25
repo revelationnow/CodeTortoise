@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, errorText, type Stage } from "../api";
 import Comments from "../components/Comments";
 import ListedThreads from "../components/ListedThreads";
 import { useViewer } from "../viewer";
 import type { ReviewData } from "../workspace/useReview";
-import { clGroups, elsewhere, type FileAt, firstFile, nextFile, sharedFolder, tickKey, viewedText } from "./changes";
+import { clGroups, elsewhere, type FileAt, firstFile, namedFile, nextFile, sharedFolder, talk, talkAt, tickKey, viewedText } from "./changes";
 import ChangesFile from "./ChangesFile";
 import FileList from "./FileList";
 import "./changes.css";
@@ -16,14 +16,15 @@ const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
  * address names (else the first), and the comments. Nothing on it comes from an analysis, also when an earlier run made one. */
 export default function ChangesPage({ data }: { data: ReviewData }) {
   const { files, comments } = data, d = data.detail!, me = useViewer();
-  const [q] = useSearchParams(), location = useLocation(), navigate = useNavigate();
+  const [q] = useSearchParams(), path = `/${useParams()["*"] ?? ""}`, location = useLocation(), navigate = useNavigate();
   const groups = useMemo(() => clGroups(d.cls, files ?? []), [d.cls, files]);
   const viewed = useMemo(() => new Set(data.ticks?.files), [data.ticks]);
   const folder = useMemo(() => sharedFolder(files ?? []), [files]);
   const off = useMemo(() => (files ? elsewhere(comments, files) : []), [comments, files]);   // until the list is in, any line comment would look lost
+  const talks = useMemo(() => talkAt(comments, files ?? []), [comments, files]), said = useMemo(() => talk(comments), [comments]);
   const to = (at: FileAt) => `/r/${data.id}?${new URLSearchParams({ file: at.depot, cl: String(at.cl) })}`;
 
-  const named = groups.flatMap((g) => g.files).find((f) => f.at.depot === q.get("file") && String(f.at.cl) === q.get("cl"))?.at;
+  const named = namedFile(groups, path, q);
   const at = named ?? firstFile(groups);
   const next = at && nextFile(groups, at);
   const diff = useRef<HTMLDivElement>(null);
@@ -41,6 +42,7 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
         <header className="ch-head">
           <h1>{d.review.title}</h1>
           <span className="ch-where" title={`Workspace ${d.workspace.name} on ${d.workspace.server}`}>{d.workspace.name}</span>
+          {said.n > 0 && <span className="ch-talk">{count(said.n, "comment")}, {said.open} open</span>}
           <span className="ch-viewed">{data.ticks && viewedText(groups, data.ticks)}</span>
           {me?.is_owner && <Rerun data={data} />}
         </header>
@@ -51,7 +53,7 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
             {folder && <> under <span className="mono">{folder}</span></>}. Click any line to comment.</p>
         )}
         <div className="ch-cols">
-          <FileList data={data} groups={groups} folder={folder} at={at} viewed={viewed} to={to} />
+          <FileList data={data} groups={groups} folder={folder} at={at} viewed={viewed} talks={talks} to={to} />
           <div className="ch-main" ref={diff}>
             {at ? <ChangesFile data={data} at={at} onNext={next ? () => navigate(to(next)) : null} />
               : files === undefined ? data.ready && <p className="muted">Loading…</p>
@@ -86,15 +88,20 @@ function StageNote({ stage: s }: { stage: Stage }) {
   );
 }
 
+/** The owner's Re-run; when a run would now analyse the review, it says so. */
 function Rerun({ data }: { data: ReviewData }) {
-  const [refused, setRefused] = useState("");
+  const [refused, setRefused] = useState(""), { ai, model } = data.detail!.workspace;
   const run = () => {
     setRefused("");
     api.rerun(data.id).then(data.loadDetail).catch((e) => setRefused(errorText(e, "The server did not accept the re-run.")));
   };
   return (
     <>
-      <button disabled={!data.ready} onClick={run}>Re-run</button>
+      <button title="Read the changelists again" disabled={!data.ready} onClick={run}>Re-run</button>
+      {data.ready && ai && (
+        <p className="ch-again">{model ? "A model is configured. Re-run to analyse this review."
+          : "This workspace analyses its reviews. Re-run to analyse this one."}</p>
+      )}
       {refused && <div className="banner error ch-refused" role="alert">{refused}</div>}
     </>
   );

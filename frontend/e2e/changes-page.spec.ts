@@ -166,6 +166,36 @@ test("comments on the whole review, and on what the page doesn't show, are at th
   await expect(whole.locator(".comment-body")).toHaveText(["Ship it", "This one worries me"]);
 });
 
+test("the list and the header say how many comments there are, and how many are open", async ({ page }) => {
+  const base = await startChanges(page, ALL), head = page.locator(".ch-head");
+  await expect(files(page).locator(".ch-said")).toHaveCount(0);
+  await expect(head).not.toContainText("comment");
+  await post(page, base, "line", { path: LOGGER, side: "new", line: 7, cl: 105 }, "Why two?");
+  await post(page, base, "file", { path: LOGGER, cl: 105 }, "Say why in the header.");
+  await post(page, base, "line", { path: LOGGER, side: "old", line: 3 }, "On the diff of all CLs");         // shows on the first CL's
+  await post(page, base, "review", {}, "Ship it");
+  await post(page, base, "story", { id: "S1" }, "This one worries me");
+  await page.reload();
+  await expect(link(page, 105, "service/logger.c").locator(".ch-said")).toHaveText("2 comments");
+  await expect(link(page, 103, "service/logger.c").locator(".ch-said")).toHaveText("1 comment");
+  await expect(files(page).locator(".ch-said")).toHaveCount(2);
+  await expect(head).toContainText("5 comments, 5 open");
+  await link(page, 105, "service/logger.c").click();
+  await diff(page, "service/logger.c in CL 105").locator(".bd-thread").getByRole("button", { name: "Resolve" }).click();
+  await expect(link(page, 105, "service/logger.c").locator(".ch-said")).toHaveText("2 comments, 1 open");
+  await expect(head).toContainText("5 comments, 4 open");
+});
+
+test("an address from a run with AI opens the file it names", async ({ page }) => {
+  const base = await startChanges(page, ALL), open = (q: Record<string, string>) => `?${new URLSearchParams(q)}`;
+  for (const [address, cl] of [[open({ open: `file:${LOGGER}:7` }), 105], [open({ open: `file:${LOGGER}`, cl: "103" }), 103],
+    [`/s/S1${open({ open: `file:${LOGGER}:7`, cl: "all" })}`, 105], [`/cl/104${open({ open: `file:${LOGGER}` })}`, 104]] as const) {
+    await page.goto(base + address);
+    await expect(diff(page, `service/logger.c in CL ${cl}`)).toBeVisible();
+    await expect(files(page).locator("[aria-current]")).toContainText("service/logger.c");
+  }
+});
+
 test("side by side, a comment on a removed line stays under it, told from the new line's", async ({ page }) => {
   const base = await startChanges(page, ALL);
   await post(page, base, "line", { path: LOGGER, side: "old", line: 7, cl: 105 }, "One was right");
@@ -176,6 +206,57 @@ test("side by side, a comment on a removed line stays under it, told from the ne
   await at105.getByRole("button", { name: "Side by side" }).click();
   await expect(thread).toContainText(/on old line 7[\s\S]*One was right/);
   await expect(at105.getByRole("region", { name: "Comments on lines this diff doesn't show" })).toHaveCount(0);
+});
+
+/** Serves the review with `edit` applied. */
+async function editReview(page: Page, base: string, edit: (j: any) => void) {
+  await page.route(`**/api/reviews/${rid(base)}`, async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    edit(j);
+    await route.fulfill({ response: res, json: j });
+  });
+}
+
+test("each changelist says who wrote it and its status, and a long description is cut until asked for", async ({ page }) => {
+  const base = await startChanges(page, ALL), list = files(page);
+  await expect(list.getByRole("listitem", { name: "CL 101", exact: true }).locator(".ch-by")).toHaveText("fixture · submitted");
+  await expect(list.getByRole("button", { name: "more" })).toHaveCount(0);
+  await editReview(page, base, (j) => {
+    const [a, b, c] = j.cls;
+    Object.assign(a, { user: "amy", status: "pending", description: `uart: count\n\n${Array.from({ length: 12 }, (_, i) => `Reason ${i + 1}.`).join("\n")}` });
+    Object.assign(b, { user: null, description: "uart: flags\n\nOne line more." });
+    Object.assign(c, { description: "logger: level" });
+  });
+  await page.reload();
+  const first = list.getByRole("listitem", { name: "CL 101", exact: true }), desc = first.locator(".ch-desc");
+  await expect(first.locator(".ch-by")).toHaveText("amy · pending");
+  await expect(first.getByRole("heading")).toHaveText("CL 101");
+  await expect(list.getByRole("listitem", { name: "CL 102", exact: true }).locator(".ch-by")).toHaveText("submitted");
+  await expect(list.getByRole("button", { name: "more" })).toHaveCount(1);
+  const cut = (await desc.boundingBox())!.height;
+  expect(cut).toBeGreaterThan(60);
+  expect(cut).toBeLessThan(90);
+  await first.getByRole("button", { name: "more" }).click();
+  expect((await desc.boundingBox())!.height).toBeGreaterThan(2 * cut);
+  await first.getByRole("button", { name: "less" }).click();
+  expect((await desc.boundingBox())!.height).toBe(cut);
+});
+
+test("Re-run says what it does, and that it would now analyse the review", async ({ page }) => {
+  const base = await startChanges(page, ALL), again = page.locator(".ch-again");
+  await expect(page.getByRole("button", { name: "Re-run" })).toHaveAttribute("title", "Read the changelists again");
+  await expect(again).toHaveCount(0);
+  const now = { ai: true, model: true, owner: true };
+  await editReview(page, base, (j) => { Object.assign(j.workspace, { ai: now.ai, model: now.model }); j.viewer.is_owner = now.owner; });
+  await page.reload();
+  await expect(again).toHaveText("A model is configured. Re-run to analyse this review.");
+  now.model = false;                                          // `without_ai: full`: the rules analyse it
+  await page.reload();
+  await expect(again).toHaveText("This workspace analyses its reviews. Re-run to analyse this one.");
+  now.owner = false;
+  await page.reload();
+  await expect(files(page).getByRole("link")).toHaveCount(9);
+  await expect(again).toHaveCount(0);
 });
 
 test("a failed ingest says why, over the files already stored, and the owner can run it again", async ({ page }) => {

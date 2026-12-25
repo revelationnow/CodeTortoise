@@ -3,7 +3,8 @@ import type { AnchorKind, ChangedFile, ClRow, Comment } from "../api";
 import { anchorMatches } from "../components/Comments";
 import { lineAnchor, onLine } from "../lib/anchors";
 import { lineDiff } from "../board/codeRows";
-import { actionOf, clDiff, clGroups, commentsAt, elsewhere, firstFile, nextFile, offDiff, placeOf, sharedFolder, threadRows, tickKey, viewedText } from "./changes";
+import { actionOf, clDiff, clGroups, commentsAt, elsewhere, firstFile, namedFile, nextFile, offDiff, placeOf, sharedFolder, talk, talkAt, talkText, threadRows,
+  tickKey, viewedText } from "./changes";
 
 const UART = "//d/uart.c", LOG = "//d/logger.c";
 const cl = (n: number) => ({ cl: n }) as ClRow;
@@ -84,6 +85,41 @@ describe("the changelists and their files", () => {
     expect(viewedText(many, ticks)).toBe("1 of 9 file diffs viewed");
     expect(viewedText(clGroups(cls, [files[1]]), null)).toBe("0 of 1 file diff viewed");
     expect(viewedText(clGroups(cls, []), ticks)).toBe("");
+  });
+});
+
+describe("the file an address names", () => {
+  const at = (path: string, q: string) => namedFile(clGroups(cls, files), path, new URLSearchParams(q));
+
+  it("is the page's own file in its CL, and none it doesn't list", () => {
+    expect(at("/", `file=${LOG}&cl=104`)).toEqual({ depot: LOG, cl: 104 });
+    expect(at("/", `file=${LOG}&cl=101`)).toBeNull();
+    expect(at("/", "")).toBeNull();
+  });
+
+  it("is an old address's file, in the CL it gives, else the last that changed it", () => {
+    expect(at("/s/S1", `open=file:${LOG}:12`)).toEqual({ depot: LOG, cl: 105 });
+    expect(at("/", `open=file:${LOG}&cl=103`)).toEqual({ depot: LOG, cl: 103 });
+    expect(at("/", `open=file:${LOG}:3&cl=all`)).toEqual({ depot: LOG, cl: 105 });
+    expect(at("/", `open=file:${LOG}&cl=101`)).toEqual({ depot: LOG, cl: 105 });
+    expect(at("/cl/104", `open=file:${LOG}`)).toEqual({ depot: LOG, cl: 104 });       // as a CL's page opened it
+    expect(at("/cl/104", `open=file:${LOG}&cl=all`)).toEqual({ depot: LOG, cl: 105 });
+    expect(at("/", `file=${LOG}`)).toEqual({ depot: LOG, cl: 105 });                  // an address from before the workspace
+    for (const q of ["open=file://d/gone.c", "open=N12", "open=finding:F1", "open=file:"]) expect(at("/", q), q).toBeNull();
+  });
+});
+
+describe("how many comments there are", () => {
+  it("counts each file's threads on the CL they show on, and those still open", () => {
+    const done = { ...comment("line", lineAnchor(LOG, "new", 3)), resolved: true }, open = comment("file", { path: LOG, cl: 105 });
+    const list = [done, open, comment("line", open.anchor, open.id), comment("line", lineAnchor(LOG, "old", 3, 104)), comment("review", {}), comment("story", { id: "S1" })];
+    expect(Object.fromEntries(talkAt(list, files))).toEqual({ [`105|${LOG}`]: { n: 2, open: 1 }, [`104|${LOG}`]: { n: 1, open: 1 } });
+    expect(talk(list)).toEqual({ n: 5, open: 4 });
+  });
+
+  it("says the open ones only when some are resolved", () => {
+    expect([{ n: 2, open: 2 }, { n: 1, open: 1 }, { n: 2, open: 1 }, { n: 1, open: 0 }].map(talkText))
+      .toEqual(["2 comments", "1 comment", "2 comments, 1 open", "1 comment, 0 open"]);
   });
 });
 

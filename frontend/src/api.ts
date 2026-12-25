@@ -20,7 +20,7 @@ export interface WorkspaceRow extends WorkspaceRef {
   client: string | null; vcs: "p4" | "git"; ready: boolean; reason: string | null; seed: boolean; is_owner: boolean;
   /** May edit or remove it: its owner, or the owner of the seed (one saved with a server or user nobody can sign in as). */
   can_manage: boolean;
-  /** Its reviews are analysed; false: without AI they read their changes only. True until its bundle has loaded. */
+  /** Its reviews are analysed; false: without AI they read their changes only. */
   ai: boolean;
   fields?: WorkspaceFields;
   /** Its checks, with `fields`: what a save answers, once its bundle has loaded in the background. */
@@ -47,7 +47,9 @@ export interface ClRow { review_id: number; cl: number; status: string; user: st
 /** A review, its CLs and stages, its workspace, and who the session is inside it: its sign-in on the review's server
  * (spec 2026-10-31 §8). `mode` "changes": it read its changelists only, and has no analysis (spec 2026-12-24-guided-read). */
 export interface ReviewDetail {
-  review: ReviewRow; mode: "changes" | "full"; cls: ClRow[]; stages: Stage[]; workspace: WorkspaceRef;
+  review: ReviewRow; mode: "changes" | "full"; cls: ClRow[]; stages: Stage[];
+  /** `ai`: a run would analyse the review now; `model`: with a model. */
+  workspace: WorkspaceRef & { ai: boolean; model: boolean };
   viewer: { user: string; is_owner: boolean };
 }
 

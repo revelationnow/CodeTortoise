@@ -4,8 +4,10 @@
 .ch-in { max-width: 1180px; margin: 0 auto; padding: 26px 28px 60px; }
 .ch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .ch-head h1 { font-size: 25px; line-height: 1.25; margin: 0; min-width: 0; text-wrap: balance; }
-.ch-where, .ch-viewed { color: var(--muted); }
-.ch-viewed { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ch-where, .ch-viewed, .ch-talk, .ch-again { color: var(--muted); }
+.ch-viewed, .ch-talk { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ch-talk + .ch-viewed { margin-left: 0; }
+.ch-again { flex-basis: 100%; margin: 0; font-size: 14px; }
 .ch-refused { flex-basis: 100%; margin: 0; }
 .ch-lead { margin: 6px 0 0; font-size: 15px; }
 .ch-lead .mono { font-size: .92em; }
@@ -15,13 +17,19 @@
 .ch-files ol, .ch-files ul { list-style: none; margin: 0; padding: 0; }
 .ch-files ol > li { margin-bottom: 20px; }
 .ch-files h2 { font-size: 15px; }
+.ch-cl { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.ch-by { color: var(--muted); font-size: 12.5px; min-width: 0; }
 .ch-title { margin: 0 0 5px; color: var(--muted); font-size: 13.5px; }
-.ch-desc { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.ch-desc { margin: 0 0 6px; font-size: 13px; }
+.ch-desc .ws-desc { margin: 0; font-size: inherit; line-height: 1.5; color: var(--muted); }
+.ch-desc.cut { max-height: 6em; overflow: hidden; }          /* four lines */
+.ch-files .ch-more { display: block; margin: -4px 0 6px; padding: 0; }
 .ch-files ul a { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 3px 8px; border-radius: 5px; font: 13px/1.5 var(--mono); text-decoration: none; }
 .ch-files ul a:hover { background: var(--gap-bg); }
 .ch-files ul a[aria-current] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .ch-name { min-width: 0; }
-.ch-count { color: var(--muted); white-space: nowrap; }
+.ch-count, .ch-said { color: var(--muted); white-space: nowrap; }
+.ch-said { font: 12px/1.6 var(--sans); }
 .ch-tick { margin-left: auto; color: var(--ok); font-weight: 700; }
 .ch-swarm { margin: 4px 0 0 8px; font-size: 13px; }
 .ch-swarm summary { color: var(--muted); font-size: 12.5px; cursor: pointer; }

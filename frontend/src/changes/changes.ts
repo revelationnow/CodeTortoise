@@ -4,6 +4,7 @@ import type { AnchorKind, ChangedFile, ClRow, Comment, PerCl } from "../api";
 import { codeItems, type Line, lineDiff, lineKey, plainLines, type Side, where } from "../board/codeRows";
 import { textCl } from "../lib/anchors";
 import type { ReadTicks } from "../reading/plan";
+import { readAddress } from "../workspace/address";
 
 /** One file as one CL changed it. */
 export interface FileAt { depot: string; cl: number }
@@ -30,6 +31,20 @@ export function firstFile(groups: ClGroup[]): FileAt | null {
 export function nextFile(groups: ClGroup[], from: FileAt): FileAt | null {
   const all = inOrder(groups), i = all.findIndex((at) => tickKey(at) === tickKey(from));
   return i < 0 ? null : all[i + 1] ?? null;
+}
+
+/** The file an address names, `path` being what follows "/r/:id"; null: none the page lists. The page's own names a file and
+ * a CL; an address from the full review (`open=file:…`, or `file` alone) names a file, shown in the CL it gives when
+ * that changed the file, else in the last one that did, whose text is the one it was about. */
+export function namedFile(groups: ClGroup[], path: string, q: URLSearchParams): FileAt | null {
+  const own = q.get("file"), cl = q.get("cl");
+  if (own !== null && cl !== null) return inOrder(groups).find((at) => at.depot === own && String(at.cl) === cl) ?? null;
+  const { place, open } = readAddress(path, q);
+  const file = own !== null ? { file: own } : open && "file" in open ? open : null;
+  if (!file) return null;
+  const has = inOrder(groups).filter((at) => at.depot === file.file);
+  const asked = "all" in file && file.all ? null : ("cl" in file && file.cl) || (place.kind === "cl" ? place.cl : null);
+  return has.find((at) => at.cl === asked) ?? has.reduce<FileAt | null>((last, at) => (last && last.cl > at.cl ? last : at), null);
 }
 
 /** The folder every file is under ("//depot/fw/"), which their names on the page leave out; "" when they share none. */
@@ -86,6 +101,27 @@ export function placeOf(c: Comment, files: ChangedFile[]): FileAt | null {
   // made on the combined diff: its new side is the last CL's text, its old side the first CL's
   return at(textCl(file.cls, side));
 }
+
+/** How many threads there are, and how many of them are open. */
+export interface Talk { n: number; open: number }
+
+export function talk(comments: Comment[]): Talk {
+  const roots = comments.filter((c) => c.parent_id === null);
+  return { n: roots.length, open: roots.filter((c) => !c.resolved).length };
+}
+
+/** The threads each file shows, by its `tickKey`. */
+export function talkAt(comments: Comment[], files: ChangedFile[]): Map<string, Talk> {
+  const at = new Map<string, Comment[]>();
+  for (const c of comments) {
+    const place = placeOf(c, files);
+    if (place) at.set(tickKey(place), [...(at.get(tickKey(place)) ?? []), c]);
+  }
+  return new Map([...at].map(([key, here]) => [key, talk(here)]));
+}
+
+/** "2 comments", or "2 comments, 1 open" when some are resolved. */
+export const talkText = ({ n, open }: Talk): string => `${n} comment${n === 1 ? "" : "s"}${open < n ? `, ${open} open` : ""}`;
 
 /** A root comment shown away from what it is about, which `about` says. */
 export interface Listed { root: Comment; about: string }
