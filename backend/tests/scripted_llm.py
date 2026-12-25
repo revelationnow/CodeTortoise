@@ -78,15 +78,26 @@ READ_TITLES = ["Long writes are refused and counted", "The logger gets a level",
 
 
 def read_step(user: str) -> str:
-    """Which call of the guided read a prompt is: "reasons", "batches", "opening", or the title of the batch to
+    """Which call of the guided read a prompt is: "reasons", "check", "batches", "opening", or the title of the batch to
     explain."""
     import re
     if user.startswith("Find out why"):
         return "reasons"
+    if user.startswith("Check each claim"):
+        return "check"
     if user.startswith("Group the changes"):
         return "batches"
     m = re.search(r"^THE BATCH: (.*)$", user, re.M)
     return m.group(1) if m else "opening"
+
+
+def confirmed(user: str) -> dict:
+    """A second look that finds nothing wrong, and no question answered."""
+    import re
+    return {"reasons": [{"id": i, "why": "It says so.", "text_ok": True, "kind_ok": True}
+                        for i in re.findall(r"^(R\d+) \| ", user, re.M)],
+            "questions": [{"id": i, "why": "It doesn't say.", "answered": False, "about_code": False}
+                          for i in re.findall(r"^(Q\d+) \| ", user, re.M)]}
 
 
 def _reasons(user: str) -> dict:
@@ -114,6 +125,8 @@ def read_answer(system: str, user: str) -> dict:
     step = read_step(user)
     if step == "reasons":
         return _reasons(user)
+    if step == "check":
+        return confirmed(user)
     if step == "batches":
         items: dict[str, list[str]] = {t: [] for t in reversed(READ_TITLES)}      # not in reading order
         for pid, row in re.findall(r"^ *([PX]\d+) \| (.*)$", user, re.M):

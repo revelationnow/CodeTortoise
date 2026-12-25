@@ -13,13 +13,14 @@ p4 client -i < $LAB/client.spec
 keep() { grep -v '^tests/resources/' ; }
 
 # What a changelist says of commit $1: its title, then the messages of the commits it merged (its own when it is no merge),
-# which tell why. Without the trailers that hold addresses.
+# which tell why. Without the trailers that hold addresses, but for who reported it, whose address goes.
 describe() {
   local to=$1
   if git rev-parse -q --verify "$1^2" >/dev/null; then to=$1^2; fi
   printf '%s (upstream %s)\n\n' "$(git log -1 --format=%s "$1")" "${1:0:9}"
   git log --reverse --no-merges --format='%an: %s%n%n%b' "$1^1..$to" | tr -d '\r' \
-    | sed -E '/^((signed-off|co-authored)-by:|[a-z-]+:.*<[^<> ]+@[^<> ]+>|cc:.*@)/Id' | cat -s
+    | sed -E -e '/^reported[a-z-]*-by:/I{s/ *[<(]?[^ <>()]+@[^ <>()]+[>)]?//g;/: *$/d}' \
+      -e '/^((signed-off|co-authored)-by:|[a-z-]+:.*<[^<> ]+@[^<> ]+>|cc:.*@)/Id' | cat -s
 }
 # The form of a new changelist that says what file $1 holds. A tab before each line keeps it from being read as a field.
 form() {

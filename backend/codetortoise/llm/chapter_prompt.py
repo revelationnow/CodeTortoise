@@ -302,7 +302,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
     keys = {ids[i].key: i for i in checks}
     rewritten = [flat(t) for t in facts.rewritten]
     rewritten = rewritten[:fitting(rewritten, room // 16)]
-    reasons = [f"{KIND_TOLD[r.kind]}: {flat(r.text)}" for r in facts.why]
+    reasons = [f"{KIND_TOLD[r.kind]}: {flat(r.text or r.quote)}" for r in facts.why]
     reasons = reasons[:fitting(reasons, room // 16)]
     said = [flat(k.text) for k in facts.unknown if k.kind != "untested"][:FEW]
     if untested := [function_of(k) for k in facts.unknown if k.kind == "untested"]:
@@ -374,7 +374,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
             out += ["", "THE PAGE ALREADY SAYS, so don't repeat it:", *said]
         out += ["", "KNOWN FOR CERTAIN (A; a list that is whole says nothing of what its places do):",
                 *([f"{a.id} | {flat(a.text)}" for a in covered] or ["nothing about all callers or readers"])]
-        own = [*texts, *(flat(r.text) for r in facts.why), *(t for _, rows, _ in cut for t in rows), *rewritten,
+        own = [*texts, *(flat(r.text or r.quote) for r in facts.why), *(t for _, rows, _ in cut for t in rows), *rewritten,
                *(flat(t) for c in causes for t in (c.at.text, c.when)), *facts.names.values()]
         for p, (_, rows, _) in zip(listed, lines_at, strict=False):
             own += [p.label, flat(p.at.text), flat(", ".join(p.args)), *rows]

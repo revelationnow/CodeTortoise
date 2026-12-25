@@ -2,12 +2,13 @@
 import json
 
 import pytest
-from scripted_llm import ScriptedLlm
+from scripted_llm import ScriptedLlm, confirmed, read_step
 
 from codetortoise.guided.model import Batch, BatchCl
 from codetortoise.guided.parts import Part, Run
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Refused
+from codetortoise.llm.passages import passage, written
 from codetortoise.llm.reasons import ASKED, find_reasons, prompt, why
 from codetortoise.llm.replies import Asker
 
@@ -52,11 +53,25 @@ def _answer(**entries):
     return {"changelists": [{"cl": cl, **base, **entries.get(f"cl{cl}", {})} for cl in TEXTS]}
 
 
-def _find(*answers, texts=TEXTS, parts=PARTS, runs=RUNS, **kw):
+def _find(*answers, texts=TEXTS, parts=PARTS, runs=RUNS, judge=confirmed, context="", **kw):
+    """`judge`: what the second look answers to its prompt. The first one's prompts are in `.asked`, its in `.judged`."""
     left = list(answers)
-    llm = ScriptedLlm(lambda system, user: left.pop(0) if len(left) > 1 else left[0])
-    found, notes = find_reasons(Asker(llm), parts, runs, texts, "", **kw)
+    llm = ScriptedLlm(lambda system, user: judge(user) if read_step(user) == "check" else
+                      left.pop(0) if len(left) > 1 else left[0])
+    found, notes = find_reasons(Asker(llm), parts, runs, texts, context, **kw)
+    llm.asked = [p for p in llm.prompts if read_step(p) == "reasons"]
+    llm.judged = [p for p in llm.prompts if read_step(p) == "check"]
     return {c.cl: c for c in found}, notes, llm
+
+
+def _judge(**said):
+    """A second look that confirms all but what is given by id: R1={"text_ok": False}."""
+    def judge(user):
+        out = confirmed(user)
+        for v in (*out["reasons"], *out["questions"]):
+            v.update(said.get(v["id"], {}))
+        return out
+    return judge
 
 
 def _wrong(entry, cl=10, slot="reasons"):
@@ -68,7 +83,7 @@ def _wrong(entry, cl=10, slot="reasons"):
     if kept:
         assert notes == [], notes
         return ""
-    assert len(llm.prompts) == 2 and set(found) == set(TEXTS)
+    assert len(llm.asked) == 2 and set(found) == set(TEXTS)
     [note] = notes
     return note
 
@@ -77,16 +92,18 @@ def _wrong(entry, cl=10, slot="reasons"):
 def test_a_reason_is_kept_with_its_exact_words_and_its_parts():
     found, notes, llm = _find(_answer(cl10={"reasons": [HANG, SAW, {**LOST, "parts": ["P1"]}]}))
     [trigger, noticed, problem] = found[10].reasons
-    assert (trigger.cl, trigger.kind, trigger.text, trigger.quote) == (10, "trigger", HANG["text"], HANG["quote"])
+    assert (trigger.cl, trigger.kind, trigger.text, trigger.quote) == (
+        10, "trigger", HANG["text"], "A customer reported that version 1.9.1 hangs when a line is longer than 64 bytes.")
     assert (noticed.kind, problem.kind) == ("noticed", "problem")
     assert trigger.parts == ["P1", "P2"] and problem.parts == ["P1"]      # none named: all the changelist's
-    assert (notes, len(llm.prompts)) == ([], 1) and found[10].questions == []
+    assert (notes, len(llm.asked)) == ([], 1) and found[10].questions == []
 
 
 @pytest.mark.parametrize("quote, reason", [
     ("hangs when a line is\nlonger than 64 bytes", ""), ("hangs  when a line is longer than 64 bytes", ""),
-    ("A customer complained that it hangs", "isn't in"), ("reported that", "3 words"), ("", "quotes nothing"),
-    ("ustomer reported that version 1.9.1 hang", "isn't in")])
+    ("A customer complained that it hangs", "isn't, word for word"), ("reported that", "3 words"), ("", "quotes nothing"),
+    ("ustomer reported that version 1.9.1 hang", "isn't, word for word"),
+    ("refuse long writes A customer reported", "isn't, word for word")])
 def test_a_quote_has_to_be_in_the_description(quote, reason):
     got = _wrong({**HANG, "quote": quote})
     assert (reason in got) and bool(got) == bool(reason), got
@@ -105,10 +122,6 @@ def test_a_very_short_description_is_quoted_whole():
     ({"text": "A customer reported the hang fixed in 4be1c0b."}, "4be1c0b"),
     ({"text": "A customer named Robin reported that it hangs."}, "Robin"),
     ({"text": "A customer reported that `uart_flush` hangs."}, "uart_flush"),
-    ({"text": "A tester reported that version 1.9.1 hangs."}, "tester"),
-    ({"text": "A customer reported a crash in version 1.9.1."}, "crash"),
-    ({"text": "Three customers reported that version 1.9.1 hangs."}, "Three"),
-    ({"text": "Something else entirely happened."}, "words you quote"),
     ({"text": ""}, "no text"), ({"kind": "motive"}, "kind"), ({"source": "guess"}, "source"),
     ({"parts": ["P9"]}, "P9"), ({"parts": ["P3"]}, "P3"),
     ({"text": "A customer reported that `uart_send` hangs on lines over 64 bytes."}, ""),
@@ -118,27 +131,18 @@ def test_nothing_in_a_reason_is_made_up(change, reason):
     assert (reason in got) and bool(got) == bool(reason), got
 
 
-@pytest.mark.parametrize("entry, ok", [
-    (SAW, True), (_reason("A customer noticed the hang.", HANG["quote"], "noticed"), True),
-    (_reason("Dana Whitfield noticed the long writes.", "Dana Whitfield: uart: refuse long writes", "noticed"), False),
-    (_reason("Dana Whitfield noticed that a customer hit a hang.", HANG["quote"], "noticed"), False),
-    (_reason("The author noticed that version 1.9.1 hangs.", HANG["quote"], "noticed"), False)])
-def test_whoever_wrote_the_message_is_not_by_that_who_noticed(entry, ok):
-    assert (_wrong(entry) == "") is ok
-
-
 def test_a_long_or_unstylish_reason_is_asked_for_again_then_kept():
     long = {**HANG, "text": "A customer reported that version 1.9.1 hangs " + "when a line is longer than 64 bytes " * 4 + "."}
     found, notes, llm = _find(_answer(cl10={"reasons": [long]}))
-    assert found[10].reasons[0].text == long["text"] and len(llm.prompts) == 2 and notes == []
-    assert "30 words" in llm.prompts[1]
+    assert found[10].reasons[0].text == long["text"] and len(llm.asked) == 2 and notes == []
+    assert "30 words" in llm.asked[1]
     found, _, _ = _find(_answer(cl10={"reasons": [long]}), {"changelists": [{"cl": 10, "reasons": [HANG]}]})
     assert [r.text for r in found[10].reasons] == [HANG["text"]] and set(found) == set(TEXTS)
 
 
 @pytest.mark.parametrize("quote, cl, part, ok", [
     ("lines vanished on slow boards", 11, "P3", True), ("The boot log lost lines", 11, "P3", True),
-    ("when the buffer was full", 11, "P3", True), ("dropped++; // lines vanished on slow boards", 11, "P3", True),
+    ("when the buffer was full", 11, "P3", True), ("dropped++; // lines vanished on slow boards", 11, "P3", False),
     ("void test_refuses_long_write(void)", 12, "X1", True),
     ("if (n > 64) return -2;", 10, "P1", False),           # what the code does is no reason
     ("lines vanished on slow boards", 10, "P1", False)])
@@ -147,6 +151,135 @@ def test_a_reason_from_the_code_is_what_somebody_wrote_there(quote, cl, part, ok
             12: "A test asks for refusing a long write."}[cl]
     entry = _reason(text, quote, "problem", "code", [part])
     assert (_wrong(entry, cl) == "") is ok
+
+
+# ------------------------------------------------------------------ the whole sentence
+FAR = """net: limit the queue
+
+No customer has reported
+this. The retry loop never crashed in the field, but it could.
+
+1. We don't think that the queue
+64. grows, e.g. under load, in practice. See net.c (Robin said so. We didn't
+check.) and J. Doe's note on 1.9.1. It works.
+2. It is `a. b` here
+- as far as we know
+- and more"""
+
+
+@pytest.mark.parametrize("quote, whole", [
+    ("customer has reported this", "No customer has reported this."),
+    ("retry loop never crashed", "The retry loop never crashed in the field, but it could."),
+    ("reported this. The retry", "No customer has reported this. The retry loop never crashed in the field, but it could."),
+    ("limit the queue", "net: limit the queue"), ("limit the queue No customer", ""),
+    ("queue 64. grows, e.g. under load", "We don't think that the queue 64. grows, e.g. under load, in practice."),
+    ("We didn't check", "See net.c (Robin said so. We didn't check.) and J. Doe's note on 1.9.1."),
+    ("note on 1.9.1", "See net.c (Robin said so. We didn't check.) and J. Doe's note on 1.9.1."),
+    ("b` here", "It is `a. b` here"), ("as we know", "as far as we know"), ("customer has seen this", "")])
+def test_a_quote_is_widened_to_what_was_said(quote, whole):
+    assert passage(FAR, quote) == whole and passage(FAR.replace("\n", "\r\n"), quote) == whole
+
+
+@pytest.mark.parametrize("rows, quote, whole", [
+    (["x = 1; // No board", "// lost lines so far.", "y();"], "lost lines so far", "No board lost lines so far."),
+    (["/*", " * We never saw", " * that it hangs.", " */", "f();"], "saw that it hangs", "We never saw that it hangs."),
+    (["   never saw that it hangs. */", "f();"], "saw that it hangs", "never saw that it hangs."),
+    ([" * We never saw", " * that it hangs."], "that it hangs", "We never saw that it hangs."),
+    (['log("the buffer // was full");'], "buffer // was full", 'log("the buffer // was full");'),
+    (["*p = n + 1;"], "p = n + 1", ""), (["f(n, 64);"], "f(n, 64)", "")])
+def test_a_quote_from_code_is_widened_to_its_comment_or_line(rows, quote, whole):
+    assert written(Run(path="a.c", side="after", first=1, last=len(rows), cl=1, part="P1", rows=rows), quote) == whole
+
+
+# ------------------------------------------------------------------ the second look
+CRASH = "Dana Whitfield: net: fix crash found by the fuzzer"
+AUDIT = "Robin Vale: log: fix a leak on close\n\nA customer reported it after an audit."
+CODE = _part("X9", 10, "tests/test_net.c", "", ["    check(net_send(65) == -2);", "/* returns -2 for long lines */"])
+
+
+@pytest.mark.parametrize("text, entry, shown", [
+    ("No customer has reported this. The retry loop never crashed in the field, but it could.",
+     _reason("A customer has reported this.", "customer has reported this"), "No customer has reported this."),
+    ("No customer has reported this. The retry loop never crashed in the field, but it could.",
+     _reason("The retry loop crashed in the field.", "crashed in the field", "problem"),
+     "The retry loop never crashed in the field, but it could."),
+    ("We don't think that the queue overflows in practice.",
+     _reason("The queue overflows in practice.", "the queue overflows in practice", "problem"),
+     "We don't think that the queue overflows in practice."),
+    (CRASH, _reason("Dana Whitfield found the crash.", "Dana Whitfield: net: fix crash found", "noticed"), CRASH),
+    (CRASH, _reason("Dana Whitfield reported a crash in the retry.", "Dana Whitfield: net: fix crash"), CRASH),
+    (CRASH, _reason("The support team found the crash.", "crash found by the fuzzer", "noticed"), CRASH),
+    (AUDIT, _reason("Robin Vale reported the leak.", "Robin Vale: log: fix a leak on close", "noticed"), AUDIT.split("\n")[0]),
+    ("The queue now holds at most 64 entries",
+     _reason("The queue lost entries under heavy load.", "queue now holds at most 64", "problem"),
+     "The queue now holds at most 64 entries"),
+    ("The queue now holds at most 64 entries",
+     _reason("The queue grew without a limit and used up all memory.", "queue now holds at most 64", "problem"),
+     "The queue now holds at most 64 entries"),
+    ("A customer reported that version 1.9.1 hangs", _reason("A customer reported that version 1.9.1 loses all data.",
+     "customer reported that version 1.9.1"), "A customer reported that version 1.9.1 hangs"),
+    ("net: x", _reason("Long writes return -2 in `net_send`.", "check(net_send(65) == -2)", source="code"),
+     "check(net_send(65) == -2);"),
+    ("net: x", _reason("Long lines return -2.", "returns -2 for long lines", source="code"),
+     "returns -2 for long lines"),
+    ("net: add a limit to the queue", _reason("The queue needed a limit.", "add a limit to the queue"),
+     "net: add a limit to the queue")])
+def test_what_the_second_look_refuses_is_not_told(text, entry, shown):
+    """The reviewer's examples: every word of each is in its source, so only somebody who reads it can tell."""
+    kw = {"texts": {10: text}, "parts": [CODE[0]], "runs": [CODE[1]]}
+    answer = {"changelists": [{"cl": 10, "reasons": [entry]}]}
+    found, notes, llm = _find(answer, **kw, judge=_judge(R1={"kind_ok": False, "why": "It denies it."}))
+    assert len(llm.asked) == 1 and found[10].reasons == [] and any("It denies it." in n for n in notes)
+    assert f"R1 | {entry['kind']} | {entry['text']}\n" in llm.judged[0] and f"  > {shown}\n" in llm.judged[0]
+    assert [q.text for q in found[10].questions] == [ASKED] and not found[10].unsure
+    found, _, _ = _find(answer, **kw, judge=_judge(R1={"text_ok": False}))
+    assert [(r.text, r.quote) for r in found[10].reasons] == [("", shown)]
+
+
+@pytest.mark.parametrize("verdict", [
+    [], [{"id": "R2", "text_ok": True, "kind_ok": True}], [{"id": "R1", "text_ok": "yes", "kind_ok": 1}],
+    [{"id": "R1", "text_ok": True, "kind_ok": ok} for ok in (True, False)]])
+def test_a_verdict_that_is_missing_or_unclear_confirms_nothing(verdict):
+    found, notes, llm = _find({"changelists": [{"cl": 10, "reasons": [HANG]}]}, texts={10: BODY},
+                              judge=lambda user: {"reasons": verdict, "questions": [{"id": "Q1"}]})
+    assert found[10].reasons == [] and len(llm.judged) == 1 and notes
+
+
+def test_the_second_look_is_not_told_how_the_first_was_made():
+    _, _, llm = _find(_answer(cl10={"reasons": [HANG]}))
+    said = llm.judged[0]
+    assert "> longer than 64 bytes. We noticed in review that nothing checks the length." in said.splitlines()
+    assert "uart_send" not in said and "customer reported that version 1.9.1 hangs when a line is longer" in said
+    assert "CL 12" not in said                              # nobody wrote anything, so there is nothing to check
+
+
+@pytest.mark.parametrize("fails", ["the call", "the budget"])
+def test_reasons_nobody_could_check_are_not_shown(fails):
+    def answer(system, user):
+        if read_step(user) == "check":
+            return LlmError("no answer")
+        if fails == "the budget":
+            asker.stopped = "AI budget: spent"
+        return _answer(cl10={"reasons": [HANG]})
+    asker = Asker(ScriptedLlm(answer))
+    found, notes = find_reasons(asker, PARTS, RUNS, TEXTS, "")
+    assert found == [] and len(notes) == 1 and "couldn't be checked" in notes[0]
+    assert ("no answer" if fails == "the call" else "AI budget: spent") in notes[0]
+
+
+def test_reasons_that_rest_on_the_same_words_are_one_about_all_their_parts():
+    two = [{**HANG, "parts": ["P1"]}, {**HANG, "text": "Version 1.9.1 hangs.", "quote": "version 1.9.1 hangs", "parts": ["P2"]}]
+    found, _, _ = _find(_answer(cl10={"reasons": two}), judge=_judge(R1={"text_ok": False}))
+    [one] = found[10].reasons
+    assert (one.text, one.parts) == ("Version 1.9.1 hangs.", ["P1", "P2"])
+
+
+def test_a_look_that_lost_a_reason_is_unsure():
+    lost = {**HANG, "quote": "a customer said that it hangs"}
+    found, _, _ = _find(_answer(cl10={"reasons": [lost]}, cl11={"reasons": [{**lost, "source": "code"}]}))
+    assert found[10].unsure and not found[11].unsure and "couldn't be confirmed" in found[10].found()
+    found, _, _ = _find(_answer(), judge=_judge(Q1={"answered": True}))
+    assert found[10].unsure and found[10].questions == []
 
 
 # ------------------------------------------------------------------ what the creator would be asked
@@ -168,28 +301,56 @@ def test_only_a_persons_words_answer_the_question():
 @pytest.mark.parametrize("text, reason", [
     (ASK_10["text"], ""), ("What made you touch the logger now?", ""),
     ("Who asked you to count the drops in the logger?", ""), ("How did you notice the logger's drops?", ""),
-    ("What does `logger_write` do when the buffer is full?", "what the code does"),
     ("What made you change the logger? Who found it?", "one thing"), ("Tell us about the logger.", "one thing"),
-    ("What made you update the scheduler?", "names nothing"), ("Did Robin ask for the logger count?", "Robin"),
-    ("What about it?", "names nothing")])
+    ("Did Robin ask for the logger count?", "Robin")])
 def test_a_question_is_one_plain_question_about_the_change(text, reason):
     got = _wrong({"text": text, "about": "trigger"}, 11, "questions")
     assert (reason in got) and bool(got) == bool(reason), got
 
 
-def test_what_the_description_answers_is_not_asked():
-    ask = {"text": "What made you refuse long writes in the uart?", "about": "trigger"}
-    found, notes, llm = _find(_answer(cl10={"reasons": [HANG], "questions": [ask]}))
-    assert found[10].questions == [] and len(llm.prompts) == 2 and "already answers" in llm.prompts[1]
+def test_only_the_second_look_says_what_is_answered():
+    """An update that lists what it contains, and why its follow-ups were made, doesn't say why it was made now."""
+    text = """deps: update reftable
+
+Dana Whitfield: reftable: update to 1.9.1
+
+This brings a new block format and 3 fixes.
+
+Dana Whitfield: tests: adapt to the new names
+
+The new version renamed `block_init`, so the tests no longer compiled."""
+    why = _reason("The new version renamed `block_init`.", "The new version renamed `block_init`", parts=["P2"])
+    ask = {"text": "What made you update reftable now: a bug you hit, or routine maintenance?", "about": "trigger"}
+    answer = {"changelists": [{"cl": 10, "reasons": [why], "questions": [ask]}]}
+    found, _, llm = _find(answer, texts={10: text})
+    assert [q.text for q in found[10].questions] == [ask["text"]] and found[10].reasons and len(llm.prompts) == 2
+    assert "What an update contains" in llm.judged[0]
+    found, _, _ = _find(answer, texts={10: text}, judge=_judge(Q1={"answered": True}))
+    assert found[10].questions == []
+
+
+def test_a_question_for_code_is_dropped_and_one_of_our_own_asked():
+    found, _, _ = _find({"changelists": [{"cl": 11, "questions": [ASK_10]}]}, texts={11: TEXTS[11]},
+                        judge=_judge(Q1={"about_code": True}))
+    assert [q.text for q in found[11].questions] == [ASKED]
+
+
+def test_what_the_owner_says_is_not_asked_again():
+    found, _, llm = _find({"changelists": [{"cl": 11}]}, texts={11: "net: add a limit to the queue"},
+                          context="A customer hit an endless queue, so we limit it.", judge=_judge(Q1={"answered": True}))
+    assert found[11].questions == [] and f"Q1 | {ASKED}" in llm.judged[0] and "> A customer hit an endless queue" in llm.judged[0]
 
 
 def test_at_most_6_reasons_and_2_questions():
-    many = [{**HANG, "quote": q} for q in ("A customer reported that", "customer reported that version", "that version 1.9.1 hangs",
-            "reported that version 1.9.1", "customer reported that", "version 1.9.1 hangs when", "1.9.1 hangs when a line")]
+    many = [{**HANG, "quote": q} for q in ("A customer reported that", "that version 1.9.1 hangs", "when a line is longer")]
     asks = [{"text": f"What made you {w} the logger now?", "about": a}
             for w, a in (("touch", "trigger"), ("review", "noticed"), ("change", "problem"))]
     found, _, _ = _find(_answer(cl10={"reasons": many}, cl11={"questions": asks}))
-    assert len(found[10].reasons) == 6 and len(found[11].questions) == 2
+    assert len(found[10].reasons) == 1 and len(found[11].questions) == 2
+    long = "\n".join(f"- Case {i} hung the logger." for i in range(8))
+    found, _, _ = _find({"changelists": [{"cl": 10, "reasons": [
+        _reason("It hung.", f"Case {i} hung the logger") for i in range(8)]}]}, texts={10: long})
+    assert len(found[10].reasons) == 6
     found, _, _ = _find(_answer(cl11={"questions": asks[1:]}))
     assert [q.about for q in found[11].questions] == ["trigger", "noticed"] and found[11].questions[0].text == ASKED
 
@@ -216,7 +377,7 @@ def test_a_description_is_cut_only_when_nothing_else_can_give_way():
     small = prompt(PARTS, RUNS, {10: long}, "", len(whole.text) - 3000)
     assert len(small.text) <= len(whole.text) - 3000 and small.left_out == ["CL 10"]
     found, notes, _ = _find(_answer(), texts={10: long}, limit=len(whole.text) - 3000)
-    assert any("CL 10" in n and "cut short" in n for n in notes)
+    assert any("CL 10" in n and "cut short" in n for n in notes) and found[10].unsure
 
 
 def test_a_changelist_the_answer_forgets_is_asked_for_again_with_its_reasons():
@@ -224,7 +385,7 @@ def test_a_changelist_the_answer_forgets_is_asked_for_again_with_its_reasons():
     first["changelists"] = first["changelists"][1:]
     bad = {**LOST, "quote": "the hardware lost the whole line"}
     found, notes, llm = _find(first, {"changelists": [{"cl": 10, "reasons": [HANG, bad]}]})
-    assert [r.text for r in found[10].reasons] == [HANG["text"]] and len(llm.prompts) == 2 and "CL 10" in llm.prompts[1]
+    assert [r.text for r in found[10].reasons] == [HANG["text"]] and len(llm.asked) == 2 and "CL 10" in llm.asked[1]
     found, notes, _ = _find(first)                          # nobody looked, so nothing is said of it
     assert set(found) == {11, 12, 13} and any("CL 10" in n for n in notes)
 

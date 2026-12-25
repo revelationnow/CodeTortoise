@@ -274,6 +274,29 @@ def test_a_change_nobody_explained_says_so_and_what_would_be_asked():
     assert "No reason given." in said and "would be asked" not in said
 
 
+def test_a_reason_of_other_parts_only_is_told_as_that():
+    found = [ClReasons(cl=7, reasons=[HANG], questions=[ASK_7]), ClReasons(cl=8)]
+    said = _flat(_chapter(render(_explained([], found), "t")).text)
+    assert "CL 7's description gives a reason only for other parts of it." in said and "No reason given." not in said
+    found = [ClReasons(cl=7, reasons=[FOUND, LOST_IT]), ClReasons(cl=8)]      # neither says why, in somebody's words
+    assert "No reason given." in _flat(_chapter(render(_explained([], found), "t")).text)
+
+
+def test_a_look_that_missed_something_does_not_say_that_no_reason_is_given():
+    found = [ClReasons(cl=7, unsure=True, questions=[ASK_7]), ClReasons(cl=8)]
+    root = _tree(render(_explained([], found), "t"))
+    said = _flat(_chapter(render(_explained([], found), "t")).text)
+    assert "The description may give a reason, but it couldn't be confirmed." in said and "No reason given." not in said
+    assert "couldn't be confirmed." in _flat(root.one("section", "creator").text)
+    assert "couldn't be confirmed" not in _flat(_chapter(render(_explained([HANG], found), "t")).text)
+
+
+def test_a_passage_without_a_text_speaks_for_itself():
+    ch = _chapter(render(_explained([_why("trigger", "")], [ClReasons(cl=7), ClReasons(cl=8)]), "t"))
+    row = ch.one("ul", "reasons")
+    assert "What triggered it“its exact words”" in _flat(row.text) and not list(row.all("p", "ai"))
+
+
 @pytest.mark.parametrize("found", [[], [ClReasons(cl=7, questions=[ASK_7])]])
 def test_a_reason_nobody_looked_for_is_not_said_to_be_missing(found):
     said = _flat(_chapter(render(_explained([], found), "t")).text)

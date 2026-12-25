@@ -26,7 +26,7 @@ from codetortoise.guided.places import Cause, Place, complete, count_users, find
 from codetortoise.guided.running import alone
 from codetortoise.index.symbols import iter_source_files
 from codetortoise.llm import batches as grouping
-from codetortoise.llm import chapter_prompt, chapters, opening
+from codetortoise.llm import chapter_prompt, chapters, opening, reason_check
 from codetortoise.llm import reasons as motives
 from codetortoise.llm.batches import by_story, make_batches
 from codetortoise.llm.chapters import plain_chapter, write_chapter
@@ -336,7 +336,9 @@ def dry_run(svc: Services, rid: int, say: Callable[[str], None] = print) -> None
         say(f"{p.id}  {cls}  {', '.join(p.files)}" + (f": {', '.join(p.names)}" if p.names else ""))
     first = len(grouping.prompt(c.parts, c.ss, c.ps, c.runs, c.cls_text, c.context, limit)[0])
     asked = len(motives.prompt(c.parts, c.runs, c.cls_text, c.context, limit).text)
-    say(f"{len(c.parts)} parts; the prompt on the reasons has {asked} characters, the batching prompt has {first} characters")
+    checked = len(reason_check.prompt([reason_check.Claims(n, [], []) for n in sorted(c.cls_text)], c.cls_text, c.context, limit))
+    say(f"{len(c.parts)} parts; the prompt on the reasons has {asked} characters, the one that checks them {checked} and what "
+        f"was found, the batching prompt has {first} characters")
     batches = by_story(c.parts, c.ss, c.runs, c.reach, c.uses, c.cls_text)
     if not batches:
         return
@@ -344,10 +346,11 @@ def dry_run(svc: Services, rid: int, say: Callable[[str], None] = print) -> None
     each = [len(chapter_prompt.prompt(f, limit).text) for f in facts]
     last = len(opening.prompt(_opening_facts(c, batches, [plain_chapter(f) for f in facts], facts), limit).text)
     last = min(limit, last + CHAPTER_CHARS * len(batches))
-    fixed = [(motives.SYSTEM, motives.Answer), (grouping.SYSTEM, grouping.Answer),
+    fixed = [(motives.SYSTEM, motives.Answer), (reason_check.SYSTEM, reason_check.Answer),
+             (grouping.SYSTEM, grouping.Answer),
              *[(chapter_prompt.SYSTEM, chapters.Answer)] * len(each), (opening.SYSTEM, opening.Answer)]
-    total = asked + first + sum(each) + last + sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
-    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 3} calls; the "
+    total = asked + checked + first + sum(each) + last + sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
+    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 4} calls; the "
         f"{len(each)} chapter prompts have {sum(each)} characters ({min(each)} to {max(each)}), the opening's about {last}")
     say(f"about {round(total / TOKEN_CHARS, -2):.0f} input tokens with instructions, if every answer is right at once; answers are "
         "not counted")

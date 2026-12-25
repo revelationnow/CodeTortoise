@@ -34,8 +34,8 @@ class Reason(BaseModel):
     """One thing that made somebody want a change, with the words it rests on: code has found them in their source."""
     cl: int                           # whose description or lines these are
     kind: Literal["trigger", "noticed", "problem"]
-    text: str
-    quote: str                        # exact, but on one line
+    text: str                         # "": the passage doesn't say quite what the text did, so it speaks for itself
+    quote: str                        # the whole sentence, or comment, exact but on one line
     source: Literal["description", "code"]
     parts: list[str]                  # the changelist's parts it is about
 
@@ -56,6 +56,11 @@ class ClReasons(BaseModel):
     reasons: list[Reason] = Field(default_factory=list)
     questions: list[Ask] = Field(default_factory=list)
     plain: bool = False               # it explains itself, such as a typo
+    unsure: bool = False              # its description may hold a reason that couldn't be read, or wasn't confirmed
+
+    def given(self) -> bool:
+        """Whether its description says why, of any of its parts."""
+        return any(r.source == "description" and r.kind != "noticed" for r in self.reasons)
 
     def found(self) -> str:
         """What was found, in a line."""
@@ -64,6 +69,8 @@ class ClReasons(BaseModel):
             return ", ".join(told[0].lower() + told[1:] for k, told in KIND_TOLD.items() if k in there)
         said = [f"{where}: {told}" for source, where in (("description", "in its description"), ("code", "inferred from the code"))
                 if (told := kinds(source))]
+        if self.unsure and not said:
+            return "the description may give a reason, but it couldn't be confirmed"
         return "; ".join(said) or ("no reason found, but it explains itself" if self.plain else "no reason found")
 
 

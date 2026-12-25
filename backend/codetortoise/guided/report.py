@@ -620,11 +620,12 @@ class _Chapter:
 
     def exists(self) -> str:
         """Why the change exists: a person's words, then what was read from the code. That no reason is given is said only
-        when somebody looked in every description of the batch."""
+        when every description of the batch was read whole, and has none that wasn't confirmed or that is about other parts."""
         def rows(mine: list[Reason]) -> str:
             out = []
             for kind, some in groupby(mine, key=lambda r: r.kind):
-                said = "".join(f'<p class="ai">{_prose(r.text)}</p><p class="quote">“{_e(r.quote)}” <span>'
+                said = "".join((f'<p class="ai">{_prose(r.text)}</p>' if r.text else "")
+                               + f'<p class="quote">“{_e(r.quote)}” <span>'
                                f"{f'CL {r.cl}&#x27;s description' if r.source == 'description' else f'CL {r.cl}, changed lines'}"
                                "</span></p>" for r in some)
                 out.append(f"<li><b>{KIND_TOLD[kind]}</b>{said}</li>")
@@ -634,7 +635,12 @@ class _Chapter:
         if not {r.kind for r in people} & {"trigger", "problem"} and self.b.cls and all(c.cl in self.found for c in self.b.cls):
             asks = [sorted(self.found[c.cl].questions, key=lambda q: q.about != "trigger")[:1] for c in self.b.cls]
             asks = list(dict.fromkeys(q.text for some in asks for q in some))
-            out = "<p><b>No reason given.</b></p>" + "".join(_question(t, "The creator would be asked: ") for t in asks[:ASKS])
+            mine = [self.found[c.cl] for c in self.b.cls]
+            said = [f"CL {c.cl}'s description gives a reason only for other parts of it." for c in mine if c.given()]
+            if any(c.unsure for c in mine):
+                said.append("The description may give a reason, but it couldn't be confirmed.")
+            out = "".join(f"<p><b>{_e(t)}</b></p>" for t in said or ["No reason given."])
+            out += "".join(_question(t, "The creator would be asked: ") for t in asks[:ASKS])
             if len(asks) > ASKS:
                 out += f'<p class="s muted">and {_many(len(asks) - ASKS, "more question")}, listed near the top of this page</p>'
         out += rows(people) + (f"<h4>Inferred from the code</h4>{rows(code)}" if code else "")

@@ -230,7 +230,8 @@ def test_a_merge_is_submitted_with_the_words_of_its_commits(tmp_path):
     write(up, "a.c", "int a, b;\n")
     commit(up, "a: add 'b' & \"c\"\n\n#1234 says it hangs: `x` $HOME \\\\ %s\n\n# not a comment\nReported in review.\n\n"
                "Signed-off-by: Robin Doe <r@example.com>\nCo-authored-by: Sam\nCC: sam@example.com\n"
-               "Reviewed-by: Sam <s@example.com>")
+               "Reviewed-by: Sam <s@example.com>\nReported-by: Kim Low <kim@example.com>\nReported-by: <x@example.com>\n"
+               "Reported-and-tested-by: Ash (ash@example.com)\nreported-by: y@example.com")
     write(up, "a.c", "int a, b, c;\n")
     commit(up, "a: add c")
     git(up, "checkout", "-q", "main")
@@ -252,6 +253,7 @@ def test_a_merge_is_submitted_with_the_words_of_its_commits(tmp_path):
         assert all(row.startswith("\t") for row in text.splitlines() if row)
         return "\n".join(row[1:] for row in text.splitlines()).strip()
     assert said(2) == (f"Merge pull request #7 from x/topic (upstream {merge[:9]})\n\nRobin Doe: a: add 'b' & \"c\"\n\n"
-                       "#1234 says it hangs: `x` $HOME \\\\ %s\n\n# not a comment\nReported in review.\n\nRobin Doe: a: add c")
+                       "#1234 says it hangs: `x` $HOME \\\\ %s\n\n# not a comment\nReported in review.\n\n"
+                       "Reported-by: Kim Low\nReported-and-tested-by: Ash\n\nRobin Doe: a: add c")
     assert said(3) == f"Drop them (upstream {alone[:9]})\n\nRobin Doe: Drop them\n\nNobody used them."
     assert [row.split("\t")[0] for row in (lab / "cls.tsv").read_text().splitlines()] == ["cl", "2", "3"]
