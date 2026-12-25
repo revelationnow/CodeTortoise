@@ -66,6 +66,10 @@ _LEAVES = re.compile(r"\b(return|goto|break|continue|throw|co_return|asm|__asm__
 _DECIDES = re.compile(r"\b(if|else|for|switch|case|default)\b|\bwhile\b(?!\s*\(\s*(0|false)\s*\))")
 # An assignment, ++, --, or an address taken (`&` with nothing before it to be the other operand of).
 _MAY_WRITE = re.compile(r"(?<![=!<>])=(?!=)|<<=|>>=|\+\+|--|\basm\b|__asm__|##|(?<![\w\]&])\s*(?<!\w )&(?!&)")
+# A return type spelled as a number, bool or pointer; the facts don't say what any other name stands for.
+_BUILTIN = re.compile(r"(const |volatile |unsigned |signed |long |short )*(char|short|int|long|unsigned|signed|float|double|bool"
+                      r"|_Bool|wchar_t|(std::)?(u?int(_fast|_least)?(8|16|32|64)_t|s?size_t|ptrdiff_t|u?int(ptr|max)_t))"
+                      r"|[^&()]*\*( ?const)?")
 _CALLED = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 _NO_CALL = {"sizeof", "alignof", "_Alignof", "defined", "while", "if", "for", "switch", "decltype", "typeof", "__typeof__"}
 _QUOTED = re.compile(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*', re.S)
@@ -251,7 +255,10 @@ class _Code:
     def _unseen(self) -> set[int]:
         """The lines of constant returns clang didn't report of the functions it parsed whole: it gives each value's first
         line, so one standing before that isn't compiled either. None in a header, which files may read differently."""
-        if not self.parsed or is_header(self.path):
+        # C makes nothing but a number or pointer of a constant; in C++ a class's constructor may take it, and then clang's
+        # facts don't call it a constant
+        fns = [f for f in self.parsed if self.path.endswith(".c") or _BUILTIN.fullmatch(f.return_type)]
+        if not fns or is_header(self.path):
             return set()
         out = set()
         for r in _within(self.tree.root_node, {"return_statement"}):
@@ -259,7 +266,7 @@ class _Code:
             if (n := _integer(said)) is None or not said[-1:].isalnum() or said[-1:] in "uUlL":
                 continue
             line = self.point(r.start_point)[0]
-            for f in self.parsed:
+            for f in fns:
                 if f.start_line <= line <= f.end_line and line < f.return_lines.get(str(n[0]), f.end_line + 1):
                     out.add(line)
         return out
@@ -658,11 +665,14 @@ class _Look:
 
     def may_write(self, path: str, name: str, over: tuple[str, ...] = ()) -> bool:
         """Whether a macro may change a variable: unless each definition found, and those of the macros it names, holds no
-        assignment, call or address taken."""
+        assignment, call or address taken, nor is but a variable's name."""
         known = self.macros(path)
         if name not in known or len(over) > 8:
             return True
         for params, body in known[name]:
+            alone = body.strip(" \t()")                     # `#define ALIAS n`: `ALIAS = 1` writes n
+            if _NAME.fullmatch(alone) and alone not in known:
+                return True
             if _MAY_WRITE.search(body) or set(_CALLED.findall(body)) - _NO_CALL - set(known):
                 return True
             for n in set(_NAME.findall(body)) - set(_NAME.findall(params)) - {name, *over}:

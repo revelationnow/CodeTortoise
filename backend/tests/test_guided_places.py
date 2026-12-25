@@ -513,7 +513,9 @@ def test_a_cause_says_what_decides_whether_it_runs(tmp_path, body, when, conditi
     ("#define LOW 1\n#define MASK (LOW & 3)", "other = MASK;", True), ("#define TWICE(x) ((x) + (x))", "other = TWICE(2);", True),
     ("#define SETN n = 100", "SETN;", False), ("#define GROW (n += 100)", "GROW;", False), ("#define UP n++", "UP;", False),
     ("#define VIA fix(&n)", "VIA;", False), ("#define AT (&n)", "*AT = 100;", False),
-    ("#define SETN n = 100\n#define ALSO SETN", "ALSO;", False)])
+    ("#define SETN n = 100\n#define ALSO SETN", "ALSO;", False), ("#define ALIAS n", "ALIAS = 100;", False),
+    ("#define ALIAS (n)", "ALIAS++;", False), ("#define SAME(x) x", "SAME(n) = 100;", False),
+    ("#define LOW 1\n#define ALSO LOW", "other = ALSO;", True)])
 def test_only_a_macro_that_may_write_keeps_a_cause_from_being_ruled_out(tmp_path, macro, row, ruled):
     text = f"{macro}\nint other;\nvoid fix(int *);\nint send(int n)\n{{\n    {row}\n%s    return 0;\n}}\n"
     s = _ws(tmp_path, ["send"], {**CALLER, "a/send.c": text % ""}, {"a/send.c": text % LONG_BODY})
@@ -878,3 +880,28 @@ def test_a_constant_return_the_build_compiles_is_never_taken_for_left_out(tmp_pa
     text = "#define FOO\n" + kind + " f(int n)\n{\n%s    return n ? 0 : 0;\n}\n"
     s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % f"#ifdef FOO\n    if (n)\n        return {said};\n#endif\n"})
     assert s.causes
+
+
+STATUS = "struct Status { int v; Status(int x) : v(x) {} };\ntypedef Status st_t;\n"
+
+
+@pytest.mark.parametrize("kind, old, said", [("Status", "Status(n)", "3"), ("st_t", "st_t(n)", "3")])
+@pytest.mark.parametrize("other, causes", [
+    ("", [("body", 7), ("writes", 9)]), ("#else\n    n = 5;\n", [("body", 7), ("writes", 11)])])
+def test_a_constant_made_into_a_class_does_not_say_its_branch_is_not_built(tmp_path, kind, old, said, other, causes):
+    text = ("#define ON\nstruct dev { int errors; };\n" + STATUS.replace("\n", " ", 1) +
+            f"{kind} f(struct dev *d, int n) {{\n%s    return {old};\n}}\n")
+    s = _ws(tmp_path, ["f"], {"d.cpp": text % ""},
+            {"d.cpp": text % f"#ifdef ON\n    if (n > 64)\n        return {said};\n{other}#endif\n    d->errors = 1;\n"})
+    assert [(c.kind, c.at.line, c.conditional) for c in s.causes] == [(k, line, True) for k, line in causes]
+
+
+@pytest.mark.parametrize("path, kind, built", [
+    ("d.cpp", "int", False), ("d.cpp", "const char *", False), ("d.cpp", "unsigned long", False), ("d.cpp", "int32_t", False),
+    ("d.cpp", "std::size_t", False), ("d.cpp", "err_t", None), ("d.c", "err_t", False)])
+def test_a_constant_not_reported_says_so_only_where_no_class_can_take_it(tmp_path, path, kind, built):
+    text = "typedef int err_t;\ntypedef int int32_t;\n" + kind + " f(int n)\n{\n%s    return n ? 0 : f(0);\n}\n"
+    if kind.startswith("std"):
+        text = "namespace std { typedef unsigned long size_t; }\n" + text
+    s = _ws(tmp_path, ["f"], {path: text % ""}, {path: text % "#ifdef FOO\n    if (n)\n        return 0;\n#endif\n"})
+    assert [(c.kind, c.conditional) for c in s.causes] == ([] if built is False else [("body", True)])
