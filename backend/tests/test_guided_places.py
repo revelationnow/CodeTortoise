@@ -72,7 +72,7 @@ def test_the_uart_batch_reaches_all_three_functions(uart):
 def test_the_uart_batchs_causes_say_the_condition_they_sit_under(uart, demo):
     assert [(c.kind, c.at.text, c.when, demo.x.label(c.field) if c.field else None) for c in uart.causes] == [
         ("writes", "*err += 1", "len > 64", "Uart::errors"), ("returns", "return -2", "len > 64", None),
-        ("writes", "st->tx++", "", "Stats::tx")]
+        ("writes", "st->tx++", "i < len", "Stats::tx")]
 
 
 def test_a_literal_length_rules_out_the_long_write_causes(uart):
@@ -164,12 +164,46 @@ def test_a_value_passed_to_another_call_in_a_return_is_not_returned(tmp_path):
     assert (s.p["b"].handling, "c" in s.p) == ("used", False)
 
 
-def test_hop_two_takes_what_its_first_hop_rules_out_and_there_is_no_third(tmp_path):
-    base = {**SEND, "b.c": USER + "int b(void)\n{\n    return send(1);\n}\nint c(void)\n{\n    return b();\n}\n"
+def test_there_is_no_third_hop(tmp_path):
+    base = {**SEND, "b.c": USER + "int b(int n)\n{\n    return send(n);\n}\nint c(void)\n{\n    return b(100);\n}\n"
                                   "int d(void)\n{\n    return c();\n}\n"}
     s = _ws(tmp_path, ["send"], base, LONG)
     assert set(s.p) == {"b", "c"} and s.p["c"].via == s.p["b"].id
-    assert s.p["c"].unreachable == s.p["b"].unreachable == [s.c["return -2"].id]
+
+
+def test_hop_two_rules_nothing_out_since_its_value_may_come_by_another_call(tmp_path):
+    base = {**SEND, "b.c": USER + "int b(int n)\n{\n    if (n)\n        return send(1);\n    return send(n);\n}\n"
+                                  "int c(void)\n{\n    return b(3);\n}\n"}
+    s = _ws(tmp_path, ["send"], base, LONG)
+    assert s.p["c"].via and s.p["c"].unreachable == []
+
+
+def test_a_returned_value_the_change_can_not_alter_has_no_hop_two(tmp_path):
+    base = {**SEND, "b.c": USER + "int b(void)\n{\n    return send(1);\n}\nint c(void)\n{\n    return b();\n}\n"}
+    s = _ws(tmp_path, ["send"], base, LONG)
+    assert set(s.p) == {"b"} and s.p["b"].unreachable == [s.c["return -2"].id]
+
+
+@pytest.mark.parametrize("after, kinds, hop", [
+    ({"a/dev.c": "    return 7;\n"}, ["returns"], True),
+    ({"a/dev.c": "    n++;\n    return 0;\n"}, ["body"], True),
+    ({"a/dev.c": "    d->count = 1;\n    return 0;\n"}, ["writes"], False),
+    ({"a/dev.c": "    d->count = 1;\n    return n;\n"}, ["writes", "body"], True),     # a changed return beside a write
+    ({"a/dev.c": "    return 0;\n", "sig": "long n"}, ["signature"], False)])
+def test_hop_two_follows_only_a_value_that_can_have_changed(tmp_path, after, kinds, hop):
+    text = '#include "dev.h"\nint f(struct dev *d, %s)\n{\n%s}\n'
+    head = "struct dev { int errors; int count; };\nint f(struct dev *d, %s);\n"
+    sig = after.pop("sig", "int n")
+    user = '#include "a/dev.h"\nint b(struct dev *d)\n{\n    return f(d, 1);\n}\nint c(struct dev *d)\n{\n    return b(d);\n}\n'
+    s = _ws(tmp_path, ["f"], {"a/dev.h": head % "int n", "a/dev.c": text % ("int n", "    return 0;\n"), "u.c": user},
+            {"a/dev.c": text % (sig, after["a/dev.c"]), **({"a/dev.h": head % sig} if sig != "int n" else {})})
+    assert [c.kind for c in s.causes] == kinds
+    assert ("c" in s.p) is hop
+
+
+def test_a_removed_functions_value_has_no_hop_two(tmp_path):
+    base = {**SEND, "b.c": USER + "int b(void)\n{\n    return send(1);\n}\nint c(void)\n{\n    return b();\n}\n"}
+    assert set(_ws(tmp_path, ["send"], base, {"a/send.c": '#include "send.h"\n'}).p) == {"b"}
 
 
 # ------------------------------------------------------------------ what literal arguments rule out
@@ -388,3 +422,260 @@ def test_a_static_function_needs_only_its_own_file(tmp_path):
     assert _complete(_ws(tmp_path / "1", ["send"], {"s.c": text % ("0", "")}, {"s.c": text % ("n", "")}), files=[])
     taken = "int (*op)(int) = send;\n"
     assert not _complete(_ws(tmp_path / "2", ["send"], {"s.c": text % ("0", taken)}, {"s.c": text % ("n", taken)}), files=[])
+
+
+# ------------------------------------------------------------------ one key for several functions
+def _twins(kind, body, more=""):
+    return f"{kind}int send(int n)\n{{\n{body}    return 0;\n}}\n{more}"
+
+
+LONG_BODY = "    if (n > 64)\n        return -2;\n"
+
+
+def test_statics_of_two_files_of_one_name_are_two_functions(tmp_path):
+    a, b = "int a(void)\n{\n    return send(1);\n}\n", "int b(void)\n{\n    return send(100);\n}\n"
+    base = {"a/u.c": _twins("static ", "", a), "b/u.c": _twins("static ", "    n++;\n", b)}
+    s = _ws(tmp_path, ["send"], base, {"a/u.c": _twins("static ", LONG_BODY, a), "b/u.c": base["b/u.c"] + "int z;\n"})
+    assert [(c.kind, c.at.path, c.at.text) for c in s.causes] == [("returns", "a/u.c", "return -2")]
+    assert [(p.label, p.unreachable) for p in s.places] == [("a", [])]
+    assert not _complete(s)
+
+
+def test_a_function_two_programs_define_keeps_to_the_file_the_change_edits(tmp_path):
+    a, b = "int a(void)\n{\n    return send(1);\n}\n", "int b(void)\n{\n    return send(100);\n}\n"
+    base = {"a/x.c": _twins("", "", a), "b/y.c": _twins("", "", b)}
+    s = _ws(tmp_path, ["send"], base, {"a/x.c": _twins("", LONG_BODY, a), "b/y.c": base["b/y.c"] + "int z;\n"})
+    assert [(c.kind, c.at.path) for c in s.causes] == [("returns", "a/x.c")]
+    assert [p.label for p in s.places] == ["a"] and not _complete(s)
+
+
+def test_when_the_change_edits_both_only_a_changed_line_is_given(tmp_path):
+    base = {"a/u.c": _twins("static ", ""), "b/u.c": _twins("static ", "")}
+    s = _ws(tmp_path, ["send"], base, {p: _twins("static ", LONG_BODY) for p in base})
+    assert [(c.kind, c.at.line, c.at.text) for c in s.causes] == [("body", 3, "if (n > 64)")] and s.places == []
+
+
+def test_two_files_own_structs_of_one_name_do_not_share_their_fields(tmp_path):
+    own = "struct dev { int errors; };\n"
+    f = own + "int f(struct dev *d)\n{\n%s    return 0;\n}\n"
+    g = "\n" + own + "int g(struct dev *d)\n{\n    return d->errors;\n}\n"
+    s = _ws(tmp_path, ["f"], {"a.c": f % "", "b.c": g}, {"a.c": f % "    d->errors = 1;\n", "b.c": g + "int z;\n"})
+    assert [c.kind for c in s.causes] == ["writes"] and s.places == []
+
+
+# ------------------------------------------------------------------ what decides whether a cause runs
+def test_a_condition_the_build_leaves_out_is_not_stated(tmp_path):
+    body = "#ifdef FOO\n    if (n > 64)\n#else\n    if (n > 0)\n#endif\n        return -2;\n"
+    s = _ws(tmp_path, ["send"], {**CALLER}, {"a/send.c": '#include "send.h"\n' + _twins("", body)})
+    assert [(c.kind, c.when, c.conditional) for c in s.causes] == [("returns", "", True)]
+    assert s.p["b"].unreachable == [] and not _complete(s)
+
+
+@pytest.mark.parametrize("body, when, conditional", [
+    ("    d->errors = 1;\n", "", False),
+    ("    while (n > 64)\n        d->errors = 1;\n", "n > 64", False),
+    ("    for (int i = 0; i < n; i++)\n        d->errors = 1;\n", "i < n", False),
+    ("    do {\n        d->errors = 1;\n    } while (n--);\n", "", False),
+    ("    n > 3 && (d->errors = 1);\n", "n > 3", False),
+    ("    n > 3 || (d->errors = 1);\n", "!(n > 3)", False),
+    ("    n > 4 ? (d->errors = 1) : 0;\n", "n > 4", False),
+    ("    if (n <= 64)\n        return;\n    d->errors = 1;\n", "", True),
+    ("    if (n <= 64)\n        return;\n    else\n        d->errors = 1;\n", "!(n <= 64)", False),
+    ("    if (n == 3)\n        goto out;\n    d->errors = 1;\nout:\n    n++;\n", "", True),
+    ("    switch (n) {\n    case 1:\n        n++;\n    case 2:\n        d->errors = 1;\n    }\n", "", True),
+    ("    switch (n) {\n    case 1:\n        return;\n    case 2:\n        d->errors = 1;\n    }\n", "n == 2", False),
+    ("    switch (n) {\n    case 1:\n        break;\n    default:\n        d->errors = 1;\n    }\n", "", True),
+    ("    while (n--) {\n        if (n == 3)\n            continue;\n        d->errors = 1;\n    }\n", "n--", True),
+    ("    while (n--)\n        if (n == 3)\n            break;\n    d->errors = 1;\n", "", False),
+    ("#define NEED(x) if (!(x)) return\n    NEED(n);\n    d->errors = 1;\n", "", True),
+    ("#define SET(x) if (n) x = 1\n    SET(d->errors);\n", "", True)])
+def test_a_cause_says_what_decides_whether_it_runs(tmp_path, body, when, conditional):
+    text = "struct dev { int errors; int count; int *p; };\nvoid f(struct dev *d, int n)\n{\n%s}\n"
+    s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % body})
+    assert [(c.kind, c.when, c.conditional) for c in s.causes if c.kind == "writes"] == [("writes", when, conditional)]
+
+
+def test_a_macro_before_the_test_may_change_what_it_tests(tmp_path):
+    head = "int send(int n);\n#define SETN n = 100\n#define GROW() n += 100\n"
+    for i, row in enumerate(("SETN;", "GROW();")):
+        (tmp_path / str(i)).mkdir()
+        s = _ws(tmp_path / str(i), ["send"], {**CALLER, "a/send.h": head},
+                {"a/send.c": '#include "send.h"\n' + _twins("", f"    {row}\n" + LONG_BODY)})
+        assert s.p["b"].unreachable == []
+
+
+# ------------------------------------------------------------------ writes, reads and returns that only look like it
+@pytest.mark.parametrize("body, found", [
+    ("    int *q = &d->errors;\n    *q = 1;\n", True),
+    ("    int *q = &d->errors;\n    fill(q);\n    *q = 1;\n", True),
+    ("    int *q = &d->errors;\n    q = &other;\n    *q = 1;\n", False),
+    ("    int *q = &other;\n    if (n)\n        q = &d->errors;\n    *q = 1;\n", False),
+    ("    int *q = &d->errors;\n    q++;\n    *q = 1;\n", False),
+    ("    int *q = &d->errors;\n    move(&q);\n    *q = 1;\n", False),
+    ("    int *q = &d->errors;\n    MOVE(q);\n    *q = 1;\n", False),
+    ("    int *errors = &d->errors;\n    errors = &other;\n    *errors = 1;\n", False)])
+def test_a_write_through_a_pointer_counts_only_when_it_can_lead_nowhere_else(tmp_path, body, found):
+    text = ("struct dev { int errors; };\nint other;\nvoid fill(int *);\nvoid move(int **);\n#define MOVE(p) p = &other\n"
+            "void f(struct dev *d, int n)\n{\n%s}\n")
+    s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % body})
+    assert [c.kind for c in s.causes] == (["writes"] if found else ["body"])
+
+
+@pytest.mark.parametrize("row, read", [
+    ("fill(&d->errors);", False), ("return &d->errors;", False), ("int *q = &d->errors;", False), ("fill(&(d->errors));", False),
+    ("FILL(d->errors);", False), ("int k = sizeof(d->errors);", False), ("int k = d->errors;", True),
+    ("fill(d->cells);", False), ("int *q = d->cells;", False), ("int k = d->cells[1];", True), ("sum(d->cells);", True)])
+def test_taking_a_fields_address_is_no_read(tmp_path, row, read):
+    text = ("struct dev { int errors; int cells[4]; };\nvoid fill(int *);\nint sum(const int *);\n#define FILL(x) fill(&(x))\n"
+            "void f(struct dev *d)\n{\n%s}\nint *g(struct dev *d)\n{\n    " + row + "\n    return 0;\n}\n")
+    s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % "    d->errors = 1;\n    d->cells[0] = 1;\n"})
+    assert [p.kind for p in s.places] == (["reads"] if read else [])
+
+
+@pytest.mark.parametrize("before", ["    int r = 0;\n    if (n > 64)\n        r = -2;\n    return r;\n",
+                                    "    return n > 64 ? -2 : 0;\n"])
+def test_a_value_the_function_could_already_return_is_not_new(tmp_path, before):
+    text = '#include "send.h"\nint send(int n)\n{\n%s}\n'
+    s = _ws(tmp_path, ["send"], {**CALLER, "a/send.c": text % before}, {"a/send.c": text % (LONG_BODY + "    return 0;\n")})
+    assert [c.kind for c in s.causes] == ["body"]
+
+
+def test_a_return_taken_away_is_a_change_beside_a_new_one(tmp_path):
+    text = '#include "send.h"\nint send(int n)\n{\n%s    return 0;\n}\n'
+    was = "    if (n < 0)\n        return -1;\n    if (n > 9)\n        return -3;\n"
+    s = _ws(tmp_path, ["send"], {**CALLER, "a/send.c": text % was}, {"a/send.c": text % LONG_BODY})
+    assert {c.kind for c in s.causes} == {"returns", "body"}
+
+
+def test_the_same_signature_in_words_is_no_changed_signature(tmp_path):
+    s = _ws(tmp_path, ["send"], CALLER, LONG)
+    nid = s.causes[0].node
+    s.x.fb[s.x.im.nodes[nid].key].signature = "int send(size_t)"          # as a parse missing a header has it
+    assert [c.kind for c in pl.find_causes(s.x, s.src, [nid], [])] == ["returns"]
+
+
+# ------------------------------------------------------------------ handling
+@pytest.mark.parametrize("row, handling", [
+    ("if (LESS(0, send(1))) other = 1;", "unknown"), ("if (POS()) other = 1;", "unknown"),
+    ("if (SAME(0, send(1))) other = 1;", "compared with ==0"), ("if (send(1) == CODE(3)) other = 1;", "compared with ==3"),
+    ("if (send(1) == THREE) other = 1;", "compared with THREE (==3)")])
+def test_a_comparison_a_macro_makes_is_not_read_the_wrong_way(tmp_path, row, handling):
+    macros = ("#define LESS(a, b) ((a) < (b))\n#define SAME(a, b) ((a) == (b))\n#define POS() (0 < send(1))\n"
+              "#define CODE(x) (x)\n#define THREE 3\nint other;\n")
+    user = f"void b(void)\n{{\n    {row}\n}}\nvoid c(void)\n{{\n    send(1);\n}}\n"
+    s = _ws(tmp_path, ["send"], {**SEND, "b.c": USER + macros + user}, LONG)
+    assert s.p["b"].handling == handling
+
+
+@pytest.mark.parametrize("row, handling, hop", [
+    ("static_cast<void>(send(100));", "ignored", False), ("return static_cast<int>(send(100));", "returned", True),
+    ("return int(send(100));", "returned", True)])
+def test_a_named_cast_passes_the_value_on(tmp_path, row, handling, hop):
+    base = {"a/send.h": SEND["a/send.h"], "a/send.cpp": SEND["a/send.c"],
+            "b.cpp": USER + f"int b()\n{{\n    {row}\n    return 0;\n}}\nint c()\n{{\n    return b();\n}}\n"}
+    s = _ws(tmp_path, ["send"], base, {"a/send.cpp": LONG["a/send.c"]})
+    assert (s.p["b"].handling, "c" in s.p) == (handling, hop)
+
+
+def test_a_macro_of_the_functions_own_name_hides_its_arguments(tmp_path):
+    base = {**SEND, "b.c": USER + "#define send(n) send((n) + 100)\nvoid b(void)\n{\n    send(1);\n}\n"}
+    s = _ws(tmp_path, ["send"], base, LONG)
+    assert (s.p["b"].args, s.p["b"].unreachable) == ([], [])
+
+
+def test_a_call_only_measured_is_no_place(tmp_path):
+    s = _ws(tmp_path, ["send"], {**SEND, "b.c": USER + "int b(void)\n{\n    return sizeof(send(1));\n}\n"}, LONG)
+    assert s.places == []
+
+
+def test_two_functions_one_macro_line_calls_are_two_places(tmp_path):
+    base = {"s.c": "int e(int n)\n{\n    return 0;\n}\nint f(int n)\n{\n    return 0;\n}\n#define BOTH() (e(1), f(1))\n"
+                   "void b(void)\n{\n    BOTH();\n}\n"}
+    s = _ws(tmp_path, ["e", "f"], base, {"s.c": base["s.c"].replace("return 0", "return 5")})
+    assert [(p.label, p.at.text) for p in s.places] == [("b", "BOTH();")] * 2 and len({p.about for p in s.places}) == 2
+
+
+# ------------------------------------------------------------------ uses of a type or function by its last name
+def _uses(tmp_path, before, after, user):
+    s = _change(tmp_path, {"a.hpp": before, "u.cpp": '#include "a.hpp"\n' + user}, {"a.hpp": after})
+    src = Sources(s.x, _on_disk)
+    causes = pl.find_causes(s.x, src, [], s.x.c.dm.types)
+    return causes, [p.label for p in pl.find_places(s.x, src, causes, [], lambda h: {str(tmp_path / "ws" / "u.cpp")}, _on_disk)]
+
+
+def test_a_type_of_another_scope_is_no_use(tmp_path):
+    text = "namespace a { struct Cfg {\n int x;\n%s}; }\nnamespace b { struct Cfg {\n int x;\n}; }\n"
+    user = "int g(b::Cfg &c) { return c.x; }\nint h(a::Cfg &c) { return c.x; }\nusing namespace b;\nint i(Cfg &c) { return c.x; }\n"
+    assert _uses(tmp_path, text % "", text % " int y;\n", user)[1] == ["h"]
+
+
+def test_an_overloads_use_is_not_guessed(tmp_path):
+    text = "int send(int n%s);\nint send(double d);\n"
+    assert _uses(tmp_path, text % "", text % ", int k = 0", "int g() { return send(1.5); }\n")[1] == []
+
+
+def test_a_comment_in_a_declaration_changes_nothing(tmp_path):
+    text = "struct Cfg {\n int x; %s\n};\n"
+    assert _uses(tmp_path, text % "", text % "// why", "int g(Cfg &c) { return c.x; }\n") == ([], [])
+
+
+# ------------------------------------------------------------------ callers complete can't see
+@pytest.mark.parametrize("static", [True, False])
+def test_an_included_file_that_is_not_known_leaves_callers_unknown(tmp_path, static):
+    base = {"s.c": _twins("static " if static else "", "", '#include "t.inc"\n'),
+            "t.inc": "int z(void)\n{\n    return send(7);\n}\n"}
+    s = _ws(tmp_path, ["send"], base, {"s.c": _twins("static " if static else "", LONG_BODY, '#include "t.inc"\n')})
+    assert not _complete(s)
+
+
+def test_a_name_a_header_takes_the_address_of_leaves_a_statics_callers_unknown(tmp_path):
+    more = '#include "t.h"\n'
+    s = _ws(tmp_path, ["send"], {"s.c": _twins("static ", "", more), "t.h": "int (*op)(int) = send;\n"},
+            {"s.c": _twins("static ", LONG_BODY, more)})
+    assert not _complete(s)
+
+
+@pytest.mark.parametrize("paste, whole", [("se##x", False), ("(x) /* ## */", True)])
+def test_a_macro_that_pastes_names_leaves_callers_unknown(tmp_path, paste, whole):
+    more = f"#define OP(x) {paste}\n" + ("int (*tab[])(int) = { OP(nd) };\n" if not whole else "")
+    assert _complete(_ws(tmp_path, ["send"], {**CALLER, "b.c": CALLER["b.c"] + more}, LONG)) is whole
+
+
+# ------------------------------------------------------------------ found looking for more of the same
+def test_a_function_that_comes_back_to_itself_rules_nothing_out(tmp_path):
+    body = "    if (n == 0)\n        return again();\n" + LONG_BODY
+    more = "int again(void)\n{\n    return send(100);\n}\n"
+    s = _ws(tmp_path, ["send"], {**CALLER, "a/send.h": "int send(int n);\nint again(void);\n",
+                                 "a/send.c": SEND["a/send.c"] + more},
+            {"a/send.c": '#include "send.h"\n' + _twins("", body, more)})
+    assert all(p.unreachable == [] for p in s.places) and {"b", "again"} <= set(s.p)
+
+
+@pytest.mark.parametrize("before", ["    while (1)\n        n++;\n", "    for (;;) {\n        switch (n) {\n        case 1:\n"
+                                    "            break;\n        }\n    }\n", "    if (n)\n        dev_panic();\n"])
+def test_what_may_never_be_got_past_leaves_a_cause_conditional(tmp_path, before):
+    text = "struct dev { int errors; };\nvoid dev_panic(void);\nvoid f(struct dev *d, int n)\n{\n%s%s}\n"
+    s = _ws(tmp_path, ["f"], {"d.c": text % (before, "")}, {"d.c": text % (before, "    d->errors = 1;\n")})
+    assert [(c.kind, c.when, c.conditional) for c in s.causes] == [("writes", "", True)]
+
+
+def test_a_macro_in_a_stated_condition_is_stated(tmp_path):
+    body = "#define LONG(n) ((n) > 64)\n    if (LONG(n))\n        return -2;\n"
+    s = _ws(tmp_path, ["send"], CALLER, {"a/send.c": '#include "send.h"\n' + _twins("", body)})
+    assert [(c.when, c.conditional) for c in s.causes] == [("LONG(n)", False)]
+
+
+def test_a_comment_in_a_function_changes_nothing_it_does(tmp_path):
+    s = _ws(tmp_path, ["send"], CALLER, {"a/send.c": SEND["a/send.c"].replace("return 0;", "/* fine */\n    return 0;  // ok")})
+    assert (s.causes, s.places) == ([], [])
+
+
+@pytest.mark.parametrize("body, read", [
+    ("    struct dev t;\n    t.errors = 0;\n    return t.errors;\n", False),
+    ("    struct dev t = {0};\n    return t.errors;\n", False),
+    ("    struct dev t;\n    f(&t);\n    return t.errors;\n", True),
+    ("    struct dev t = *d;\n    return t.errors;\n", True)])
+def test_a_functions_own_struct_is_read_only_when_another_may_have_set_it(tmp_path, body, read):
+    text = "struct dev { int errors; };\nvoid f(struct dev *d)\n{\n%s}\nint g(struct dev *d)\n{\n" + body + "}\n"
+    s = _ws(tmp_path, ["f"], {"d.c": text % ""}, {"d.c": text % "    d->errors = 1;\n"})
+    assert ("reads" in {p.kind for p in s.places}) is read
