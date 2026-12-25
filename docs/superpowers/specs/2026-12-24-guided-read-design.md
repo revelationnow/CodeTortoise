@@ -157,17 +157,19 @@ Every chapter opens with it, before Before and Now. It answers four things, each
 
 Each answer is one sentence with the source's own words under it, quoted exactly; the server checks that the quote is in
 the source and shows the whole sentence around it. A second, independent call then judges each answer against that
-sentence and the description. A reason it doesn't confirm isn't told; one whose wording it doesn't confirm is shown as
-the source's own words alone (R57). The sources are the changelist's description and, later, the creator's answer. A
-reason read only from the change itself (a comment, a new test) is shown apart, as "Inferred from the code". Nothing
-else is a reason: what the code does is never offered as why somebody wanted it.
+sentence and the description. A reason it doesn't confirm, or leaves out twice, isn't told; one whose wording it doesn't
+confirm is shown as the source's own words alone (R57). The sources are the changelist's description and, later, the
+creator's answer. A reason read only from the change itself (a comment, a new test) is shown apart, as "Inferred from
+the code". Nothing else is a reason: what the code does is never offered as why somebody wanted it.
 
 Under the reasons, code says what a description leaves open about the chapter's own parts, unless the change explains
-itself: "Not said: what triggered it, or who noticed.", then what the creator would be asked. With several changelists,
-each has its own line that names it. A chapter without any reason from a person's words says "No reason given."; a line
-can also say that a description gives one only for other parts, or that it may give one that couldn't be confirmed. The
-list of what the creator would be asked marks a reason that is "for part of the change" only. Later a chapter has an "Ask
-the author" button there, which opens a comment.
+itself: "Not said: what triggered it, or who noticed.", then what the creator would be asked. It says only what is known
+to be unsaid. A trigger for some of those parts leaves "what triggered the rest of it", and "who noticed" isn't missing
+when a confirmed passage of any kind names them. With several changelists, each has its own line that names it. A
+chapter without any reason from a person's words says "No reason given."; a line can also say that a description gives
+one only for other parts, or that it may give one that couldn't be confirmed. The list of what the creator would be
+asked marks a reason that is "for part of the change" only. Later a chapter has an "Ask the author" button there, which
+opens a comment.
 
 ## 6. The creator
 
@@ -235,12 +237,12 @@ Rules:
 - An unchanged batch reuses its chapter on a re-run.
 - With no strong model, the weak one does all three steps.
 
-**Cost:** one call per batch plus four, and at most one retry each (none for the check of the reasons), on the strong
-model's own per-review limit (40 calls today, shared with grouping and risk review). The owner can raise that limit per
-review, which isn't possible today. At most 12 batches; smaller ones join "Other changes". Chapters are written widest
-reach first, so if calls run out, the least important batches are the ones showing plain changes. Story accounts, thread
-names, the introduction and the design text are no longer generated on a new run, since the read replaces them; Explore
-shows its existing fixed text there.
+**Cost:** one call per batch plus four, and at most one retry each (the check of the reasons is asked again only for the
+entries it left out), so 40 calls at worst for 6 batches, on the strong model's own per-review limit (40 calls today,
+shared with grouping and risk review). The owner can raise that limit per review, which isn't possible today. At most 12
+batches; smaller ones join "Other changes". Chapters are written widest reach first, so if calls run out, the least
+important batches are the ones showing plain changes. Story accounts, thread names, the introduction and the design text
+are no longer generated on a new run, since the read replaces them; Explore shows its existing fixed text there.
 
 **New facts needed:** old bodies of changed functions; the arguments at each affected call; and a rule that a literal
 argument can't meet a simple numeric condition (it says nothing in any other case).

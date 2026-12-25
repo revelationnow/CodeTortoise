@@ -441,6 +441,25 @@ def test_a_retry_that_failed_is_asked_for_again(open_):
     assert [_read(svc).calls for _ in range(3)] == [9, 1, 1]
 
 
+def test_a_rerun_asks_only_for_the_verdicts_that_are_missing(open_):
+    checks, silent = [], [True]
+
+    def answer(system, user):
+        out = read_answer(system, user)
+        if read_step(user) == "check":
+            checks.append(user)
+            if len(checks) > 1 and silent[0]:
+                return LlmError("no answer")
+            if len(checks) == 1:
+                out["questions"] = out["questions"][1:]
+        return out
+    svc = open_(answer)
+    assert _read(svc).calls == 9
+    silent[0] = False
+    assert _read(svc).calls == 1 and checks[2] == checks[1]
+    assert _read(svc).calls == 0
+
+
 def test_a_kept_reply_that_no_longer_reads_is_asked_for_again(open_):
     svc = open_()
     first = _read(svc)

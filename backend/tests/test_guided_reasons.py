@@ -265,16 +265,16 @@ def test_what_the_second_look_refuses_is_not_told(text, entry, shown):
 def test_a_verdict_that_is_missing_or_unclear_confirms_nothing(verdict):
     found, notes, llm = _find({"changelists": [{"cl": 10, "reasons": [HANG]}]}, texts={10: BODY},
                               judge=lambda user: {"reasons": verdict, "questions": [{"id": "Q1"}]})
-    assert found[10].reasons == [] and len(llm.judged) == 1 and notes
+    assert found[10].reasons == [] and notes
     judged = any(v["id"] == "R1" for v in verdict)          # nobody said that it is no reason
     assert found[10].unsure is not judged and [q.text for q in found[10].questions] == [ASKED]
 
 
-def test_only_a_reason_that_would_answer_leaves_a_doubt_when_it_is_not_judged():
+def test_only_a_reason_from_the_description_leaves_a_doubt_when_it_is_not_judged():
     code = _reason("The boot log lost lines.", "The boot log lost lines", "problem", "code", ["P3"])
     found, _, _ = _find(_answer(cl10={"reasons": [SAW]}, cl11={"reasons": [code]}),
                         judge=lambda user: {"questions": [{"id": "Q1"}]})
-    assert not found[10].reasons and not found[11].reasons and not found[10].unsure and not found[11].unsure
+    assert not found[10].reasons and not found[11].reasons and found[10].unsure and not found[11].unsure
 
 
 def test_what_the_owner_says_leaves_no_doubt_and_nothing_missing():
@@ -319,6 +319,101 @@ def test_a_look_that_lost_a_reason_is_unsure():
     assert found[10].unsure and not found[11].unsure and "couldn't be confirmed" in found[10].found()
     found, _, _ = _find(_answer(), judge=_judge(Q1={"answered": True}))
     assert found[10].unsure and found[10].questions == []
+
+
+@pytest.mark.parametrize("said, names", [(True, True), (False, False), ("no", True), (None, True)])
+def test_the_second_look_says_whether_a_passage_names_who(said, names):
+    """Without a clear no, nobody may say that it isn't told."""
+    found, _, llm = _find(_answer(cl10={"reasons": [HANG]}), judge=_judge(R1={"names_who": said}))
+    assert found[10].reasons[0].names_who is names and '"names_who"' in llm.judged[0]
+    assert "names_who" not in llm.asked[0]
+    two = [HANG, {**HANG, "quote": "version 1.9.1 hangs"}]   # one passage, judged twice
+    found, _, _ = _find(_answer(cl10={"reasons": two}), judge=_judge(R2={"names_who": said}))
+    assert [r.names_who for r in found[10].reasons] == [names]
+
+
+def test_a_problem_alone_keeps_the_question_that_code_asks():
+    found, _, _ = _find(_answer(cl10={"reasons": [LOST]}))
+    assert [q.text for q in found[10].questions] == [ASKED] and not found[10].unsure
+    found, _, _ = _find(_answer(cl10={"reasons": [LOST]}), judge=_judge(Q1={"answered": True}))
+    assert found[10].questions == [] and not found[10].unsure
+
+
+def test_the_reasons_that_matter_most_are_kept_and_the_cut_is_noted():
+    texts = {10: "\n".join([*(f"- Case {i} hung the logger." for i in range(6)), "- A customer asked for it."])}
+    parts, runs = [CODE[0]], [CODE[1]]
+    many = [_reason("Lines vanished.", "returns -2 for long lines", source="code"),
+            *(_reason("It hung.", f"Case {i} hung the logger", "problem") for i in range(6)),
+            _reason("A customer asked for it.", "A customer asked for it")]
+    found, notes, _ = _find({"changelists": [{"cl": 10, "reasons": many}]}, texts=texts, parts=parts, runs=runs)
+    assert [(r.kind, r.source) for r in found[10].reasons] == [("trigger", "description")] + [("problem", "description")] * 5
+    assert notes == ["reasons: CL 10: 2 of 8 reasons are left out, to keep the list short"] and found[10].unsure
+    found, notes, _ = _find({"changelists": [{"cl": 10, "reasons": many[:6]}]}, texts=texts, parts=parts, runs=runs)
+    assert found[10].reasons[-1].source == "code" and notes == [] and not found[10].unsure
+
+
+def _forgetful(*gone, more=confirmed):
+    """A second look whose first answer leaves out the ids in `gone`; `more` gives its answer when it is asked for them."""
+    asked = []
+
+    def judge(user):
+        asked.append(user)
+        if len(asked) > 1:
+            return more(user)
+        return {k: [v for v in rows if v["id"] not in gone] for k, rows in confirmed(user).items()}
+    return judge
+
+
+TWO = _answer(cl10={"reasons": [HANG, SAW]}, cl11={"reasons": [
+    _reason("The boot log lost lines.", "The boot log lost lines", "problem", "code", ["P3"])], "questions": [ASK_10]})
+
+
+def test_what_the_second_look_left_out_is_asked_for_once_more():
+    found, notes, llm = _find(TWO, judge=_forgetful("R3", "Q1"))
+    first, second = llm.judged
+    assert 'Give 3 entries under "reasons", R1 to R3, and 3 under "questions", Q1 to Q3.' in first
+    assert 'Give 1 entry under "reasons", R3, and 1 under "questions", Q1.' in second
+    assert "R1 | " not in second and "R3 | problem | The boot log lost lines." in second and "\nQ1 | " in second
+    assert "Q2 | " not in second and [len(found[c].reasons) for c in (10, 11)] == [2, 1] and notes == []
+    found, _, llm = _find(TWO, judge=_forgetful("R3"))
+    assert "CL 11, its whole description" in llm.judged[1] and "CL 10, " not in llm.judged[1]
+    assert 'R3, and none under "questions".' in llm.judged[1] and found[11].reasons
+
+
+def test_an_entry_in_the_wrong_list_is_no_verdict():
+    def judge(user):
+        out = confirmed(user)
+        return {"questions": [*out["questions"], *out["reasons"]]} if "R1 | " in user and "Q1 | " in user else out
+    found, _, llm = _find(TWO, judge=judge)
+    assert len(llm.judged) == 2 and 'R1 to R3, and none under "questions".' in llm.judged[1] and len(found[10].reasons) == 2
+
+
+def test_what_the_second_look_never_speaks_of_is_not_confirmed():
+    found, notes, llm = _find(TWO, judge=_forgetful("R2", more=lambda user: {"reasons": [
+        {"id": "R1", "text_ok": False, "kind_ok": False}]}))      # nobody asked it about R1 again
+    assert len(llm.judged) == 2 and [r.kind for r in found[10].reasons] == ["trigger"] and found[10].unsure
+    assert not found[11].unsure and len(notes) == 1 and "nothing was said of it" in notes[0]
+
+
+@pytest.mark.parametrize("fails", ["the call", "the budget"])
+def test_the_first_verdicts_stand_when_the_rest_cannot_be_asked_for(fails):
+    seen = []
+
+    def answer(system, user):
+        if read_step(user) != "check":
+            return TWO
+        seen.append(user)
+        if len(seen) > 1:
+            return LlmError("no answer")
+        if fails == "the budget":
+            asker.stopped = "AI budget: spent"
+        return {k: [v for v in rows if v["id"] != "R2"] for k, rows in confirmed(user).items()}
+    asker = Asker(ScriptedLlm(answer))
+    found, notes = find_reasons(asker, PARTS, RUNS, TEXTS, "")
+    [one] = [c for c in found if c.cl == 10]
+    assert [r.kind for r in one.reasons] == ["trigger"] and one.unsure and len(seen) == (2 if fails == "the call" else 1)
+    said = "no answer" if fails == "the call" else "AI budget: spent"
+    assert any(said in n and "the first answer's verdicts stand" in n for n in notes)
 
 
 def test_how_the_fault_came_about_is_no_trigger():

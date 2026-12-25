@@ -332,8 +332,9 @@ def find_reasons(asker: Asker, parts: list[Part], runs: list[Run], cls_text: dic
         said = asker.stopped if isinstance(e, Refused) else e
         return [], [*notes, f"reasons: {said}; what was found couldn't be checked, so none of it is shown"]
     lost = {p.slot for p in bad if p.said is not None and getattr(p.said, "source", "") != "code"}
+    notes += more
     return [_settled(c.cl, list(checker.parts[c.cl]), entries[c.cl].plain, stands.get(c.cl) or Confirmed([], c.questions, [], []),
-                     f"CL {c.cl}" in asked.left_out or f"reason {c.cl}" in lost) for c in claims], notes + more
+                     f"CL {c.cl}" in asked.left_out or f"reason {c.cl}" in lost, notes) for c in claims], notes
 
 
 def _claims(cl: int, good: list[_Reason | _Question], parts: list[str], plain: bool) -> Claims:
@@ -345,26 +346,37 @@ def _claims(cl: int, good: list[_Reason | _Question], parts: list[str], plain: b
                               parts=list(dict.fromkeys(r.parts)) or parts) for r in good if isinstance(r, _Reason)], asks)
 
 
-def _settled(cl: int, parts: list[str], plain: bool, c: Confirmed, unsure: bool) -> ClReasons:
+def _settled(cl: int, parts: list[str], plain: bool, c: Confirmed, unsure: bool, notes: list[str]) -> ClReasons:
     """What stands of a changelist's claims. Reasons that rest on the same words are one, about the parts of each. Without a
-    trigger or a problem in its description the creator is asked for what triggered it, whatever a comment in the code says."""
+    trigger in its description the creator is asked for it, whatever a comment in the code says. Those that matter least are cut."""
     reasons: dict[tuple, Reason] = {}
     for r in c.reasons:
         was = reasons.setdefault((r.kind, r.source, r.quote), r)
         reasons[(r.kind, r.source, r.quote)] = was.model_copy(update={
-            "text": was.text or r.text, "parts": list(dict.fromkeys([*was.parts, *r.parts]))})
-    out = ClReasons(cl=cl, parts=parts, plain=plain, reasons=list(reasons.values())[:MAX_REASONS])
-    known = any(r.source == "description" and r.kind in ("trigger", "problem") for r in out.reasons)
+            "text": was.text or r.text, "names_who": was.names_who or r.names_who,
+            "parts": list(dict.fromkeys([*was.parts, *r.parts]))})
+    ordered = sorted(reasons.values(), key=_place)
+    kept, cut = ordered[:MAX_REASONS], ordered[MAX_REASONS:]
+    if cut:
+        notes.append(f"reasons: CL {cl}: {len(cut)} of {len(ordered)} reasons are left out, to keep the list short")
+        unsure |= any(r.source == "description" for r in cut)
+    kinds = {r.kind for r in kept if r.source == "description"}
+    known = "trigger" in kinds
     answered, by_owner = (any(q.about == "trigger" for q in some) for some in (c.answered, c.by_owner))
     asks = [q for q in c.questions if q.text != ASKED or not known]
     if not plain and not known and not answered and not by_owner and all(q.about != "trigger" for q in asks):
         asks.insert(0, Ask(text=ASKED, about="trigger"))
-    return out.model_copy(update={"questions": asks[:MAX_QUESTIONS], "told_by_owner": by_owner,
-                                 "unsure": unsure or c.unjudged or answered and not known})
+    return ClReasons(cl=cl, parts=parts, plain=plain, reasons=kept, questions=asks[:MAX_QUESTIONS], told_by_owner=by_owner,
+                     unsure=unsure or c.unjudged or answered and not kinds & {"trigger", "problem"})
+
+
+def _place(r: Reason) -> tuple[bool, int]:
+    """Where a reason stands among others: a person's words before those read from the code, then by its kind."""
+    return r.source == "code", KINDS.index(r.kind)
 
 
 def why(batch: Batch, found: list[ClReasons]) -> list[Reason]:
     """The reasons a batch's chapter opens with: those about parts it holds, a person's words before those read from the code."""
     mine = [r for c in found for r in c.reasons if set(r.parts) & set(batch.parts)]
     mine = list({(r.kind, r.quote): r for r in reversed(mine)}.values())[::-1]
-    return sorted(mine, key=lambda r: (r.source == "code", KINDS.index(r.kind)))
+    return sorted(mine, key=_place)

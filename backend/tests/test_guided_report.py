@@ -7,6 +7,7 @@ import pytest
 
 from codetortoise.guided.build import summary
 from codetortoise.guided.causes import Cause
+from codetortoise.guided.gaps import Gap, gaps
 from codetortoise.guided.model import (
     Also,
     Ask,
@@ -296,12 +297,59 @@ def test_a_chapter_says_what_its_description_leaves_open():
     assert f"{open_}The creator would be asked: {ASK_7.text}" in said and rows == [f"    {open_}"]
     assert "Not said: who noticed." in _left(ClReasons(cl=7, reasons=[HANG]), one=True)[0]
     assert "Not said: what triggered it." in _left(ClReasons(cl=7, reasons=[bug, FOUND]), one=True)[0]
-    for c in (ClReasons(cl=7, reasons=[HANG, FOUND], questions=[ASK_7]), ClReasons(cl=7, reasons=[bug], plain=True)):
-        said, rows = _left(c, one=True)
-        assert "ot said" not in said and "would be asked" not in said and rows == []
+    said, rows = _left(ClReasons(cl=7, reasons=[bug], plain=True), one=True)
+    assert "ot said" not in said and rows == []
+    said, rows = _left(ClReasons(cl=7, reasons=[HANG, FOUND], questions=[ASK_7]), one=True)
+    assert "ot said" not in said and ASK_7.text in said and rows == []        # what is still asked is always shown
     for c in ({"unsure": True}, {"told_by_owner": True}):
         said, rows = _left(ClReasons(cl=7, reasons=[bug], questions=[ASK_7], **c), one=True)
         assert "ot said" not in said and ASK_7.text in said and rows == []
+
+
+def _rows(c, *more, parts=("P1", "P2")):
+    b = Batch(id="B1", title="t", parts=list(parts), cls=[BatchCl(cl=7), *(BatchCl(cl=m) for m in more)])
+    return [g.text for g in gaps(b, [c])]
+
+
+def _about(r, *parts, **kw):
+    return r.model_copy(update={"parts": list(parts), **kw})
+
+
+def test_a_passage_that_says_who_leaves_no_question_of_who_noticed():
+    who = {"names_who": True}
+    assert _rows(ClReasons(cl=7, parts=["P1", "P2"], reasons=[_about(HANG, "P1", "P2", **who)])) == []
+    assert _rows(ClReasons(cl=7, parts=["P1", "P2"], reasons=[
+        _about(HANG, "P1", "P2"), _about(LOST_IT, "P1", cl=7, source="description", **who)])) == []
+    told = ["Not said: who noticed."]                       # by a comment, or about another chapter's part
+    assert _rows(ClReasons(cl=7, parts=["P1", "P2"], reasons=[_about(HANG, "P1", "P2"), _about(LOST_IT, "P1", **who)])) == told
+    assert _rows(ClReasons(cl=7, parts=["P1", "P2", "P9"], reasons=[
+        _about(HANG, "P1", "P2"), _about(FOUND, "P9", **who)])) == told
+
+
+def test_a_trigger_for_a_part_leaves_the_rest_open():
+    one = ClReasons(cl=7, parts=["P1", "P2"], reasons=[_about(HANG, "P1")])
+    assert _rows(one) == ["Not said: what triggered the rest of it, or who noticed."]
+    both = one.model_copy(update={"reasons": [_about(HANG, "P1"), _about(HANG, "P2", quote="another")]})
+    assert _rows(both) == ["Not said: who noticed."]
+    others = one.model_copy(update={"parts": ["P1", "P9"]})  # P2 is another changelist's, P9 another chapter's
+    assert _rows(others) == ["Not said: who noticed."]
+
+
+def test_only_what_is_true_of_every_changelist_is_said_of_all():
+    elsewhere = _about(HANG, "P9")
+    b = Batch(id="B1", title="t", parts=["P1"], cls=[BatchCl(cl=7), BatchCl(cl=8)])
+    for odd in ({"reasons": [elsewhere]}, {"unsure": True}, {"told_by_owner": True}):
+        c = ClReasons(cl=7, parts=["P1", "P9"], plain=True, **odd)
+        assert [g.text for g in gaps(b, [c, ClReasons(cl=8)])] == ["CL 8: no reason given."]
+        assert _rows(c) == []
+    unsure = ClReasons(cl=7, parts=["P1", "P9"], reasons=[elsewhere], unsure=True)       # what was lost may be about P1
+    assert _rows(unsure) == ["The description may give a reason, but it couldn't be confirmed."]
+
+
+def test_a_changelist_that_was_looked_at_keeps_its_row_beside_one_that_was_not():
+    b = Batch(id="B1", title="t", parts=["P1"], cls=[BatchCl(cl=7), BatchCl(cl=8)])
+    assert gaps(b, [ClReasons(cl=7, questions=[ASK_7])]) == [Gap("CL 7: no reason given.", [ASK_7])]
+    assert gaps(b, []) == []
 
 
 def test_each_changelist_of_a_chapter_is_named_with_what_it_leaves_open():
@@ -366,9 +414,8 @@ def test_a_passage_without_a_text_speaks_for_itself():
     assert "What triggered it“its exact words”" in _flat(row.text) and not list(row.all("p", "ai"))
 
 
-@pytest.mark.parametrize("found", [[], [ClReasons(cl=7, questions=[ASK_7])]])
-def test_a_reason_nobody_looked_for_is_not_said_to_be_missing(found):
-    said = _flat(_chapter(render(_explained([], found), "t")).text)
+def test_a_reason_nobody_looked_for_is_not_said_to_be_missing():
+    said = _flat(_chapter(render(_explained([], []), "t")).text)
     assert "No reason given." not in said and "Why this change exists" not in said
 
 

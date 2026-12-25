@@ -41,6 +41,7 @@ class Reason(BaseModel):
     quote: str                        # the whole sentence, or comment, exact but on one line
     source: Literal["description", "code"]
     parts: list[str]                  # the changelist's parts it is about
+    names_who: bool = False           # its passage says who noticed, reported or asked for it, or nobody could rule that out
 
 
 class Ask(BaseModel):

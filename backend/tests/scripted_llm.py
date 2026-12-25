@@ -94,7 +94,7 @@ def read_step(user: str) -> str:
 def confirmed(user: str) -> dict:
     """A second look that finds nothing wrong, and no question answered."""
     import re
-    return {"reasons": [{"id": i, "why": "It says so.", "text_ok": True, "kind_ok": True}
+    return {"reasons": [{"id": i, "why": "It says so.", "text_ok": True, "kind_ok": True, "names_who": False}
                         for i in re.findall(r"^(R\d+) \| ", user, re.M)],
             "questions": [{"id": i, "why": "It doesn't say.", "answered": False, "about_code": False}
                           for i in re.findall(r"^(Q\d+) \| ", user, re.M)]}

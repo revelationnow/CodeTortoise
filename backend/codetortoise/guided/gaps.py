@@ -5,8 +5,6 @@ from dataclasses import dataclass
 
 from codetortoise.guided.model import Ask, Batch, ClReasons
 
-_UNSAID = {"trigger": "what triggered it", "noticed": "who noticed"}
-
 
 @dataclass
 class Gap:
@@ -17,29 +15,35 @@ class Gap:
 
 def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
     """A row for each changelist of the batch that leaves something open about its parts there. A row names its changelist when
-    the batch has several. "No reason given." is said once, for all of them, and only when each was looked at."""
+    the batch has several. "No reason given." is said once, for all of them, and only when that is true of each. One that
+    nobody looked at has no row."""
     found = {c.cl: c for c in reasons}
     mine = [found[c.cl] for c in b.cls if c.cl in found]
-    told = {c.cl: {r.kind for r in c.reasons if r.source == "description" and set(r.parts) & set(b.parts)} for c in mine}
-    if not any(kinds - {"noticed"} for kinds in told.values()):
-        if not mine or len(mine) < len(b.cls):
-            return []
-        if all(c.plain or not (c.given() or c.unsure or c.told_by_owner) for c in mine):
-            return [Gap("No reason given.", [q for c in mine for q in c.questions])]
-    rows = [_gap(c, told[c.cl], len(b.cls) > 1) for c in mine if not c.plain]
+    if len(mine) == len(b.cls) > 0 and not any(c.given() or c.unsure or c.told_by_owner for c in mine):
+        return [Gap("No reason given.", [q for c in mine for q in c.questions])]
+    rows = [Gap(_unsaid(c, set(b.parts), len(b.cls) > 1), c.questions) for c in mine if not c.plain]
     return [g for g in rows if g.text or g.questions]
 
 
-def _gap(c: ClReasons, kinds: set[str], named: bool) -> Gap:
-    missing = [told for kind, told in _UNSAID.items() if kind not in kinds]
-    if kinds - {"noticed"}:
-        sure = missing and not c.unsure and not c.told_by_owner
-        text = f"{f'CL {c.cl}, not said' if named else 'Not said'}: {', or '.join(missing)}." if sure else ""
-    elif c.given():
-        text = f"CL {c.cl}'s description gives a reason only for other parts of it."
-    elif c.unsure:
-        whose = f"CL {c.cl}'s" if named else "The"
-        text = f"{whose} description may give a reason, but it couldn't be confirmed."
-    else:
-        text = "" if c.told_by_owner else f"CL {c.cl}: no reason given."
-    return Gap(text, c.questions if missing else [])
+def _unsaid(c: ClReasons, parts: set[str], named: bool) -> str:
+    """What its description doesn't say about those of its parts, in a sentence; "" when that is nothing, or can't be told."""
+    mine = [r for r in c.reasons if r.source == "description" and parts & set(r.parts)]
+    if not any(r.kind != "noticed" for r in mine):
+        if c.unsure:                                       # what couldn't be confirmed may be about these parts
+            whose = f"CL {c.cl}'s" if named else "The"
+            return f"{whose} description may give a reason, but it couldn't be confirmed."
+        if c.given():
+            return f"CL {c.cl}'s description gives a reason only for other parts of it."
+        return "" if c.told_by_owner else f"CL {c.cl}: no reason given."
+    if c.unsure or c.told_by_owner:
+        return ""
+    own = parts & set(c.parts)
+
+    def told(kind: str) -> set[str]:
+        return {i for r in mine if r.kind == kind for i in r.parts}
+    missing = []
+    if not own <= told("trigger") or not told("trigger"):
+        missing.append("what triggered the rest of it" if own & told("trigger") else "what triggered it")
+    if not any(r.names_who for r in mine) and (not own <= told("noticed") or not told("noticed")):
+        missing.append("who noticed the rest of it" if own & told("noticed") else "who noticed")
+    return f"{f'CL {c.cl}, not said' if named else 'Not said'}: {', or '.join(missing)}." if missing else ""
