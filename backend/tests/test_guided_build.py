@@ -800,7 +800,8 @@ def test_the_opening_is_told_of_every_risk_and_asked_for_the_worst(open_):
     [text] = [p for p in svc.big.prompts if read_step(p) == "opening"]
     assert "at `main` (side effect): A refused write now makes the program exit" in text
     assert "to settle: Should one long log line" in text and "worth checking: Check who reads `errors` next." in text
-    assert "name the most serious risk that the explanations found" in " ".join(text.split())
+    said = " ".join(text.split())
+    assert "name the most serious risk that the explanations found" in said and "say that it isn't settled" in said
 
 
 def test_the_openings_prompt_stays_within_its_limit():

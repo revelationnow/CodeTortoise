@@ -47,7 +47,8 @@ no final period. Lead with the batch that changes behavior most; don't try to na
 - "whole": {MIN_WHOLE} to 4 sentences that go on from the headline without repeating it: which batch matters most and what \
 depends on it, then what the others do. One of them has to name the most serious risk that the explanations found, whichever \
 batch it is in: memory freed or used wrongly, lost data, a security check that turns out differently, a new failure. Look for it \
-in what they say at a place (side effect), to settle and worth checking. Use words as strong as theirs and no stronger: a batch \
+in what they say at a place (side effect), and in what is to settle or worth checking. A risk found only in those two is an open \
+point: say that it isn't settled. Use words as strong as theirs and no stronger: a batch \
 that frees its caller's memory isn't one that only copies. If they found no risk, name none. Say so when batches have nothing \
 to do with each other.
 - "systems": the {MIN_SYSTEMS} to {MAX_SYSTEMS} components (M) a reviewer has to know to see where the change lands, in the order \

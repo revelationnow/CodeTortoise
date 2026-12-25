@@ -24,8 +24,10 @@ from codetortoise.llm.chapter_words import (
     claims,
     code_in,
     denies,
+    every_time,
     gap_slip,
     handled,
+    held,
     in_code_read,
     is_named,
     lines_named,
@@ -34,7 +36,6 @@ from codetortoise.llm.chapter_words import (
     numbers,
     numbers_shown,
     our_limit,
-    points,
     sentences,
     speaks_of_handling,
     ties,
@@ -179,7 +180,9 @@ _QUOTE = re.compile(r'"[^"]*"|“[^”]*”')
 # words only code has: uart_send, Uart::errors, HalReset, halReset, Uart.reset
 _JOINED = re.compile(r"\w*[^\W_]_\w+|\w+(?:(?:::|->)\w+)+|\b[a-z]+[A-Z]\w*|\b(?:[A-Z][a-z0-9]+){2,}\b"
                      r"|\b[^\W\d]\w+(?:\.[^\W\d]\w+)+")
-_SETTING = re.compile(r"(?:-D ?)?(?P<name>[^\W\d]\w*)(?:(?: ?= ?| )(?P<value>-?\w+|\"[^\"]*\"))?")      # NAME=1, NAME 1, -DNAME=1
+# NAME=1, NAME 1, -DNAME=1
+_SETTING = re.compile(r"(?:-D ?)?(?P<name>[^\W\d]\w*)(?:(?P<sign> ?= ?| )(?P<value>-?\w+(?:\.\w+)?|\"[^\"]*\"))?")
+_VALUE_ENDS = r"(?=\s*(?:$|[,;)\"']|//|/\*))"
 _LISTED_ID = re.compile(r"[A-Z]\d+")                    # only one the prompt lists counts as ours
 _ASIDE = re.compile(r"\s*[(\[]((?:[A-Z]\d+)(?:(?:,| and|, and|;)\s*[A-Z]\d+)*)[)\]]")
 _CL = re.compile(r"\bCLs?\s*#?(\d+)", re.I)
@@ -204,16 +207,17 @@ class Shown:
     def has(self, code: str) -> bool:
         def there(seq: list[str]) -> bool:
             return "\0" + "\0".join(seq) + "\0" in self.code
-        seq = _LEX.findall(code)
-        if not seq or there(seq):
+        seq, m = _LEX.findall(code), _SETTING.fullmatch(code.strip())
+        whole = m is not None and "=" in (m["sign"] or "")               # `LIMIT=1` isn't shown by "LIMIT = 1.5"
+        if not seq or not whole and there(seq):
             return True
-        m = _SETTING.fullmatch(code.strip())               # a name with its value, whichever way the change writes them
-        if m is None:
-            return False
-        name, value = m["name"], _LEX.findall(m["value"] or "")
-        if not value:
-            return there(["-", f"D{name}"])
-        return any(map(there, ([name, *value], [name, "=", *value], ["-", f"D{name}", "=", *value])))
+        return m is not None and (self.set_to(m["name"], m["value"]) if m["value"] else there(["-", f"D{m['name']}"]))
+
+    def set_to(self, name: str, value: str) -> bool:
+        """Whether a line shown gives a name this very value, whichever way it writes them."""
+        n, v = re.escape(name), re.escape(value)
+        return re.search(rf"#\s*define\s+{n}\s+{v}{_VALUE_ENDS}|(?:(?<!\w)|(?<!\w)-D){n}(?:={v}(?:(?=\s)|{_VALUE_ENDS})"
+                         rf"|\s*=\s*{v}{_VALUE_ENDS})|\bset\s*\(\s*{n}\s+{v}(?=[\s)])", self.asked.shown, re.M) is not None
 
     def unseen(self, text: str) -> list[str]:
         """The names, expressions and quotations that weren't shown. Whole words count: `send` isn't shown by `uart_send`."""
@@ -309,8 +313,11 @@ class Checker:
         for i, s in enumerate(sentences(p.said.text)):
             self.unknown_result(p, s)
             self.values(p, s, cause)
-            asks = p.slot == "question" and s.rstrip("\"')]”’").endswith("?") or p.slot == "to_check" and points(s)
-            if not asks:                                   # a question claims nothing, nor does a word on where to look
+            if cause is not None and (cause.when or cause.conditional) and (
+                    word := every_time(s, cause.id in self.facts.place(p.said.place).unreachable)):
+                self.wrong(p, f'says "{word}", but {cause.id} only happens under a condition')
+            if p.slot != "question" or not s.rstrip("\"')]”’").endswith("?"):       # a question claims nothing
+                s = held(s) if p.slot == "to_check" else s
                 self.known_result(p, s)
                 self.claimed(p, i, s, cause)
 

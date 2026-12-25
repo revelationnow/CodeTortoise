@@ -21,6 +21,7 @@ from codetortoise.guided.places import Cause, Expr, Place
 from codetortoise.index.symbols import iter_source_files
 from codetortoise.llm.chapter_answer import Shown, in_code_read, sentences
 from codetortoise.llm.chapter_prompt import ASK, Asked
+from codetortoise.llm.chapter_words import ties
 from codetortoise.llm.chapters import Answer, check_answer, plain_chapter, prompt, write_chapter
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger, Refused
@@ -644,6 +645,11 @@ def test_a_claim_that_goes_too_far_costs_its_sentence_only(uart):
         'now, 1 of 4 sentences cut: says "No code" of tests too, which the facts leave out'])
 
 
+def test_a_closing_so_is_passed_over_only_for_tests():
+    assert not ties("No code calls `f`, so only tests can notice.")
+    assert ties("No code calls `f`, so nothing is lost.") and ties("No code calls `f`, so only tests can notice, unless `n` is 0.")
+
+
 @pytest.mark.parametrize("text, kept, n", [
     ("Long writes send nothing. `errors` goes up by 1. " + WRONG, "Long writes send nothing. `errors` goes up by 1.", 1),
     ("Nobody checks the count. " + WRONG, "Nobody outside tests checks the count, in the code this review has read.", 1),
@@ -734,7 +740,13 @@ def test_an_answer_right_only_once_cut_is_paid_for_once(uart, tmp_path):
     "The changelist description doesn't say why, and the code of `main` is not visible.",
     "The changelist description doesn't say whether other code relies on longer writes.",
     "The description doesn't say which callers still ignore the result.", "No comment here gives a reason.",
-    "It is unclear what `errors` is for."])
+    "It is unclear what `errors` is for.",
+    "The changelist description doesn't say what `uart_send` returns for a long write.",
+    "The changelist description doesn't say which failures leave `errors` unset.",
+    "The changelist description doesn't say whether the options still accept it.",
+    "The changelist description doesn't say who calls `uart_send`.", "The changelist description says long writes are refused.",
+    "The changelist description doesn't say why the limit is 64, or what `uart_send` returns for a long write.",
+    "The changelist description doesn't say why the limit is 64. `main` returns the count."])
 def test_a_gap_is_about_the_description_alone(uart, text):
     bad = _with(uart, unknown=[{"text": text, "cites": [uart.refused]}])
     ch, _, llm = _write(uart, bad, bad)                    # asked for once more, then left out
@@ -744,7 +756,12 @@ def test_a_gap_is_about_the_description_alone(uart, text):
 @pytest.mark.parametrize("text", [
     "The changelist description doesn't say why the limit is 64.",
     "The description of CL 101 doesn't say whether callers should retry a refused write.",
-    "The changelist description doesn't show why the code stops at 64."])
+    "The changelist description doesn't show why the code stops at 64.",
+    "The changelist descriptions don't say what level 2 means, or why the starting level moves from 1 to 2.",
+    "The changelist description doesn't say what `errors` is for or which values it can hold.",
+    "The changelist description doesn't say why `uart_send` takes an `int` while `logger_write` keeps `const char`.",
+    "The changelist description doesn't explain what prompted the limit.", "The description gives no reason for 64.",
+    "The changelist description doesn't say whether the exit status is meant to change."])
 def test_a_reason_the_description_leaves_out_is_a_gap(uart, text):
     assert _check(uart, _with(uart, unknown=[{"text": text, "cites": [uart.refused]}]))[1] == []
 
@@ -755,7 +772,13 @@ def test_a_reason_the_description_leaves_out_is_a_gap(uart, text):
     ("Check who reads `errors`. `main` returns the count.", True),
     ("Nothing here shows who relies on longer writes.", False), ("Other code may rely on longer writes.", False),
     ("Check `main`, which isn't shown here.", False), ("Check `uart_reset`.", False),
-    ("Check who reads `errors`. Nobody calls `uart_send`.", False)])
+    ("Check who reads `errors`. Nobody calls `uart_send`.", False),
+    ("Check `logger_flush`, which checks the result.", False),
+    ("Check `logger_write`, because `logger_write` ignores the result.", False),
+    ("Check `uart_send`: nobody calls it.", False), ("Check why every caller of `uart_send` ignores the result.", False),
+    ("Check that nobody calls `uart_send`.", False), ("Check the reader of `errors`, which is missing.", False),
+    ("Check whether `main` copes, since nobody calls `uart_send`.", False), ("Check `main`: its test doesn't exist.", False),
+    ("Check what `main` does when the count is missing.", True), ("Look at who calls `uart_send`, `main` first.", True)])
 def test_what_is_worth_checking_says_where_to_look(uart, text, right):
     ch, problems = _check(uart, _with(uart, to_check=[{"text": text, "cites": [uart.refused]}]))
     assert ([t.text for t in ch.to_check] == [text] and problems == []) if right else (ch.to_check == [] and problems), problems
@@ -772,7 +795,7 @@ def test_two_of_each_are_kept(uart):
 def test_the_prompt_says_that_no_gap_is_a_good_answer(uart):
     said = " ".join(ASK.split())
     assert 'None at all is a good answer for "to_check" and for "unknown"' in said
-    assert "failures, security checks" in said and "reaches every caller" in said and "at most 1 fact in a sentence" in said
+    assert "failures, security checks" in said and "it happens on every call" in said and "at most 1 fact in a sentence" in said
 
 
 # ------------------------------------------------------------------ what a verdict and a sentence may say (R52, density)
@@ -799,6 +822,20 @@ def test_a_function_that_returns_nothing_has_no_result_to_ignore(uart, text, ok)
     assert (got == []) is ok, got
 
 
+@pytest.mark.parametrize("text, ok", [
+    ("This happens on every call.", False), ("Each call now fails.", False), ("It fails every time.", False),
+    ("The write is always refused.", False), ("Every write now drops the line.", False),
+    ("Every write over 64 bytes drops the line.", True),
+    ("This doesn't happen on every call.", True), ("Until now `uart_send` always returned 0.", True),
+    ("A long write now drops the line.", True)])
+def test_an_effect_under_a_condition_does_not_happen_every_time(uart, text, ok):
+    got = _check(uart, _join(uart, uart.refused, "logger_write", "copes", text))[1]
+    assert (got == []) is ok, got
+    free = _changed(uart, cause={"when": "", "conditional": False})
+    problems = _check(free, _join(free, uart.refused, "logger_write", "copes", text))[1]
+    assert not any("only happens under" in p.reason for p in problems)
+
+
 def test_a_long_sentence_of_now_is_a_slip(uart):
     long = "A write longer than 64 bytes sends nothing " + "and then it goes on " * 3 + "up to the end."
     _, problems = _check(uart, _now(uart, long))
@@ -808,6 +845,11 @@ def test_a_long_sentence_of_now_is_a_slip(uart):
 @pytest.mark.parametrize("change, said, seen", [
     ("#define LIMIT 1", "`LIMIT=1`", True), ("#define LIMIT 1", "`-DLIMIT=1`", True), ("add(-DLIMIT=1)", "`LIMIT=1`", True),
     ("add(-DLIMIT=1)", "`LIMIT 1`", True), ("add(-DLIMIT)", "`LIMIT`", True), ("#define LIMIT 2", "`LIMIT=1`", False),
+    ("if (LIMIT - 1)", "`LIMIT=-1`", False), ("#define LIMIT 1 << 4", "`LIMIT=1`", False), ("LIMIT = 1.5", "`LIMIT=1`", False),
+    ("LIMIT = 1;", "`LIMIT=1`", True),
+    ("LIMIT = 1 + n;", "`LIMIT=1`", False), ("cc -DLIMIT=1 a.c", "`LIMIT=1`", True),
+    ("#define LIMIT 1 /* one */", "`LIMIT=1`", True), ("set(LIMIT 1)", "`LIMIT=1`", True), ("f(LIMIT 1)", "`LIMIT=1`", False),
+    ("if (LIMIT == 1)", "`LIMIT=1`", False), ("return 0;", "`return 0`", True), ("LIMIT = 1.5", "`LIMIT=1.5`", True),
     ("#define LIMIT", "`LIMIT=1`", False), ("f(LIMIT); g(1);", "`LIMIT=1`", False), ("#define XLIMIT 1", "`LIMIT=1`", False)])
 def test_a_name_with_its_value_is_known_however_it_is_written(change, said, seen):
     shown = Shown(Asked("", [], set(), change, change))

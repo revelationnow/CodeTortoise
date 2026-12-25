@@ -107,20 +107,29 @@ _TIES = re.compile(
     r"|even|when(?:ever)?|while|if|until|once|where|provided|as long as|in (?:that|this|which) case|apart from|besides|other than"
     r"|without|unlike|also|too|again|anymore|no longer|not|n't|never|here|there|which|both|neither|either|another|others?"
     r"|the (?:first|second|third|last|former|latter|rest|one))\b|n't\b", re.I)
-# a closing ", so …" says what follows from the sentence itself, unless it has a condition of its own
-_SO = re.compile(r", so (?!far\b)(?:(?!\b(?:unless|except\w*|if|when|while|until|but|however|though|although)\b)[^,;:])*$", re.I)
-# what a gap may not speak of: the code shown, and what isn't there
-_ABSENT = (r"\b(?:nothing|nobody|no \w+)\b[^.;]{0,40}?\b(?:here|shows?|shown|visible)\b"
-           r"|(?:\bnot|n't|\bnever) (?:\w+ )?(?:shown|visible|included|listed|seen)\b")
-_NOT_THERE = re.compile(_ABSENT, re.I)
-_OF_CODE_SHOWN = re.compile(rf"{_ABSENT}|\bexcerpts?\b|\bvisible\b|\bcode (?:that is |that's )?(?:shown|here|above|below)\b"
-                            r"|\bnothing in the code\b|\b(?:code|comments?|here) (?:doesn't|don't|does not|do not|never) "
-                            r"(?:say|show|tell|explain)", re.I)
-# "whether other code relies on it": code answers that. "Whether callers should retry" is a matter of intent
-_CODE_ANSWERS = re.compile(rf"\b(?:whether|if|which|what|how many) (?:any |other |another |the |its |existing )*"
-                           rf"(?:{_WHO}|callers?|tests?|anyone|anybody|anything|something)(?: (?:else|outside [\w ]+?))?"
-                           rf"(?: (?:still|also|now|already|ever|\w+ly))? (?:{_ANY_USE}|rel(?:y|ies) on)\b", re.I)
+# ", so only tests can notice" follows from the sentence itself, unless it has a condition of its own
+_SO = re.compile(r", so only tests (?:(?!\b(?:unless|except|if|when|while|until|but)\b)[^,;:])*$", re.I)
+_NOT_THERE = re.compile(r"\b(?:nothing|nobody|no \w+)\b[^.;]{0,40}?\b(?:here|shows?|shown|visible)\b"
+                        r"|(?:\bnot|n't|\bnever) (?:\w+ )?(?:shown|visible|included|listed|seen)\b", re.I)
+_MISSING = re.compile(r"\b(?:missing|absent)\b|(?:\bnot|n't) exist\b", re.I)
+# a gap: "The description doesn't say …", then a reason, a meaning or an intent. Anything else is for code to answer
 _DESCRIPTION = re.compile(r"\bdescriptions?\b", re.I)
+_UNSAID = re.compile(r"(?:\bnot|n't|\bnever) (?:say|explain|tell|state|mention|give|show)\b"
+                     r"|\b(?:gives?|has|have) (?=no\b)", re.I)
+_NEXT_GAP = re.compile(r",? (?:and|or|nor) (?=(?:why|what|which|whether|who|how|if|when|where)\b)", re.I)
+_OPEN_POINT = re.compile(r" ?(?:why\b|(?:(?:the|a|any|no) )?reasons?\b|what (?:prompted|led to|caused)\b"
+                         r"|what (?:\S+ ){1,6}?(?:means?|stands? for|(?:is|are|was|were) (?:\w+ )?for)\b"
+                         r"|which values? (?:\S+ ){1,4}?(?:can|may)\b"
+                         r"|whether (?:\S+ ){1,8}?(?:should|(?:is|are|was|were) (?:\w+ )?(?:meant|intended))\b)", re.I)
+# where to look: what the question right behind the verb asks claims nothing; "why" and "that" take something for true
+_ASKED = re.compile(r"\w+(?: (?:at|for|in|into|through))? (?:whether|if|who|which|what|how)\b.*?"
+                    r"(?=[,:;]|\b(?:because|since|as)\b|$)", re.I)
+# "on every call", said of an effect that happens only under a condition; "every write over 64 bytes" names one
+_EVERY_TIME = re.compile(r"\b(?:every|each|all) (?:single )?(?:calls?|times?|writes?|reads?|runs?|sends?|uses?|opens?|loads?"
+                         r"|saves?|requests?|attempts?|operations?)\b"
+                         r"(?! (?:over|above|below|under|past|beyond|longer|larger|shorter|smaller|of more|of less|with|whose)\b)"
+                         r"|\balways\b", re.I)
+_ALWAYS_WAS = re.compile(r"(?<!\bis )(?<!\bare )(?<!\bbe )always (?:\w+ed|was|were|gave|sent)\b", re.I)
 _POINTS = re.compile(r"(?:Check|Look|See|Find|Search|Compare|Confirm|Read|Trace|Follow|Test)\b")
 READ = "in the code this review has read"
 READ_NOT_TESTS = "in the code outside tests that this review has read"
@@ -179,13 +188,16 @@ def ties(sentence: str) -> bool:
 
 
 def gap_slip(text: str) -> str:
-    """What is wrong with a text on what isn't known: it may only tell what a description leaves unsaid (R51)."""
-    bare = mask(text)
-    if _OF_CODE_SHOWN.search(bare) or _CODE_ANSWERS.search(bare):
-        return 'speaks of what code shows or could answer; make it an entry of "to_check" that says where to look, or leave it out'
-    if not _DESCRIPTION.search(bare):
-        return 'doesn\'t say what the changelist description leaves unsaid: "The changelist description doesn\'t say why …"'
-    return ""
+    """What is wrong with a text on what isn't known: it may only tell of a reason, a meaning or an intent that a description
+    leaves unsaid (R51)."""
+    def open_point(s: str) -> bool:
+        m = _DESCRIPTION.search(s)
+        found = _UNSAID.split(s[m.end():])[1:] if m else []
+        return bool(found) and all(_OPEN_POINT.match(q) for rest in found for q in _NEXT_GAP.split(rest))
+    if all(map(open_point, map(mask, sentences(text)))) and not _NOT_THERE.search(mask(text)):
+        return ""
+    return 'isn\'t a reason, a meaning or an intent that the changelist description leaves unsaid ("The changelist description ' \
+           'doesn\'t say why …"); what code can answer goes in "to_check", as where to look, or is left out'
 
 
 def points(sentence: str) -> bool:
@@ -193,12 +205,32 @@ def points(sentence: str) -> bool:
     return _POINTS.match(sentence) is not None
 
 
+def held(sentence: str) -> str:
+    """What a sentence on where to look takes for true: what it asks is blanked out, to its own length, but for code."""
+    m = _ASKED.match(mask(sentence)) if points(sentence) else None
+    if m is None:
+        return sentence
+    return re.sub(r"`[^`]*`|[^`]", lambda c: c.group() if len(c.group()) > 1 else " ", sentence[:m.end()]) + sentence[m.end():]
+
+
 def check_slip(text: str) -> str:
     """What is wrong with a text on what is worth checking: it says where to look, never that something isn't there."""
     if not points(text):
         return 'doesn\'t start with what to look at: "Check whether …"'
-    if _NOT_THERE.search(mask(text)):
-        return "says that something isn't shown; say only where to look"
+    if _NOT_THERE.search(mask(text)) or any(_MISSING.search(mask(held(s))) for s in sentences(text)):
+        return "says that something isn't there or isn't shown; say only where to look"
+    return ""
+
+
+def every_time(sentence: str, cannot: bool) -> str:
+    """The words by which a sentence says that something happens on every call; "" when it denies that. "Always" may tell of
+    the time before, or of a place that the effect can't reach (`cannot`)."""
+    bare = mask(sentence)
+    for m in _EVERY_TIME.finditer(bare):
+        if re.search(r"(?:\bnot|n't)(?: \w+){0,2} $", bare[:m.start()], re.I) or \
+                m.group().lower() == "always" and (cannot or _ALWAYS_WAS.match(bare, m.start())):
+            continue
+        return m.group()
     return ""
 
 
@@ -305,7 +337,7 @@ def denies(sentence: str, label: str, handling: str, about: str, values: Iterabl
     s = re.sub(rf" of (?:the )?`{re.escape(about)}(?:\(\))?`", " OF", sentence)
     for v in values:
         s = re.sub(rf"`{re.escape(v)}`|(?<![\w.-]){re.escape(v)}(?![\w.])", "VALUE", s)
-    who = rf"`{re.escape(label)}(?:\(\))?`" + ("|^It\\b" if here else "")
+    who = rf"`{re.escape(label)}(?:\(\))?`(?:,? (?:which|who|that))?" + ("|^It\\b" if here else "")
     return any(not _THOSE_OF.search(s[:m.start()]) for m in re.finditer(rf"(?:{who}){_DOES}(?:{verb})", s))
 
 

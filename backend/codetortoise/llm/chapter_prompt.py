@@ -31,7 +31,7 @@ SYSTEM = ("You are a senior C/C++ reviewer who explains a change to a colleague 
 
 ASK = f"""Explain the batch of changes below to a reviewer who half knows this code, as you would at a whiteboard. When they \
 have read it, they can say what the code did, what it does now, and who notices. Explain why things happen and what follows from \
-them. Don't tell the reviewer what to do, except under "to_check".
+them. Don't tell the reviewer what to do, except for "to_check" and "unclear".
 
 WHAT TO WRITE
 - "before": what the code did, as its callers would notice it: what it did with what it was given, what it returned, and \
@@ -44,19 +44,18 @@ cite their text (D). If nobody gives one, don't supply one. 1 to 4 sentences.
 - "connections": where other code meets the change. Each joins 1 effect (E) to 1 place (L) that lists that effect. Pick at \
 most 4, and no 2 that behave alike. Choose by what they do to someone who uses this code: first new failures, security checks \
 that now turn out differently, lost data and memory that is freed; then other places that behave differently; then one that \
-copes. If the effect reaches every caller of the changed code and not only the path shown, say so: "This happens on every call, \
-not only after an error". "text" is 1 to 3 sentences on what happens at that place now: what \
-arrives there, which branch runs, and what that branch does. Say who sees it next only if the code or a fact below shows it. \
-Give the values. Say what is different from before. The page shows the verdict before your text, so don't repeat it.
+copes. If the effect has no condition, say that it happens on every call, not only on the path shown. If it has one, never write \
+"every call" or "always". "text" is 1 to 3 sentences on what happens at that place now: what arrives there, which branch runs, \
+and what that branch does. Say who sees it next only if the code or a fact below shows it. Give the \
+values. Say what is different from before. The page shows the verdict before your text, so don't repeat it.
 - "verdict" is one of these. The reader takes it as the answer to "do I have to worry about this place?":
   "ignores" tells them that the code there throws away a result that could have told it of the effect, so it never finds out. Use \
-it at every place whose result is "ignored" when the effect is a new or changed return of a value, or a new return type, and \
-nowhere else. A call that returns nothing, a caller that sets the value itself and a call that brings the effect about don't \
-ignore it. If the arguments also rule the effect out, still use "ignores", and say in the text that it can't happen there.
+it where the result is "ignored" and the effect is a new or changed return of a value, or a new return type, and nowhere else. \
+If the arguments also rule the effect out, still use "ignores", and say in the text that it can't happen there.
   "copes" tells them that nothing goes wrong there: the code already deals with this effect, isn't touched by it, or its \
 arguments rule it out. For a write (E "now writes") only when the arguments rule it out.
   "side_effect" tells them that something there now behaves differently without having been changed for it, also when the call \
-there is what brings the effect about.
+there is what brings the effect about, even if it ignores the result too.
   "unclear" tells them that the code shown doesn't settle it. Say what to look at to settle it.
 - "questions": at most 3 decisions that only a person can make, the most important first. Ask about a consequence you have \
 explained: "Should a failed save stop the whole import?" Each names in "checks" the open checks (K) \
