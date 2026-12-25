@@ -1,25 +1,32 @@
 """The whole guided read of a finished review: batches, chapters, opening (spec 2026-12-24-guided-read §5.1, §7)."""
+import gc
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+import weakref
 from types import SimpleNamespace
 
 import pytest
+from guided_workspace import _on_disk
 from helpers import make_services
 from scripted_llm import READ_TITLES, ScriptedLlm, read_answer, read_step
 from test_guided_parts import _change
 
 from codetortoise.cli import main
-from codetortoise.guided import build
+from codetortoise.gates import Sources
+from codetortoise.guided import build, lookup
 from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, Chapter, GuidedRead, Said
+from codetortoise.guided.parts import Part
+from codetortoise.guided.places import MOST_REACHED, count_users, find_causes
 from codetortoise.llm.client import LlmError, LlmUnreachable
 from codetortoise.llm.opening import Block, Joint, OpeningFacts, prompt
 from codetortoise.pipeline import run_review
+from codetortoise.stories import StorySet
 
 ENGINE = READ_TITLES[-1]
 
@@ -139,6 +146,49 @@ def test_reach_counts_every_function_that_uses_the_change(fx, tmp_path):
     [batch] = build.by_story(change.parts, change.ss, change.runs, change.reach, change.uses, {})
     assert batch.reach == 11 and len([p for p in change.facts(batch).places if p.kind == "use"]) <= 2 * 5
     assert [os.path.basename(f) for f in change.files] == ["a.h", "b.c", "far.c", "t.inc"]
+
+
+def test_counting_users_keeps_no_tree_and_stops_at_200(tmp_path, monkeypatch):
+    """A type of a much used header may be named in thousands of files."""
+    alive, most, read = weakref.WeakSet(), [], []
+
+    class Watched(lookup._Code):
+        def __init__(self, src, path, *more):
+            super().__init__(src, path, *more)
+            gc.collect()
+            alive.add(self)
+            most.append(len(alive))
+            read.append(os.path.basename(path))
+    many = {f"m{k}.{'cpp' if k % 2 else 'c'}": '#include "a.h"\n' + "".join(
+        f"int u{k}_{i}(struct S *s)\n{{\n    return sizeof(struct S) + {i};\n}}\n" for i in range(60)) for k in range(6)}
+    s = _change(tmp_path, {"a.h": "struct S { int n; };\n", "b.c": '#include "a.h"\nint n;\n', **many},
+                {"a.h": "struct S { int n; int more; };\n"})
+    paths = [str(p) for p in sorted((tmp_path / "ws").glob("*.c*"))]
+    src = Sources(s.x, _on_disk)
+    causes = find_causes(s.x, src, [], s.x.c.dm.types)
+    monkeypatch.setattr(lookup, "_Code", Watched)
+    held = set(src._trees)
+    few = count_users(s.x, src, causes, {"one", "two"}, lambda h: paths[:3], _on_disk)
+    assert len(few) == 2 + 2 * 60 and {"one", "two"} < few and set(src._trees) == held
+    gc.collect()
+    assert not alive and max(most) <= 2                    # a file's, and that of a header its types are looked up in
+    read.clear()
+    assert len(count_users(s.x, src, causes, set(), lambda h: paths, _on_disk)) == MOST_REACHED == 200
+    assert "m3.cpp" in read and "m4.c" not in read         # the rest isn't even parsed
+    read.clear()
+    full = {str(i) for i in range(200)}
+    assert count_users(s.x, src, causes, full, lambda h: paths, _on_disk) == full and read == []
+
+
+def test_a_reach_of_200_is_told_as_200_or_more():
+    part = [Part(id=f"P{i}", kind="file", files=["a.h"], cls=[], names=[]) for i in (1, 2)]
+    reach = {"P1": {f"a{i}" for i in range(150)}, "P2": {f"b{i}" for i in range(150)}}
+    [b] = build.by_story(part, StorySet(summary=""), [], reach, set(), {})
+    assert b.reach == 200
+    for n, said in ((1, "1 function that"), (199, "199 functions that"), (200, "200 or more functions that")):
+        told = [Chapter(batch=b.id, now=Said(text="It writes.", cites=["C1"]))]
+        batch = b.model_copy(update={"reach": n})
+        assert f"reaches {said}" in prompt(OpeningFacts([batch], told, [], [], ChapterFacts(batch=batch)), 40000).text
 
 
 # ------------------------------------------------------------------ reuse
@@ -309,6 +359,46 @@ def test_a_reply_put_right_by_its_retry_is_used_again_with_it(open_):
     first = _read(svc)
     n = len(svc.big.prompts)
     assert {c.source for c in first.chapters} == {"model"} and _same(_read(svc), first) and len(svc.big.prompts) == n
+
+
+def _slip(case):
+    """A model whose first answer is true but for its style, and whose second, asked for that, gives nothing right."""
+    step = {"chapter": ENGINE, "opening": "opening", "batches": "batches"}[case]
+
+    def answer(system, user):
+        user = re.sub(r"(THE BATCH: .*)!$", r"\1", user, flags=re.M)      # the title kept with its slip
+        out = read_answer(system, user)
+        if read_step(user) != step:
+            return out
+        again = "Your previous answer was" in user
+        if case == "chapter":
+            out["now"]["text"] = "Each step simply adds 3."
+            return {"now": {"text": "It calls `zebra`.", "cites": ["C1"]}} if again else out
+        if case == "opening":
+            out["headline"]["text"] = "Sending more than 64 bytes to the UART now fails, and the driver counts each of the failures"
+            return {"headline": {"text": "The `zebra` call fails", "cites": ["B1"]}} if again else out
+        out["batches"][0]["title"] += "!"
+        return {"batches": []} if again else out
+    return answer
+
+
+@pytest.mark.parametrize("case", ["chapter", "opening", "batches"])
+def test_a_retry_that_gave_nothing_right_is_not_paid_for_twice(open_, case):
+    svc = open_(_slip(case))
+    first = _read(svc)
+    assert first.calls == 7 and {c.source for c in first.chapters} == {"model"}
+    for _ in range(2):
+        again = _read(svc)
+        assert again.calls == 0 and _same(again, first)
+    assert len(svc.big.prompts) == 7
+
+
+def test_a_retry_that_failed_is_asked_for_again(open_):
+    def answer(system, user):
+        out = _slip("chapter")(system, user)
+        return LlmError("no answer") if "Your previous answer was" in user else out
+    svc = open_(answer)
+    assert [_read(svc).calls for _ in range(3)] == [7, 1, 1]
 
 
 def test_a_kept_reply_that_no_longer_reads_is_asked_for_again(open_):

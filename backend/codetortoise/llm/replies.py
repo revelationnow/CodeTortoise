@@ -96,8 +96,9 @@ class Asker:
         return tried
 
     def again[A: BaseModel](self, client: LlmClient, call: Call[A], text: str, right: Callable[[A], bool]) -> A:
-        """The second answer of the model that gave the first, asked for with its problems (`text`). Raises Refused as `ask`
-        does, and whatever keeps the model from answering."""
+        """The second answer of the model that gave the first, asked for with its problems (`text`). A kept one is used when
+        `right`: whatever it holds if the first has something right, for asking again would only pay for it again. Raises
+        Refused as `ask` does, and whatever keeps the model from answering."""
         mine = client.model == self.first.model
         old = self.kept(call, text) if mine else None
         if old is not None and right(old):

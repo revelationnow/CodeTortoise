@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -39,9 +39,11 @@ from codetortoise.guided.uses import _declared, _function_name, _is_use
 from codetortoise.reading import Check, rel_path
 from codetortoise.walks import call_args, never_meets, node_args
 
-__all__ = ["USES", "Cause", "Expr", "Place", "call_handling", "complete", "declaration_key", "find_causes", "find_places"]
+__all__ = ["MOST_REACHED", "USES", "Cause", "Expr", "Place", "call_handling", "complete", "count_users", "declaration_key",
+           "find_causes", "find_places", "function_id"]
 
 USES = 5                              # places kept for each changed declaration's name
+MOST_REACHED = 200                    # functions counted; that many means "200 or more"
 
 
 class Place(BaseModel):
@@ -64,19 +66,32 @@ class Place(BaseModel):
 
 def find_places(x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
                 includers: Callable[[str], Collection[str]] | None,
-                read_text: Callable[[str], str | None] | None, files: Collection[str] = (),
-                most: float = USES) -> list[Place]:
+                read_text: Callable[[str], str | None] | None, files: Collection[str] = ()) -> list[Place]:
     """The code outside the tests that uses what the causes change: calls to the functions, reads of the fields newly
     written (elsewhere than in the one function writing them), uses of the declarations in files including their header
-    (`most` a name); and, where such a value is in a `return`, the calls that receive it (hop 2; there is no hop 3). Only
+    (USES a name); and, where such a value is in a `return`, the calls that receive it (hop 2; there is no hop 3). Only
     parsed code gives calls and reads: callers known from the symbol index alone make `complete` false instead. `checks`
     are the open checks the reader may see. Order: one of each shape first, changed behaviour before a changed body,
     then path and line. `files` as for `find_causes`."""
     f = _Finder(x, src, causes, checks, files)
     f.first_hop()
-    f.uses(includers, read_text, most)
+    f.uses(includers, read_text)
     f.second_hop()
     return f.numbered()
+
+
+def function_id(node: str | None, path: str, name: str) -> str:
+    """What a function is counted as: a file nobody parsed has no nodes, only names."""
+    return node or f"{path}:{name}"
+
+
+def count_users(x: _Ctx, src: Sources, causes: list[Cause], known: Collection[str],
+                includers: Callable[[str], Collection[str]] | None, read_text: Callable[[str], str | None] | None,
+                files: Collection[str] = ()) -> set[str]:
+    """`known`, functions the change leaves alone (as `function_id` names them), and those using the declarations it changes,
+    however many `find_places` lists, up to MOST_REACHED. A type may be named in thousands of files: each is dropped before
+    the next, and none is read once there are enough."""
+    return _Finder(x, src, causes, [], files).users(includers, read_text, known)
 
 
 class _Finder:
@@ -91,6 +106,7 @@ class _Finder:
         self.returned: list[tuple[Place, str, bool]] = []  # those whose value, maybe a new one, is in their function's
                                                            # `return`, each with its file
         self.seen: set[tuple] = set()
+        self._declared: dict[tuple[str, str, str], frozenset] = {}
 
     def add(self, path: str, node: str | None, label: str, about: str, kind: str, at: Expr, handling: str, behaves: bool,
             via: Place | None = None, **kw) -> Place | None:
@@ -307,40 +323,92 @@ class _Finder:
             if not several or sum(f.file == path for f in self.look.after[self.x.im.nodes[p.node].key]) == 1:
                 self.calls(p.node, [], behaves, path if several else None, via=p)
 
-    def uses(self, includers, read_text, most: float) -> None:
-        """The lines naming a changed declaration, one place a line. A line a call place already covers is left to it."""
+    def declarations(self) -> dict[str, dict[str, tuple[str, TypeChange]]]:
+        """The changed declarations among the causes: header -> last name -> (what its uses are about, the change)."""
         decls = {declaration_key(self.x, t): t for t in self.x.c.dm.types}
-        names: dict[str, dict[str, str]] = defaultdict(dict)       # header -> name -> what its uses are about
+        out: dict[str, dict[str, tuple[str, TypeChange]]] = defaultdict(dict)
         for c in self.causes:
             if c.node in decls and c.node not in self.x.im.nodes:
-                names[decls[c.node].file][decls[c.node].name.split("::")[-1]] = c.node
+                t = decls[c.node]
+                out[t.file][t.name.split("::")[-1]] = (c.node, t)
+        return out
+
+    def uses(self, includers, read_text) -> None:
+        """The lines naming a changed declaration, one place a line. A line a call place already covers is left to it."""
+        names = self.declarations()
         called = {(p.at.path, p.at.line, self.x.label(p.about).split("::")[-1]) for p, _ in self.found if p.kind == "call"}
         spans = _Spans(self.x) if names else None
         for header, want in names.items():
-            left = Counter(dict.fromkeys(want, most))
-            for path in sorted(includers(header)) if includers is not None else ():
-                if is_test_path(rel_path(self.x, path)) or path == header:
-                    continue
+            left = Counter(dict.fromkeys(want, USES))
+            for path in self.including(header, includers):
                 if not left.total():
                     break
-                fc = self.x.texts.get(path)
-                text = fc.after if fc is not None else (read_text(path) if read_text is not None else None) or ""
-                here = {n for n in _NAME.findall(text) if left[n] > 0}
-                for line, row in enumerate(self.look.code(path).rows, 1) if here else ():
-                    for name in sorted(here & set(_NAME.findall(row))):
-                        node = next((n for n in self.look.code(path).mentions(name, line)
-                                     if _is_use(n, decls[want[name]], self.look.code(path), self.alike(decls[want[name]], path))
-                                     ), None)
-                        if node is None or left[name] <= 0 or (rel_path(self.x, path), line, name) in called:
-                            continue
-                        code = self.look.code(path)
-                        if code.built(line) is False:
-                            continue
-                        holder = spans.holder(path, line)
-                        label = self.x.label(holder) if holder else _function_name(node, code.src) or code.rel
-                        self.add(path, holder, label, want[name], "use", code.expr(_call_of(node) or node) or code.line(line),
-                                 "used", True)
-                        left[name] -= 1
+                for line, name, node in self.uses_in(path, {n: want[n] for n in want if left[n] > 0}, read_text):
+                    code = self.look.code(path)
+                    if left[name] <= 0 or (code.rel, line, name) in called:
+                        continue
+                    holder, label = self.holder(spans, code, line, node)
+                    self.add(path, holder, label or code.rel, want[name][0], "use",
+                             code.expr(_call_of(node) or node) or code.line(line), "used", True)
+                    left[name] -= 1
+
+    def users(self, includers, read_text, known: Collection[str]) -> set[str]:
+        """`known` and the other functions left alone that name a changed declaration, MOST_REACHED at most. A file is looked
+        through once for every declaration it may name, and nothing but the functions' names is kept of it."""
+        out = set(known)
+        spans, wants = _Spans(self.x), self.declarations()
+        by: dict[str, list[str]] = defaultdict(list)       # file -> the headers it includes
+        for header in wants:
+            for path in self.including(header, includers):
+                by[path].append(header)
+        for path in sorted(by):
+            if len(out) >= MOST_REACHED:
+                break
+            with self.look.passing():
+                found = self.users_in(path, [wants[h] for h in by[path]], read_text, spans)
+            out.update(sorted(found - out)[:MOST_REACHED - len(out)])
+        return out
+
+    def users_in(self, path: str, wants: list[dict[str, tuple[str, TypeChange]]], read_text, spans: _Spans) -> set[str]:
+        out = set()
+        for want in wants:
+            for line, _, node in self.uses_in(path, want, read_text):
+                code = self.look.code(path)
+                holder, label = self.holder(spans, code, line, node)
+                if (holder or label) and not self.look.is_changed(holder, path):
+                    out.add(function_id(holder, code.rel, label))
+        return out
+
+    def including(self, header: str, includers) -> list[str]:
+        return [p for p in sorted(includers(header)) if p != header and not is_test_path(rel_path(self.x, p))] \
+            if includers is not None else []
+
+    def uses_in(self, path: str, want: dict[str, tuple[str, TypeChange]], read_text) -> Iterator[tuple[int, str, object]]:
+        """Each line of a file that surely uses one of the declarations, with its name and the node naming it."""
+        fc = self.x.texts.get(path)
+        text = fc.after if fc is not None else (read_text(path) if read_text is not None else None) or ""
+        here = want.keys() & set(_NAME.findall(text))
+        if not here:
+            return
+        code = self.look.code(path)
+        for line, row in enumerate(code.rows, 1):
+            for name in sorted(here & set(_NAME.findall(row))):
+                t = want[name][1]
+                node = next((n for n in code.mentions(name, line) if _is_use(n, t, code, self.alike(t, path))), None)
+                if node is not None and code.built(line) is not False:
+                    yield line, name, node
+
+    def holder(self, spans: _Spans, code: _Code, line: int, node) -> tuple[str | None, str]:
+        """The function a use is in: its id, when the file was parsed, and its name; "" outside functions."""
+        nid = spans.holder(code.path, line)
+        return nid, self.x.label(nid) if nid else _function_name(node, code.src)
+
+    def declared(self, path: str, name: str, kind: str) -> frozenset:
+        """`_declared` for a file, kept without its tree. Most headers never name it, and aren't parsed."""
+        key = (path, name, kind)
+        if key not in self._declared:
+            self._declared[key] = _declared(self.look.code(path), name, kind) if name in self.src.text(path) else frozenset()
+        return self._declared[key]
 
     def alike(self, t: TypeChange, path: str) -> bool:
         """Whether a plain mention of a declaration's last name in a file may mean another one: a second type of the name
@@ -352,9 +420,8 @@ class _Finder:
         reach = self.look.reach(path)
         own = {(tuple(t.name.split("::")[:-1]), "")}
         if kind == "type":
-            return any(_declared(self.look.code(p), name, kind) - own for p in {t.file, *reach})
-        return len(_declared(self.look.code(t.file), name, kind)) > 1 or any(
-            _declared(self.look.code(p), name, kind) for p in reach if p != t.file)
+            return any(self.declared(p, name, kind) - own for p in {t.file, *reach})
+        return len(self.declared(t.file, name, kind)) > 1 or any(self.declared(p, name, kind) for p in reach if p != t.file)
 
     def numbered(self) -> list[Place]:
         order = sorted(range(len(self.found)), key=lambda i: (not self.found[i][1], self.found[i][0].at.path,

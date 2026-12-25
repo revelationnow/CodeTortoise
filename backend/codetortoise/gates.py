@@ -10,7 +10,8 @@ import difflib
 import itertools
 import operator
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from codetortoise import linediff
@@ -496,6 +497,16 @@ class Sources:
                 tree = parser.parse(src)
             self._trees[key] = (tree, src, _line_starts(text))
         return self._trees[key]
+
+    @contextmanager
+    def passing(self) -> Iterator[None]:
+        """The trees parsed inside are dropped at its end: for a walk through many files that keeps nothing of them."""
+        held = set(self._trees)
+        try:
+            yield
+        finally:
+            for key in self._trees.keys() - held:
+                del self._trees[key]
 
     def nodes_at(self, path: str, line: int, kind: str) -> list:
         """The after side's calls or field accesses that start on a line."""

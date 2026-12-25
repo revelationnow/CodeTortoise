@@ -28,7 +28,7 @@ class Batch(BaseModel):
     parts: list[str]
     cls: list[BatchCl] = Field(default_factory=list)       # those that are known
     files: list[str] = Field(default_factory=list)         # workspace-relative
-    reach: int = 0                    # how many functions the change leaves alone it reaches
+    reach: int = 0                    # how many functions the change leaves alone it reaches; MOST_REACHED: that or more
     other: bool = False               # "Other changes": what no other batch holds
 
 

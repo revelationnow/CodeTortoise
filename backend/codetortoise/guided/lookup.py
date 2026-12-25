@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 
 from codetortoise import linediff
 from codetortoise.attribution import _definitions
@@ -120,6 +121,17 @@ class _Look(_Macros):
             self._code[(path, side)].seen = self._seen.get((path, side), set())
             self._code[(path, side)].parsed = self._parsed.get((path, side), [])
         return self._code[(path, side)]
+
+    @contextmanager
+    def passing(self) -> Iterator[None]:
+        """The same as `Sources.passing`, for the files looked up inside too."""
+        held = set(self._code)
+        try:
+            with self.src.passing():
+                yield
+        finally:
+            for key in self._code.keys() - held:
+                del self._code[key]
 
     def definition(self, fn: Function, side: str):
         """A function's definition in its file's tree; None when tree-sitter finds none on its lines."""

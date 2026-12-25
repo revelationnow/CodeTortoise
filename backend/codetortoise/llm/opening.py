@@ -16,6 +16,7 @@ from codetortoise.components import crossing_edges
 from codetortoise.design import Component
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, Chapter, Passes, System
+from codetortoise.guided.places import MOST_REACHED
 from codetortoise.llm.batches import LIMIT, _cut
 from codetortoise.llm.chapter_answer import Checker, Piece, Text, _list, _one, _Said
 from codetortoise.llm.chapter_prompt import CUT, FEW, FRAME, NAME, Asked, _within, flat
@@ -154,7 +155,7 @@ def _few(items: list[str], most: int = FEW) -> str:
 
 def _batch(b: Batch, explained: bool) -> str:
     cls = ", ".join(f"CL {c.cl}" + (" (only some of its changes)" if c.part else "") for c in b.cls)
-    reach = f"reaches {b.reach} function{'s' * (b.reach != 1)} that the change leaves alone"
+    reach = f"reaches {b.reach}{' or more' * (b.reach >= MOST_REACHED)} function{'s' * (b.reach != 1)} that the change leaves alone"
     return " | ".join([b.id, flat(b.title), *([cls] if cls else []), f"files: {_few(b.files)}",
                        *([reach] if explained else ["not explained"])])
 

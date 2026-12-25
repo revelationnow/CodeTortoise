@@ -19,6 +19,7 @@ from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 from codetortoise.config import StrongLlmConfig
 from codetortoise.guided.model import Batch, BatchCl
 from codetortoise.guided.parts import Part, Run
+from codetortoise.guided.places import MOST_REACHED
 from codetortoise.llm.ledger import Refused
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.stories import CHUNK_SHARE
@@ -311,7 +312,7 @@ def settle(answer: Answer, parts: list[Part], ss: StorySet, shown: str) -> tuple
 
 # ------------------------------------------------------------------ how many, and in which order
 def _reached(ids: list[str], reach: dict[str, set[str]]) -> int:
-    return len(set().union(*(reach.get(i, ()) for i in ids)))
+    return min(MOST_REACHED, len(set().union(*(reach.get(i, ()) for i in ids))))
 
 
 def _fold(groups: list[Group], parts: list[Part], runs: list[Run], reach: dict[str, set[str]]) -> list[Group]:
@@ -394,7 +395,8 @@ def make_batches(asker: Asker, parts: list[Part], ss: StorySet, ps: PieceSet, ru
     groups, problems = settle(answer, parts, ss, shown)
     if problems:
         try:
-            second = settle(asker.again(client, call, more(answer, problems), places), parts, ss, shown)
+            reply = asker.again(client, call, more(answer, problems), lambda a: places(answer) or places(a))
+            second = settle(reply, parts, ss, shown)
             if _worth(*second) >= _worth(groups, problems):
                 groups, problems = second
         except Refused:

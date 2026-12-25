@@ -70,8 +70,8 @@ def ask_twice[A: BaseModel](asker: Asker, call: Call[A], make: Callable[[int], A
     pieces = check(answer, asked)
     if any(p.problems for p in pieces):
         again, text = more(answer, pieces)
-        try:                                               # one that says nothing leaves out what the facts can't support
-            second = asker.again(client, call, text, lambda a: a == call.schema() or right(a, again))
+        try:                                               # a kept one is asked for again only if neither gives anything right
+            second = asker.again(client, call, text, lambda a: any(p.rank < 3 for p in pieces) or right(a, again))
             pieces = _mend(pieces, check(second, again))
         except Refused:
             notes.append(f"{call.name}: {asker.stopped}; the first answer's valid parts stand")

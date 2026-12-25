@@ -2,8 +2,6 @@
 last name."""
 from __future__ import annotations
 
-import functools
-
 from codetortoise.cparse import _find_function_declarator, _txt
 from codetortoise.diffmap import TypeChange
 from codetortoise.gates import _word
@@ -12,7 +10,6 @@ from codetortoise.guided.source import _Code, _declared_by, _within
 _TYPE_NAMES = {"type_identifier", "namespace_identifier"}
 
 
-@functools.lru_cache(maxsize=4096)
 def _declared(code: _Code, name: str, kind: str) -> frozenset[tuple[tuple[str, ...], str]]:
     """The scopes a file declares a type of that last name in (an alias or a forward declaration too), or a function's
     scopes and parameters."""

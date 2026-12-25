@@ -6,7 +6,6 @@ asks only for what changed."""
 from __future__ import annotations
 
 import json
-import math
 import os
 from collections import defaultdict
 from collections.abc import Callable
@@ -21,7 +20,7 @@ from codetortoise.gates import Sources
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.model import BLOB, Batch, Chapter, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
-from codetortoise.guided.places import USES, Cause, Place, complete, find_causes, find_places
+from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
 from codetortoise.guided.running import alone
 from codetortoise.index.symbols import iter_source_files
 from codetortoise.llm import batches as grouping
@@ -73,17 +72,17 @@ class Change:
     read_text: Callable[[str], str | None]
     from_disk: set[str]               # the files read as they are now, the run having stored no text of them
     reach: dict[str, set[str]]        # part -> the functions the change leaves alone that call it, read what it writes or
-                                      # name what it declares, however many a chapter lists
+                                      # name what it declares, however many a chapter lists, up to
+                                      # MOST_REACHED
     uses: set[tuple[str, str]]        # (a part, the part it depends on)
 
-    def found(self, parts: list[str], checks: list[Check], most: float = USES) -> tuple[list[str], list[Cause], list[Place]]:
+    def found(self, parts: list[str], checks: list[Check]) -> tuple[list[str], list[Cause], list[Place]]:
         """The changed functions of some parts, what they and the parts' declarations do, and the places that meets."""
         nodes = [n for n, pid in self.ps.node_piece.items() if pid in parts]
         mine = [p for p in self.parts if p.id in parts and p.kind == "declarations"]
         decls = [t for t in self.x.c.dm.types if any(t.name in p.names and rel_path(self.x, t.file) in p.files for p in mine)]
         causes = find_causes(self.x, self.src, nodes, decls, self.files)
-        return nodes, causes, find_places(self.x, self.src, causes, checks, self.includers, self.read_text, self.files,
-                                          most)
+        return nodes, causes, find_places(self.x, self.src, causes, checks, self.includers, self.read_text, self.files)
 
     def facts(self, batch: Batch) -> ChapterFacts:
         """Everything the batch's chapter may rest on."""
@@ -127,9 +126,10 @@ def gathered(svc: Services, rid: int) -> Change:
                includers=svc.index.transitive_includers, read_text=read_text, from_disk=from_disk, reach={}, uses=set())
     writers: dict[str, set[str]] = defaultdict(set)         # a newly written field's key -> the parts writing it
     for p in parts:
-        _, causes, places = c.found([p.id], [], most=math.inf)
-        c.reach[p.id] = {q.node or f"{q.at.path}:{q.label}" for q in places     # a file nobody parsed has no nodes, and a use
-                         if not q.changed and (q.node or q.label != q.at.path)}  # outside any function is labelled by its file
+        _, causes, places = c.found([p.id], [])
+        near = {function_id(q.node, q.at.path, q.label) for q in places     # a use outside functions is labelled by its file
+                if not q.changed and (q.node or q.label != q.at.path)}
+        c.reach[p.id] = count_users(x, c.src, causes, near, c.includers, read_text, c.files)
         for e in causes:
             if e.field is not None:
                 writers[x.im.nodes[e.field].key].add(p.id)
