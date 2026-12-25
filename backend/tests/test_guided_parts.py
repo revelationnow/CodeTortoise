@@ -1,5 +1,6 @@
 """Every changed line of a review belongs to one part of the change (spec 2026-12-24-guided-read §5.2)."""
 import json
+import random
 import subprocess
 from types import SimpleNamespace
 
@@ -8,17 +9,22 @@ from conftest import _analyse
 
 from codetortoise import linediff
 from codetortoise.board import BoardContext, analyse
+from codetortoise.config import AnalysisConfig
 from codetortoise.detectors.base import DetectorContext, run_detectors
+from codetortoise.diffmap import map_changes
+from codetortoise.facts.clang_extractor import TuRequest
+from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.fixture import FixtureWorkspace
 from codetortoise.fixture_large import build_large_fixture
 from codetortoise.guided.parts import split_change
+from codetortoise.impact import build_impact
 from codetortoise.paths import canon
-from codetortoise.pieces import build_pieces
+from codetortoise.pieces import Piece, PieceSet, build_pieces
 from codetortoise.reading import rel_path
-from codetortoise.sequence import file_lines
-from codetortoise.stories import build_stories
+from codetortoise.stories import StorySet, build_stories
+from codetortoise.tu_select import TuSelection
 from codetortoise.vcs.gitfixture import GitFixtureSource
-from codetortoise.vcs.model import FileChange, PerClText
+from codetortoise.vcs.model import ChangeSet, ClMeta, FileChange, PerClText, stack
 
 
 def _read(fx, tmp):
@@ -29,14 +35,14 @@ def _read(fx, tmp):
     c = BoardContext(a.cs, a.dm, a.before, a.after, a.impact, findings, a.layers, a.cfg, src.depots_for,
                      root=canon(str(fx.root)))
     an = analyse(c)
-    return _split(c, an, file_lines(a.cs))
+    return _split(c, an)
 
 
-def _split(c, an, lines):
+def _split(c, an):
     ps = build_pieces(c, an, {})
     ss, _ = build_stories(c, analysis=an, pieces=ps)
-    parts, runs = split_change(an.x, ps, ss, lines)
-    return SimpleNamespace(c=c, x=an.x, ps=ps, ss=ss, lines=lines, parts=parts, runs=runs)
+    parts, runs = split_change(an.x, ps, ss)
+    return SimpleNamespace(c=c, x=an.x, ps=ps, ss=ss, parts=parts, runs=runs)
 
 
 def _change(tmp, base, *cls):
@@ -68,9 +74,31 @@ def _change(tmp, base, *cls):
     return _read(FixtureWorkspace(root=root, compile_commands=cc, cls=[11 + i for i in range(len(cls))]), tmp)
 
 
+def _parsed(base, *cls):
+    """The same change without git or clang: every file is read by tree-sitter alone."""
+    now, per_cl = dict(base), []
+    for i, files in enumerate(cls):
+        changed = []
+        for path, text in files.items():
+            old = now.get(path)
+            changed.append(FileChange(depot=f"//d/{path}", local=f"/w/{path}", before=old or "", after=text or "",
+                                      action="add" if old is None else "delete" if text is None else "edit"))
+            now[path] = text
+        per_cl.append((ClMeta(cl=11 + i, status="pending"), changed))
+    cs = ChangeSet(cls=[m for m, _ in per_cl], files=stack(per_cl))
+
+    def facts(side):
+        texts = {f.local: getattr(f, side) for f in cs.files if f.local.endswith((".c", ".h"))}
+        return [extract_tu_treesitter(TuRequest(file=p, args=[], variant=side, unsaved=texts)) for p in texts]
+    before, after, dm, cfg = facts("before"), facts("after"), map_changes(cs), AnalysisConfig()
+    im = build_impact(before, after, cs, TuSelection(), None, None, cfg)
+    c = BoardContext(cs, dm, before, after, im, [], None, cfg, lambda ps: {p: "//d" + p[2:] for p in ps}, root="/w")
+    return _split(c, analyse(c))
+
+
 @pytest.fixture(scope="module")
 def demo_split(demo):
-    return _split(demo.c, demo.a, demo.lines)
+    return _split(demo.c, demo.a)
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +114,8 @@ def changed_lines(cs, x):
         path = rel_path(x, f.local) or f.depot
         for tag, i1, i2, j1, j2 in linediff.opcodes(f.before, f.after):
             if tag != "equal":
-                out |= {(path, "before", i + 1) for i in range(i1, i2)} | {(path, "after", j + 1) for j in range(j1, j2)}
+                out |= {(path, "before", i + 1) for i in range(i1, i2)}
+                out |= {(path, "after", j + 1) for j in range(j1, j2)}
     return out
 
 
@@ -101,6 +130,7 @@ def _check(s):
     by_id = {p.id: p for p in s.parts}
     assert len(by_id) == len(s.parts)
     texts = {(rel_path(s.x, f.local) or f.depot): f for f in s.c.cs.files}
+    assert set(texts) <= {f for p in s.parts for f in p.files}
     for r in s.runs:
         assert r.path in by_id[r.part].files and (r.cl is None or r.cl in by_id[r.part].cls)
         assert r.rows == linediff.lines(getattr(texts[r.path], r.side))[r.first - 1:r.last]
@@ -149,7 +179,8 @@ def test_a_readme_and_an_empty_file_are_each_their_own_part(tmp_path):
     assert not [r for r in s.runs if r.path == "empty.c"]
 
 
-TWO = ("int one(void)\n{{\n\treturn {one};\n}}\n\n\n#define STEP {step}\n\n\n\n\nint two(void)\n{{\n\treturn {two};\n}}\n")
+TWO = ("int one(void)\n{{\n\treturn {one};\n}}\n\n\n#define STEP {step}\n\n\n\n\n"
+       "int two(void)\n{{\n\treturn {two};\n}}\n")
 
 
 def test_a_macro_edit_between_two_functions_goes_with_the_nearest_one_of_its_changelist(tmp_path):
@@ -205,7 +236,7 @@ def test_a_headers_lines_go_with_the_declarations_of_their_changelist_and_its_fu
     _check(s)
     got = _owners(s, "h.h")
     assert got["#define A 2"] == (["A"], 11) and got["#define B 2"] == (["B"], 12)
-    assert got["/* doubles */"] == (["B"], 12)              # outside functions: the declarations, not the function below
+    assert got["/* doubles */"] == (["B"], 12)              # outside functions: not the function below
     assert got["\treturn 2 * v;"] == (["twice"], 12)
     # consecutive lines of two changelists are two runs
     assert [(r.first, r.last, r.cl) for r in s.runs if r.path == "h.h" and r.side == "after"] == [
@@ -226,24 +257,139 @@ def test_a_deleted_file_an_added_file_and_one_changed_outside_functions_are_cove
     assert [(p.id, p.files) for p in s.parts if p.kind == "file"] == [("X1", ["note.c"]), ("X2", ["old.txt"])]
 
 
-def test_a_line_above_a_removed_function_goes_with_it_from_the_after_side_too(tmp_path):
+def test_a_line_in_place_of_a_removed_function_goes_with_it_when_no_changed_function_is_left(tmp_path):
     fn = "int {0}(void)\n{{\n\treturn {1};\n}}\n"
     gap = "\n" * 6
-    s = _change(tmp_path, {"r.c": fn.format("far", 0) + gap + fn.format("gone", 0) + "\nint keep;\n"},
-                {"r.c": fn.format("far", 1) + gap + "/* gone went to the library */\n\nint keep;\n"})
+    note = "/* gone went to the library */\n\nint keep;\n"
+    base = {"r.c": fn.format("far", 0) + gap + fn.format("gone", 0) + "\nint keep;\n"}
+    s = _parsed(base, {"r.c": fn.format("far", 0) + gap + note})
     _check(s)
     assert _owners(s, "r.c")["/* gone went to the library */"] == (["gone"], 11)
-
-
-def test_a_line_the_two_line_counts_number_differently_never_names_a_wrong_changelist(tmp_path):
-    # a lone carriage return breaks a line for clang, not for the walk of a file's changelists
-    text = "/* {0} */\r/* {1} */\nint one(void)\n{{\n\treturn {2};\n}}\n"
-    s = _change(tmp_path, {"cr.c": text.format("a", "b", 0)}, {"cr.c": text.format("a2", "b", 0)},
-                {"cr.c": text.format("a2", "b2", 7)})
+    s = _parsed(base, {"r.c": fn.format("far", 1) + gap + note})    # `far` changed, and stands on the comment's side
     _check(s)
-    got = {row: cl for row, (_, cl) in _owners(s, "cr.c").items()}
-    assert got == {"/* a2 */": None, "/* b2 */": None, "\treturn 7;": 12}   # the lines below are not shifted
-    assert _owners(s, "cr.c", "before")["\treturn 0;"][1] == 12
+    assert _owners(s, "r.c")["/* gone went to the library */"] == (["far"], 11)
+
+
+def test_a_comment_follows_the_replacement_with_its_words_not_the_first_new_comment():
+    s = _parsed({"m.c": "/* old two doc */\nint two(void)\n{\n\treturn 1;\n}\n"},
+                {"m.c": "/* fresh doc */\nint fresh(int k)\n{\n\treturn k * 9;\n}\n\n"
+                        "/* new two doc */\nint two(void)\n{\n\treturn 2;\n}\n"})
+    _check(s)
+    assert _owners(s, "m.c", "before")["/* old two doc */"][0] == ["two"]
+    assert _owners(s, "m.c")["/* new two doc */"][0] == ["two"]
+    assert "fresh" in _owners(s, "m.c")["/* fresh doc */"][0]
+
+
+def test_a_reworded_comment_has_one_owner_when_its_nearest_function_differs_on_each_side():
+    # one edit: on the before side the comment touches `one`, on the after side `fresh` has come between them
+    fn = "int {0}(void)\n{{\n\treturn {1};\n}}\n"
+    s = _parsed({"m.c": fn.format("one", 1) + "/* the reset rule */\n\n\nint keep;\n"},
+                {"m.c": fn.format("one", 2) + "int fresh(int k)\n{\n\tk += 9;\n\treturn k;\n}\n"
+                        "/* the new reset rule */\n\n\nint keep;\n"})
+    _check(s)
+    assert _owners(s, "m.c")["/* the new reset rule */"] == (["fresh"], 11)
+    assert _owners(s, "m.c", "before")["/* the reset rule */"] == (["fresh"], 11)
+
+
+def test_a_removed_comment_touching_a_removed_function_goes_with_it_not_with_an_unlike_replacement():
+    s = _parsed({"m.c": "int a(void)\n{\n\treturn 1;\n}\n/* b doc */\n"
+                        "int b(int k)\n{\n\treturn k * 9;\n}\nint keep;\n"},
+                {"m.c": "/* both gone */\nint keep;\n"})
+    _check(s)
+    assert _owners(s, "m.c", "before")["/* b doc */"] == (["b"], 11)
+
+
+def _cls(s, path="t.txt"):
+    return [(r.side, r.rows, r.cl) for r in s.runs if r.path == path]
+
+
+def test_a_changelist_that_only_changes_line_endings_is_not_named_for_the_lines_of_another():
+    base = {"t.txt": "a\nb\nc\n"}
+    s = _parsed(base, {"t.txt": "a\r\nb\r\nc\r\n"}, {"t.txt": "a\r\nc\r\n"})
+    _check(s)
+    assert _cls(s) == [("before", ["b"], 12)]
+    s = _parsed({"t.txt": "a\nc\n"}, {"t.txt": "a\nb\nc\n"}, {"t.txt": "a\r\nb\r\nc\r\n"})
+    _check(s)
+    assert _cls(s) == [("after", ["b"], 11)]
+
+
+def test_lines_after_a_lone_carriage_return_and_at_an_unfinished_end_keep_their_changelists():
+    s = _parsed({"t.txt": "a\rb\rc"}, {"t.txt": "a1\rb\rc"}, {"t.txt": "a1\rb2\rc\n\n\n"},
+                {"t.txt": "a1\rb2\rc\n\n\nend"})
+    _check(s)
+    assert _cls(s) == [("before", ["a"], 11), ("before", ["b"], 12), ("after", ["a1"], 11), ("after", ["b2"], 12),
+                       ("after", ["", ""], 12), ("after", ["end"], 13)]
+
+
+def test_a_file_with_no_changed_line_is_in_the_part_of_the_changed_function_it_held(tmp_path):
+    # conf.h moves `helper` from b.c to a.c, where it is edited; b.c itself only gets new line endings
+    b = '#include "conf.h"\n#if OLD\nint helper(void)\n{\n\treturn 1;\n}\n#endif\n'
+    a = '#include "conf.h"\n#if !OLD\nint helper(void)\n{\n\treturn %d;\n}\n#endif\n'
+    s = _change(tmp_path, {"conf.h": "#define OLD 1\n", "a.c": a % 1, "b.c": b},
+                {"conf.h": "#define OLD 0\n", "a.c": a % 2, "b.c": b.replace("\n", "\r\n")})
+    assert not [r for r in s.runs if r.path == "b.c"]
+    _check(s)
+    assert [p.files for p in s.parts if p.names == ["helper"]] == [["a.c", "b.c"]]
+
+
+def test_random_changes_are_covered_and_every_named_changelist_changed_the_line():
+    rng = random.Random(8)
+    word = [f"w{i}" for i in range(30)]
+
+    def line():
+        one, two = rng.choice(word), rng.choice(word)
+        return rng.choice(["", "", f"/* {one} {two} */", f"#define {one} {rng.randrange(9)}"])
+
+    def fn():
+        body = [f"\tv += {rng.randrange(99)};" for _ in range(rng.randrange(3))]
+        return [f"int f{rng.randrange(8)}(int v)", "{", *body, "}"]
+
+    def edited(rows):
+        rows = list(rows)
+        for _ in range(rng.randrange(1, 4)):
+            at = rng.randrange(len(rows) + 1)
+            rows[at:at + rng.randrange(4)] = rng.choice([[], [line()], [line(), line()], fn()])
+        return rows
+
+    def text(rows):
+        end = rng.choice(["\n", "\n", "\r\n", "\r"])
+        return end.join(rows) + rng.choice([end, end, "", end * 2])
+    for _ in range(120):
+        rows = {p: sum(((fn() if rng.random() < .6 else [line()]) for _ in range(6)), [])
+                for p in ("a.c", "h.h", "n.txt")}
+        base, cls = {p: text(r) for p, r in rows.items()}, []
+        for _ in range(rng.randrange(1, 4)):
+            rows |= {p: edited(rows[p]) for p in rows if rng.random() < .8}
+            cls.append({p: text(r) for p, r in rows.items()})
+        s = _parsed(base, *cls)
+        _check(s)
+        files = {rel_path(s.x, f.local): f for f in s.c.cs.files}
+        for r in s.runs:
+            if r.cl is None:
+                continue
+            (step,) = [p for p in files[r.path].per_cl if p.cl == r.cl]
+            old, new = linediff.lines(step.before), linediff.lines(step.after)
+            touched = {row for tag, i1, i2, j1, j2 in linediff.opcodes(step.before, step.after) if tag != "equal"
+                       for row in (old[i1:i2] if r.side == "before" else new[j1:j2])}
+            assert set(r.rows) <= touched
+
+
+def test_a_long_file_of_many_functions_is_split_quickly():
+    import time
+    fns = 2000
+    x = SimpleNamespace(
+        c=SimpleNamespace(root="/w", cs=ChangeSet(cls=[ClMeta(cl=11, status="pending")], files=[FileChange(
+            depot="//d/a.c", local="/w/a.c", action="add", before="", after="x;\n" * (fns * 20),
+            per_cl=[PerClText(cl=11, before="", after="x;\n" * (fns * 20))])])),
+        fb={}, fa={f"k{i}": SimpleNamespace(file="/w/a.c", start_line=i * 20 + 5, end_line=i * 20 + 20)
+                   for i in range(fns)},
+        im=SimpleNamespace(nodes={f"N{i}": SimpleNamespace(key=f"k{i}") for i in range(fns)}), label=str)
+    ps = PieceSet(pieces=[Piece(id="P1", kind="new", targets=[], cl=11, nodes=list(x.im.nodes), files=["/w/a.c"])],
+                  node_piece={n: "P1" for n in x.im.nodes})
+    t = time.perf_counter()
+    _, runs = split_change(x, ps, StorySet(summary=""))
+    assert [(r.first, r.last) for r in runs] == [(1, fns * 20)]
+    assert time.perf_counter() - t < 2                      # scanning every function for every line took 9 s
 
 
 def test_a_lone_carriage_return_in_a_file_one_changelist_edits_leaves_its_changelist_known(tmp_path):
@@ -257,7 +403,7 @@ def test_files_with_no_local_path_are_parts_of_their_own_under_their_depot_paths
     extra = [FileChange(depot=f"//depot/{n}.txt", local="", action="edit", before="a\n", after=f"{n}\n",
                         per_cl=[PerClText(cl=cl, before="a\n", after=f"{n}\n")]) for n, cl in (("p", 101), ("q", 102))]
     c = BoardContext(**{**vars(demo.c), "cs": demo.c.cs.model_copy(update={"files": demo.c.cs.files + extra})})
-    s = _split(c, analyse(c), demo.lines)
+    s = _split(c, analyse(c))
     _check(s)
     assert [(p.id, p.files, p.cls) for p in s.parts if p.kind == "file"] == [("X1", ["//depot/p.txt"], [101]),
                                                                              ("X2", ["//depot/q.txt"], [102])]
