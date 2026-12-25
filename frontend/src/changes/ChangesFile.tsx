@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Comment, errorText, type PerCl } from "../api";
 import CodeView from "../board/CodeView";
-import { type Line, lineDiff, plainLines, WINDOW, windowAround } from "../board/codeRows";
+import { type Line, WINDOW, windowAround } from "../board/codeRows";
 import DiffModes, { type DiffMode } from "../board/DiffModes";
 import { expandRange, foldRuns, type Range } from "../board/fold";
 import { loadViewerView, type ViewerView } from "../board/prefs";
@@ -9,7 +9,7 @@ import type { Annotation } from "../board/types";
 import { isChange, useEnsureSource, useSources } from "../board/useSources";
 import Comments, { Thread } from "../components/Comments";
 import type { ReviewData } from "../workspace/useReview";
-import { actionOf, commentsAt, type FileAt, offDiff, sharedFolder, threadRows, tickKey, unchangedNote } from "./changes";
+import { actionOf, clDiff, commentsAt, type FileAt, offDiff, sharedFolder, threadRows, tickKey } from "./changes";
 
 const NO_ANNS: Annotation[] = [];                          // one array, so the code view is not drawn again for it
 
@@ -73,9 +73,7 @@ function Viewed({ data, tick, onNext }: { data: ReviewData; tick: string; onNext
 
 function Diff({ data, at, step, view, mode }: { data: ReviewData; at: FileAt; step: PerCl; view: ViewerView; mode: DiffMode }) {
   const [shown, setShown] = useState<Range[]>([]);
-  const note = useMemo(() => unchangedNote(step.before, step.after), [step]);
-  // a file whose line endings alone changed would read as every line removed and added again
-  const lines = useMemo(() => (note ? plainLines(step.after) : lineDiff(step.before, step.after)), [note, step]);
+  const { lines, note } = useMemo(() => clDiff(step.before, step.after), [step]);
   const comments = useMemo(() => commentsAt(data.comments, data.files ?? [], at), [data.comments, data.files, at.depot, at.cl]);
   const keep = useMemo(() => threadRows(comments, lines), [comments, lines]);
   const runs = useMemo(() => {
@@ -93,7 +91,7 @@ function Diff({ data, at, step, view, mode }: { data: ReviewData; at: FileAt; st
       {note && <div className="bd-note">{note}</div>}
       {lines.length > 0 && (
         <CodeView reviewId={data.id} path={at.depot} lines={lines} mode={mode} anns={NO_ANNS} comments={comments} onComments={data.loadComments}
-                  cl={at.cl} runs={runs} onExpand={(run, how) => setShown((s) => [...s, expandRange(run, how)])} />
+                  cl={at.cl} keyboard runs={runs} onExpand={(run, how) => setShown((s) => [...s, expandRange(run, how)])} />
       )}
       <OffDiff data={data} comments={comments} lines={lines} mode={mode} />
     </>

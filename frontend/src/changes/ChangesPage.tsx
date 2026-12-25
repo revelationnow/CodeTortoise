@@ -44,7 +44,7 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
           {me?.is_owner && <Rerun data={data} />}
         </header>
         {!data.ready && <div className="banner" role="status">Reading the changelists…</div>}
-        {d.stages.map((s) => <StageNote key={s.name} stage={s} />)}
+        {d.review.status !== "queued" && d.stages.map((s) => <StageNote key={s.name} stage={s} />)}
         {files && files.length > 0 && (
           <p className="ch-lead muted">{count(d.cls.length, "changelist")}, {count(files.length, "file")}
             {folder && <> under <span className="mono">{folder}</span></>}. Click any line to comment.</p>
@@ -75,10 +75,13 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
 
 const failed = (stages: Stage[]) => stages.some((s) => s.name === "ingest" && s.status === "failed");
 
-/** What went wrong reading the changelists or their Swarm reviews, in the server's words; nothing for a stage that went well. */
+const READS: Record<string, string> = { ingest: "The changelists", swarm_read: "The Swarm reviews" };
+
+/** What went wrong reading the changelists or their Swarm reviews, in the server's words; nothing for a stage that went well or
+ * is an analysis's. A queued review's stages are still its last run's, so the page shows none then. */
 function StageNote({ stage: s }: { stage: Stage }) {
-  if (s.status !== "failed" && s.status !== "degraded") return null;
-  const what = s.name === "ingest" ? "The changelists" : s.name === "swarm_read" ? "The Swarm reviews" : "The review";
+  const what = READS[s.name];
+  if (!what || (s.status !== "failed" && s.status !== "degraded")) return null;
   const bad = s.status === "failed";
   return (
     <div className={`banner ${bad ? "error" : "warn"}`} role={bad ? "alert" : undefined}>

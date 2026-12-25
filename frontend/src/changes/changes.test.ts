@@ -3,8 +3,7 @@ import type { AnchorKind, ChangedFile, ClRow, Comment } from "../api";
 import { anchorMatches } from "../components/Comments";
 import { lineAnchor, onLine } from "../lib/anchors";
 import { lineDiff } from "../board/codeRows";
-import { actionOf, clGroups, commentsAt, elsewhere, firstFile, nextFile, offDiff, placeOf, sharedFolder, threadRows, tickKey, unchangedNote,
-  viewedText } from "./changes";
+import { actionOf, clDiff, clGroups, commentsAt, elsewhere, firstFile, nextFile, offDiff, placeOf, sharedFolder, threadRows, tickKey, viewedText } from "./changes";
 
 const UART = "//d/uart.c", LOG = "//d/logger.c";
 const cl = (n: number) => ({ cl: n }) as ClRow;
@@ -57,14 +56,26 @@ describe("the changelists and their files", () => {
     expect(actionOf({ ...file(UART, 101), action: "move/add" }, { cl: 101, before: "", after: "a\n" })).toBe("move/add");
   });
 
+  const drawn = (before: string, after: string) => clDiff(before, after).lines.map((l) => `${l.t}${l.n ?? l.o}${l.text}`);
+
   it("explains a diff with no differing line", () => {
     const endings = "Only line endings or the final newline changed.";
-    expect(unchangedNote("a\r\nb\r\n", "a\nb\n")).toBe(endings);
-    expect(unchangedNote("a\nb", "a\nb\n")).toBe(endings);
-    expect(unchangedNote("a\n", "a\n")).toBe("This changelist left the file's text as it was.");
-    expect(unchangedNote("", "")).toBe("This file is empty.");
-    expect(unchangedNote("", "\n")).toBeNull();                      // a blank line came
-    expect(unchangedNote("a\n", "b\n")).toBeNull();
+    expect(clDiff("a\r\nb\r\n", "a\nb\n")).toMatchObject({ note: endings, lines: [{ t: "=", n: 1 }, { t: "=", n: 2 }] });
+    expect(clDiff("a\nb", "a\nb\n").note).toBe(endings);
+    expect(clDiff("a\n", "a\n").note).toBe("This changelist left the file's text as it was.");
+    expect(clDiff("", "")).toEqual({ lines: [], note: "No text to show: the file is empty or binary, or its content couldn't be read." });
+    expect(clDiff("", "\n")).toMatchObject({ note: null, lines: [{ t: "+", text: "" }] });       // a blank line came
+  });
+
+  it("draws the lines the counts count when the endings change too, by the stored text's numbers", () => {
+    const too = "Line endings changed too.";
+    expect(drawn("a\r\nb\r\nc\r\n", "a\nB\nc\n")).toEqual(["=1a", "-2b", "+2B", "=3c"]);
+    expect(clDiff("a\r\nb\r\nc\r\n", "a\nB\nc\n").note).toBe(too);
+    expect(drawn("a\nb\nc", "A\nb\nc\n")).toEqual(["-1a", "+1A", "=2b", "=3c"]);
+    expect(clDiff("a\nb\nc", "A\nb\nc\n").note).toBe(too);
+    expect(clDiff("a\r\nb\r\n", "A\r\nb\r\n").note).toBeNull();
+    expect(clDiff("", "a\r\n").note).toBeNull();
+    expect(drawn("x\ry\nb\n", "x\ry\nB\n")).toEqual(["=1x\ry", "-2b", "+2B"]);             // a lone return ends no line here
   });
 
   it("counts the file diffs viewed, ignoring ticks on files no longer there", () => {

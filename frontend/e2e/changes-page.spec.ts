@@ -1,5 +1,5 @@
 import { type Browser, expect, type Page } from "@playwright/test";
-import { expectNamed, login, PLAIN, sideways, startChanges, test } from "./helpers";
+import { expectNamed, login, PLAIN, railReady, reviewMenu, sideways, startChanges, startReview, test } from "./helpers";
 
 /** A review without AI (spec 2026-12-24-guided-read §4): its changelists, their files, each file's diff and the comments. */
 
@@ -195,6 +195,135 @@ test("a file that can't be loaded says so, and Retry asks again", async ({ page 
   await page.unrouteAll();
   await uart.getByRole("button", { name: "Retry" }).click();
   await expect(uart).toContainText("return -2;");
+});
+
+/** Serves the file as one its CLs changed from `before` to `after`. */
+async function serveText(page: Page, base: string, texts: { before: string; after: string }) {
+  await page.route(`**/api/reviews/${rid(base)}/file?**`, async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    j.per_cl = j.per_cl.map((p: object) => ({ ...p, ...texts }));
+    await route.fulfill({ response: res, json: j });
+  });
+}
+
+test("a file with no text says what that can mean, and mixed line endings draw only the changed line", async ({ page }) => {
+  const base = await startChanges(page, ALL), uart = diff(page, "driver/uart.c in CL 101");
+  await serveText(page, base, { before: "", after: "" });
+  await page.reload();
+  await expect(uart).toContainText("No text to show: the file is empty or binary, or its content couldn't be read.");
+  await page.unrouteAll();
+  await serveText(page, base, { before: "a\r\nb\r\nc\r\n", after: "a\nB\nc\n" });
+  await page.reload();
+  await expect(uart).toContainText("Line endings changed too.");
+  await expect(uart.locator(".bd-ln.a .src")).toContainText(["B"]);
+  await expect(uart.locator(".bd-ln.a")).toHaveCount(1);
+  await expect(uart.locator(".bd-ln.d")).toHaveCount(1);
+});
+
+test("Viewed that can't be saved reverts, says so and stays on the file", async ({ page }) => {
+  const base = await startChanges(page, ALL), uart = diff(page, "driver/uart.c in CL 101");
+  await page.route(`**/api/reviews/${rid(base)}/ticks/file/**`, (r) => r.fulfill({ status: 500, json: { detail: "the store is locked" } }));
+  await uart.getByRole("checkbox", { name: "Viewed" }).click();
+  await expect(uart.getByRole("alert")).toHaveText("the store is locked");
+  await expect(uart.getByRole("checkbox", { name: "Viewed" })).not.toBeChecked();
+  await expect(page).toHaveURL(new RegExp(`${base}$`));
+  await expect(page.getByText("0 of 9 file diffs viewed")).toBeVisible();
+});
+
+test("a line comment is made with the keyboard alone", async ({ page }) => {
+  await startChanges(page, ALL);
+  const uart = diff(page, "driver/uart.c in CL 101"), key = (k: string) => page.keyboard.press(k);
+  const line = (name: string) => uart.getByRole("button", { name, exact: true });
+  await expect(line("Comment on line 16")).toBeVisible();
+  await expect(uart.locator('.bd-code [data-line][tabindex="0"]')).toHaveCount(1);              // one stop for all the lines
+  await uart.locator(".bd-gap").first().getByRole("button").last().focus();
+  await key("Tab");
+  await expect(line("Comment on line 11")).toBeFocused();
+  await key("ArrowUp");                                                                  // nothing above: it stays
+  for (let i = 0; i < 3; i++) await key("ArrowDown");
+  await expect(line("Comment on removed line 14")).toBeFocused();
+  for (let i = 0; i < 3; i++) await key("ArrowDown");
+  await expect(line("Comment on line 16")).toBeFocused();
+  await expect(line("Comment on line 16")).toHaveAccessibleDescription("if (len > 64) {");
+  const row = uart.locator(".bd-ln", { has: page.getByRole("button", { name: "Comment on line 16", exact: true }) });
+  expect(await row.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+
+  const box = uart.locator(".bd-thread").getByPlaceholder("Leave a comment…");
+  await key("Space");
+  await expect(box).toBeFocused();
+  await key("Escape");
+  await expect(uart.locator(".bd-thread")).toHaveCount(0);
+  await expect(line("Comment on line 16")).toBeFocused();
+  await key("Enter");
+  await expect(box).toBeFocused();
+  await page.keyboard.type("Why 64?");
+  await key("Escape");                                                                   // a draft is not thrown away
+  await expect(box).toHaveValue("Why 64?");
+  await key("Tab");
+  await key("Enter");
+  await expect(uart.locator(".bd-thread .comment-body")).toHaveText("Why 64?");
+
+  await line("Comment on line 16").focus();                                              // a line with a thread: its box, and Escape keeps the thread
+  await key("Enter");
+  await expect(uart.getByPlaceholder("Start another thread…")).toBeFocused();
+  await key("Escape");
+  await expect(line("Comment on line 16")).toBeFocused();
+  await expect(uart.locator(".bd-thread .comment-body")).toHaveText("Why 64?");
+
+  await uart.getByRole("button", { name: "Side by side" }).click();
+  await expect(line("Comment on line 16")).toHaveAttribute("tabindex", "0");
+  await line("Comment on line 16").press("ArrowDown");
+  await expect(line("Comment on line 17")).toBeFocused();
+  await expectNamed(page);
+});
+
+test.describe("a review analysed before", () => {
+  test.use({ baseURL: "http://127.0.0.1:8799" });                                       // the default server: its reviews are analysed
+  const OLD = "deterministic storyboard only";                                           // what that run's stages say
+
+  /** Serves the review as `now` has it; the stored stages, an analysis's, are served as they are unless `now` gives others. */
+  async function serveAs(page: Page, base: string, now: { mode: string; status: string; stages?: object[] }) {
+    await page.route(`**/api/reviews/${rid(base)}`, async (route) => {
+      const res = await route.fetch(), j = await res.json();
+      await route.fulfill({ response: res, json: { ...j, mode: now.mode, review: { ...j.review, status: now.status }, stages: now.stages ?? j.stages } });
+    });
+    await page.route(`**/api/reviews/${rid(base)}/rerun`, (r) => r.fulfill({ json: { queued: true } }));
+    await page.route(`**/api/reviews/${rid(base)}/events`, (r) => r.abort());
+  }
+
+  test("queued without AI, it says none of the old run's notes", async ({ page }) => {
+    const base = await startReview(page);
+    const d = await (await page.request.get(`/api/reviews/${rid(base)}`)).json();
+    expect(JSON.stringify(d.stages)).toContain(OLD);
+    await serveAs(page, base, { mode: "changes", status: "queued" });
+    await page.goto(base);
+    await expect(page.getByText("Reading the changelists…")).toBeVisible();
+    await expect(page.locator(".banner")).toHaveCount(1);
+    await expect(page.locator("main")).not.toContainText(OLD);
+  });
+
+  test("a re-run that changes its mode changes the page, both ways", async ({ page }) => {
+    const base = await startReview(page), now: Parameters<typeof serveAs>[2] = { mode: "full", status: "done" };
+    await serveAs(page, base, now);
+    await page.goto(base);
+    await railReady(page);
+    Object.assign(now, { mode: "changes", status: "queued" });
+    await (await reviewMenu(page)).getByRole("menuitem", { name: "Re-run", exact: true }).click();
+    await expect(page.getByText("Reading the changelists…")).toBeVisible();
+    await expect(page.locator(".ws-rail")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText(OLD);
+    const at = "2030-01-01T00:00:00+00:00";
+    Object.assign(now, { status: "done", stages: ["ingest", "swarm_read", "finalize"].map((name) =>
+      ({ name, status: "ok", message: "", started_at: at, finished_at: at })) });
+    await expect(page.getByText("Reading the changelists…")).toHaveCount(0);
+    await expect(diff(page, "driver/uart.c in CL 101")).toContainText("return -2;");
+    for (const word of [OLD, /\bstor(y|ies)\b/i, /\bfinding/i]) await expect(page.locator("main")).not.toContainText(word);
+
+    Object.assign(now, { mode: "full", stages: undefined });
+    await page.getByRole("button", { name: "Re-run" }).click();
+    await railReady(page);
+    await expect(files(page)).toHaveCount(0);
+  });
 });
 
 test.describe("on a phone", () => {

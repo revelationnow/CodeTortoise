@@ -1,7 +1,7 @@
 /** What the Changes page shows (spec 2026-12-24-guided-read): a review's CLs, their files, and where each comment
  * lands. Pure, so it is tested without the page. */
 import type { AnchorKind, ChangedFile, ClRow, Comment, PerCl } from "../api";
-import { codeItems, type Line, lineKey, type Side } from "../board/codeRows";
+import { codeItems, type Line, lineDiff, lineKey, plainLines, type Side } from "../board/codeRows";
 import type { ReadTicks } from "../reading/plan";
 
 /** One file as one CL changed it. */
@@ -45,13 +45,25 @@ export function actionOf(file: ChangedFile, step: PerCl): string {
   return !step.before && step.after ? "add" : step.before && !step.after ? "delete" : "edit";
 }
 
-/** What to say of a CL's change to a file when no line differs, as the server counts them (linediff.py: line endings and
- * the final newline aside); null: there are lines to show. */
-export function unchangedNote(before: string, after: string): string | null {
-  const lines = (text: string) => text.replace(/\r\n?/g, "\n").replace(/([^\n])$/, "$1\n");
-  if (!before && !after) return "This file is empty.";
-  if (lines(before) !== lines(after)) return null;
-  return before === after ? "This changelist left the file's text as it was." : "Only line endings or the final newline changed.";
+/** One CL's change to a file as the page draws it, matching the server's counts (linediff.py): lines that differ in their
+ * ending alone, or by the final newline, are the same line. Lines keep the stored text's numbers, which comments go by.
+ * `note` says what the lines can't show. */
+export function clDiff(before: string, after: string): { lines: Line[]; note: string | null } {
+  // ingest stores no text for a binary file or one it could not read, so the page can't tell them from an empty one
+  if (!before && !after) return { lines: [], note: "No text to show: the file is empty or binary, or its content couldn't be read." };
+  if (before === after) return { lines: plainLines(after), note: "This changelist left the file's text as it was." };
+  const ended = (text: string) => (!text || text.endsWith("\n") ? text : `${text}\n`);
+  if (ended(before.replace(/\r\n?/g, "\n")) === ended(after.replace(/\r\n?/g, "\n")))
+    return { lines: plainLines(after), note: "Only line endings or the final newline changed." };
+  const even = (text: string) => ended(text.replace(/\r(?=\n|$)/g, ""));       // a lone return inside a line stays: it ends none of the stored lines
+  const lines = lineDiff(even(before), even(after));
+  return { lines, note: endingsChanged(before, after, lines) ? "Line endings changed too." : null };
+}
+
+function endingsChanged(before: string, after: string, lines: Line[]): boolean {
+  if (before && after && before.endsWith("\n") !== after.endsWith("\n")) return true;
+  const old = before.split("\n"), now = after.split("\n");
+  return lines.some((l) => l.t === "=" && old[l.o! - 1].endsWith("\r") !== now[l.n! - 1].endsWith("\r"));
 }
 
 /** The depot path a line or file comment names. M1 line anchors used `depot`; a file thread is matched by `path` only. */

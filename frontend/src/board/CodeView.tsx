@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, useState } from "react";
+import { Fragment, memo, useId, useMemo, useState } from "react";
 import type { Comment } from "../api";
 import Comments from "../components/Comments";
 import FoldButton from "../components/FoldButton";
@@ -9,6 +9,7 @@ import { codeItems, lineKey, type Line, type Side, WINDOW, windowAround } from "
 import { type Run, STEP } from "./fold";
 import { tokens } from "./highlight";
 import type { Annotation } from "./types";
+import { useLineKeys } from "./useLineKeys";
 
 interface Props {
   reviewId: number;
@@ -30,6 +31,8 @@ interface Props {
   tags?: Map<string, Tag>;
   /** A chip was clicked: show that CL alone. */
   onTag?: (cl: number) => void;
+  /** Lines can be commented on from the keyboard too (useLineKeys.ts); left out, they take the pointer only. */
+  keyboard?: boolean;
 }
 
 const ICON = { warn: "⚠ ", ok: "✓ ", info: "ⓘ " } as const;
@@ -49,7 +52,7 @@ function Chip({ tag, onTag }: { tag?: Tag; onTag?: (cl: number) => void }) {
 }
 
 /** Code lines (diff or plain) with inline annotations and line comment threads; click a line to comment. */
-function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, focus, windowed, runs, onExpand, cl = null, tags, onTag }: Props) {
+function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, focus, windowed, runs, onExpand, cl = null, tags, onTag, keyboard = false }: Props) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const mine = useMemo(() => anns.filter((a) => a.path === path), [anns, path]);
   const threads = useMemo(() => {
@@ -71,10 +74,20 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
     r.kind === "gap" ? { kind: "gap", run: r } : { kind: "items", items: codeItems(lines.slice(r.start, r.end), mode, mine, threads) }),
   [runs, win.start, win.end, lines, mode, mine, threads]);
   const more = (side: "above" | "below", n: number) => setExtra({ ...grow, [side]: grow[side] + n });
-  const open = (side: Side, no: number) => setOpened((s) => new Set(s).add(lineKey(side, no)));
+  const openKey = (key: string) => setOpened((s) => new Set(s).add(key));
+  const open = (side: Side, no: number) => openKey(lineKey(side, no));
+  const keysOn = useLineKeys(keyboard, openKey, (key) => setOpened((s) => new Set([...s].filter((k) => k !== key))));
+  const uid = useId();
+  // the line's number is its button, described by its code: a button around the row would hide the code from a screen reader
+  const button = (side: Side, no: number) => keyboard ? {
+    role: "button", tabIndex: -1, "data-line": lineKey(side, no), "aria-describedby": `${uid}${lineKey(side, no)}`,
+    "aria-label": `Comment on ${side === "old" ? "removed " : ""}line ${no}`,
+  } : {};
+  const code = (side: Side, no: number) => (keyboard ? { id: `${uid}${lineKey(side, no)}` } : {});
+  const plus = <span className="plus" aria-hidden={keyboard || undefined}>＋ comment</span>;
 
   return (
-    <div className="bd-code">
+    <div className="bd-code" {...keysOn}>
       {win.start > 0 && (
         <div className="bd-more-lines">
           <FoldButton icon="up" label={`Show ${Math.min(WINDOW, win.start)} more lines above`} onClick={() => more("above", WINDOW)} />
@@ -100,7 +113,7 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
           );
         if (it.kind === "thread")
           return (
-            <div key={i} className="bd-thread" onPointerDown={(e) => e.stopPropagation()}>
+            <div key={i} className="bd-thread" data-thread={keyboard ? lineKey(it.side, it.no) : undefined} onPointerDown={(e) => e.stopPropagation()}>
               <Comments reviewId={reviewId} comments={comments} kind="line" anchor={lineAnchor(path, it.side, it.no, cl)}
                         match={(c) => onLine(c, path, it.side, it.no, cl)} onChange={onComments}
                         autoFocus={opened.has(lineKey(it.side, it.no))} />
@@ -111,8 +124,8 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
           return (
             <div key={i} data-n={l.n ?? undefined} onClick={() => open(it.side, it.no)}
                  className={`bd-ln${l.t === "+" ? " a" : l.t === "-" ? " d" : ""}${it.hot ? " hot" : ""}${focus && l.n === focus ? " focus" : ""}${tag?.grey ? " rw" : ""}`}>
-              <span className="no">{l.n ?? l.o}</span><span className="sg">{l.t === "=" ? "" : l.t}</span>
-              <span className="src"><Src text={l.text} /><Chip tag={tag} onTag={onTag} /><span className="plus">＋ comment</span></span>
+              <span className="no" {...button(it.side, it.no)}>{l.n ?? l.o}</span><span className="sg">{l.t === "=" ? "" : l.t}</span>
+              <span className="src" {...code(it.side, it.no)}><Src text={l.text} /><Chip tag={tag} onTag={onTag} />{plus}</span>
             </div>
           );
         }
@@ -122,10 +135,10 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
           <Fragment key={i}>
             <div data-n={r?.n ?? undefined} onClick={() => open(it.side, it.no)}
                  className={`bd-sbs${it.hot ? " hot" : ""}${focus && r?.n === focus ? " focus" : ""}${rt?.grey ? " rw" : ""}`}>
-              {l ? <><span className={`no l${l.t === "-" ? " d" : ""}`}>{l.o}</span><span className={`src l${l.t === "-" ? " d" : ""}`}><Src text={l.text} /><Chip tag={lt} onTag={onTag} /></span></>
+              {l ? <><span className={`no l${l.t === "-" ? " d" : ""}`} {...(r ? {} : button(it.side, it.no))}>{l.o}</span><span className={`src l${l.t === "-" ? " d" : ""}`} {...(r ? {} : code(it.side, it.no))}><Src text={l.text} /><Chip tag={lt} onTag={onTag} /></span></>
                  : <><span className="no empty" /><span className="src empty" /></>}
-              {r ? <><span className={`no r${r.t === "+" ? " a" : ""}`}>{r.n}</span><span className={`src r${r.t === "+" ? " a" : ""}`}><Src text={r.text} /><Chip tag={rt} onTag={onTag} /><span className="plus">＋ comment</span></span></>
-                 : <><span className="no empty" /><span className="src empty"><span className="plus">＋ comment</span></span></>}
+              {r ? <><span className={`no r${r.t === "+" ? " a" : ""}`} {...button(it.side, it.no)}>{r.n}</span><span className={`src r${r.t === "+" ? " a" : ""}`} {...code(it.side, it.no)}><Src text={r.text} /><Chip tag={rt} onTag={onTag} />{plus}</span></>
+                 : <><span className="no empty" /><span className="src empty">{plus}</span></>}
             </div>
           </Fragment>
         );
