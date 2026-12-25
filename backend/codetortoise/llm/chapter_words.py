@@ -54,6 +54,7 @@ RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in
     # "No code outside tests calls it, so only tests can notice": what tests may do, not what they do
     "tests may": r"\bonly (the )?tests? (can|could|may|might|would)\b|\b(whether|if) (any |the |a )?tests?\b",
     # "`f` has no callers" says that nothing calls it
+    "leaves out tests": r"^\W*(outside|apart from|not counting)( of)?( the)? tests?\b|, outside( the)? tests?\W*$",
     "has none": r"\b(has|have|had|there( is| are|'s)) ((still|now|yet|also|\w+ly) )?$",
     # what was, and what is new
     "past": r"\b(returned|gave back|gave|came back)\b",
@@ -67,6 +68,20 @@ RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in
 _KINDS = (("only one", "one", _ANY_USE), ("everyone", "every", _ANY_USE), ("nobody", "none", _ANY_USE),
           ("no one", "none", _ANY_USE), ("nothing", "none", _USE))
 
+# "Nobody says why", "The reason is given nowhere": about what people wrote, not about code (R45)
+_TELLS = r"(?:say|explain|tell|state|mention|document|describe|give)s?"
+_TOLD = r"(?:said|explained|told|stated|mentioned|documented|described|given)"
+_WHAT = r"(?:why|what|how|whether|when|where|which|(?:the|a|any) reasons?)\b"
+_TELLING = re.compile(rf" (?:ever )?{_TELLS} (?:us |you |the reader )?{_WHAT}"
+                      rf"|(?: (?:else|in \w+ \w+))? (?:do|does|did) (?:the |its |this |any )?\w+ (?:ever )?{_TELLS} {_WHAT}"
+                      rf"| (?:is|are|was|were) (?:the|a|any) reasons? (?:[^,;:]* )?{_TOLD}\b"
+                      rf"| (?:is|was) it {_TOLD} {_WHAT}", re.I)
+_TELLING_BEFORE = re.compile(rf"\breasons?(?: [^,;:]*)? (?:is|are|was|were)(?:n't| not)? {_TOLD} $", re.I)
+_TELLS_WHERE = re.compile(rf"\b{_TELLS} $", re.I)
+# where "outside tests" goes: behind who a claim is about, "every caller of `f`"; and behind "never called"
+_WHOSE = re.compile(rf"(?: else)?(?: of (?:x+|them\b|{_KNOWN}(?:{_WHO})\b(?: of x+)?))?", re.I)
+_CALLED_AT = re.compile(r"(?: (?:again|yet|now|anymore|directly))?(?=[.,;:!?)]|$| (?:and|but|so|because)\b)", re.I)
+
 # the result, as a claim about callers names it, up to two words after the verb
 _RESULT = re.compile(r"(?: \w+){0,2}? (?:results?|returned|errors?|failures?|refusals?|status|values?|it|x+|-\d)\b", re.I)
 
@@ -77,19 +92,20 @@ _DENIES = {"compared": r"(?:ignores|discards|drops|throws away) (?:the result|th
                        r"|throws (?:the result|the return value|VALUE) away\b",
            "ignored": r"(?:checks|compares|tests) (?:the result|the return value|VALUE)\b(?! of\b(?<! OF))"}
 
-# how a sentence starts that goes on from the one before it
-_LEANS = re.compile(
-    r"(?:(?:and|but|or|if|when|once|while|because|since|after|before|in|for|as|by|until|unless|with|without|even|only|at|from|on"
-    r"|of|to|all|both|each|some|most|none|neither|either|one) )*(?:it|its|itself|this|that|they|their|them|these|those|such)\b"
-    r"|(?:so|then|otherwise|else|thus|therefore|hence|instead|however|but|and|or|nor|yet|still|also|both|neither|either|similarly"
-    r"|likewise|consequently|meanwhile|afterwards?|again|here|another|one|which|as a result|for example|for instance|in turn"
-    r"|(?:only|even|just|and|but|or) (?:so|then)|if (?:so|not)"
-    r"|the (?:others?|same|former|latter|rest|first|second|third|last))\b", re.I)
+# words that may tie a sentence to the one before it, or limit that one: "This happens only when …", "The exception is …"
+_TIES = re.compile(
+    r"\b(?:it|its|itself|this|that|they|their|theirs|them|these|those|such|same|so|then|thus|therefore|hence|otherwise|else"
+    r"|only|unless|except(?:ion|ions|ing)?|but|yet|however|though|although|nevertheless|nonetheless|despite|instead|rather|still"
+    r"|even|when(?:ever)?|while|if|until|once|where|provided|as long as|in (?:that|this|which) case|apart from|besides|other than"
+    r"|without|unlike|also|too|again|anymore|no longer|not|n't|never|here|there|which|both|neither|either|another|others?"
+    r"|the (?:first|second|third|last|former|latter|rest|one))\b|n't\b", re.I)
 READ = "in the code this review has read"
 
 _CODE = re.compile(r"`([^`]*)`")
 _QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')
 _END = re.compile(r"[.?!…]+[\"')\]”’]*(?=\s|$)")
+_SHORT = re.compile(r"(?<![\w.])(?:e\.g|i\.e|vs|approx|etc|cf|incl|excl|max|min|resp|ca)$", re.I)
+_NUMBERED = re.compile(r"(?<![\w.])(?:nos?|fig|sec)$", re.I)           # "no. 3", but "The answer is no."
 _LAST = re.compile(r"([.?!…]+[\"')\]”’]*)$")
 _CALLED = re.compile(r"\s*\((?:\s*(?:…|\.\.\.)\s*)?\)$")              # `f()` and `f(…)` name f
 _NAMED = re.compile(r"[&*]*(?:\w+(?:\[\w*\])?(?:->|\.))*((?:\w+::)*~?[^\W\d]\w*)")      # `st->tx` names tx, `Tx::reset` all of it
@@ -108,9 +124,15 @@ def mask(text: str) -> str:
 
 
 def sentences(text: str) -> list[str]:
-    """Its sentences, each with its end mark; one inside code or a quotation ends nothing."""
-    out, start = [], 0
-    for m in _END.finditer(mask(text)):
+    """Its sentences, each with its end mark. One inside code or a quotation ends nothing, nor does the period of an
+    abbreviation or of a list number, or an ellipsis that the sentence goes on after."""
+    out, start, bare = [], 0, mask(text)
+    for m in _END.finditer(bare):
+        rest = bare[m.end():].lstrip()
+        if m.group()[0] == "." and (_SHORT.search(bare[:m.start()]) or text[start:m.start()].strip().isdecimal()
+                                    or rest[:1].isdecimal() and _NUMBERED.search(bare[:m.start()])) or \
+                ("…" in m.group() or ".." in m.group()) and rest[:1].islower():      # code is blanked to x's
+            continue
         out.append(text[start:m.end()].strip())
         start = m.end()
     return [s for s in (*out, text[start:].strip()) if s]
@@ -124,9 +146,9 @@ def in_code_read(sentence: str) -> str:
     return f"{sentence[:m.start()].rstrip(' ,;:')}, {READ}{m.group(1)}"
 
 
-def leans(sentence: str) -> bool:
-    """Whether a sentence needs the one before it: "It returns -2", "If that happens, …", "The second …"."""
-    return _LEANS.match(mask(sentence).lstrip("\"'([“‘* ")) is not None
+def ties(sentence: str) -> bool:
+    """Whether a sentence may lean on the one before it, or limit what that one says. When in doubt it does."""
+    return _TIES.search(mask(sentence)) is not None
 
 
 def code_in(text: str) -> list[str]:
@@ -152,6 +174,7 @@ class Claim:
     verb: str = ""                    # what they do, right after who they are; "" when that is no verb of use
     rest: str = ""                    # what follows the verb, to the end of its clause
     not_tests: bool = False           # it leaves tests out: "no code outside tests"
+    at: int | None = None             # where in the sentence "outside tests" can be put; None: nowhere
 
 
 def claims(sentence: str) -> list[Claim]:
@@ -159,23 +182,37 @@ def claims(sentence: str) -> list[Claim]:
     stand between them, no comma and no "but"."""
     bare = mask(sentence)
     out = []
-    for rule, kind, verbs in _KINDS:
-        for m in RULES[rule].finditer(bare):
-            after = bare[m.end():]
-            v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", after, re.I)
-            if v and re.search(r"\boutside( the)? $", after[:v.start(1)]):     # the "tests" of "outside tests" is no verb
-                v = None
-            own = re.search(r"\boutside( the)? tests?,? $", bare[:m.start()], re.I) or \
-                RULES["not tests"].search(after[:v.end()] if v else re.split(r"[,;:]", after)[0])
-            who = re.search(r"\b(call|read)ers?$", m.group(), re.I) if rule == "no one" else None
-            if v:
-                out.append(Claim(kind, m.group(), v.group(1), v.groups()[-1], own is not None))
-            elif who and RULES["has none"].search(bare[:m.start()]):
-                out.append(Claim(kind, m.group(), who.group(1) + "s", "", own is not None))
-            elif rule == "nobody":
-                out.append(Claim(kind, m.group()))
-    if m := RULES["ever used"].search(bare):
-        out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), bare[m.end():]))
+    found = [(rule, kind, verbs, m) for rule, kind, verbs in _KINDS for m in RULES[rule].finditer(bare)]
+    found += [("ever used", "", "", m) for m in RULES["ever used"].finditer(bare)]
+    starts = sorted(m.start() for *_, m in found)
+    all_out = RULES["leaves out tests"].search(bare) is not None
+
+    def leaves_out(m: re.Match) -> bool:
+        """Whether a claim leaves tests out: said in it, up to the next claim or the end of its clause."""
+        end = next((k for k in starts if k >= m.end()), len(bare))
+        return all_out or re.search(r"\boutside( the)? tests?,? $", bare[:m.start()], re.I) is not None or \
+            RULES["not tests"].search(re.split(r"[,;:]", bare[m.end():end])[0]) is not None
+    for rule, kind, verbs, m in found:
+        before, after = bare[:m.start()], bare[m.end():]
+        if rule == "ever used":
+            at = _CALLED_AT.match(after)
+            out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), after,
+                             leaves_out(m), m.end() + at.end() if at else None))
+            continue
+        if kind == "none" and (_TELLING.match(after, _WHOSE.match(after).end()) or _TELLING_BEFORE.search(before)
+                               or _TELLS_WHERE.search(before) and re.match(f" {_WHAT}", after, re.I)):
+            continue
+        v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", after, re.I)
+        if v and re.search(r"\boutside( the)? $", after[:v.start(1)]):         # the "tests" of "outside tests" is no verb
+            v = None
+        who = re.search(r"\b(call|read)ers?$", m.group(), re.I) if rule == "no one" else None
+        told = {"not_tests": leaves_out(m), "at": m.end() + _WHOSE.match(after).end()}
+        if v:
+            out.append(Claim(kind, m.group(), v.group(1), v.groups()[-1], **told))
+        elif who and RULES["has none"].search(before):
+            out.append(Claim(kind, m.group(), who.group(1) + "s", "", **told))
+        elif rule == "nobody":
+            out.append(Claim(kind, m.group(), **told))
     if m := RULES["who ever"].search(bare):
         out.append(Claim("ever", m.group()))
     return out

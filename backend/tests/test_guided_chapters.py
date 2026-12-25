@@ -140,7 +140,7 @@ def test_the_prompt_holds_every_fact_of_the_batch(uart):
                 "   18 + |         return -2;", "when `len > 64`", "a value it never returned before",
                 "when `i < len`, and only under more conditions not listed", "its arguments rule out E1, E2",
                 "its result is: compared with !=0", "every caller of `uart_send` outside tests is listed",
-                "no parsed code outside tests reads `Stats::tx` by name"):
+                "no code outside tests reads `Stats::tx` by name, in the code this review has read"):
         assert row in text, row
     order = [text.index(h) for h in ("CL 101, in its", "CODE OF THE", "EFFECTS OF", "PLACES THAT", "OPEN CHECKS (K)", "KNOWN FOR")]
     assert order == sorted(order)
@@ -330,11 +330,64 @@ def test_nobody_without_a_covering_fact_says_what_was_read(uart):
     assert ch.now.text == "Nobody checks the count, in the code this review has read. It returns `-2`." and ch.dropped == []
     assert "without citing an A fact" in llm.prompts[1]
     covered = _now(uart, "Nobody else calls `uart_send`.", [uart.a["callers"]])
-    assert _write(uart, covered)[0].now.text == "Nobody else calls `uart_send`."
+    ch, _, llm = _write(uart, covered)
+    assert ch.now.text == "Nobody else outside tests calls `uart_send`." and len(llm.prompts) == 1
+
+
+@pytest.mark.parametrize("text, told", [
+    ("Nobody reads `tx`.", "Nobody outside tests reads `tx`."),
+    ("No code reads `tx` yet.", "No code outside tests reads `tx` yet."),
+    ("`tx` has no readers.", "`tx` has no readers outside tests."),
+    ("There are no readers of `tx`, so it only counts.", "There are no readers of `tx` outside tests, so it only counts."),
+    ("Nowhere is `tx` read.", "Nowhere outside tests is `tx` read."),
+    ("`tx` is never read.", "`tx` is never read outside tests."),
+    ("`tx` is never read again, and `-2` comes back.", "`tx` is never read again outside tests, and `-2` comes back."),
+    ("Nobody reads `tx` and nothing outside tests reads `tx`.",
+     "Nobody outside tests reads `tx` and nothing outside tests reads `tx`."),
+    ("Nobody outside tests reads `tx`.", ""), ("Nobody reads `tx` outside tests.", ""), ("Outside tests, nobody reads `tx`.", ""),
+    ("Outside tests, `tx` is never read.", ""), ("Nobody here reads `tx`.", "")])
+def test_a_fact_that_leaves_tests_out_covers_no_more(uart, text, told):
+    ch, _, llm = _write(uart, *[_now(uart, text, [uart.a["reads"]])] * 2)
+    assert (ch.now.text, len(llm.prompts), ch.dropped) == (told or text, 1, [])
+
+
+def test_a_claim_that_cannot_take_the_limit_is_refused(uart):
+    _refused(uart, _now(uart, "`tx` is never read when a write fails.", [uart.a["reads"]]), "now", "leave out")
+
+
+def test_what_callers_do_is_told_of_those_outside_tests(uart):
+    places = [p.model_copy(update={"handling": "ignored"}) if p.label == "logger_write" else p for p in uart.f.places]
+    f = uart.f.model_copy(update={"places": places})
+    u = SimpleNamespace(**{**vars(uart), "f": f, "asked": prompt(f)})
+    ch, _, _ = _write(u, _with(u, connections=[], now={"text": "Every caller of `uart_send` ignores the result.",
+                                                       "cites": [u.a["callers"]]}))
+    assert ch.now.text == "Every caller of `uart_send` outside tests ignores the result."
+
+
+@pytest.mark.parametrize("text", [
+    "Nobody says why the limit is 64.", "No one explains how long it waits.", "Nobody mentions which value is right.",
+    "Nobody gives the reason for the limit.", "Nobody else says what `errors` is for.",
+    "Nowhere does the author say why the limit is 64.",
+    "The reason is given nowhere.", "The reason for the limit isn't given anywhere.", "Nowhere is the reason given.",
+    "No code comment tells why.", "The author doesn't say anywhere why the limit is 64."])
+def test_what_nobody_says_is_no_claim_about_code(uart, text):
+    ch, _, llm = _write(uart, _now(uart, text))
+    assert (ch.now.text, len(llm.prompts), ch.dropped) == (text, 1, [])
+
+
+@pytest.mark.parametrize("text", [
+    "Nobody checks why `uart_send` fails.", "Nobody says that `uart_send` is called.", "Nobody asks why the limit is 64.",
+    "Nobody says why, and nobody checks `len`.", "Nobody uses `len`, and nobody says why."])
+def test_only_that_claim_is_passed_over(uart, text):
+    assert len([p for p in _check(uart, _now(uart, text))[1] if not p.style]) == 1
+
+
+def test_a_false_claim_beside_what_nobody_says_is_refused(uart):
+    _refused(uart, _now(uart, "Nobody says why, and nobody calls `uart_send`."), "now", "is one")
 
 
 @pytest.mark.parametrize("text, cites, flagged", [
-    ("Nothing in the parsed code reads `tx`.", None, False), ("Nobody reads `tx`.", "reads", False),
+    ("Nothing in the code this review has read reads `tx`.", None, False), ("Nobody reads `tx`.", "reads", False),
     ("Nobody reads `tx`.", "callers", True),               # a fact about something else
     ("It returns `-2`, and nothing is sent.", None, False), ("It sends nothing.", None, False),
     ("Every caller of `uart_send` gets it.", None, False), ("Every byte is counted.", None, False),
@@ -368,7 +421,7 @@ def test_the_limit_is_put_before_the_end_mark(sentence, want):
     ("No caller handles the refusal.", None, "bear it out"),
     ("Nothing reads `tx` or `errors`.", "reads", "is one"), ("There is nothing that reads `errors`.", None, "is one"),
     ("Nobody reads `errors` after `uart_send` adds to it.", "callers", "is one"),
-    ("Nothing in the parsed code reads `errors`.", None, "is one"), ("Nobody calls `uart_send`.", "callers", "is one"),
+    ("Nothing in the listed code reads `errors`.", None, "is one"), ("Nobody calls `uart_send`.", "callers", "is one"),
     ("`uart_send` is never called again.", "callers", "is one"),
     ("Nobody else calls `uart_send`, not even a test.", "callers", "tests")])
 def test_a_claim_the_listed_places_contradict_is_refused(uart, text, cites, reason):
@@ -471,6 +524,22 @@ def test_people_can_be_cited_but_prove_nothing_alone(uart):
     _refused(uart, _now(uart, "It counts.", ["D1"]), "now", "prove nothing")
 
 
+@pytest.mark.parametrize("text", [
+    "Some callers, e.g. `main`, pass 5.", "It is refused, i.e. nothing goes out.", "The old vs. The new length.",
+    "It takes approx. 3 calls.", "It counts bytes, errors etc. in one struct.", "It stops, cf. `uart_send`.",
+    "All fields (incl. `tx`) move.", "The max. Length is 64.", "It needs min. 2 bytes.", "See rule no. 3 of the author.",
+    "It waits… and then stops.", "It waits ... `uart_send` returns."])
+def test_a_sentence_goes_on_after_an_abbreviation_or_a_pause(text):
+    assert sentences(text) == [text]
+    assert sentences("It stops. " + text + " Then it ends.") == ["It stops.", text, "Then it ends."]
+
+
+def test_a_list_number_is_no_sentence():
+    assert sentences("1. It checks `len`. 2. It returns.") == ["1. It checks `len`.", "2. It returns."]
+    assert sentences("The limit is 64. The answer is no. It waits… Then it stops.") == [
+        "The limit is 64.", "The answer is no.", "It waits…", "Then it stops."]
+
+
 def test_sentences_do_not_end_inside_code_or_a_quotation():
     assert sentences('It runs `a. b`. "One. Two." Then v1.2 ends? Yes') == ["It runs `a. b`.", '"One. Two." Then v1.2 ends?', "Yes"]
 
@@ -533,33 +602,40 @@ def test_a_claim_that_goes_too_far_costs_its_sentence_only(uart):
     true = "Long writes send nothing. `errors` goes up by 1. Shorter writes go out."
     bad = _now(uart, true + " No code calls `uart_errors`, so only tests can notice.")
     ch, _, _ = _write(uart, bad, bad)
-    assert (ch.now.text, ch.dropped) == (true, [
-        'now, 1 of 4 sentences cut: says "No code" of tests too, which the facts leave out'])
+    assert (ch.now.text, ch.dropped) == ("Long writes send nothing. `errors` goes up by 1.", [       # "only" may limit the third
+        'now, 2 of 4 sentences cut: says "No code" of tests too, which the facts leave out'])
 
 
 @pytest.mark.parametrize("text, kept, n", [
     ("Long writes send nothing. `errors` goes up by 1. " + WRONG, "Long writes send nothing. `errors` goes up by 1.", 1),
-    (WRONG + " Long writes send nothing.", "Long writes send nothing.", 1),
-    ("Long writes send nothing. " + WRONG + " It returns `-2`. Shorter writes go out.",
-     "Long writes send nothing. Shorter writes go out.", 2),
-    (WRONG + " It returns `-2`. Then the loop is skipped. Shorter writes go out.", "Shorter writes go out.", 3),
-    (WRONG + " If that happens, `-2` comes back. When it doesn't, 0 does. Shorter writes go out.", "Shorter writes go out.", 3),
-    (WRONG + " Because `len` is checked first, no byte goes out.", "Because `len` is checked first, no byte goes out.", 1),
+    ("Long writes send nothing. " + WRONG + " It returns `-2`. Shorter writes go out.", "Long writes send nothing.", 3),
     ("Nobody checks the count. " + WRONG, "Nobody checks the count, in the code this review has read.", 1),
-    (WRONG + " So it returns `-2`.", None, 0), (WRONG, None, 0), (WRONG + " " + WRONG, None, 0)])
-def test_only_the_wrong_sentences_are_cut(uart, text, kept, n):
+    # what stands after a wrong sentence may need it: its condition, or what "the function" is
+    (WRONG + " Long writes send nothing.", None, 0),
+    ("If `zebra_mode` is set, the write is refused. The function then adds 1 to `errors` and returns `-2`.", None, 0),
+    # what stands before it may be limited by it
+    ("`uart_send` now returns `-2` and sends nothing. This happens only when `zebra_mode` is set.", None, 0),
+    ("Every write now fails with `-2`. The exception is a write in `zebra_mode`.", None, 0),
+    ("Every write now fails with `-2`. In `zebra_mode`, however, the bytes go out.", None, 0),
+    ("Long writes send nothing. Shorter writes go out. Although `zebra_mode` stops them.", "Long writes send nothing.", 2),
+    # and so may one that was dropped for that
+    ("Every write now fails. This needs a `len` above 64. But `zebra_mode` turns that off.", None, 0),
+    ("Long writes send nothing. Is the count shown? " + WRONG, "Long writes send nothing.", 2),
+    ("Is the count shown? " + WRONG, None, 0), (WRONG, None, 0), (WRONG + " " + WRONG, None, 0)])
+def test_only_what_stands_before_a_wrong_sentence_is_kept(uart, text, kept, n):
     bad = _now(uart, text)
     ch, notes, llm = _write(uart, bad, bad)
     assert (ch.now and ch.now.text, len(llm.prompts), len(ch.dropped)) == (kept, 2, 1)
     [why] = ch.dropped
-    assert "`uart_reset`" in why and why in notes[-1]
+    assert why in notes[-1]
     assert why.startswith(f"now, {n} of {len(sentences(text))} sentences cut: names" if kept else "now: names")
+    assert ch.lost == ["now"]                              # the reader is told either way
 
 
 def test_an_answer_without_a_wrong_sentence_wins_over_a_cut_one(uart):
     bad = _now(uart, "Long writes send nothing. Shorter writes go out. " + WRONG)
     ch, _, _ = _write(uart, bad, {"now": {"text": "It returns `-2`.", "cites": [uart.refused]}})
-    assert (ch.now.text, ch.dropped) == ("It returns `-2`.", [])
+    assert (ch.now.text, ch.dropped, ch.lost) == ("It returns `-2`.", [], [])
     ch, _, _ = _write(uart, bad, {"now": {"text": "It returns `-2`. " + WRONG, "cites": [uart.refused]}})
     assert ch.now.text == "Long writes send nothing. Shorter writes go out."      # of two cut ones, the one that says more
     ch, _, _ = _write(uart, bad, Refused("spent"))
@@ -577,7 +653,8 @@ def test_a_connection_is_cut_only_when_the_facts_alone_prove_its_verdict(uart):
     good = _good(uart)["connections"]
     bad = _with(uart, connections=[{**c, "text": c["text"] + " " + WRONG} for c in good])
     ch, _, _ = _write(uart, bad, bad)
-    assert [(c.verdict, c.text) for c in ch.connections] == [("ignores", good[1]["text"])]      # its result is thrown away
+    [c] = ch.connections
+    assert (c.verdict, c.text, c.cut) == ("ignores", good[1]["text"], True)      # its result is thrown away
     assert sorted(d.split(":")[0] for d in ch.dropped) == [
         "connection 1", "connection 2, 1 of 2 sentences cut", "connection 3"]
     f = uart.f.model_copy(deep=True)
@@ -918,7 +995,7 @@ def test_a_hostile_answer_never_gets_through(split, demo):
                     assert "in the code this review has read" in s or set(p.cites) & of_all
                 assert not re.search(r"\b99\b|-7", s)
             for s in sentences(p.text):                    # a cited fact has to be about what the sentence names
-                if (claim := re.search(r"^(Nobody else calls `uart_send`|Nothing reads `tx`)\.$", s)):
+                if (claim := re.search(r"^(Nobody else outside tests calls `uart_send`|Nothing outside tests reads `tx`)\.$", s)):
                     want = "uart_send` outside" if "calls" in claim.group() else "reads `Stats::tx`"
                     assert any(want in a.text for a in f.covered if a.id in p.cites)
                     covered += 1

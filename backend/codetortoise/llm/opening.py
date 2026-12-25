@@ -244,6 +244,7 @@ class Opening(BaseModel):
     """What stands above the batches."""
     headline: str
     whole: str = ""
+    whole_cut: bool = False
     systems: list[System] = Field(default_factory=list)
     passes: list[Passes] = Field(default_factory=list)
 
@@ -319,6 +320,7 @@ def _assemble(pieces: list[Piece], f: OpeningFacts) -> tuple[Opening, list[str]]
     for p in good:
         if p.slot in ("headline", "whole"):
             setattr(out, p.slot, p.text)
+            out.whole_cut = out.whole_cut or bool(p.cut)
         elif p.slot == "system" and len(kept) == MAX_SYSTEMS:
             dropped.append(f"{p.name}: past the first {MAX_SYSTEMS}")
         elif p.slot == "system":

@@ -50,7 +50,13 @@ def test_internal_words_are_our_ids_and_our_names_for_things():
 def test_our_names_for_the_prompt_are_internal():
     assert internal_words("The facts don't say, and the prompt or these facts neither", "") == ["The facts", "the prompt",
                                                                                                "these facts"]
-    assert internal_words("It facts out the fact that a prompt is shown", "") == []
+    for said, ours in (("Facts don't say why.", "Facts"), ("The provided facts", "The provided facts"),
+                       ("The known facts", "The known facts"), ("The fact list ends", "The fact list"),
+                       ("This prompt", "This prompt"), ("The A fact says so", "The A fact"), ("an A3 fact", "an A3 fact"),
+                       ("No parsed code uses it", "parsed code"), ("in the parsed files", "parsed files")):
+        assert internal_words(said, "") == [ours] and is_about_prompt(ours), said
+        assert internal_words(said, "print_facts(); show_prompt(); parsed = 1; fact") == []
+    assert internal_words("It rests on the fact that a prompt is shown, a fact of life", "") == []
     assert internal_words("The facts and the prompt are printed", "print_facts(); PROMPT") == []
     assert [is_about_prompt(w) for w in ("The facts", "the prompt", "story", "P1")] == [True, True, False, False]
 

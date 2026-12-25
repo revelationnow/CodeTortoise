@@ -351,14 +351,15 @@ class _Finder:
             for path in self.including(header, includers):
                 if not left.total():
                     break
-                for line, name, node in self.uses_in(path, {n: want[n] for n in want if left[n] > 0}, read_text):
-                    code = self.look.code(path)
-                    if left[name] <= 0 or (code.rel, line, name) in called:
-                        continue
-                    holder, label = self.holder(code, line, node)
-                    self.add(path, holder, label or code.rel, want[name][0], "use",
-                             code.expr(_call_of(node) or node) or code.line(line), "used", True)
-                    left[name] -= 1
+                with self.look.passing():                  # a name may be in hundreds of files that have no use of it
+                    for line, name, node in self.uses_in(path, {n: want[n] for n in want if left[n] > 0}, read_text):
+                        code = self.look.code(path)
+                        if left[name] <= 0 or (code.rel, line, name) in called:
+                            continue
+                        holder, label = self.holder(code, line, node)
+                        self.add(path, holder, label or code.rel, want[name][0], "use",
+                                 code.expr(_call_of(node) or node) or code.line(line), "used", True)
+                        left[name] -= 1
 
     def users(self, includers, read_text, known: Collection[str]) -> set[str]:
         """`known` and the other functions left alone that name a changed declaration, MOST_REACHED at most. A file is looked

@@ -15,7 +15,7 @@ TRUE = [
     (1, "now",
      "A write longer than 64 bytes sends nothing at all. It adds 1 to `errors` and returns `-2`. Shorter "
      "writes go out as before, and each byte is tallied."),
-    (1, "now", "No parsed code uses `tx`."),
+    (1, "now", "No code outside tests uses `tx`, in the code this review has read."),
     (1, "now", "Nothing reads the tally yet."),
     (1, "now", "Nothing reads `tx` yet."),
     (1, "now", "Nothing outside tests reads `tx` yet, so the tally is for later."),
@@ -76,7 +76,7 @@ TRUE = [
     (4, "before", "Each step added 2 to `n`."),
     (4, "now", "Each step adds 3 to `n`, and `level` is still set to 3 every time."),
     (4, "now", "`n` now grows by three on every call, and the return value still comes from `base`."),
-    (4, "now", "No parsed code outside tests calls `svc::Engine::step`."),
+    (4, "now", "No code outside tests calls `svc::Engine::step`, in the code this review has read."),
     (4, "now", "No code outside tests calls `svc::Engine::step`, so only tests can notice a direct call."),
     (4, "now", "`svc::Engine::step` has no callers outside tests, and nothing here says whether any test calls it."),
     (4, "now", "The author says the engine should step by three, but not why."),
@@ -165,6 +165,12 @@ def _say(facts, batch, slot, text, join=None, cites=None):
 def test_true_prose_is_left_alone(facts, row):
     got, why = _say(facts, *row)
     assert got == "" or got == "limited" and row[2].endswith(MAY_BE_LIMITED), why
+
+
+def test_our_word_for_the_code_that_was_read_is_a_slip(facts):
+    for text in ("No parsed code uses `tx`.", "Nothing in the parsed code reads `tx`.", "The parsed files show `tx`."):
+        got, why = _say(facts, 1, "now", text)
+        assert got == "style" and "parsed" in why[0], why
 
 
 @pytest.mark.parametrize("row", REFUSED, ids=lambda r: r[2][:70])

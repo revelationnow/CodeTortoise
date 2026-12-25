@@ -30,22 +30,29 @@ _NOT_VERBS = {"the", "a", "an", "this", "that", "these", "those", "it", "its", "
 _OURS = {"thread": "thread", "threads": "thread", "story": "story", "stories": "story", "piece": "piece",
          "pieces": "piece", "flow": "flow", "flows": "flow", "part": "part", "parts": "part"}
 _INTERNAL = re.compile(r"\b(?:[SPTXEL]\d+|(?i:" + "|".join(_OURS) + r"))\b(?!(?<=[Pp]art) of\b)")    # "part of" is plain English
-# our name for what a model was given: "The facts don't say why" tells a reader of something they have never seen
-_PROMPT = re.compile(r"\b(?:the|these|those|given|listed)(?: (?:given|listed|shown))? (?:facts|prompt)\b", re.I)
+# our names for what a model was given: "The facts don't say why" tells a reader of something they have never seen
+_GIVEN = r"(?i:given|listed|provided|supplied|known|shown|above|below|available|whole|same)"
+_THE = r"(?i:the|these|those|this|that|your|my|an?|each|every|no|any)"
+_PROMPT = re.compile(rf"\b(?:(?:{_THE} )?(?:{_GIVEN} )*(?:[A-Z]\d* )?(?i:facts(?: lists?)?|fact lists?)"
+                     rf"|{_THE} (?:{_GIVEN} )*[A-Z]\d* fact"
+                     rf"|(?i:the|these|this|that|your|my) (?:{_GIVEN} )*(?i:prompt)"
+                     r"|(?i:parsed (?:code|files?|sources?)))\b")
+_SAME = {"fact": {"fact", "facts"}, "prompt": {"prompt", "prompts"}, "parsed": {"parsed"}}       # one of them in the change
+_PROMPT_WORD = re.compile(r"fact|prompt|parsed", re.I)
 _TOKEN = re.compile(r"\w+")
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")          # the words of an identifier: DMAThread_start
 
 
 def internal_words(text: str, shown: str) -> list[str]:
     """The words in `text` that only we would use: ids of our lists (S1, P4), thread, story, piece, flow or part, and "the
-    facts" or "the prompt", each as written, once. One that `shown` uses is the change's own: a register P4 there, or
+    facts", "the prompt" or "parsed code", each as written, once. One that `shown` uses is the change's own: a register P4 there, or
     thread_start. `shown` is the code and the people's words the model saw, never our instructions."""
     tokens = set(_TOKEN.findall(shown))
     words = {w.lower() for t in tokens for w in _WORD.findall(t)}
     own = {_OURS[w] for w in words if w in _OURS} | ({"thread"} if "pthread" in words else set())
     return list(dict.fromkeys([*(w for w in _INTERNAL.findall(text)
                                  if (_OURS[w.lower()] not in own if w.lower() in _OURS else w not in tokens)),
-                               *(w for w in _PROMPT.findall(text) if w.split()[-1].lower() not in words)]))
+                               *(w for w in _PROMPT.findall(text) if not words & _SAME[_PROMPT_WORD.search(w).group().lower()])]))
 
 
 def is_about_prompt(word: str) -> bool:

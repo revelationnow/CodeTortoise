@@ -24,7 +24,6 @@ from codetortoise.llm.chapter_words import (
     handled,
     in_code_read,
     is_named,
-    leans,
     lines_named,
     mask,
     names_in,
@@ -32,6 +31,7 @@ from codetortoise.llm.chapter_words import (
     numbers_shown,
     sentences,
     speaks_of_handling,
+    ties,
 )
 from codetortoise.llm.style import check_style, internal_words, is_about_prompt
 from codetortoise.reading import Check
@@ -121,6 +121,7 @@ class Piece:
     said: _Said | None                # None: it is missing
     problems: list[Problem] = field(default_factory=list)
     uncovered: list[int] = field(default_factory=list)     # its sentences with an absolute word nothing covers
+    limits: dict[int, list[int]] = field(default_factory=dict)      # sentence -> where "outside tests" goes in it
     proven: bool = True               # a connection's verdict follows from the listed facts alone, whatever its text says
     cut: str = ""                     # which of its sentences were taken out, and why
     given: _Said | None = field(init=False)                # `said` as the model gave it: a check may change that one
@@ -146,10 +147,15 @@ class Piece:
     @property
     def text(self) -> str:
         """Its text as the reader sees it: the sentences with an absolute word nothing covers are limited to the code
-        that was read."""
-        if not self.uncovered:
+        that was read, and one that rests on a fact leaving tests out leaves them out too."""
+        if not self.uncovered and not self.limits:
             return self.said.text
-        return " ".join(in_code_read(s) if i in self.uncovered else s for i, s in enumerate(sentences(self.said.text)))
+        out = []
+        for i, s in enumerate(sentences(self.said.text)):
+            for at in sorted(self.limits.get(i, ()), reverse=True):
+                s = f"{s[:at]} outside tests{s[at:]}"
+            out.append(in_code_read(s) if i in self.uncovered else s)
+        return " ".join(out)
 
     def answers(self, other: Piece) -> bool:
         """Whether this is another wording of a part: the same effect and place, the same checks, else the same facts."""
@@ -415,8 +421,18 @@ class Checker:
                 self.wrong(p, f'says "{c.word}"{", " if wrong.startswith("but") else " "}{wrong}')
                 return
         bare = mask(s)
-        open_ = [c for c, what in zip(found, does, strict=False) if not self.covered(p.said.cites, c, what is not None, ids, s)]
-        word = open_[0].word if open_ else "" if self.local(p, s) else RULES["ever"].search(bare).group()
+        known = [self.covered(p.said.cites, c, what is not None, ids, s) for c, what in zip(found, does, strict=False)]
+        open_ = [c for c, ok in zip(found, known, strict=False) if not ok]
+        if not RULES["limited"].search(bare):              # the facts about callers and readers leave tests out
+            wide = [c for c, ok in zip(found, known, strict=False) if ok and not c.not_tests]
+            if any(c.at is None for c in wide):
+                self.wrong(p, f'says "{next(c.word for c in wide if c.at is None)}" of tests too, which the facts leave out')
+                return
+            if wide:
+                p.limits[i] = sorted({c.at for c in wide})
+        never = any(ok and c.word.lower().startswith("never") for c, ok in zip(found, known, strict=False)) and \
+            len(RULES["ever"].findall(bare)) == 1          # "`tx` is never read", which a fact covers
+        word = open_[0].word if open_ else "" if never or self.local(p, s) else RULES["ever"].search(bare).group()
         if word and not RULES["limited"].search(bare):
             p.uncovered.append(i)
             self.wrong(p, f'says "{word}" without citing an A fact about that very thing', absolute=True)
@@ -493,9 +509,9 @@ def read(out: Answer, facts: ChapterFacts, asked: Asked) -> list[Piece]:
 
 
 def cut(p: Piece, check: Callable[[Piece], None]) -> Piece | None:
-    """The last resort for a text that can't be kept: what is left of it without its wrong sentences, and without those that
-    go on from one of them. None when nothing is left, when what is wrong isn't in a sentence, and for a connection whose
-    verdict may have rested on what is gone (R43)."""
+    """The last resort for a text that can't be kept: what stands before its first wrong sentence. Nothing after it is kept,
+    for that may need it, nor what a sentence taken out may limit or lean on, nor a question left last. None when nothing is
+    left, when what is wrong isn't in a sentence, and for a connection whose verdict may have rested on what is gone (R46)."""
     if p.rank < 3 or p.slot not in MAY_LOSE or p.said is None:
         return None
 
@@ -503,22 +519,20 @@ def cut(p: Piece, check: Callable[[Piece], None]) -> Piece | None:
         out = Piece(p.slot, p.name, p.given.model_copy(update={"text": text}))
         check(out)
         return out
-    rows, kept, why = sentences(p.said.text), [], []
-    gone = False                                           # whether the sentence before was taken out
-    for s in rows:
-        alone = of(s)
-        if alone.rank == 3:
-            why += [q.reason for q in alone.problems if not q.style and not q.absolute]
-            gone = True
-        elif not (gone and leans(s)):
-            kept.append(s)
-            gone = False
-    if not kept or not why:
+    rows = sentences(p.said.text)
+    wrong = {i: a for i, s in enumerate(rows) if (a := of(s)).rank == 3}
+    if not wrong:
         return None
-    out = of(" ".join(kept))
+    n = min(wrong)
+    while n and (ties(rows[n]) or rows[n - 1].rstrip("\"')]”’").endswith("?")):
+        n -= 1
+    if not n:
+        return None
+    out = of(" ".join(rows[:n]))
     if out.rank == 3 or not out.proven:
         return None
-    out.cut = f"{p.name}, {len(rows) - len(kept)} of {len(rows)} sentences cut: " + "; ".join(dict.fromkeys(why))
+    why = dict.fromkeys(q.reason for a in wrong.values() for q in a.problems if not q.style and not q.absolute)
+    out.cut = f"{p.name}, {len(rows) - n} of {len(rows)} sentences cut: " + "; ".join(why)
     return out
 
 
@@ -551,10 +565,13 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
     for p in pieces:
         if p.rank == 3:
             ch.dropped.append(p.why)
+            if p.slot in ("before", "now") and p.said is not None:
+                ch.lost.append(p.slot)
             continue
         s, text, cites = p.said, p.text, list(dict.fromkeys(p.said.cites))
         if p.slot in ("before", "now"):
             setattr(ch, p.slot, Said(text=text, cites=cites))
+            ch.lost += [p.slot] * bool(p.cut)
         elif p.slot == "connection":
             if len(ch.connections) == MAX_CONNECTIONS:
                 ch.dropped.append(f"{p.name}: past the first {MAX_CONNECTIONS}")
@@ -562,7 +579,7 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             cause, place = facts.cause(s.cause), facts.place(s.place)
             named = [keys[i] for i in dict.fromkeys(s.checks)]
             ch.connections.append(Connection(
-                cause=s.cause, place=s.place, verdict=s.verdict, text=text, cites=cites,
+                cause=s.cause, place=s.place, verdict=s.verdict, text=text, cites=cites, cut=bool(p.cut),
                 checks=[k.key for k in named if _explains(k, cause, place, facts.place(place.via))]))
         elif p.slot == "question" and s.checks:
             if len(ch.questions) == MAX_QUESTIONS:

@@ -85,7 +85,8 @@ say that an effect can't happen there, unless the code shown proves it.
 changed return statement the only verdict there is "unclear", and the page writes the sentence itself.
 12. A place that isn't listed may still exist. Make a claim about all code or all callers ("nobody calls it", "nothing reads \
 it", "no other code") only when a "known for certain" fact (A) says exactly that, in a sentence that names the function or \
-field, and cite it. Such a fact means that the list is whole. It doesn't say what the callers do: read that from each \
+field, and cite it. Such a fact means that the list is whole but for tests, so say \
+"outside tests" as it does. It doesn't say what the callers do: read that from each \
 place. Otherwise say what the listed places do.
 13. An open check is a place to look at, not a proven bug. One marked "{NOT_JUDGED}" comes from a rule that nobody has \
 confirmed.

@@ -23,7 +23,7 @@ from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, Chapter, GuidedRead, Said
 from codetortoise.guided.parts import Part
-from codetortoise.guided.places import MOST_REACHED, count_users, find_causes
+from codetortoise.guided.places import MOST_REACHED, count_users, find_causes, find_places
 from codetortoise.llm.client import LlmError, LlmUnreachable
 from codetortoise.llm.opening import Block, Joint, OpeningFacts, prompt
 from codetortoise.pipeline import run_review
@@ -181,6 +181,20 @@ def test_counting_users_keeps_no_tree_and_stops_at_200(tmp_path, monkeypatch):
     assert count_users(s.x, src, causes, full, lambda h: paths, _on_disk) == full and read == []
 
 
+def test_files_that_only_name_a_type_are_not_kept(tmp_path):
+    many = {f"m{k:02}.c": f'#include "a.h"\n/* no struct S */\nint n{k};\n' for k in range(30)}
+    s = _change(tmp_path, {"a.h": "struct S { int n; };\n", "b.c": '#include "a.h"\nint n;\n', **many,
+                           "z.c": '#include "a.h"\nint z(struct S *s)\n{\n    return sizeof(struct S);\n}\n'},
+                {"a.h": "struct S { int n; int more; };\n"})
+    paths = [str(p) for p in sorted((tmp_path / "ws").glob("*.c"))]
+    src = Sources(s.x, _on_disk)
+    causes = find_causes(s.x, src, [], s.x.c.dm.types)
+    held = set(src._trees)
+    places = find_places(s.x, src, causes, [], lambda h: paths, _on_disk)
+    assert [p.label for p in places] == ["z"] * len(places) and places
+    assert len(set(src._trees) - held) <= 2
+
+
 def test_what_no_part_changes_is_looked_up_once(open_, monkeypatch):
     """A real review has thousands of parsed files and dozens of parts: what is indexed of the files is shared."""
     svc, built = open_(), Counter()
@@ -334,14 +348,15 @@ def test_a_kept_opening_is_held_to_the_facts_of_today(open_, fx):
             out["whole"] = {"text": claim, "cites": ["B1"]}
         return out
     svc = open_(answer)
-    assert _read(svc).whole == claim
+    kept = _read(svc).whole
+    assert kept == claim.replace("else", "else outside tests")
     n, later = len(svc.big.prompts), fx.root / "app/later.c"
     try:
         later.write_text('#include "../driver/uart.h"\nvoid later(void)\n{\n    uart_send(0, 0, 65);\n}\n')
         read = _read(svc)
     finally:
         later.unlink()
-    assert read.whole != claim and _steps(svc.big, n).count("opening") == 1
+    assert read.whole == claim[:-1] + ", in the code this review has read." and _steps(svc.big, n).count("opening") == 1
     assert "These entries of it have problems" in svc.big.prompts[-1]     # the first reply was there, its retry is real
 
 
@@ -736,10 +751,11 @@ def test_a_headline_past_14_words_is_asked_for_once_more(open_):
     ("Long writes now fail. Every caller of `uart_send` checks the result.", "Long writes now fail."),    # logger_flush doesn't
     ("Long writes now fail. Nobody calls `uart_send`.", "Long writes now fail."),
     ("Long writes now fail. `logger_flush` checks the result.", "Long writes now fail."),
-    ("Long writes now fail. `uart_send` returned `-2` before. Shorter ones don't.", "Long writes now fail. Shorter ones don't."),
+    ("Long writes now fail. `uart_send` returned `-2` before. Shorter ones don't.", "Long writes now fail."),
+    ("Long writes now fail. `uart_send` returned `-2` before, except for 1 byte.", None),
     ("`uart_send` returned `-2` before. It still does.", None),
     ("Long writes now fail. Nobody checks `len`.", "Long writes now fail. Nobody checks `len`, in the code this review has read."),
-    ("Long writes now fail. Nobody else calls `uart_send`.", "Long writes now fail. Nobody else calls `uart_send`."),
+    ("Long writes now fail. Nobody else calls `uart_send`.", "Long writes now fail. Nobody else outside tests calls `uart_send`."),
     ("5 changelists come in 4 batches. The first refuses long writes.",
      "5 changelists come in 4 batches. The first refuses long writes."),
     ("6 changelists come in 4 batches. The first refuses long writes.", None)])
@@ -753,7 +769,8 @@ def test_the_paragraph_is_held_to_the_chapters_rules(open_, text, kept):
         return out
     read = _read(open_(answer))
     assert read.whole == (kept or "") and read.systems
-    assert kept == text or "has read" in (kept or "") or any("whole" in n for n in read.notes)
+    assert read.whole_cut is (bool(kept) and len(kept) < len(text))
+    assert len(kept or "") >= len(text) or any("whole" in n for n in read.notes)
 
 
 def test_the_opening_is_given_no_open_check(open_):

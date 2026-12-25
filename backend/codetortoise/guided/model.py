@@ -48,6 +48,7 @@ class Connection(BaseModel):
     text: str
     checks: list[str] = Field(default_factory=list)        # keys of the open checks it explains
     cites: list[str] = Field(default_factory=list)         # further facts it rests on
+    cut: bool = False                 # the end of its text was left out: it couldn't be confirmed
 
 
 class Question(BaseModel):
@@ -102,6 +103,7 @@ class Chapter(BaseModel):
     places: list[Place] = Field(default_factory=list)
     snippets: list[Snippet] = Field(default_factory=list)  # the batch's code, then the lines round each place
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
+    lost: list[Literal["before", "now"]] = Field(default_factory=list)       # those that were cut short, or dropped whole
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
 
 
@@ -126,6 +128,7 @@ class GuidedRead(BaseModel):
     model: str                        # the model asked first; `notes` say where another answered
     headline: str
     whole: str = ""                   # two to four sentences; "": the opening has none
+    whole_cut: bool = False           # its end was left out: it couldn't be confirmed
     systems: list[System] = Field(default_factory=list)
     passes: list[Passes] = Field(default_factory=list)
     batches: list[Batch]

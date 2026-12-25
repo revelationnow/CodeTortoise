@@ -12,6 +12,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from itertools import groupby
 
 from codetortoise.guided.model import Also, Batch, Chapter, Connection, GuidedRead, Question, Snippet
 from codetortoise.guided.parts import Run, Side
@@ -27,6 +28,7 @@ OPEN = 3                              # places shown at once when a model connec
 NAMED = 3                             # effects named for one place
 COLORS = 4
 GAP = 6                               # fewer lines than this are not worth a fold
+LOST = '<p class="s muted">Something was left out here because it couldn\'t be confirmed.</p>'
 ALIKE = 3                             # checks of one kind shown before the rest fold
 FILES = 4                             # files named for a batch; its changes name them all
 AUTHOR = 240                          # characters of an author's words shown before the rest fold
@@ -473,7 +475,7 @@ class _Chapter:
         head = self.header(p, "h4") if p else "<header><h4>A place not shown</h4></header>"
         said = f'<p class="ai"><b class="{c.verdict}">{VERDICT[c.verdict]}.</b> {_prose(c.text)}</p>'
         return (f'<article class="snip">{head}{self.why(cause) if cause else ""}{self.place_code(p, [k]) if p else ""}'
-                f'<div class="say">{said}</div></article>')
+                f'<div class="say">{said}{LOST if c.cut else ""}</div></article>')
 
     def connected(self) -> str:
         by: dict[int | None, list[Connection]] = defaultdict(list)       # beside the code that holds their effect
@@ -570,9 +572,12 @@ class _Chapter:
     def told(self) -> str:
         """Before and now, what the later changelists rewrote, and what the text was written without."""
         ch = self.ch
-        said = "".join(f"<p><b>{name}.</b> {_prose(s.text)}</p>"
-                       for name, s in (("Before", ch.before), ("Now", ch.now)) if s)
-        out = f'<div class="ai now">{said}</div>' if said else ""
+        rows = []                                          # whether a model wrote it, and the line
+        for slot, name, s in (("before", "Before", ch.before), ("now", "Now", ch.now)):
+            rows += [(True, f"<p><b>{name}.</b> {_prose(s.text)}</p>")] if s else []
+            rows += [(False, LOST if s else LOST.replace(">", f"><b>{name}.</b> ", 1))] if slot in ch.lost else []
+        out = "".join(f'<div class="ai now">{"".join(t for _, t in some)}</div>' if ai else "".join(t for _, t in some)
+                      for ai, some in groupby(rows, key=lambda r: r[0]))
         if ch.source == "none":
             out += '<p class="none"><b>This batch has no explanation.</b> All its changes are below.</p>'
         if ch.left_out:
@@ -638,7 +643,8 @@ class _Chapter:
             [(c.verdict, c.text, effect(self.causes.get(c.cause)), place(self.places.get(c.place))) for c in ch.connections],
             [(m.differs, [place(self.places.get(i)) for i in m.places]) for m in ch.more],
             [(a.kind, a.text, a.path, a.label) for a in ch.also], [q.text for q in ch.questions], [s.text for s in ch.unknown],
-            ch.rewritten, ch.left_out, [(s.path, s.side, s.rows, [n - s.first for n in s.changed]) for s in self.own]))
+            ch.rewritten, ch.left_out, *([ch.lost] if ch.lost else []),
+            [(s.path, s.side, s.rows, [n - s.first for n in s.changed]) for s in self.own]))
         for i in range(len(seen) + 1):
             key = "guided-read-" + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]
             if key not in seen:
@@ -711,7 +717,7 @@ def render(read: GuidedRead, title: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{_e(title)}</title><style>{STYLE}</style></head>
 <body><main><p class="name">{_e(title)}</p>
 <noscript><p>Open this file in a browser to keep and copy your answers.</p></noscript>
-<div class="ai"><h1>{_prose(read.headline)}</h1>{whole}</div>{noted}
+<div class="ai"><h1>{_prose(read.headline)}</h1>{whole}</div>{LOST if read.whole_cut else ""}{noted}
 {_batches(read)}
 {_systems(read)}
 {chapters}

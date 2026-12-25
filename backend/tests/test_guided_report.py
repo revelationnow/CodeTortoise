@@ -430,6 +430,28 @@ def test_the_page_speaks_in_plain_words():
     assert not re.search(r"\bAI\b", said)
 
 
+LOST = "Something was left out here because it couldn't be confirmed."
+
+
+def test_a_passage_that_lost_something_says_so_where_it_stands():
+    assert LOST not in render(_read(), "t")
+    read = _read(whole_cut=True)
+    ch = read.chapters[0]
+    ch.lost, ch.connections[0].cut = ["now"], True
+    root = _tree(render(read, "t"))
+    said = _flat(root.text)
+    assert said.count(LOST) == 3 and f"The rest is small.{LOST}" in said
+    chapter = _flat(_chapter(render(read, "t")).text)
+    assert f"returns -2.{LOST}" in chapter and f"Copes. It drops the line.{LOST}" in chapter
+    assert not any(LOST in _flat(e.text) for e in root.all(cls="ai"))      # code says it, not a model
+    ch.lost = ["before", "now"]
+    ch.before = None
+    chapter = _flat(_chapter(render(read, "t")).text)
+    assert chapter.index(f"Before. {LOST}") < chapter.index("Over 64") and _keys(read)[0] != _keys(_read())[0]
+    alone = _read(chapters=[Chapter(batch="B1", source="none", lost=["now"])])
+    assert f"Now. {LOST}" in _flat(_chapter(render(alone, "t")).text)
+
+
 def test_the_last_section_tells_what_was_dropped_and_what_it_cost():
     last = next(d for d in _tree(render(_read(), "t")).all("details") if d.at.get("id") == "made")
     said = _flat(last.text)

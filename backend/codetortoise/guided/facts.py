@@ -278,7 +278,8 @@ def _covered(x: _Ctx, src: Sources, causes: list[Cause], complete: Collection[st
             add("returns", c.node, f"before this change, `{names[c.node]}` returned known constants only, and never the "
                                    f"value in `{_flat(c.at.text)}`")
         if c.field is not None and _unread(x, src, c.field):
-            add("reads", c.field, f"no parsed code outside tests reads `{names[c.field]}` by name")
+            add("reads", c.field, f"no code outside tests reads `{names[c.field]}` by name, in the code this "
+                                "review has read")
     return out
 
 
