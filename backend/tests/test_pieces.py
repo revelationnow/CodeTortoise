@@ -31,6 +31,7 @@ def test_pieces_never_span_two_targets_and_a_shared_file_is_its_own_piece():
     assert [(p.targets, p.shared, sorted(c.impact.nodes[n].label for n in p.nodes)) for p in ps.pieces] == [
         (["dsp"], False, ["dsp_run"]), (["dsp", "modem"], True, ["util_crc"]), (["modem"], False, ["modem_tx"])]
     assert {(lk.a, lk.b, lk.type, lk.count) for lk in ps.links} == {("P1", "P2", "call", 1), ("P2", "P3", "call", 1)}
+    assert [lk.back for lk in ps.links] == [0, 1]            # dsp_run (P1) and modem_tx (P3) both call util_crc (P2)
 
 
 def test_new_code_takes_the_changed_functions_that_call_into_it():
@@ -171,6 +172,7 @@ def test_links_count_calls_shared_fields_and_shared_name_prefixes():
     one, two, lone = (ps.node_piece[n] for n in ("N1", "N2", "N3"))
     got = {(lk.type, lk.count) for lk in ps.links if {lk.a, lk.b} == {one, two}}
     assert got == {("field", 1), ("name", 1)}
+    assert {lk.back for lk in ps.links if lk.type != "call"} == {None}
     assert {(lk.type, lk.count) for lk in ps.links if {lk.a, lk.b} == {one, lone}} == {("call", 2)}
 
 

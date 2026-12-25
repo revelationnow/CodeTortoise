@@ -26,6 +26,24 @@ _SENTENCE = re.compile(r"(?<=[.?!])\s+")
 _NOT_VERBS = {"the", "a", "an", "this", "that", "these", "those", "it", "its", "you", "we", "i", "there", "if", "when",
               "each", "every", "all", "some", "no"}
 
+# our names for things, which a reader never sees (spec 2026-12-24-guided-read §1), and the ids of our lists
+_OURS = {"thread": "thread", "threads": "thread", "story": "story", "stories": "story", "piece": "piece",
+         "pieces": "piece", "flow": "flow", "flows": "flow", "part": "part", "parts": "part"}
+_INTERNAL = re.compile(r"\b(?:[SPTXEL]\d+|(?i:" + "|".join(_OURS) + r"))\b")
+_TOKEN = re.compile(r"\w+")
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")          # the words of an identifier: DMAThread_start
+
+
+def internal_words(text: str, shown: str) -> list[str]:
+    """The words in `text` that only we would use: ids of our lists (S1, P4), and thread, story, piece, flow or part,
+    each as written, once. One that `shown` uses is the change's own: a register P4 there, or thread_start. `shown` is
+    the code and the people's words the model saw, never our instructions."""
+    tokens = set(_TOKEN.findall(shown))
+    words = {w.lower() for t in tokens for w in _WORD.findall(t)}
+    own = {_OURS[w] for w in words if w in _OURS} | ({"thread"} if "pthread" in words else set())
+    return list(dict.fromkeys(w for w in _INTERNAL.findall(text)
+                              if (_OURS[w.lower()] not in own if w.lower() in _OURS else w not in tokens)))
+
 
 def check_style(text: str, mode: str) -> list[str]:
     """The checkable style problems in `text` written in `mode` ("explanation", "how-to" or "headline")."""

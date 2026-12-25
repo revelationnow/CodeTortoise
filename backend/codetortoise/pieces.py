@@ -52,6 +52,7 @@ class PieceLink(BaseModel):
     b: str
     type: LinkType
     count: int
+    back: int | None = None           # calls: how many of them b makes to a; None: not known (an older review)
 
 
 class PieceSet(BaseModel):
@@ -325,6 +326,7 @@ def _links(x: _Ctx, pieces: list[Piece], node_piece: dict[str, str], rep: Repeat
     im = x.im
     rank = {p.id: i for i, p in enumerate(pieces)}
     counts: Counter = Counter()
+    back: Counter = Counter()                               # (a, b) -> the calls b makes to a
 
     def link(p: str, q: str, typ: str, k: int = 1) -> None:
         if p != q and k:
@@ -332,7 +334,9 @@ def _links(x: _Ctx, pieces: list[Piece], node_piece: dict[str, str], rep: Repeat
             counts[(a, b, typ)] += k
     for e in im.edges:
         if e.kind in ("call", "virtual") and e.src in node_piece and e.dst in node_piece:
-            link(node_piece[e.src], node_piece[e.dst], "call")
+            p, q = node_piece[e.src], node_piece[e.dst]
+            link(p, q, "call")
+            back[(q, p)] += rank[p] > rank[q]
     by_field: dict[str, set[str]] = defaultdict(set)
     for e in im.edges:
         if altered_access(e, im.sinks) and e.src in node_piece:
@@ -368,7 +372,7 @@ def _links(x: _Ctx, pieces: list[Piece], node_piece: dict[str, str], rep: Repeat
         for i, p in enumerate(ids):
             for q in ids[i + 1:]:
                 link(p, q, "name", cnt[p] * cnt[q])
-    return [PieceLink(a=a, b=b, type=t, count=k)
+    return [PieceLink(a=a, b=b, type=t, count=k, back=back[(a, b)] if t == "call" else None)
             for (a, b, t), k in sorted(counts.items(), key=lambda kv: (rank[kv[0][0]], rank[kv[0][1]], kv[0][2]))]
 
 

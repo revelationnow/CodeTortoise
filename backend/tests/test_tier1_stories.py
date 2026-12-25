@@ -171,6 +171,8 @@ def test_the_cache_key_changes_with_the_cards_the_rules_and_the_model():
     _, _, ps, _ = _change()
     k = cache_key(ps, "big", STORY_RULES_VERSION, 1)
     assert k == cache_key(_change()[2], "big", STORY_RULES_VERSION, 1)
+    turned = ps.model_copy(update={"links": [lk.model_copy(update={"back": 7}) for lk in ps.links]})
+    assert ps.links and k == cache_key(turned, "big", STORY_RULES_VERSION, 1)      # tier 1 isn't shown a call's direction
     assert len({k, cache_key(ps, "other", STORY_RULES_VERSION, 1), cache_key(ps, "big", STORY_RULES_VERSION + 1, 1),
                 cache_key(ps, "big", STORY_RULES_VERSION, 2)}) == 4
     ps.pieces[0].card += " "

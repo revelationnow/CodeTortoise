@@ -1,5 +1,5 @@
 """Microsoft style and Diátaxis modes for LLM text: the checkable rules."""
-from codetortoise.llm.style import MODES, STYLE, check_style
+from codetortoise.llm.style import MODES, STYLE, check_style, internal_words
 
 
 def test_the_rule_set_names_the_guide_and_each_mode():
@@ -39,3 +39,17 @@ def test_how_to_steps_start_with_an_imperative_verb():
     for bad in ("The caller ignores -2.", "Checks the result.", "Checking the result.", "You should check it.",
                 "Verified by tests."):
         assert check_style(bad, "how-to") == ["step does not start with an imperative verb"], bad
+
+
+def test_internal_words_are_our_ids_and_our_names_for_things():
+    assert internal_words("Story S1 and flows of P12, then S1", "") == ["Story", "S1", "flows", "P12"]
+    assert internal_words("T1 X2 E3 L4 are set by K5 and P4_x", "") == ["T1", "X2", "E3", "L4"]
+    assert internal_words("An overflow in `thread_start` starts partial writes", "") == []
+
+
+def test_a_word_or_id_the_code_uses_is_not_internal():
+    for shown in ("thread_start(&w)", "startThread", "DMAThread t;", "THREAD_MAX", "a thread", "pthread_join(t)"):
+        assert internal_words("Worker threads are joined by the thread", shown) == []
+    assert internal_words("The part flows on", "party overflow threads") == ["part", "flows"]
+    assert internal_words("Both stories are read", "struct Story *s") == []
+    assert internal_words("P4 and P5 and L1 are cleared", "P4 = 0; clear(L1_BASE);") == ["P5", "L1"]
