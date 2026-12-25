@@ -15,7 +15,19 @@ from dataclasses import dataclass, field, replace
 from itertools import groupby
 
 from codetortoise.guided.facts import no_test_line
-from codetortoise.guided.model import Also, Batch, Chapter, Connection, GuidedRead, Question, Snippet
+from codetortoise.guided.model import (
+    ASKED,
+    KIND_TOLD,
+    Also,
+    Batch,
+    Chapter,
+    ClReasons,
+    Connection,
+    GuidedRead,
+    Question,
+    Reason,
+    Snippet,
+)
 from codetortoise.guided.parts import Run, Side
 from codetortoise.guided.places import MOST_REACHED, Cause, Expr, Place, joins
 from codetortoise.guided.report_page import SCRIPT, STYLE
@@ -30,10 +42,13 @@ NAMED = 3                             # effects named for one place
 COLORS = 4
 GAP = 6                               # fewer lines than this are not worth a fold
 LOST = '<p class="s muted">Something was left out here because it couldn\'t be confirmed.</p>'
+ASKS = 3                              # questions for the creator in one chapter
 ALIKE = 3                             # checks of one kind shown before the rest fold
 TOLD = 3                              # functions without a test named before the rest fold
 FILES = 4                             # files named for a batch; its changes name them all
-AUTHOR = 240                          # characters of an author's words shown before the rest fold
+AUTHOR = 240                          # characters of an author's first line in the list of batches
+WORDS = 140                           # characters of an author's words shown before the rest fold: 3 lines on a phone
+LINES = 3                             # or that many lines of them
 INLINE = 90                           # characters of an expression named in a sentence
 VERDICT = {"copes": "Copes", "ignores": "Ignores it", "side_effect": "Side effect", "unclear": "Unclear"}
 COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
@@ -304,6 +319,31 @@ def _first_line(text: str) -> str:
     return line if len(line) <= AUTHOR else line[:AUTHOR - 1] + "…"
 
 
+def _first_lines(text: str) -> str:
+    """What is shown at once of an author's words."""
+    some = "\n".join(_words(text).split("\n")[:LINES]).rstrip()
+    return some if len(some) <= WORDS else some[:WORDS - 1] + "…"
+
+
+def _question(text: str, before: str = "") -> str:
+    return f"<p{_ai(text != ASKED)}>{before}{_prose(text)}</p>"
+
+
+def _creator(read: GuidedRead) -> str:
+    """What was found on each changelist, and what its creator would be asked."""
+    if not read.reasons:
+        return ""
+    found = {c.cl: c for c in read.reasons}
+    rows = []
+    for cl in sorted(found.keys() | {c.cl for b in read.batches for c in b.cls}):
+        c = found.get(cl)
+        told = c.found() if c else "not looked at"
+        asked = "".join(_question(q.text) for q in c.questions) or "<p>Nothing to ask.</p>" if c else ""
+        rows.append(f'<li class="cl"><b>CL {cl}</b><p class="s muted">{_e(told[0].upper() + told[1:])}.</p>{asked}</li>')
+    return ('<section class="creator"><h2>What the creator would be asked while the review is being built</h2>'
+            f'<p>This screen isn\'t built yet.</p><ul class="rows">{"".join(rows)}</ul></section>')
+
+
 def _systems(read: GuidedRead) -> str:
     """The systems in their order, what passes between neighbours between them, and any other passes in a list."""
     if not read.systems:
@@ -398,7 +438,8 @@ def _about(q: Question) -> str:
 class _Chapter:
     """One chapter being written."""
 
-    def __init__(self, n: int, b: Batch, ch: Chapter, lines: _Lines):
+    def __init__(self, n: int, b: Batch, ch: Chapter, lines: _Lines, found: dict[int, ClReasons] | None = None):
+        self.found = found or {}                           # by changelist; one that nobody looked at isn't there
         self.n, self.b, self.ch, self.lines = n, b, ch, lines
         self.causes = {c.id: c for c in ch.causes}
         self.places = {p.id: p for p in ch.places}
@@ -565,7 +606,7 @@ class _Chapter:
         words = []
         for name, c in zip(names, self.b.cls, strict=True):
             text = _words(c.author_text)
-            short = _first_line(text)
+            short = _first_lines(text)
             if not text:
                 words.append(f'<p class="author">{_e(name)}</p>')
             elif short == text:
@@ -576,6 +617,28 @@ class _Chapter:
         title = f'<h2 id="title-{self.n}">{self.n}. {_prose(self.b.title)}</h2>'
         edge = "" if self.b.other else " ai"
         return f'<div class="top{edge}">{title}</div><p class="facts">{files}</p>{"".join(words)}'
+
+    def exists(self) -> str:
+        """Why the change exists: a person's words, then what was read from the code. That no reason is given is said only
+        when somebody looked in every description of the batch."""
+        def rows(mine: list[Reason]) -> str:
+            out = []
+            for kind, some in groupby(mine, key=lambda r: r.kind):
+                said = "".join(f'<p class="ai">{_prose(r.text)}</p><p class="quote">“{_e(r.quote)}” <span>'
+                               f"{f'CL {r.cl}&#x27;s description' if r.source == 'description' else f'CL {r.cl}, changed lines'}"
+                               "</span></p>" for r in some)
+                out.append(f"<li><b>{KIND_TOLD[kind]}</b>{said}</li>")
+            return f'<ul class="reasons">{"".join(out)}</ul>' if out else ""
+        people, code = ([r for r in self.ch.why if (r.source == "code") is c] for c in (False, True))
+        out = ""
+        if not {r.kind for r in people} & {"trigger", "problem"} and self.b.cls and all(c.cl in self.found for c in self.b.cls):
+            asks = [sorted(self.found[c.cl].questions, key=lambda q: q.about != "trigger")[:1] for c in self.b.cls]
+            asks = list(dict.fromkeys(q.text for some in asks for q in some))
+            out = "<p><b>No reason given.</b></p>" + "".join(_question(t, "The creator would be asked: ") for t in asks[:ASKS])
+            if len(asks) > ASKS:
+                out += f'<p class="s muted">and {_many(len(asks) - ASKS, "more question")}, listed near the top of this page</p>'
+        out += rows(people) + (f"<h4>Inferred from the code</h4>{rows(code)}" if code else "")
+        return f'<div class="exists"><h3>Why this change exists</h3>{out}</div>' if out else ""
 
     def told(self) -> str:
         """Before and now, what the later changelists rewrote, and what the text was written without."""
@@ -658,6 +721,7 @@ class _Chapter:
             [(a.kind, a.text, a.path, a.label) for a in ch.also], [q.text for q in ch.questions], [s.text for s in ch.unknown],
             ch.rewritten, ch.left_out, *([ch.lost] if ch.lost else []),
             *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
+            *([[(r.kind, r.text, r.quote, r.source) for r in ch.why]] if ch.why else []),
             [(s.path, s.side, s.rows, [n - s.first for n in s.changed]) for s in self.own]))
         for i in range(len(seen) + 1):
             key = "guided-read-" + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]
@@ -674,13 +738,14 @@ class _Chapter:
         return ('<div class="judge" data-key="' + key + '"><h3>Your judgement</h3>'
                 + choice("good", "Is this explanation right, thin or wrong?", ("Right", "Thin", "Wrong"))
                 + choice("teaches", "Does it teach something the diff doesn't?", ("Yes", "No"))
+                + choice("clear", "Is it clear why this change was made?", ("Yes", "Partly", "No"))
                 + f'<label class="note" for="note-{self.n}">Note, if you like</label>'
                 f'<textarea id="note-{self.n}" rows="3"></textarea></div>')
 
     def html(self, names: list[str], after: Batch | None, key: str) -> str:
         to, title = (f"batch-{self.n + 1}", f"{self.n + 1}. {_prose(after.title)}") if after else ("answers", "your answers")
-        body = "".join((self.top(names), self.told(), self.connected(), self.also(), self.open_ends(), self.changes(),
-                        self.judge(key)))
+        body = "".join((self.top(names), self.exists(), self.told(), self.connected(), self.also(), self.open_ends(),
+                        self.changes(), self.judge(key)))
         return (f'<section class="chap" id="batch-{self.n}" aria-labelledby="title-{self.n}">{body}'
                 f'<a class="go next" href="#{to}">Next: {title}</a></section>')
 
@@ -696,7 +761,7 @@ def _rest(read: GuidedRead, lines: _Lines, shown: list[_Chapter]) -> str:
         if id(ch) not in used:
             c = _Chapter(0, Batch(id="", title="", parts=[]), ch, lines)
             out += "<h3>An explanation of a batch that isn't listed</h3>" + \
-                   "".join((c.told(), c.connected(), c.also(), c.open_ends(), c.missing()))
+                   "".join((c.exists(), c.told(), c.connected(), c.also(), c.open_ends(), c.missing()))
     return f'<section class="chap" id="rest"><h2>Not shown above</h2>{out}</section>' if out else ""
 
 
@@ -718,8 +783,9 @@ def _hash(text: str) -> str:
 def render(read: GuidedRead, title: str) -> str:
     """The page. `title` names the review; judgements are kept in the browser under it and what their chapter says."""
     by = {c.batch: c for c in reversed(read.chapters)}
-    lines = _Lines(read)
-    shown = [_Chapter(n, b, by.get(b.id) or Chapter(batch=b.id, source="none"), lines) for n, b in enumerate(read.batches, 1)]
+    lines, found = _Lines(read), {c.cl: c for c in read.reasons}
+    shown = [_Chapter(n, b, by.get(b.id) or Chapter(batch=b.id, source="none"), lines, found)
+             for n, b in enumerate(read.batches, 1)]
     keys: set[str] = set()
     chapters = "".join(c.html(_cl_names(read, c.b), after, c.key(title, keys))
                        for c, after in zip(shown, [*read.batches[1:], None], strict=False))
@@ -734,6 +800,7 @@ def render(read: GuidedRead, title: str) -> str:
 <div class="ai"><h1>{_prose(read.headline)}</h1>{whole}</div>{LOST if read.whole_cut else ""}{noted}
 {_batches(read)}
 {_systems(read)}
+{_creator(read)}
 {chapters}
 {_rest(read, lines, shown)}
 <section class="answers" id="answers"><h2>Your answers</h2><p id="count"></p>

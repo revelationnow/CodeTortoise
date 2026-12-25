@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -20,17 +20,19 @@ from codetortoise.gates import Sources
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.lookup import Look
-from codetortoise.guided.model import Batch, Chapter, GuidedRead
+from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
 from codetortoise.guided.running import alone
 from codetortoise.index.symbols import iter_source_files
 from codetortoise.llm import batches as grouping
 from codetortoise.llm import chapter_prompt, chapters, opening
+from codetortoise.llm import reasons as motives
 from codetortoise.llm.batches import by_story, make_batches
 from codetortoise.llm.chapters import plain_chapter, write_chapter
 from codetortoise.llm.ledger import Counted, Refused
 from codetortoise.llm.opening import Opening, OpeningFacts, opening_facts, plain_opening, write_opening
+from codetortoise.llm.reasons import find_reasons, why
 from codetortoise.llm.replies import Asker
 from codetortoise.llm.stories import CHUNK_SHARE
 from codetortoise.llm.tiers import TiersFailed
@@ -90,12 +92,13 @@ class Change:
     def src(self) -> Sources:
         return self.look.src
 
-    def facts(self, batch: Batch) -> ChapterFacts:
+    def facts(self, batch: Batch, reasons: Sequence[ClReasons] = ()) -> ChapterFacts:
         """Everything the batch's chapter may rest on."""
         checks = chapter_checks(batch, self.reading, self.x.c.findings, self.parts, self.ps.node_piece)
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
-        return gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
+        facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
+        return facts.model_copy(update={"why": why(batch, reasons)})
 
 
 def _ready(svc: Services, rid: int) -> str:
@@ -209,6 +212,17 @@ class _Reader:
             self.say(f"{name}: nothing was asked" if self.asker.refused == refused else f"{name}: not asked: {self.asker.stopped}")
         return out
 
+    def reasons(self) -> list[ClReasons]:
+        """Why each changelist was made. Without it the read goes on, and says of no changelist that it gives no reason."""
+        c = self.c
+        try:
+            out, notes = find_reasons(self.asker, c.parts, c.runs, c.cls_text, c.context, self.limit)
+        except (TiersFailed, Refused) as e:
+            out, notes = [], [f"reasons: {self.asker.stopped if isinstance(e, Refused) else e}; nobody looked why the changes were "
+                              "made"]
+        self.notes += notes
+        return out
+
     def batches(self) -> list[Batch]:
         c = self.c
         try:
@@ -270,17 +284,19 @@ def build_read(svc: Services, rid: int, fresh: bool = False, say: Callable[[str]
 
 def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> GuidedRead:
     r = _Reader(svc, rid, fresh, say)
+    reasons = r.told("reasons", r.reasons) if r.c.parts else []
     batches = r.told("batches", r.batches)
     if not batches:
         raise ReadFailed(f"review {rid} changes nothing to explain")
-    facts = [r.c.facts(b) for b in batches]
+    facts = [r.c.facts(b, reasons) for b in batches]
     done = {f.batch.id: r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
             for f in sorted(facts, key=lambda f: -f.batch.reach)}
     chapters = [done[b.id] for b in batches]
     first = r.told("opening", lambda: r.opening(_opening_facts(r.c, batches, chapters, facts)))
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))
-    read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, batches=batches,
-                      chapters=chapters, runs=r.c.runs, notes=r.notes + r.stop_note() + _since(r.c), calls=calls, tokens=tokens)
+    read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, reasons=reasons,
+                      batches=batches, chapters=chapters, runs=r.c.runs, notes=r.notes + r.stop_note() + _since(r.c),
+                      calls=calls, tokens=tokens)
 
     def same_run() -> None:
         if _ready(svc, rid) != r.c.ran:
@@ -304,6 +320,8 @@ def summary(read: GuidedRead) -> list[str]:
     for b in read.batches:
         cls = ", ".join(f"CL {c.cl}" + " part" * c.part for c in b.cls) or "no changelist"
         out.append(f"{b.id}  {b.title}  ({cls}): {_outcome(by[b.id])}")
+    out += ["", *(f"CL {c.cl}  why: {c.found()}" + "".join(f'; would ask: "{q.text}"' for q in c.questions)
+                  for c in read.reasons)]
     out += ["", *(f"note: {n}" for n in read.notes)]
     sent, got = read.tokens
     return [*out, f"{read.calls} calls by {read.model}, {sent} tokens in, {got} out"]
@@ -317,7 +335,8 @@ def dry_run(svc: Services, rid: int, say: Callable[[str], None] = print) -> None
         cls = ", ".join(f"CL {n}" for n in p.cls) or "no changelist"
         say(f"{p.id}  {cls}  {', '.join(p.files)}" + (f": {', '.join(p.names)}" if p.names else ""))
     first = len(grouping.prompt(c.parts, c.ss, c.ps, c.runs, c.cls_text, c.context, limit)[0])
-    say(f"{len(c.parts)} parts; the batching prompt has {first} characters")
+    asked = len(motives.prompt(c.parts, c.runs, c.cls_text, c.context, limit).text)
+    say(f"{len(c.parts)} parts; the prompt on the reasons has {asked} characters, the batching prompt has {first} characters")
     batches = by_story(c.parts, c.ss, c.runs, c.reach, c.uses, c.cls_text)
     if not batches:
         return
@@ -325,10 +344,10 @@ def dry_run(svc: Services, rid: int, say: Callable[[str], None] = print) -> None
     each = [len(chapter_prompt.prompt(f, limit).text) for f in facts]
     last = len(opening.prompt(_opening_facts(c, batches, [plain_chapter(f) for f in facts], facts), limit).text)
     last = min(limit, last + CHAPTER_CHARS * len(batches))
-    fixed = [(grouping.SYSTEM, grouping.Answer), *[(chapter_prompt.SYSTEM, chapters.Answer)] * len(each),
-             (opening.SYSTEM, opening.Answer)]
-    total = first + sum(each) + last + sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
-    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 2} calls; the "
+    fixed = [(motives.SYSTEM, motives.Answer), (grouping.SYSTEM, grouping.Answer),
+             *[(chapter_prompt.SYSTEM, chapters.Answer)] * len(each), (opening.SYSTEM, opening.Answer)]
+    total = asked + first + sum(each) + last + sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
+    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 3} calls; the "
         f"{len(each)} chapter prompts have {sum(each)} characters ({min(each)} to {max(each)}), the opening's about {last}")
     say(f"about {round(total / TOKEN_CHARS, -2):.0f} input tokens with instructions, if every answer is right at once; answers are "
         "not counted")

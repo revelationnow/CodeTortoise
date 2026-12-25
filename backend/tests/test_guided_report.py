@@ -8,14 +8,17 @@ import pytest
 from codetortoise.guided.causes import Cause
 from codetortoise.guided.model import (
     Also,
+    Ask,
     Batch,
     BatchCl,
     Chapter,
+    ClReasons,
     Connection,
     GuidedRead,
     More,
     Passes,
     Question,
+    Reason,
     Said,
     Snippet,
     System,
@@ -226,6 +229,102 @@ def test_a_chapter_holds_all_of_its_read():
     order = ["always returned 0", "Over 64", "Copes.", "1 more, used", "Also affected", "To settle", "Worth checking",
              "Not known", "All changes", "Your judgement"]
     assert [said.index(t) for t in order] == sorted(said.index(t) for t in order)
+
+
+# ------------------------------------------------------------------ why the change exists
+def _why(kind, text, quote="its exact words", source="description", cl=7):
+    return Reason(cl=cl, kind=kind, text=text, quote=quote, source=source, parts=["P1"])
+
+
+HANG = _why("trigger", "A customer reported a hang.")
+FOUND = _why("noticed", "A customer noticed it.", "a customer noticed the hang")
+LOST_IT = _why("problem", "The end of the line was lost.", "lines vanished", "code", 8)
+ASK_7, ASK_8 = Ask(text="What made you refuse them now?", about="trigger"), Ask(text="Who asked for `two`?", about="noticed")
+
+
+def _explained(why, found):
+    read = _read(reasons=found)
+    read.chapters[0].why = why
+    return read
+
+
+def test_a_chapter_opens_with_why_its_change_exists():
+    read = _explained([HANG, FOUND, LOST_IT], [ClReasons(cl=7, reasons=[HANG, FOUND]), ClReasons(cl=8, questions=[ASK_8])])
+    ch = _chapter(render(read, "t"))
+    said = _flat(ch.text)
+    order = ["the author wrote", "Why this change exists", "What triggered it", "A customer reported a hang.", "“its exact words”",
+             "CL 7's description", "Who noticed", "“a customer noticed the hang”", "Inferred from the code",
+             "What went wrong before", "The end of the line was lost.", "“lines vanished”", "Before.", "Now."]
+    at = [said.index(t) for t in order]
+    assert at == sorted(at) and "No reason given." not in said and "would be asked" not in said
+    assert _flat(next(ch.all("h3")).text) == "Why this change exists"
+    only = _flat(_chapter(render(_explained([HANG], read.reasons), "t")).text)
+    assert not any(t in only for t in ("Who noticed", "What went wrong before", "Inferred from the code"))
+
+
+def test_a_change_nobody_explained_says_so_and_what_would_be_asked():
+    found = [ClReasons(cl=7, questions=[ASK_7]), ClReasons(cl=8, reasons=[LOST_IT], questions=[ASK_8, ASK_7])]
+    said = _flat(_chapter(render(_explained([LOST_IT], found), "t")).text)
+    assert said.index("No reason given.") < said.index("Inferred from the code") < said.index("Before.")
+    assert "The creator would be asked: What made you refuse them now?" in said and said.count(ASK_7.text) == 1
+    said = _flat(_chapter(render(_explained([FOUND], found), "t")).text)      # who noticed says nothing of what was wrong
+    assert "Who noticed" in said and "No reason given." in said
+    plain = [ClReasons(cl=7, plain=True), ClReasons(cl=8, plain=True)]
+    said = _flat(_chapter(render(_explained([], plain), "t")).text)
+    assert "No reason given." in said and "would be asked" not in said
+
+
+@pytest.mark.parametrize("found", [[], [ClReasons(cl=7, questions=[ASK_7])]])
+def test_a_reason_nobody_looked_for_is_not_said_to_be_missing(found):
+    said = _flat(_chapter(render(_explained([], found), "t")).text)
+    assert "No reason given." not in said and "Why this change exists" not in said
+
+
+def test_what_the_creator_would_be_asked_stands_after_the_opening():
+    found = [ClReasons(cl=7, reasons=[HANG, FOUND]), ClReasons(cl=8, reasons=[LOST_IT], questions=[ASK_8]),
+             ClReasons(cl=9, plain=True)]
+    root = _tree(render(_explained([HANG], found), "t"))
+    sec = root.one("section", "creator")
+    said = _flat(sec.text)
+    assert said.startswith("What the creator would be asked while the review is being builtThis screen isn't built yet.")
+    rows = [_flat(li.text) for li in sec.all("li") if li.at.get("class") == "cl"]
+    assert len(rows) == 3 and rows[0].startswith("CL 7") and rows[0].endswith("Nothing to ask.")
+    assert "what triggered it, who noticed" in rows[0] and "Who asked for two?" in rows[1] and "Inferred from the code" in rows[1]
+    assert "explains itself" in rows[2] and "Nothing to ask." in rows[2]
+    page = _flat(root.one("main").text)
+    assert page.index("How this code works") < page.index("This screen isn't built yet") < page.index("1. Long writes are refused")
+    assert not list(_tree(render(_read(), "t")).all("section", "creator"))
+    left = _flat(_tree(render(_explained([], found[:1]), "t")).one("section", "creator").text)
+    assert "CL 8Not looked at." in left
+
+
+def test_reasons_and_questions_are_shown_as_data():
+    bad = _why("trigger", EVIL, EVIL)
+    found = [ClReasons(cl=7, reasons=[bad], questions=[Ask(text=EVIL, about="noticed")]), ClReasons(cl=8)]
+    read = _explained([bad, _why("problem", EVIL, EVIL, "code")], found)
+    root = _tree(render(read, "t"))
+    assert len(list(root.all("script"))) == 1 and not list(root.all("img")) and _chapter(render(read, "t")).text.count(EVIL) == 4
+
+
+def test_a_judgement_lasts_until_the_reasons_change():
+    was = _keys(_read())
+    assert _keys(_explained([], [ClReasons(cl=7)])) == was      # those kept before there were reasons still count
+    assert _keys(_explained([HANG], [ClReasons(cl=7)]))[0] != was[0]
+
+
+@pytest.mark.parametrize("text, folds", [
+    ("one\ntwo\nthree", False), ("one\ntwo\nthree\nfour", True), ("word " * 90, True), ("one\n\nthree\n\nfive", True)])
+def test_a_long_description_folds_after_three_lines(text, folds):
+    read = _read()
+    read.batches[0].cls[0].author_text = text
+    top = _chapter(render(read, "t"))
+    found = list(top.all("details", "words"))
+    assert len(found) == folds
+    if folds:
+        assert _flat(text) in _flat(found[0].text) and "four" not in _flat(top.one("p", "author").text)
+        assert "three" in top.one("p", "author").text or "word" in text
+    else:
+        assert _flat(text) in _flat(top.one("p", "author").text)
 
 
 def test_functions_without_a_test_take_one_line():
@@ -487,10 +586,11 @@ def test_each_chapter_can_be_judged():
     for n in (1, 2):
         box = _chapter(page, n).one(cls="judge")
         groups = {f.one("legend").text: [i.at["value"] for i in f.all("input")] for f in box.all("fieldset")}
-        assert list(groups.values()) == [["Right", "Thin", "Wrong"], ["Yes", "No"]]
+        assert list(groups.values()) == [["Right", "Thin", "Wrong"], ["Yes", "No"], ["Yes", "Partly", "No"]]
+        assert "Is it clear why this change was made?" in groups
         assert "Does it teach something the diff doesn't?" in groups
         names = {i.at["name"] for i in box.all("input")}
-        assert len(names) == 2 and all(str(n) in name for name in names)
+        assert len(names) == 3 and all(str(n) in name for name in names)
         note = box.one("textarea")
         assert any(la.at.get("for") == note.at["id"] for la in box.all("label"))
 

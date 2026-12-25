@@ -610,7 +610,7 @@ def _more(facts: ChapterFacts, opened: list[Connection]) -> Iterator[More]:
 def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
     """The chapter of an answer's valid parts, and everything it leaves out."""
     keys = check_ids(facts)
-    ch = Chapter(batch=facts.batch.id, rewritten=facts.rewritten, left_out=asked.left_out, causes=facts.causes,
+    ch = Chapter(batch=facts.batch.id, why=facts.why, rewritten=facts.rewritten, left_out=asked.left_out, causes=facts.causes,
                  places=facts.places, snippets=[*facts.code, *facts.around])
     said = 0
     for p in pieces:

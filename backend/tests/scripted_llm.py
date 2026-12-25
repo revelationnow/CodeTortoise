@@ -78,12 +78,30 @@ READ_TITLES = ["Long writes are refused and counted", "The logger gets a level",
 
 
 def read_step(user: str) -> str:
-    """Which call of the guided read a prompt is: "batches", "opening", or the title of the batch to explain."""
+    """Which call of the guided read a prompt is: "reasons", "batches", "opening", or the title of the batch to
+    explain."""
     import re
+    if user.startswith("Find out why"):
+        return "reasons"
     if user.startswith("Group the changes"):
         return "batches"
     m = re.search(r"^THE BATCH: (.*)$", user, re.M)
     return m.group(1) if m else "opening"
+
+
+def _reasons(user: str) -> dict:
+    """A changelist whose description has a line on what somebody reported gives that as its trigger. The others, like all of
+    the demo's, only say what was done, so their creator is asked."""
+    import re
+    entries, told = [], user.split("CHANGELISTS:")[1].split("CHANGES (id")[0]
+    for cl, text in re.findall(r"^CL (\d+), in its author's words:\n((?:>.*\n?)*)", told, re.M):
+        said = re.search(r"^> (.* reported .*)$", text, re.M)
+        about = re.search(r"\w+", text).group()
+        entries.append({"cl": int(cl), "plain": False, "questions": [] if said else [
+            {"text": f"What made you change the {about} now: a bug you hit, or routine work?", "about": "trigger"}],
+            "reasons": [{"kind": "trigger", "text": said.group(1), "quote": said.group(1), "source": "description", "parts": []}]
+            if said else []})
+    return {"changelists": entries}
 
 
 def read_answer(system: str, user: str) -> dict:
@@ -94,6 +112,8 @@ def read_answer(system: str, user: str) -> dict:
     def one(pattern: str) -> str:
         return re.search(pattern, user, re.M).group(1)
     step = read_step(user)
+    if step == "reasons":
+        return _reasons(user)
     if step == "batches":
         items: dict[str, list[str]] = {t: [] for t in reversed(READ_TITLES)}      # not in reading order
         for pid, row in re.findall(r"^ *([PX]\d+) \| (.*)$", user, re.M):

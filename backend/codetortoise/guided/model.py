@@ -29,6 +29,44 @@ class Batch(BaseModel):
     other: bool = False               # "Other changes": what no other batch holds
 
 
+# ------------------------------------------------------------------ why the change exists (§5.6)
+class Reason(BaseModel):
+    """One thing that made somebody want a change, with the words it rests on: code has found them in their source."""
+    cl: int                           # whose description or lines these are
+    kind: Literal["trigger", "noticed", "problem"]
+    text: str
+    quote: str                        # exact, but on one line
+    source: Literal["description", "code"]
+    parts: list[str]                  # the changelist's parts it is about
+
+
+class Ask(BaseModel):
+    """What the creator would be asked."""
+    text: str
+    about: Literal["trigger", "noticed", "problem"]
+
+
+ASKED = "What made you change this?"   # asked by code, where nothing says what triggered a change and no model asks
+KIND_TOLD = {"trigger": "What triggered it", "noticed": "Who noticed", "problem": "What went wrong before"}      # to a reader
+
+
+class ClReasons(BaseModel):
+    """What was found on one changelist. One that nobody could look at has none of these: its silence says nothing."""
+    cl: int
+    reasons: list[Reason] = Field(default_factory=list)
+    questions: list[Ask] = Field(default_factory=list)
+    plain: bool = False               # it explains itself, such as a typo
+
+    def found(self) -> str:
+        """What was found, in a line."""
+        def kinds(source: str) -> str:
+            there = {r.kind for r in self.reasons if r.source == source}
+            return ", ".join(told[0].lower() + told[1:] for k, told in KIND_TOLD.items() if k in there)
+        said = [f"{where}: {told}" for source, where in (("description", "in its description"), ("code", "inferred from the code"))
+                if (told := kinds(source))]
+        return "; ".join(said) or ("no reason found, but it explains itself" if self.plain else "no reason found")
+
+
 # ------------------------------------------------------------------ a chapter (§5.3)
 class Said(BaseModel):
     """One to four sentences, with the ids of the facts they rest on."""
@@ -87,6 +125,7 @@ class Snippet(BaseModel):
 class Chapter(BaseModel):
     """One batch explained. The model wrote the texts and picked the ids; everything else is cut and counted by code."""
     batch: str
+    why: list[Reason] = Field(default_factory=list)        # §5.6, by code: those of its changelists' parts in the batch
     before: Said | None = None
     now: Said | None = None
     connections: list[Connection] = Field(default_factory=list)
@@ -130,6 +169,7 @@ class GuidedRead(BaseModel):
     whole_cut: bool = False           # its end, or all of it, was left out: it couldn't be confirmed
     systems: list[System] = Field(default_factory=list)
     passes: list[Passes] = Field(default_factory=list)
+    reasons: list[ClReasons] = Field(default_factory=list)          # of each changelist that was looked at, in their order
     batches: list[Batch]
     chapters: list[Chapter]
     runs: list[Run]                   # every changed line, with the part that holds it

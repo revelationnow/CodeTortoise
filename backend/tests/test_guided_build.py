@@ -88,13 +88,13 @@ def _same(a, b):
 def test_the_demo_read_is_whole_and_stored(open_):
     svc = open_()
     read = _read(svc)
-    assert sorted(_steps(svc.big)) == sorted(["batches", *READ_TITLES, "opening"])
+    assert sorted(_steps(svc.big)) == sorted(["reasons", "batches", *READ_TITLES, "opening"])
     assert GuidedRead.model_validate(svc.store.get_blob(1, "guided_read")) == read
     assert [b.title for b in read.batches] == READ_TITLES
     assert [c.batch for c in read.chapters] == [b.id for b in read.batches] == ["B1", "B2", "B3", "B4"]
     assert {c.source for c in read.chapters} == {"model"} and not any(c.dropped for c in read.chapters)
     assert (read.notes, read.model, read.version) == ([], "big", build.VERSION)
-    assert (read.calls, read.tokens) == (6, (600, 60)) and svc.ledger.tier1_used(1) == 6
+    assert (read.calls, read.tokens) == (7, (700, 70)) and svc.ledger.tier1_used(1) == 7
     assert read.headline == "Sending over 64 bytes to the UART now fails, and the failure is counted"
     assert read.whole.startswith("The first batch changes behavior")
     assert [(s.name, s.batches) for s in read.systems] == [
@@ -234,7 +234,7 @@ def test_a_second_run_asks_nothing(open_):
     svc = open_()
     first = _read(svc)
     second = _read(svc)
-    assert len(svc.big.prompts) == 6 and _same(first, second)
+    assert len(svc.big.prompts) == 7 and _same(first, second)
     assert (second.calls, second.tokens) == (0, (0, 0))
 
 
@@ -246,8 +246,8 @@ def test_a_second_run_repeats_the_notes_of_kept_answers(open_):
         return out
     svc = open_(answer)
     first = _read(svc)
-    assert len(svc.big.prompts) == 7 and any("B4" in n and "zebra" in n for n in first.notes)
-    assert _same(first, _read(svc)) and len(svc.big.prompts) == 7
+    assert len(svc.big.prompts) == 8 and any("B4" in n and "zebra" in n for n in first.notes)
+    assert _same(first, _read(svc)) and len(svc.big.prompts) == 8
 
 
 def _stepping(svc, by):
@@ -274,9 +274,9 @@ def test_a_changed_batch_is_the_only_one_asked_again(open_):
     _stepping(svc, 5)
     _run_again(svc)
     new = _read(svc)
-    assert sorted(_steps(svc.big, 6)) == sorted(["batches", READ_TITLES[3], "opening"])
+    assert sorted(_steps(svc.big, 7)) == sorted(["reasons", "batches", READ_TITLES[3], "opening"])
     assert new.chapters[:3] == old.chapters[:3] and new.chapters[3].snippets != old.chapters[3].snippets
-    assert (new.calls, new.tokens) == (3, (300, 30))
+    assert (new.calls, new.tokens) == (4, (400, 40))
 
 
 def test_a_kept_chapter_takes_the_number_its_batch_has_now(open_):
@@ -335,7 +335,7 @@ def test_an_unrelated_new_function_asks_nothing_for_the_other_batches(open_):
     _run_again(svc)
     new = _read(svc)
     assert len(new.runs) > len(old.runs)
-    assert sorted(_steps(svc.big, 6)) == sorted(["batches", ENGINE, "opening"])
+    assert sorted(_steps(svc.big, 7)) == sorted(["reasons", "batches", ENGINE, "opening"])
 
 
 def test_a_kept_opening_is_held_to_the_facts_of_today(open_, fx):
@@ -370,7 +370,7 @@ def test_only_the_replies_of_the_model_asked_first_are_used_again(open_):
     assert _steps(svc.big, n) == [ENGINE] and len(small.prompts) == 1
     svc.strong = None
     read = _read(svc)
-    assert read.model == "small" and sorted(_steps(small, 1)) == sorted({"batches", *READ_TITLES, "opening"} - {ENGINE})
+    assert read.model == "small" and sorted(_steps(small, 1)) == sorted({"reasons", "batches", *READ_TITLES, "opening"} - {ENGINE})
 
 
 def test_a_first_reply_is_kept_when_its_retry_is_stopped(open_):
@@ -386,7 +386,7 @@ def test_a_first_reply_is_kept_when_its_retry_is_stopped(open_):
     svc = open_(answer)
     with pytest.raises(KeyboardInterrupt):
         _read(svc)
-    assert [c["outcome"] for c in svc.ledger.usage(1)["calls"]] == ["ok", "ok", "failed"]
+    assert [c["outcome"] for c in svc.ledger.usage(1)["calls"]] == ["ok", "ok", "ok", "failed"]
     stop, n = False, len(svc.big.prompts)
     read = _read(svc)
     assert "Your previous answer was" in svc.big.prompts[n] and _steps(svc.big, n).count(READ_TITLES[0]) == 1
@@ -425,11 +425,11 @@ def _slip(case):
 def test_a_retry_that_gave_nothing_right_is_not_paid_for_twice(open_, case):
     svc = open_(_slip(case))
     first = _read(svc)
-    assert first.calls == 7 and {c.source for c in first.chapters} == {"model"}
+    assert first.calls == 8 and {c.source for c in first.chapters} == {"model"}
     for _ in range(2):
         again = _read(svc)
         assert again.calls == 0 and _same(again, first)
-    assert len(svc.big.prompts) == 7
+    assert len(svc.big.prompts) == 8
 
 
 def test_a_retry_that_failed_is_asked_for_again(open_):
@@ -437,7 +437,7 @@ def test_a_retry_that_failed_is_asked_for_again(open_):
         out = _slip("chapter")(system, user)
         return LlmError("no answer") if "Your previous answer was" in user else out
     svc = open_(answer)
-    assert [_read(svc).calls for _ in range(3)] == [7, 1, 1]
+    assert [_read(svc).calls for _ in range(3)] == [8, 1, 1]
 
 
 def test_a_kept_reply_that_no_longer_reads_is_asked_for_again(open_):
@@ -446,7 +446,7 @@ def test_a_kept_reply_that_no_longer_reads_is_asked_for_again(open_):
     for key in _replies(svc):
         svc.store.put_blob(1, key, {"reply": 7})
     svc.store.put_blob(1, "guided_answers", {"old": {}})
-    assert _same(_read(svc), first) and len(svc.big.prompts) == 12
+    assert _same(_read(svc), first) and len(svc.big.prompts) == 14
 
 
 def test_fresh_asks_again_and_replaces_what_was_kept(open_):
@@ -461,10 +461,10 @@ def test_fresh_asks_again_and_replaces_what_was_kept(open_):
         return out
     svc.big.answer = other
     read = _read(svc, fresh=True)
-    assert len(svc.big.prompts) == 12 and read.chapters[2].now.text == "`Uart` gains `flags`."
+    assert len(svc.big.prompts) == 14 and read.chapters[2].now.text == "`Uart` gains `flags`."
     after = _replies(svc)
     assert after != before and set(before) - set(after) == set()
-    assert _same(_read(svc), read) and len(svc.big.prompts) == 12
+    assert _same(_read(svc), read) and len(svc.big.prompts) == 14
 
 
 def test_stopping_half_way_loses_no_answer(open_):
@@ -479,7 +479,72 @@ def test_stopping_half_way_loses_no_answer(open_):
     assert svc.store.get_blob(1, "guided_read") is None
     stop = False
     read = _read(svc)
-    assert len(svc.big.prompts) == 4 + 3 and {c.source for c in read.chapters} == {"model"}      # its fourth is asked again
+    assert len(svc.big.prompts) == 4 + 4 and {c.source for c in read.chapters} == {"model"}      # its fourth is asked again
+
+
+# ------------------------------------------------------------------ why the changes exist
+WHY = "A customer reported that long writes hang the logger."
+
+
+def _described(svc, **texts):
+    """The same changelists, some with another description: cl101="…"."""
+    load = svc.source.load
+
+    def other(cls):
+        cs = load(cls)
+        for m in cs.cls:
+            m.description = texts.get(f"cl{m.cl}", m.description)
+        return cs
+    svc.source.load = other
+    _run_again(svc)
+
+
+def test_a_chapter_opens_with_why_its_changes_were_made(open_):
+    svc = open_()
+    _described(svc, cl101=f"uart: count tx stats\n\n{WHY}")
+    read = _read(svc)
+    assert [c.cl for c in read.reasons] == [101, 102, 103, 104, 105] and read.reasons[0].questions == []
+    for b, ch in zip(read.batches, read.chapters, strict=True):
+        there = 101 in [c.cl for c in b.cls]
+        assert [(r.cl, r.text, r.quote) for r in ch.why] == [(101, WHY, WHY)] * there
+    assert all(c.questions[0].about == "trigger" for c in read.reasons[1:])
+    asked = {read_step(p): p for p in svc.big.prompts}
+    assert f"What triggered it: {WHY}" in asked[READ_TITLES[0]] and "WHY THE CHANGE WAS MADE" not in asked[ENGINE]
+    assert f'why: what triggered it: {WHY} ("{WHY}")' in asked["opening"]
+    assert "CL 101  why: in its description: what triggered it" in summary(read)
+    assert any(row.startswith("CL 102  why: no reason found; would ask: ") for row in summary(read))
+
+
+def test_when_nobody_could_look_no_reason_is_said_to_be_missing(open_):
+    svc = open_(_failing("reasons"))
+    read = _read(svc)
+    assert read.reasons == [] and {c.source for c in read.chapters} == {"model"} and not any(c.why for c in read.chapters)
+    [note] = read.notes
+    assert note.startswith("reasons: ") and "no answer" in note and "nobody looked why" in note
+    svc.big.answer = read_answer                           # it is asked for again next time
+    assert len(_read(svc).reasons) == 5
+
+
+def test_a_chapter_without_an_explanation_still_opens_with_why(open_):
+    svc = open_(_failing(*READ_TITLES))
+    _described(svc, cl101=WHY)
+    read = _read(svc)
+    assert [(c.source, len(c.why)) for c in read.chapters][0] == ("none", 1)
+
+
+@pytest.mark.parametrize("line, ok", [
+    ("Long writes now fail, because a customer reported a hang.", True),
+    ("Long writes now fail, because a tester reported a hang.", False),
+    ("A write that fails is reported by `uart_send`.", True)])
+def test_the_opening_gives_no_reason_but_a_chapters(open_, line, ok):
+    def answer(system, user):
+        out = read_answer(system, user)
+        if read_step(user) == "opening":
+            out["whole"]["text"] = line
+        return out
+    svc = open_(answer)
+    _described(svc, cl101=WHY)
+    assert (_read(svc).whole == line) is ok
 
 
 # ------------------------------------------------------------------ what fails
@@ -492,7 +557,7 @@ def test_one_failing_chapter_leaves_the_others(open_):
     read = _read(svc)
     assert [c.source for c in read.chapters] == ["model", "model", "none", "model"]
     assert read.chapters[2].snippets and [n for n in read.notes if n.startswith("chapter B3: ") and "no answer" in n]
-    assert (read.calls, read.tokens) == (7, (700, 70))     # its fresh try is spent too
+    assert (read.calls, read.tokens) == (8, (800, 80))     # its fresh try is spent too
     opening = svc.big.prompts[-1]
     [row] = [r for r in opening.splitlines() if READ_TITLES[2] in r]
     assert "driver/uart.h" in row and "flags" not in opening and "hal_write takes" not in opening      # title and files only
@@ -511,22 +576,22 @@ def test_a_chapter_with_nothing_right_is_asked_again_next_time(open_):
 
 
 def test_a_spent_budget_leaves_the_smallest_batches_plain(open_):
-    svc = open_(tier1_per_review=3)
+    svc = open_(tier1_per_review=4)
     read = _read(svc)
-    assert len(svc.big.prompts) == 3 and read.calls == 3
+    assert len(svc.big.prompts) == 4 and read.calls == 4
     by = sorted(read.batches, key=lambda b: -b.reach)
     plain = {c.batch for c in read.chapters if c.source == "none"}
     assert plain == {b.id for b in by[2:]}
     assert (read.headline, read.whole, read.systems, read.passes) == (READ_TITLES[0], "", [], [])
-    assert any("3 AI calls for analysis" in n and all(b in n for b in plain) for n in read.notes)
+    assert any("4 AI calls for analysis" in n and all(b in n for b in plain) for n in read.notes)
     refused = [c for c in svc.ledger.usage(1)["calls"] if c["outcome"] == "refused"]
     assert len(refused) == 1                               # no further call is even tried
     svc.cfg.llm.budget.tier1_per_review = 40               # what was answered is there when the budget is raised
-    assert _steps(svc.big, 3) == [] and _read(svc).calls == 3
+    assert _steps(svc.big, 4) == [] and _read(svc).calls == 3
 
 
 def test_the_budgets_note_names_only_what_it_stopped(open_):
-    svc = open_(_failing(READ_TITLES[0]), tier1_per_review=4)       # the batches, two tries, one chapter
+    svc = open_(_failing(READ_TITLES[0]), tier1_per_review=5)       # the reasons, the batches, two tries, one chapter
     read = _read(svc)
     [note] = [n for n in read.notes if "budget" in n]
     assert note.endswith("; no explanation for B3, B4, the opening") and [n for n in read.notes if n.startswith("chapter B1: ")]
@@ -537,12 +602,12 @@ def test_whoever_waits_is_told_why_a_step_was_not_asked(open_):
         said = []
         build_read(svc, 1, say=said.append)
         return [line for line in said if not line.endswith(" …")]
-    svc = open_(tier1_per_review=3)                        # the batches and two chapters
-    why = "AI budget: this review has used its 3 AI calls for analysis"
+    svc = open_(tier1_per_review=4)                        # the reasons, the batches and two chapters
+    why = "AI budget: this review has used its 4 AI calls for analysis"
     assert told(svc) == [f"{n}: not asked: {why}" for n in ("chapter B3", "chapter B4", "opening")]
-    svc.cfg.llm.budget.tier1_per_review = 2                # what is kept needs no budget
-    assert told(svc) == [*(f"{n}: nothing was asked" for n in ("batches", "chapter B1", "chapter B2")),
-                         *(f"{n}: not asked: {why.replace('3', '2')}" for n in ("chapter B3", "chapter B4", "opening"))]
+    svc.cfg.llm.budget.tier1_per_review = 3                # what is kept needs no budget
+    assert told(svc) == [*(f"{n}: nothing was asked" for n in ("reasons", "batches", "chapter B1", "chapter B2")),
+                         *(f"{n}: not asked: {why.replace('4', '3')}" for n in ("chapter B3", "chapter B4", "opening"))]
 
 
 def _unreachable(*steps):
@@ -553,7 +618,7 @@ def test_a_strong_model_that_cannot_be_reached_is_not_tried_again(open_):
     svc = open_(_unreachable(*READ_TITLES, "opening"))
     svc.llm = Counting(read_answer, "small")
     read = _read(svc)
-    assert _steps(svc.big) == ["batches", READ_TITLES[0]] and len(svc.llm.prompts) == 5
+    assert _steps(svc.big) == ["reasons", "batches", READ_TITLES[0]] and len(svc.llm.prompts) == 5
     assert {c.source for c in read.chapters} == {"model"} and read.systems
 
 
@@ -568,14 +633,14 @@ def test_a_retry_that_cannot_reach_the_model_says_so_for_the_rest_too(open_):
     svc = open_(answer)
     svc.llm = Counting(read_answer, "small")
     _read(svc)
-    assert _steps(svc.big) == ["batches", *READ_TITLES[:1] * 2] and len(svc.llm.prompts) == 4
+    assert _steps(svc.big) == ["reasons", "batches", *READ_TITLES[:1] * 2] and len(svc.llm.prompts) == 4
 
 
 @pytest.mark.parametrize("weak", [False, True])
 def test_an_only_model_that_cannot_be_reached_stops_the_read(open_, weak):
     svc = open_(_unreachable(READ_TITLES[0]), weak=weak)
     read = _read(svc)
-    assert _steps(svc.big) == ["batches", READ_TITLES[0]] and {c.source for c in read.chapters} == {"none"}
+    assert _steps(svc.big) == ["reasons", "batches", READ_TITLES[0]] and {c.source for c in read.chapters} == {"none"}
     assert f"{svc.big.model} can't be reached; no explanation for B2, B3, B4, the opening" in read.notes
     svc.big.answer = read_answer
     assert {c.source for c in _read(svc).chapters} == {"model"}
@@ -605,7 +670,7 @@ def test_failed_batching_stores_nothing(open_):
     svc = open_(_failing("batches"))
     with pytest.raises(ReadFailed, match="no answer"):
         _read(svc)
-    assert svc.store.get_blob(1, "guided_read") is None and set(_steps(svc.big)) == {"batches"}
+    assert svc.store.get_blob(1, "guided_read") is None and set(_steps(svc.big)) == {"reasons", "batches"}
 
 
 def test_a_new_run_of_the_review_drops_the_old_read(open_):
@@ -655,7 +720,7 @@ def test_a_second_read_waits_for_the_first(open_):
                 _read(open_(copy=False))
         return read_answer(system, user)
     svc = open_(answer)
-    assert _read(svc).calls == 6 and _read(svc).calls == 0
+    assert _read(svc).calls == 7 and _read(svc).calls == 0
 
 
 def test_a_read_that_died_blocks_no_later_one(open_, reviewed, tmp_path):
@@ -664,7 +729,7 @@ def test_a_read_that_died_blocks_no_later_one(open_, reviewed, tmp_path):
             "with alone(Store(sys.argv[1]), 1) as mine:\n    print(mine, flush=True); os.kill(os.getpid(), 9)")
     done = subprocess.run([sys.executable, "-c", code, str(svc.store.path)], capture_output=True, text=True)
     assert (done.stdout, done.returncode) == ("True\n", -9)
-    assert _read(svc).calls == 6
+    assert _read(svc).calls == 7
     assert sorted(p.name for p in svc.store.path.parent.glob("*.lock")) == []
 
 
@@ -676,7 +741,7 @@ def test_the_cost_is_that_of_its_own_calls(open_):
     svc = None
     svc = open_(answer)
     read = _read(svc)
-    assert (read.calls, read.tokens, svc.ledger.tier1_used(1)) == (6, (600, 60), 7)
+    assert (read.calls, read.tokens, svc.ledger.tier1_used(1)) == (7, (700, 70), 8)
 
 
 def test_a_review_whose_last_run_broke_off_has_nothing_to_read(open_):
@@ -695,7 +760,7 @@ def test_a_review_whose_last_run_broke_off_has_nothing_to_read(open_):
 
 
 def test_nothing_stored_or_printed_uses_our_own_words(open_, command, capsys):
-    svc = open_(_failing(READ_TITLES[1]), tier1_per_review=4)
+    svc = open_(_failing(READ_TITLES[1]), tier1_per_review=5)
     assert command(svc, "1", "--dry-run") == command(svc, "1") == 0
     said = capsys.readouterr().out + "\n".join(svc.store.get_blob(1, "guided_read")["notes"])
     assert "AI budget" in said and not re.search(r"\bstor(y|ies)\b|tier.?1|\bthreads?\b", said, re.I)
@@ -705,7 +770,7 @@ def test_the_weak_model_alone_writes_it_all(open_):
     svc = open_(weak=True)
     assert svc.strong is None and svc.cfg.llm.strong is None
     read = _read(svc)
-    assert (read.model, read.calls, read.notes) == ("small", 6, []) and {c.source for c in read.chapters} == {"model"}
+    assert (read.model, read.calls, read.notes) == ("small", 7, []) and {c.source for c in read.chapters} == {"model"}
     assert read.systems and read.passes
 
 
@@ -875,7 +940,7 @@ def test_the_command_prints_what_came_out(open_, command, capsys):
     assert "B2  The logger gets a level  (CL 103, CL 104 part, CL 105)" in out
     assert "whole" in next(r for r in out.splitlines() if r.startswith("B1  "))
     assert "no explanation" in next(r for r in out.splitlines() if r.startswith("B3  "))
-    assert "chapter B3: " in out and "7 calls" in out and "700 tokens in, 70 out" in out
+    assert "chapter B3: " in out and "8 calls" in out and "800 tokens in, 80 out" in out
 
 
 def test_a_chapter_that_lost_something_says_so(open_):
@@ -891,6 +956,9 @@ def test_a_dry_run_sends_nothing(open_, command, capsys):
     out = capsys.readouterr().out
     assert svc.big.prompts == [] and svc.store.get_blob(1, "guided_read") is None and svc.ledger.tier1_used(1) == 0
     assert "P1  CL 101  driver/uart.c: uart_send" in out
+    assert "the prompt on the reasons has" in out and out.index("reasons has") < out.index("batching prompt")
+    calls, batches = re.search(r"(\d+) calls; the (\d+) chapter prompts", out).groups()
+    assert int(calls) == int(batches) + 3
     assert "batching prompt" in out and "estimate" in out and "tokens" in out
     none = open_(None, copy=False)                         # no model is needed to look
     assert dry_run(none, 1, say=lambda line: None) is None
@@ -918,13 +986,13 @@ def test_the_command_says_why_it_cannot(open_, command, capsys):
 
 def test_a_stopped_command_says_what_is_kept(open_, command, capsys):
     def answer(system, user):
-        if read_step(user) != "batches":
+        if read_step(user) not in ("reasons", "batches"):
             raise KeyboardInterrupt
         return read_answer(system, user)
     svc = open_(answer)
     assert command(svc, "1") == 130
     assert "answers so far are kept" in capsys.readouterr().err
-    assert len(_replies(svc)) == 1 and {c["outcome"] for c in svc.ledger.usage(1)["calls"]} == {"ok", "failed"}
+    assert len(_replies(svc)) == 2 and {c["outcome"] for c in svc.ledger.usage(1)["calls"]} == {"ok", "failed"}
 
 
 def test_the_command_writes_the_report(open_, command, capsys, tmp_path):
@@ -938,7 +1006,7 @@ def test_the_command_writes_the_report(open_, command, capsys, tmp_path):
     assert str(out) in capsys.readouterr().out
     out.unlink()
     assert command(svc, "1", "--out", str(out)) == 0       # the stored read's: nothing is asked again
-    assert len(svc.big.prompts) == 6 and all(t in out.read_text(encoding="utf-8") for t in READ_TITLES)
+    assert len(svc.big.prompts) == 7 and all(t in out.read_text(encoding="utf-8") for t in READ_TITLES)
     assert [p.name for p in out.parent.iterdir()] == ["read.html"]
 
 

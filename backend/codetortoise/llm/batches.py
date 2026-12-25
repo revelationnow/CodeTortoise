@@ -92,7 +92,7 @@ class Answer(BaseModel):
 
 
 # ------------------------------------------------------------------ the prompt
-def _changed_rows(runs: list[Run]) -> dict[str, list[str]]:
+def changed_rows(runs: list[Run]) -> dict[str, list[str]]:
     """Each part's changed lines in the order of `runs`, the blank ones left out, marked as a diff marks them. Any break
     inside a line goes, so that none can pose as the prompt's own."""
     out: dict[str, list[str]] = defaultdict(list)
@@ -102,7 +102,7 @@ def _changed_rows(runs: list[Run]) -> dict[str, list[str]]:
     return out
 
 
-def _code(rows: list[str], room: int) -> str:
+def first_rows(rows: list[str], room: int) -> str:
     """A part's first changed lines, as many as fit in `room`, and how many more there are."""
     for k in range(min(LINES, len(rows)), -1, -1):
         more = [f"    ({len(rows) - k} more changed lines)"] if len(rows) > k else []
@@ -152,7 +152,7 @@ def _links(ps: PieceSet, parts: list[Part], rows: dict[str, list[str]], room: in
         if lk.a in ids and lk.b in ids:
             pairs[(lk.a, lk.b)].append(lk)
     ranked = sorted(pairs.values(), key=lambda found: (-sum(lk.count for lk in found if lk.type != "name"),
-                                                       _nat(found[0].a), _nat(found[0].b)))
+                                                       place_in_list(found[0].a), place_in_list(found[0].b)))
     out: list[str] = []
     for found in ranked:
         kinds = {lk.type for lk in found}                   # what defines a declaration also names it
@@ -172,18 +172,18 @@ def prompt(parts: list[Part], ss: StorySet, ps: PieceSet, runs: list[Run], cls_t
     changed lines are cut first, then the lines about the parts, each evenly. No part's line is ever left out, so a
     limit too small for the ids alone is passed. A story is only an id: its title and purpose may tell of a finding a
     model judged Confirm."""
-    parts = sorted(parts, key=lambda p: _nat(p.id))
+    parts = sorted(parts, key=lambda p: place_in_list(p.id))
     pieces = {p.id: p for p in ps.pieces}
     held: dict[str | None, list[Part]] = defaultdict(list)
     for p in parts:
         held[p.story].append(p)
     listed: list[tuple[str, Part]] = []                     # (the start of its line, the part)
-    for s in sorted(ss.stories, key=lambda s: _nat(s.id)):
+    for s in sorted(ss.stories, key=lambda s: place_in_list(s.id)):
         for i, p in enumerate(held.pop(s.id, ())):
-            listed.append(((f"{s.id} | a group a program made\n" if i == 0 else "") + f"  {_head(p)}", p))
-    listed += [(_head(p), p) for left in held.values() for p in left]
+            listed.append(((f"{s.id} | a group a program made\n" if i == 0 else "") + f"  {head(p)}", p))
+    listed += [(head(p), p) for left in held.values() for p in left]
 
-    changed = _changed_rows(runs)
+    changed = changed_rows(runs)
     cls = sorted({c for p in parts for c in p.cls} | set(cls_text))
     whole = [cls_text.get(c, "").strip() or "(no description)" for c in cls]
     texts = shorten_all([shorten(t, CL_CHARS) for t in whole], limit // 4)
@@ -203,23 +203,23 @@ def prompt(parts: list[Part], ss: StorySet, ps: PieceSet, runs: list[Run], cls_t
     def shown(code: list[str]) -> str:
         return "\n".join([*texts, *(n for p in parts for n in p.names), *code])
     cards, none = [_about(p, pieces.get(p.id)) for _, p in listed], [""] * len(listed)
-    code = [_code(changed[p.id], LINES * (LINE_CHARS + 10)) for _, p in listed]
+    code = [first_rows(changed[p.id], LINES * (LINE_CHARS + 10)) for _, p in listed]
     if texts == whole and about == purpose and len(out := text(cards, code, [])) <= limit:
         return out, shown(code)
     room = limit - len(text(cards, none, [CUT]))
     if room >= 0:
         cap = common_cap([len(c) + 1 for c in code], room)  # with the line break before each
         if cap is not None:
-            code = [_code(changed[p.id], cap - 1) for _, p in listed]
+            code = [first_rows(changed[p.id], cap - 1) for _, p in listed]
         return text(cards, code, [CUT]), shown(code)
     return text(shorten_all(cards, limit - len(text(none, none, [CUT]))), none, [CUT]), shown(none)
 
 
-def _head(p: Part) -> str:
+def head(p: Part) -> str:
     return f"{p.id} | {', '.join(f'CL {c}' for c in p.cls) or 'no changelist'} | "
 
 
-def _nat(i: str) -> tuple[str, int]:
+def place_in_list(i: str) -> tuple[str, int]:
     """An id's place among its kind: P3 before P12, and every P before X1."""
     return i[:1], int(i[1:])
 
@@ -266,7 +266,7 @@ def settle(answer: Answer, parts: list[Part], ss: StorySet, shown: str) -> tuple
                 elif pid not in mine:
                     mine.append(pid)
         if mine:
-            groups.append((title, sorted(mine, key=_nat)))
+            groups.append((title, sorted(mine, key=place_in_list)))
     problems += [f"{i} is in two batches" for i in dict.fromkeys(twice)]
     left = [p.id for p in parts if p.id not in home]
     if left:
@@ -285,7 +285,7 @@ def settle(answer: Answer, parts: list[Part], ss: StorySet, shown: str) -> tuple
             wrong = ["uses " + ", ".join(f'"{w}"' for w in hidden)] if hidden else []
             problems.append(f'the title "{shorten(title, PROBLEM_CHARS // 2)}": {"; ".join(wrong + slips)}')
         out.append((_rule_title(mine, by_id) if hidden or not title else title, mine))
-    return out + ([(OTHER, sorted(left, key=_nat))] if left else []), problems
+    return out + ([(OTHER, sorted(left, key=place_in_list))] if left else []), problems
 
 
 # ------------------------------------------------------------------ how many, and in which order
@@ -351,7 +351,7 @@ def make_batches(asker: Asker, parts: list[Part], ss: StorySet, ps: PieceSet, ru
     does."""
     if not parts:
         return [], []
-    parts = sorted(parts, key=lambda p: _nat(p.id))         # nothing below depends on the order they came in
+    parts = sorted(parts, key=lambda p: place_in_list(p.id))         # nothing below depends on the order they came in
     text, shown = prompt(parts, ss, ps, runs, cls_text, context, limit)
     call = Call(PURPOSE, "batches", "batches", "grouped the changes", SYSTEM, Answer)
 
@@ -397,7 +397,7 @@ def by_story(parts: list[Part], ss: StorySet, runs: list[Run], reach: dict[str, 
     model groups the change."""
     by_id = {p.id: p for p in parts}
     held: dict[str | None, list[str]] = defaultdict(list)
-    for p in sorted(parts, key=lambda p: _nat(p.id)):
+    for p in sorted(parts, key=lambda p: place_in_list(p.id)):
         held[p.story if p.story in {s.id for s in ss.stories} else None].append(p.id)
     left = held.pop(None, [])
     groups = [(_rule_title(ids, by_id), ids) for ids in held.values()] + ([(OTHER, left)] if left else [])

@@ -51,6 +51,10 @@ padding:0 6px}
 .chap{margin-top:64px;border-top:3px solid var(--ink);padding-top:26px}.chap>.top h2{margin:0 0 6px}
 .facts{color:var(--muted);font-size:15px;line-height:1.5;margin-bottom:6px;max-width:none}
 .author{white-space:pre-line;color:var(--muted);font-size:15px;line-height:1.5;margin-bottom:16px}
+.exists h3{margin-top:22px}.exists h4{margin-top:16px}.exists p,.creator p{margin:0 0 6px}
+.reasons>li{padding:6px 0 8px}.reasons .quote{color:var(--muted);font-size:15px;line-height:1.5;padding-left:16px}
+.reasons .quote span{display:block;font-size:14px}
+.creator .rows p{margin:4px 0}
 .now{font-size:18px;margin:18px 0}
 .aside li{font-size:15px;line-height:1.5;color:var(--muted);padding:3px 0;max-width:80ch}
 .none{font-size:18px;margin-top:18px}
@@ -156,8 +160,8 @@ SCRIPT = """
   const judges = [...document.querySelectorAll('.judge')];
   const box = $('copied'), told = $('told');
   const read = (j) => {
-    const [good, teaches] = [...j.querySelectorAll('fieldset')].map((f) => f.querySelector(':checked')?.value || '');
-    return { good, teaches, note: j.querySelector('textarea').value };
+    const [good, teaches, clear] = [...j.querySelectorAll('fieldset')].map((f) => f.querySelector(':checked')?.value || '');
+    return { good, teaches, clear, note: j.querySelector('textarea').value };
   };
   const stored = (fn) => { try { return fn(window.localStorage); } catch { $('unkept').hidden = false; return null; } };
   const count = () => {
@@ -166,7 +170,7 @@ SCRIPT = """
   judges.forEach((j) => {
     let was = {};
     try { was = JSON.parse(stored((s) => s.getItem(j.dataset.key))) || {}; } catch { /* not ours: start anew */ }
-    [was.good, was.teaches].forEach((v, k) => j.querySelectorAll('fieldset')[k].querySelectorAll('input')
+    [was.good, was.teaches, was.clear].forEach((v, k) => j.querySelectorAll('fieldset')[k].querySelectorAll('input')
       .forEach((r) => { if (r.value === v) r.checked = true; }));
     if (typeof was.note === 'string' && was.note) j.querySelector('textarea').value = was.note;
     j.addEventListener('input', () => {
@@ -184,6 +188,7 @@ SCRIPT = """
       const a = read(j);
       const rows = [flat(j.closest('section').querySelector('h2').textContent), '   ' + (a.good || 'Not judged')];
       if (a.teaches) rows.push("   Teaches something the diff doesn't: " + a.teaches.toLowerCase());
+      if (a.clear) rows.push('   Clear why this change was made: ' + a.clear.toLowerCase());
       if (a.note.trim()) rows.push('   Note: ' + a.note.trim().split('\\n').join('\\n         '));
       return [...rows, ''];
     })].join('\\n').trimEnd() + '\\n';

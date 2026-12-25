@@ -15,7 +15,7 @@ from codetortoise.board import _Ctx, is_test_path
 from codetortoise.cparse import norm_ws
 from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
-from codetortoise.guided.model import Batch, Snippet
+from codetortoise.guided.model import Batch, Reason, Snippet
 from codetortoise.guided.parts import Part, Run, Side
 from codetortoise.guided.places import Cause, Place, declaration_key, joins
 from codetortoise.reading import Check, Reading, rel_path
@@ -47,6 +47,7 @@ class ChapterFacts(BaseModel):
     """What one batch's prompt is made of and its answer is checked against."""
     batch: Batch                      # with its changelists' texts, the authors' own words
     context: str = ""                 # what the review's owner says the change is for
+    why: list[Reason] = Field(default_factory=list)        # why the change exists: the chapter opens with these
     code: list[Snippet] = Field(default_factory=list)      # C1…: the old and new code of its changes
     extra: dict[str, list[int]] = Field(default_factory=dict)        # the lines of `code` and `around` that only complete a
                                                            # comment, by snippet: the first to go when a prompt is too long

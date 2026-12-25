@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from codetortoise.cparse import norm_ws
 from codetortoise.guided.facts import ChapterFacts, Coverage, function_of, no_test_line
-from codetortoise.guided.model import Snippet
+from codetortoise.guided.model import KIND_TOLD, Snippet
 from codetortoise.guided.places import Cause, Place
 from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.style import STYLE
@@ -41,8 +41,9 @@ what a caller could learn from that. Write it in the past tense, and everything 
 null only when everything here is new.
 - "now": what it does now, step by step and with the values: when the new behavior starts, what then happens and in which \
 order, what comes back, and what stays as it was. Tell at most 1 fact in a sentence, in 25 words or fewer. If there are more than \
-3 facts, keep those that change behavior. If the author gives a reason, tell it as theirs: "The author says …", and \
-cite their text (D). If nobody gives one, don't supply one. 1 to 4 sentences.
+3 facts, keep those that change behavior. The page tells above your text why the change was made: don't tell that again, and \
+never supply a reason yourself. If the author gives a reason for a detail, tell it as theirs: "The author says …", and cite their \
+text (D). 1 to 4 sentences.
 - "connections": where other code meets the change. Each joins 1 effect (E) to 1 place (L) that lists that effect. Pick at \
 most 4, and no 2 that behave alike. Choose by what they do to someone who uses this code: first new failures, security checks \
 that now turn out differently, lost data and memory that is freed; then other places that behave differently; then one that \
@@ -65,8 +66,9 @@ that its answer would settle, and no others; leave "checks" empty when none is.
 - "to_check": at most 2 places worth a look, where code that you weren't shown decides something that matters here. You see \
 excerpts, and the reviewer has all the code. So name what to look at, starting with "Check": "Check whether anything outside this \
 change relies on the old values." Never say that something is missing, not shown or not there.
-- "unknown": at most 2 things that the changelist description (D) leaves unsaid and no code could answer: a reason, a \
-meaning or an intent. Word each about the description: "The changelist description doesn't say why the limit is 64." Never write \
+- "unknown": at most 2 things that the changelist description (D) leaves unsaid and no code could answer: what something means \
+or is for, or why a value is what it is. Not why the change as a whole was made, what triggered it or who asked for it: the \
+creator is asked that. Word each about the description: "The changelist description doesn't say why the limit is 64." Never write \
 "nothing here shows" or "the author doesn't say", and never speak of code there. Look first for a comment below that gives the \
 reason.
 None at all is a good answer for "to_check" and for "unknown", and better than a weak one.
@@ -300,6 +302,8 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
     keys = {ids[i].key: i for i in checks}
     rewritten = [flat(t) for t in facts.rewritten]
     rewritten = rewritten[:fitting(rewritten, room // 16)]
+    reasons = [f"{KIND_TOLD[r.kind]}: {flat(r.text)}" for r in facts.why]
+    reasons = reasons[:fitting(reasons, room // 16)]
     said = [flat(k.text) for k in facts.unknown if k.kind != "untested"][:FEW]
     if untested := [function_of(k) for k in facts.unknown if k.kind == "untested"]:
         said.insert(0, flat(no_test_line(untested)))
@@ -350,6 +354,8 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
             out.append(CUT)
         out += ["", f"THE BATCH: {flat(facts.batch.title)}", "", "WHAT PEOPLE SAY OF IT (D):",
                 *(row for block in blocks for row in block)]
+        if reasons:
+            out += ["", "WHY THE CHANGE WAS MADE, as the page already tells it above your text:", *reasons]
         out += ["", "CODE OF THE BATCH (C; a function with no OLD code only gains lines):"]
         for s, (rows, _, _) in zip(code, cut, strict=True):
             out += [_code_head(s), *rows]
@@ -368,7 +374,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
             out += ["", "THE PAGE ALREADY SAYS, so don't repeat it:", *said]
         out += ["", "KNOWN FOR CERTAIN (A; a list that is whole says nothing of what its places do):",
                 *([f"{a.id} | {flat(a.text)}" for a in covered] or ["nothing about all callers or readers"])]
-        own = [*texts, *(t for _, rows, _ in cut for t in rows), *rewritten,
+        own = [*texts, *(flat(r.text) for r in facts.why), *(t for _, rows, _ in cut for t in rows), *rewritten,
                *(flat(t) for c in causes for t in (c.at.text, c.when)), *facts.names.values()]
         for p, (_, rows, _) in zip(listed, lines_at, strict=False):
             own += [p.label, flat(p.at.text), flat(", ".join(p.args)), *rows]
