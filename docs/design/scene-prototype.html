@@ -19,13 +19,15 @@ button.p{background:var(--accent);border-color:var(--accent);color:#fff}button:f
 .ph{font-weight:650;font-size:14px}.ph.b{color:var(--bad)}.ph.n{color:var(--ok)}
 svg.st{display:block;width:100%;background:var(--stage)}
 .big{margin-top:34px;padding-top:26px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:18px 32px;align-items:start}
-.big>header{grid-column:1/-1}.stages{grid-column:1}.side{grid-column:2;grid-row:2/span 2;min-width:0}.ctls{grid-column:1}.more{grid-column:1/-1}.stages{display:grid;gap:14px}.stages figure{margin:0}.stages svg{border:1px solid var(--line);border-radius:10px}
+.big>header{grid-column:1/-1}.big.wide{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}.stages{grid-column:1}.side{grid-column:2;grid-row:2/span 2;min-width:0}.ctls{grid-column:1}.more{grid-column:1/-1}.stages{display:grid;gap:14px}.stages figure{margin:0}.stages svg{border:1px solid var(--line);border-radius:10px}
 figcaption{min-height:3.2em;padding-top:8px;font-size:17px;line-height:1.45}
 .src{display:block;font-size:14px;color:var(--muted)}
 .seg{display:inline-flex;border:1px solid #bdb7aa;border-radius:7px;overflow:hidden}.seg button{border:0;border-radius:0;font-weight:500}.seg button+button{border-left:1px solid #bdb7aa}.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
 .ctl{margin-top:12px}.ctl input{flex:1 1 130px;min-width:110px;accent-color:var(--accent)}
 pre{margin:6px 0 18px;padding:8px 0;background:var(--surface);border:1px solid var(--line);border-radius:8px;font:13px/1.65 var(--mono);overflow-x:auto}
 pre span{display:block;white-space:pre;padding:0 12px;border-left:4px solid transparent}pre .a{background:var(--add)}pre .d{background:var(--del)}pre span{position:relative;cursor:pointer}pre .on{border-left-color:#f2b100;background:#ffe08a}pre .off{opacity:.38}pre .on::after{content:attr(data-who);position:absolute;right:8px;font:600 12px system-ui,sans-serif}
+#how{margin:8px 0 2px}#how button{padding:6px 12px;font-size:14px;min-height:36px}
+#code.two{display:grid;grid-template-columns:1fr 1fr;padding:0;font-size:12.5px}#code.two b{font:650 13px system-ui,sans-serif;padding:7px 12px;border-bottom:1px solid var(--line)}#code.two>:nth-child(even){border-right:0}#code.two span{white-space:pre-wrap;overflow-wrap:anywhere;padding:1px 8px 1px 6px}#code.two>:nth-child(odd){box-shadow:inset -1px 0 var(--line)}#code .gap{cursor:default;background:#f1efe9}
 #vars{border-collapse:collapse;width:100%;font-size:15px;margin:4px 0 18px}#vars th{text-align:left;font-weight:500;color:var(--muted);padding:5px 10px 5px 0}#vars tr{border-bottom:1px solid var(--line)}#vars td{font:600 14px var(--mono);padding:5px 8px;min-width:88px;transition:background .5s}#vars td.new{background:#ffe08a;transition:none}
 .facts{margin:4px 0 0;padding-left:20px}.facts li{margin-bottom:6px;font-size:15px}
 .say{margin-top:26px;grid-column:1/-1;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
@@ -33,7 +35,7 @@ textarea{width:100%;max-width:640px;display:block;font:inherit;padding:10px 12px
 .chip{font-weight:500;text-align:left;margin-bottom:8px}.note{background:var(--add);border-radius:8px;padding:10px 14px;margin:0 0 12px}.note.w{background:#fbf3d9}
 .proto{font-size:14px;background:#fbf3d9;padding:8px 28px}
 text{font:13px system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--ink)}
-@media(max-width:800px){.bar,.proto{padding-left:16px;padding-right:16px}.bar label{margin-left:0}main{padding:22px 16px 60px}h1{font-size:24px}.ideas{grid-template-columns:1fr;gap:28px}.big{grid-template-columns:minmax(0,1fr)}.say{padding:16px}.stages,.side,.ctls{grid-column:1;grid-row:auto}#vars{margin-bottom:0}pre{margin-bottom:12px}figcaption{min-height:5.4em}}
+@media(max-width:800px){.bar,.proto{padding-left:16px;padding-right:16px}.bar label{margin-left:0}main{padding:22px 16px 60px}h1{font-size:24px}.ideas{grid-template-columns:1fr;gap:28px}.big,.big.wide{grid-template-columns:minmax(0,1fr)}#code.two{font-size:12px}.say{padding:16px}.stages,.side,.ctls{grid-column:1;grid-row:auto}#vars{margin-bottom:0}pre{margin-bottom:12px}figcaption{min-height:5.4em}}
 </style>
 <div class="bar"><b>CodeTortoise</b><span id="build" class="muted"></span><label>Example <select id="ex"></select></label></div>
 <div class="proto">Prototype. Both changes are made up, and the ideas, code and replies were written by hand to show the experience.</div>
@@ -133,10 +135,14 @@ $("#ex").innerHTML=Object.entries(EX).map(([k,v])=>`<option value="${k}">${v.pic
 $("#ex").onchange=e=>{ex=e.target.value;sel=null;ver=0;tweaked=false;used=null;mode="ideas";draw()};
 let tweaked=false;
 const len=()=>view=="both"?Math.max(scene().before.len,scene().now.len):scene()[view].len;
-function player(){return `<div class="stages"></div><div class="side"><h3>${E_().file}</h3><p class="s muted" style="margin:0">The line that runs now. Tap a line to go there.</p><pre id="code"></pre><h3>State</h3><table id="vars"></table></div><div class="ctls">
+function player(){return `<div class="stages"></div><div class="side"><h3>${E_().file}</h3><p class="s muted" style="margin:0">The line that runs now. Tap a line to go there.</p><span class="seg" id="how" role="group" aria-label="How the code is shown"><button data-how="stacked">Stacked</button><button data-how="split">Side by side</button></span><pre id="code"></pre><h3>State</h3><table id="vars"></table></div><div class="ctls">
  <div class="row ctl"><button id="play" class="p" style="min-width:86px"></button><button id="prev">Back a step</button><button id="next">Next step</button><input id="seek" type="range" min="0" max="1000" aria-label="Moment in the scene"></div>
  <div class="row ctl"><span class="seg" role="group" aria-label="Which version of the code">${[["before","Before"],["now","Now"],["both","Both"]].map(([k,l])=>`<button data-view="${k}">${l}</button>`).join("")}</span><button id="speed">Speed: normal</button></div></div>`}
-const codeRows=()=>E_().code.map(([k,l],i)=>`<span data-l="${i+1}" class="${k=="+"?"a":k=="-"?"d":""}">${k} ${esc(l)}</span>`).join("");
+let how="stacked";try{how=localStorage.getItem("ct.scene.code")=="split"?"split":"stacked"}catch{}
+const cell=(i,side)=>{if(i==null)return `<span class="gap"></span>`;const [k,l]=E_().code[i];return `<span data-l="${i+1}"${side?` data-side="${side}"`:""} class="${k=="+"?"a":k=="-"?"d":""}">${k} ${esc(l)||" "}</span>`};
+/* side by side: a line that stays is in both columns; removed lines stand beside those added in their place */
+const codeRows=()=>{const c=E_().code;if(how=="stacked")return c.map((_,i)=>cell(i)).join("");const out=[`<b>Before</b><b>Now</b>`];for(let i=0;i<c.length;){if(c[i][0]==" "){out.push(cell(i,"before")+cell(i,"now"));i++;continue}
+ const d=[],a=[];while(i<c.length&&c[i][0]=="-")d.push(i++);while(i<c.length&&c[i][0]=="+")a.push(i++);for(let n=0;n<Math.max(d.length,a.length);n++)out.push(cell(d[n],"before")+cell(a[n],"now"))}return out.join("")};
 function draw(){const e=E_();$("#build").textContent=mode=="reader"?"What a reviewer sees":"Your review is being built. You can answer while it runs.";
  if(mode=="reader")return reader();
  app.innerHTML=`<h1>How should reviewers picture this change?</h1><p class="ai"><b>${e.title}.</b> ${e.why}</p><p>Here are three ideas. Pick the one you would draw on a whiteboard, and say what to change.</p>
@@ -163,8 +169,9 @@ function reader(){const e=E_();sel=used.i;ver=used.v;view="before";t=0;playing=!
  <section class="big" style="margin-top:20px"><header><h2>${e.ideas[sel].name}</h2>${used.ok?`<p class="note">Picture confirmed by ${e.who}.</p>`:`<p class="note w">Suggested by AI. Not confirmed by the creator.</p>`}</header>${player()}<div class="more"><h3>Something looks wrong?</h3><p class="s">A comment remembers this moment of the scene.</p><button id="cm">Comment on this step</button><div id="cmb"></div></div></section>`;
  wire();$("#back").onclick=()=>{mode="ideas";sel=null;ver=0;tweaked=false;draw();scrollTo(0,0)};
  $("#cm").onclick=()=>{playing=false;ui();const k=view=="both"?"now":view,a=scene()[k],n=step(a,t);$("#cmb").innerHTML=`<p class="s" style="margin:12px 0 4px"><b>${k=="now"?"Now":"Before"}, step ${n+1}:</b> ${a.steps[n][1]}</p><label class="s" for="cmt">Your comment</label><textarea id="cmt" rows="2"></textarea><button id="cms">Add comment</button>`;$("#cmt").focus();$("#cms").onclick=()=>{const v=$("#cmt").value.trim();if(v){$("#cmb").innerHTML=`<p class="note" style="margin-top:12px"></p>`;$("#cmb p").textContent=`${k=="now"?"Now":"Before"}, step ${n+1}: ${v}`}}}}
-function wire(){const s=$(".stages");$("#code").innerHTML=codeRows();
- $("#code").onclick=e=>{const l=+e.target.dataset.l,ks=view=="both"?["now","before"]:[view];for(const k of ks){const all=scene()[k].run.filter(x=>x[1]==l),hit=all.find(x=>x[0]>t+.05)||all[0];if(hit){playing=false;t=hit[0]+.05;return show()}}};
+function wire(){const s=$(".stages");const code=()=>{$("#code").innerHTML=codeRows();$("#code").classList.toggle("two",how=="split");$(".big").classList.toggle("wide",how=="split");app.querySelectorAll("[data-how]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.how==how))};code();
+ app.querySelectorAll("[data-how]").forEach(b=>b.onclick=()=>{how=b.dataset.how;try{localStorage.setItem("ct.scene.code",how)}catch{}code();show()});
+ $("#code").onclick=e=>{const l=+e.target.dataset.l,side=e.target.dataset.side,ks=side?[side]:view=="both"?["now","before"]:[view];if(!l)return;if(side&&view!="both"&&view!=side){view=side;t=0;playing=false;lay()}for(const k of ks){const all=scene()[k].run.filter(x=>x[1]==l),hit=all.find(x=>x[0]>t+.05)||all[0];if(hit){playing=false;t=hit[0]+.05;return show()}}};
  const lay=()=>{const ks=view=="both"?["before","now"]:[view];s.innerHTML=ks.map(k=>`<figure><span class="ph ${k=="now"?"n":"b"}">${k=="now"?"Now":"Before"}</span><svg></svg><figcaption></figcaption></figure>`).join("");paint=ks.map((k,i)=>{const f=s.children[i];return {k,go:stage($("svg",f),scene().h),cap:$("figcaption",f),n:-1}});app.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view==view));show()};
  app.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{view=b.dataset.view;t=0;playing=!still;lay()});
  $("#play").onclick=()=>{if(!playing&&t>=len())t=0;playing=!playing;ui()};
@@ -176,7 +183,7 @@ function wire(){const s=$(".stages");$("#code").innerHTML=codeRows();
 function ui(){const p=$("#play");if(p){p.textContent=playing?"Pause":t>=len()?"Play again":"Play"}}
 function show(){for(const p of paint){const a=scene()[p.k],n=step(a,t);p.go(a,Math.min(t,a.len),true);if(n!==p.n){p.n=n;const [,say,k]=a.steps[n];p.cap.innerHTML=`${esc(say)}<span class="src">Step ${n+1} of ${a.steps.length}. ${k=="c"?"From the code.":mode=="reader"&&used.ok?"Confirmed by the creator.":"Not in the code: the creator confirms it."}</span>`}}
  const at_=paint.map(p=>({k:p.k,l:now_(scene()[p.k].run,t)[1],v:state(scene()[p.k],t)})),two=at_.length>1;
- document.querySelectorAll("#code span").forEach((l,i)=>{const w=at_.filter(x=>x.l==i+1);l.classList.toggle("on",!!w.length);l.classList.toggle("off",!two&&E_().code[i][0]==(view=="now"?"-":"+"));l.dataset.who=two&&w.length?w.map(x=>x.k=="now"?"Now":"Before").join(", "):""});
+ document.querySelectorAll("#code span[data-l]").forEach(l=>{const side=l.dataset.side,k=E_().code[l.dataset.l-1][0],w=at_.filter(x=>x.l==l.dataset.l&&(!side||x.k==side));l.classList.toggle("on",!!w.length);l.classList.toggle("off",!two&&(side?side!=view:k==(view=="now"?"-":"+")));l.dataset.who=two&&!side&&w.length?w.map(x=>x.k=="now"?"Now":"Before").join(", "):""});
  const names=[...new Set(at_.flatMap(x=>Object.keys(x.v)))],html=(two?`<tr><th></th><th>Before</th><th>Now</th></tr>`:"")+names.map(n=>`<tr><th>${n}</th>${at_.map(x=>{const c=x.v[n];return c?`<td class="${c.at>0&&t-c.at<1.3?"new":""}">${c.v}</td>`:"<td></td>"}).join("")}</tr>`).join("");
  const tb=$("#vars");if(tb._h!==html)tb.innerHTML=tb._h=html;
  $("#seek").value=t/len()*1000;ui()}
