@@ -1,0 +1,304 @@
+"""Everything the explanation of one batch may rest on (spec 2026-12-24-guided-read §5.3, §7), gathered by rules: its old
+and new code, what the change does that other code may notice, the places that notice, the open checks, and what is known
+for certain about all callers or readers. A model picks from these by id; what isn't here can't be cited."""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Collection, Iterable
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from codetortoise import linediff
+from codetortoise.board import _Ctx, is_test_path
+from codetortoise.detectors.base import Finding
+from codetortoise.gates import Sources
+from codetortoise.guided.model import Batch, Snippet
+from codetortoise.guided.parts import Part, Run, Side
+from codetortoise.guided.places import Cause, Place
+from codetortoise.reading import Check, Reading, rel_path
+from codetortoise.sequence import FileLines
+
+WHOLE = 80                            # a changed function of at most this many lines is shown whole
+NEAR = 12                             # in a longer one, the lines kept each side of a change
+HEAD = 3                              # and those kept from its start
+AROUND = 3                            # lines kept round a place, and round a change outside functions
+LONG_CALL = 8                         # lines of a place's own expression that are kept
+REWRITES = 12                         # rewritten lines told
+NAMED = 3                             # names in a fixed sentence
+NOT_KNOWN = ("untested", "ask")       # checks that are gaps, not places to look at
+
+
+class Coverage(BaseModel):
+    """Something known about all callers or readers, or all old return values: what "nobody", "never" and "always" need."""
+    id: str                           # "A1"
+    kind: Literal["callers", "returns", "reads"]
+    about: str                        # the node id of the function or field
+    names: list[str]                  # the names a sentence it covers may use
+    text: str
+
+
+class ChapterFacts(BaseModel):
+    """What one batch's prompt is made of and its answer is checked against."""
+    batch: Batch                      # with its changelists' texts, the authors' own words
+    context: str = ""                 # what the review's owner says the change is for
+    code: list[Snippet] = Field(default_factory=list)      # C1…: the old and new code of its changes
+    causes: list[Cause] = Field(default_factory=list)      # E1…
+    places: list[Place] = Field(default_factory=list)      # L1…, one of each shape first
+    around: list[Snippet] = Field(default_factory=list)    # the lines round each place, under the place's id
+    names: dict[str, str] = Field(default_factory=dict)    # a cause's `node` or `field`, or a place's `about` -> its name
+    rewritten: list[str] = Field(default_factory=list)     # lines of one changelist that a later one replaces
+    offered: list[Check] = Field(default_factory=list)     # K1…: the open checks a connection or question may name
+    unknown: list[Check] = Field(default_factory=list)     # those for "Not known", their text as the reader sees it
+    covered: list[Coverage] = Field(default_factory=list)  # A1…
+
+    def place(self, pid: str | None) -> Place | None:
+        return next((p for p in self.places if p.id == pid), None)
+
+    def cause(self, cid: str) -> Cause | None:
+        return next((c for c in self.causes if c.id == cid), None)
+
+    def joins(self, c: Cause, p: Place) -> bool:
+        """Whether a cause belongs to what a place uses or, for a value that comes through another place, to what that
+        one uses. A cause the other place's arguments rule out doesn't come through it."""
+        via = self.place(p.via)
+        about = {p.about, via.about} if via is not None else {p.about}
+        return bool(about & {c.node, c.field}) and (via is None or c.id not in via.unreachable)
+
+
+# ------------------------------------------------------------------ checks
+def _home(k: Check, reading: Reading, parts: list[Part], node_part: dict[str, str]) -> str:
+    """The one part a check belongs to: its changed function's; else, of its story's parts (or its group's), the one
+    changing the file it is about; else the first of them."""
+    if k.related in node_part:
+        return node_part[k.related]
+    group = next((t for t in reading.threads if t.id == k.thread), None)
+    stories = [k.story] if k.story else group.stories if group is not None else []
+    pool = [p for p in parts if p.story in stories] or parts
+    about = {k.path, k.key.split("|")[3].split("#")[0] if k.key.count("|") >= 3 else ""}    # a header's row names it last
+    return next((p for p in pool if about & set(p.files)), pool[0]).id
+
+
+def _listed(names: list[str]) -> str:
+    names = list(dict.fromkeys(names))
+    shown = [f"`{n}`" for n in names[:NAMED]] + ([f"{len(names) - NAMED} more"] if len(names) > NAMED else [])
+    return ", ".join(shown[:-1]) + " and " + shown[-1] if len(shown) > 1 else "".join(shown)
+
+
+def _untied(k: Check, batch: Batch, reading: Reading, parts: list[Part]) -> str:
+    """An "ask" row in the reader's words. It is about one group of changes: when the batch isn't that very group, the
+    sentence names it, since the batch's other changes may well be tied to something."""
+    group = next((t for t in reading.threads if t.id == k.thread), None)
+    mine = [p for p in parts if group is not None and p.story in group.stories]
+    if not mine or {p.id for p in mine} == set(batch.parts):
+        return "Nothing in the code ties these changes to the rest of the review."
+    named = _listed([n for p in mine for n in p.names] or [f for p in mine for f in p.files])
+    return f"Nothing in the code ties the changes to {named} to the rest of the review."
+
+
+def chapter_checks(batch: Batch, reading: Reading, findings: list[Finding], parts: list[Part],
+                   node_part: dict[str, str]) -> tuple[list[Check], list[Check]]:
+    """The batch's open checks: those to offer, and those for "Not known", worded for the reader. `parts` are all of the
+    change's, so that each check is in exactly one batch; `node_part` is `PieceSet.node_piece`. A finding a model judged
+    Confirm is in neither (§5.4), nor is one that can't be found: nothing says it wasn't judged."""
+    judged = {f.id: f.verdict for f in findings}
+    offered, unknown = [], []
+    for k in reading.checks:
+        if k.kind == "cleared" or judged.get(k.finding) == "needs_review" or k.kind == "confirm" and k.finding not in judged:
+            continue
+        if not parts or _home(k, reading, parts, node_part) not in batch.parts:
+            continue
+        if k.kind == "ask":
+            unknown.append(k.model_copy(update={"text": _untied(k, batch, reading, parts)}))
+        elif k.kind in NOT_KNOWN:
+            unknown.append(k.model_copy(update={"text": k.text.rstrip(".") + "."}))
+        else:
+            offered.append(k)
+    return offered, unknown
+
+
+# ------------------------------------------------------------------ code
+class _Rows:
+    """Each changed file's lines on both sides, and what the review did to them."""
+
+    def __init__(self, x: _Ctx, src: Sources, batch: Batch, runs: list[Run]):
+        self.x, self.src = x, src
+        self.files = {rel_path(x, f.local) or f.depot: f for f in x.c.cs.files}
+        self.cl: dict[tuple[str, Side], dict[int, int | None]] = defaultdict(dict)      # changed line -> its changelist
+        self.mine: dict[tuple[str, Side], set[int]] = defaultdict(set)
+        for r in runs:
+            for n in range(r.first, r.last + 1):
+                self.cl[(r.path, r.side)][n] = r.cl
+                if r.part in batch.parts:
+                    self.mine[(r.path, r.side)].add(n)
+
+    def text(self, path: str, side: Side) -> list[str]:
+        fc = self.files.get(path)
+        if fc is not None:
+            return linediff.lines(getattr(fc, side))
+        root = self.x.c.root.rstrip("/")
+        return self.src.rows(path if path.startswith("/") or not root else f"{root}/{path}")
+
+    def cut(self, sid: str, path: str, side: Side, first: int, last: int, label: str = "") -> Snippet:
+        rows = self.text(path, side)
+        first, last = max(first, 1), min(last, len(rows))
+        cl, mine = self.cl[(path, side)], self.mine[(path, side)]
+        lines = range(first, last + 1)
+        return Snippet(id=sid, path=path, side=side, first=first, rows=rows[first - 1:last], cls=[cl.get(n) for n in lines],
+                       changed=[n for n in lines if n in mine], others=[n for n in lines if n in cl and n not in mine],
+                       label=label)
+
+    def functions(self, side: Side) -> dict[str, tuple[str, int, int, str]]:
+        """Key -> (file, first line, last line, name) of the functions in the changed files."""
+        fns = self.x.fb if side == "before" else self.x.fa
+        return {k: (path, f.start_line, f.end_line, f.qualname) for k, f in fns.items()
+                if (path := rel_path(self.x, f.file)) in self.files}
+
+
+def _code(rows: _Rows) -> list[Snippet]:
+    """The batch's changes with what is round them: a changed function whole, or its start and the lines near each change
+    when it is long; elsewhere a few lines. A function's old code is given only where the batch removes lines of it: else
+    the old code is the new without its added lines."""
+    keep: dict[tuple[str, Side], set[int]] = defaultdict(set)
+    names: dict[tuple[str, Side], list[tuple[int, str]]] = defaultdict(list)
+    fns: dict[Side, dict] = {"before": rows.functions("before"), "after": rows.functions("after")}
+    touched: dict[str, set[Side]] = defaultdict(set)
+    for side, there in fns.items():
+        in_file = defaultdict(list)
+        for key, (path, a, b, _) in there.items():
+            in_file[path].append((b - a, a, b, key))
+        for (path, s), lines in rows.mine.items():
+            if s != side:
+                continue
+            spans = sorted(in_file[path])
+            for n in lines:
+                inner = next((key for _, a, b, key in spans if a <= n <= b), None)       # the innermost
+                if inner is None:
+                    keep[(path, side)].update(range(n - AROUND, n + AROUND + 1))
+                else:
+                    touched[inner].add(side)
+    for key, sides in touched.items():
+        for side in ("before", "after"):
+            if key not in fns[side] or side == "before" and side not in sides and key in fns["after"]:
+                continue
+            path, a, b, name = fns[side][key]
+            near = {m for n in rows.mine[(path, side)] if a <= n <= b for m in range(max(a, n - NEAR), min(b, n + NEAR) + 1)}
+            if b - a < WHOLE:
+                near = set(range(a, b + 1))
+            elif near:
+                near |= set(range(a, a + HEAD))
+            keep[(path, side)] |= near
+            names[(path, side)].append((a, name))
+    out: list[Snippet] = []
+    for path, side in sorted(keep, key=lambda t: (t[0], t[1] == "after")):
+        total = len(rows.text(path, side))
+        spans: list[list[int]] = []
+        for n in sorted(n for n in keep[(path, side)] if 1 <= n <= total):
+            if spans and n - spans[-1][1] <= 2:            # a single line between two snippets is not left out
+                spans[-1][1] = n
+            else:
+                spans.append([n, n])
+        ends = {key: b for key, (p, _, b, _) in fns[side].items() if p == path}
+        for a, b in spans:
+            held = [name for start, name in sorted(names[(path, side)]) if start <= b and any(
+                e >= a for key, e in ends.items() if fns[side][key][1] == start)]
+            out.append(rows.cut(f"C{len(out) + 1}", path, side, a, b, ", ".join(dict.fromkeys(held))))
+    return out
+
+
+# ------------------------------------------------------------------ rewritten lines, and what is known of all
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _rewritten(rows: _Rows, batch: Batch, runs: list[Run], lines: dict[str, FileLines]) -> list[str]:
+    """What a later changelist did to an earlier one's lines in the batch: with what stands there now only when that later
+    one wrote it, else only that the line is gone."""
+    owner = {(r.path, n): r.part for r in runs if r.side == "after" for n in range(r.first, r.last + 1)}
+    out: list[str] = []
+    for depot, fl in lines.items():
+        path = rel_path(rows.x, fl.local) or depot
+        fc = rows.files.get(path)
+        if fc is None or path not in batch.files:
+            continue
+        texts = {p.cl: linediff.lines(p.after) for p in fc.per_cl}
+        now = linediff.lines(fc.after)
+        events: dict[tuple[int, int, int | None, int | None], list[str]] = defaultdict(list)
+        for i, (a, m, by, line) in enumerate(fl.replaced):
+            near = fl.near[i] if i < len(fl.near) else None
+            part = owner.get((path, line or near or 0))
+            if part is not None and part not in batch.parts or not 0 < m <= len(texts.get(a, ())):
+                continue
+            wrote = line is not None and line <= len(fl.wrote) and fl.wrote[line - 1] == by
+            events[(a, by, line if wrote else None, None if wrote else i)].append(_flat(texts[a][m - 1]))
+        for (a, by, line, _), old in events.items():
+            old = [t for t in old if t]
+            if not old:
+                continue
+            new = []
+            for n in range(line or 0, len(fl.wrote) + 1 if line else 0):
+                if fl.wrote[n - 1] != by or fl.over[n - 1] != a or n > len(now):
+                    break
+                new.append(_flat(now[n - 1]))
+            new = [t for t in new if t]
+            if not new:
+                out += [f"CL {by} takes out `{t}` (CL {a})" for t in old]
+            elif len(old) == len(new) == 1:
+                out.append(f"CL {by} replaces `{old[0]}` (CL {a}) with `{new[0]}`")
+            else:
+                out.append(f"CL {by} replaces {len(old)} line{'s' * (len(old) > 1)} of CL {a}, starting with `{old[0]}`, "
+                           f"with {len(new)} line{'s' * (len(new) > 1)}, starting with `{new[0]}`")
+    return out[:REWRITES]
+
+
+def _unread(x: _Ctx, src: Sources, field: str) -> bool:
+    """Whether no parsed code outside the tests reads a field by its name, whatever struct it is in. A write that is part
+    of a larger expression (`n = p->tx++`) reads it too, so each has to be a statement of its own."""
+    name = x.label(field).split("::")[-1]
+    word = re.compile(rf"\b{re.escape(name)}\b")
+    alone = re.compile(rf"\s*(\+\+|--)?[(*]*[\w.>\-\[\]]*{word.pattern}[\])]*\s*(\+\+|--|([-+*/%&|^]|<<|>>)?=(?!=).*)?;")
+    mine = [a for a in x.fields_after if a.field_name == name and not is_test_path(rel_path(x, a.file))]
+    rows = [src.line(a.file, a.line) for a in mine]
+    return bool(mine) and all(a.mode == "write" for a in mine) and all(alone.match(r) and len(word.findall(r)) == 1 for r in rows)
+
+
+def _covered(x: _Ctx, src: Sources, causes: list[Cause], complete: Collection[str], names: dict[str, str]) -> list[Coverage]:
+    out: list[Coverage] = []
+
+    def add(kind: str, about: str, text: str) -> None:
+        if all(a.text != text for a in out):
+            short = names[about].split("::")[-1]
+            out.append(Coverage(id=f"A{len(out) + 1}", kind=kind, about=about, names=[short], text=text))
+    for c in causes:
+        if c.node in complete:                             # only a function with a cause has its callers listed
+            add("callers", c.node, f"every caller of `{names[c.node]}` outside tests is listed")
+        if c.kind == "returns" and c.new_value:
+            add("returns", c.node, f"before this change, `{names[c.node]}` returned known constants only, and never the "
+                                   f"value in `{_flat(c.at.text)}`")
+        if c.field is not None and _unread(x, src, c.field):
+            add("reads", c.field, f"no parsed code outside tests reads `{names[c.field]}` by name")
+    return out
+
+
+def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Cause], places: list[Place],
+           checks: tuple[list[Check], list[Check]], complete: Collection[str], lines: dict[str, FileLines],
+           context: str = "") -> ChapterFacts:
+    """The facts of one batch. `runs`: the whole change's. `causes` and `places`: `find_causes` and `find_places` for the
+    batch's functions and declarations. `checks`: from `chapter_checks`. `complete`: the node ids of its functions
+    that `complete` holds for. `lines`: `sequence.file_lines`."""
+    rows = _Rows(x, src, batch, runs)
+    offered, unknown = checks
+    open_keys = {k.key for k in (*offered, *unknown)}
+    names = {i: x.label(i) if i in x.im.nodes else i.rsplit("#", 1)[-1] for i in _ids(causes, places)}
+    return ChapterFacts(
+        batch=batch, context=context, code=_code(rows), causes=causes, names=names,
+        places=[p.model_copy(update={"checks": [k for k in p.checks if k in open_keys]}) for p in places],
+        around=[rows.cut(p.id, p.at.path, "after", p.at.line - AROUND, min(p.at.end_line, p.at.line + LONG_CALL) + AROUND)
+                for p in places],
+        rewritten=_rewritten(rows, batch, runs, lines), offered=offered, unknown=unknown,
+        covered=_covered(x, src, causes, complete, names))
+
+
+def _ids(causes: list[Cause], places: list[Place]) -> Iterable[str]:
+    return dict.fromkeys(i for i in (*(c.node for c in causes), *(c.field for c in causes), *(p.about for p in places)) if i)

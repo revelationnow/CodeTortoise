@@ -1,7 +1,13 @@
 """The guided read's stored shapes (spec 2026-12-24-guided-read §5). The parts of a change are in `parts.py`."""
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+from codetortoise.guided.places import Cause, Place
+
+Verdict = Literal["copes", "ignores", "side_effect", "unclear"]
 
 
 class BatchCl(BaseModel):
@@ -20,3 +26,76 @@ class Batch(BaseModel):
     files: list[str] = Field(default_factory=list)         # workspace-relative
     reach: int = 0                    # how many functions the change leaves alone it reaches
     other: bool = False               # "Other changes": what no other batch holds
+
+
+# ------------------------------------------------------------------ a chapter (§5.3)
+class Said(BaseModel):
+    """One to four sentences, with the ids of the facts they rest on."""
+    text: str
+    cites: list[str] = Field(default_factory=list)         # C, E, L, A or K ids of the chapter's facts
+    checks: list[str] = Field(default_factory=list)        # under "Not known": keys of the checks this stands for
+
+
+class Connection(BaseModel):
+    """What one cause does at one place."""
+    cause: str                        # "E2"
+    place: str                        # "L3"
+    verdict: Verdict
+    text: str
+    checks: list[str] = Field(default_factory=list)        # keys of the open checks it explains
+    cites: list[str] = Field(default_factory=list)         # further facts it rests on
+
+
+class Question(BaseModel):
+    """A decision for a person; it is settled when all its checks are."""
+    text: str
+    checks: list[str]
+    cites: list[str] = Field(default_factory=list)
+
+
+class Also(BaseModel):
+    """An open check that no connection or question names."""
+    check: str                        # its key
+    kind: str
+    text: str
+    path: str
+    line: int | None
+    label: str = ""                   # "Not judged": a finding no model has judged
+
+
+class More(BaseModel):
+    """The places not opened, of one shape."""
+    places: list[str]
+    differs: bool                     # no open connection has this shape
+
+
+class Snippet(BaseModel):
+    """Consecutive lines of one side of a file."""
+    id: str                           # "C1" for the batch's own code; a place's id for the lines round it
+    path: str
+    side: Literal["before", "after"]
+    first: int
+    rows: list[str]
+    cls: list[int | None]             # per row: the changelist that wrote or removed it; None: unchanged, or not known
+    changed: list[int] = Field(default_factory=list)       # line numbers this batch changes
+    others: list[int] = Field(default_factory=list)        # line numbers another batch changes
+    label: str = ""                   # the changed functions in it
+
+
+class Chapter(BaseModel):
+    """One batch explained. The model wrote the texts and picked the ids; everything else is cut and counted by code."""
+    batch: str
+    before: Said | None = None
+    now: Said | None = None
+    connections: list[Connection] = Field(default_factory=list)
+    more: list[More] = Field(default_factory=list)         # every other place, those unlike the connections first
+    also: list[Also] = Field(default_factory=list)
+    questions: list[Question] = Field(default_factory=list)
+    unknown: list[Said] = Field(default_factory=list)      # "Not known from the code"
+    rewritten: list[str] = Field(default_factory=list)
+    left_out: list[str] = Field(default_factory=list)      # what the model wasn't shown: "12 more callers of `uart_send`"
+    causes: list[Cause] = Field(default_factory=list)
+    places: list[Place] = Field(default_factory=list)
+    snippets: list[Snippet] = Field(default_factory=list)  # the batch's code, then the lines round each place
+    dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
+    source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
