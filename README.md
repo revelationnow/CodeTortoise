@@ -5,9 +5,9 @@ Code review for C/C++ Perforce changelists, one or several together. Without an 
 each file. It shows no analysis.
 
 With an AI, CodeTortoise also analyses the change, and the AI writes about what it finds. The rest of this introduction
-describes such a review. It turns the CLs into a **review board**:
-a lensed map of the call graph, by architectural layer or by call depth, with numbered **flows** that trace
-*entry → change → where the side effect lands*. The board covers contract changes (new return values a caller
+describes such a review; comments and the Swarm actions work without an AI too. CodeTortoise turns the CLs into a
+**review board**: a lensed map of the call graph, by architectural layer or by call depth, with numbered **flows** that
+trace *entry → change → where the side effect lands*. The board covers contract changes (new return values a caller
 ignores), state changes (fields written through local pointer/reference aliases and who reads them) and signature
 changes. Changed functions open as diffs with inline annotations and comment threads. Any other function's code is
 fetched on demand from your workspace. An LLM (your endpoint, your key) can rewrite the narratives,

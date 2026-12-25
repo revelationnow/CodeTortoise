@@ -112,6 +112,7 @@ test.describe("desktop", () => {
     await login(page, "bob");
     await expect(page.getByLabel("Changelists (shelved or submitted)")).toHaveCount(0);
     await expect(page.locator(".rv-hello")).toContainText("bob");
+    await expect(page.locator(".rv-hello")).toContainText("Open one to read its changes and leave comments where you see something.");
   });
 
   test("signing in from a link goes back to the whole address, its query too", async ({ page }) => {

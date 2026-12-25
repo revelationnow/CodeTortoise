@@ -55,8 +55,8 @@ export default function Reviews() {
           <>
             <Logo size={72} />
             <h1>Hi {[...new Set((me?.logins ?? []).map((l) => l.user))].join(", ")}</h1>
-            <p>These are the reviews shared on this CodeTortoise. Open one to explore its call flows, side effects and
-              changed code, and leave comments where you see something.</p>
+            <p>These are the reviews shared on this CodeTortoise. Open one to read its changes and leave comments
+              where you see something.</p>
           </>
         )}
       </section>
