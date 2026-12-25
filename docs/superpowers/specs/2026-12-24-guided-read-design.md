@@ -180,8 +180,8 @@ Rules:
 - **The model never writes code.** It picks from numbered snippets and links the server offers; the server cuts the
   code and draws the lines.
 - Every part cites facts it was given. An invalid part is asked for once more with the reason, then dropped alone.
-  A passage, a connection or the opening's text that is wrong only for claiming too much about all code is cut short: what
-  stands before that claim is kept, if nothing taken out can limit it. The page says when something was left out.
+  A passage, a connection or the opening's text loses only its last sentence when that is its one fault, claims too much
+  about all code, and can't limit what stands before it. The page says when something was left out.
 - A style slip never discards a true part: it is retried once, then kept.
 - "Nobody", "never" and "always" need a fact that covers them, otherwise the text says "in the code this review has read".
   A fact about callers or readers leaves tests out, as the listed places do, so the text says "outside tests" too.

@@ -94,6 +94,9 @@ REFUSED = [
     (1, "now", "`logger_write` throws the result away and `logger_flush` checks it."),
     (1, "now", "`logger_write` now discards the return value."), (1, "now", "`logger_flush()` compares `-2` with 0."),
     (1, "now", "`logger_flush` tests the result of `uart_send`."),
+    (1, "now", "The body of `logger_flush` checks the result."), (1, "now", "The code of `logger_flush` checks the result."),
+    (1, "now", "The first line of `logger_flush` checks the result."),
+    (1, "now", "The body of `logger_write` ignores the result."),
     (1, "connection", "`logger_write` ignores the result.", ("E2", "logger_write", "copes")),
     (1, "connection", "It ignores `-2` and returns 0 as before.", ("E2", "logger_write", "side_effect")),
     (1, "now", "Nobody calls `uart_send` with more than 64 bytes."),
@@ -126,6 +129,7 @@ LIMITED = [
 ]
 # true too, and close to what the rules refuse
 CLOSE = [
+    (1, "now", "One caller of `logger_flush` checks the result."), (1, "now", "Some calls to `logger_flush` test the result."),
     (1, "now", "Not every caller checks the result."), (1, "now", "Not all callers of `uart_send` check the result."),
     (1, "now", "`main` ignores the result of `logger_write`."),
     (1, "now", "`logger_write` ignores the result only when it is 0."),

@@ -80,8 +80,9 @@ _TELLING = re.compile(rf" (?:(?:has|have|had) )?(?:ever )?{_TELLS} (?:us |you |t
                       rf"| (?:is|was) (?:it )?{_TOLD} {_WHAT}", re.I)
 _TELLING_BEFORE = re.compile(rf"\breasons?(?: [^,;:]*)? (?:is|are|was|were)(?:n't| not)? {_TOLD} $", re.I)
 _TELLS_WHERE = re.compile(rf"\b{_TELLS} $", re.I)
-# "Nobody says why or calls `f`" claims the second all the same
-_AND_USES = re.compile(rf"\b(?:or|and|nor) (?:(?:\w+ly|ever|even|also|now|then|still) )*(?P<verb>{_ANY_USE})\b"
+# "Nobody says why or calls `f`" claims the second all the same; "why it stops and returns" and "whether it stops or returns"
+# go on with what isn't said
+_AND_USES = re.compile(rf"\b(?:or|nor) (?:(?:\w+ly|ever|even|also|now|then|still) )*(?P<verb>{_ANY_USE})\b"
                        r"(?=(?P<rest>[^,;:]*))", re.I)
 # where "outside tests" goes: behind who a claim is about, "every caller of `f`"; and behind "never called"
 _WHOSE = re.compile(rf"(?: else)?(?: of (?:x+|them\b|{_KNOWN}(?:{_WHO})\b(?: of x+)?))?", re.I)
@@ -97,6 +98,8 @@ _DENIES = {"compared": r"(?:ignores|discards|drops|throws away) (?:the result|th
                        r"|throws (?:the result|the return value|VALUE) away\b",
            "ignored": r"(?:checks|compares|tests) (?:the result|the return value|VALUE)\b(?! of\b(?<! OF))"}
 
+_THOSE_OF = re.compile(r"\b(?:(?:callers?|readers?|users?|calls?) of|calls? to) $", re.I)
+
 # words that may tie a sentence to the one before it, or limit that one: "This happens only when …", "The exception is …"
 _TIES = re.compile(
     r"\b(?:it|its|itself|this|that|they|their|theirs|them|these|those|such|same|so|then|thus|therefore|hence|otherwise|else"
@@ -104,9 +107,8 @@ _TIES = re.compile(
     r"|even|when(?:ever)?|while|if|until|once|where|provided|as long as|in (?:that|this|which) case|apart from|besides|other than"
     r"|without|unlike|also|too|again|anymore|no longer|not|n't|never|here|there|which|both|neither|either|another|others?"
     r"|the (?:first|second|third|last|former|latter|rest|one))\b|n't\b", re.I)
-# words by which a sentence may limit more than the one before it
-_LIMITS = re.compile(r"\b(?:unless|except(?:ion|ions|ing)?|however|(?:all|none|both|each) of (?:this|that|these|those|them|it)"
-                     r"|(?:this|that|it)\b.*\bonly)\b", re.I)
+# a closing ", so …" says what follows from the sentence itself, unless it has a condition of its own
+_SO = re.compile(r", so (?!far\b)(?:(?!\b(?:unless|except\w*|if|when|while|until|but|however|though|although)\b)[^,;:])*$", re.I)
 READ = "in the code this review has read"
 READ_NOT_TESTS = "in the code outside tests that this review has read"
 _OUR_LIMIT = re.compile(r"\bthe code(?= this review has read\b)", re.I)
@@ -159,13 +161,8 @@ def in_code_read(sentence: str, limit: str = READ) -> str:
 
 
 def ties(sentence: str) -> bool:
-    """Whether a sentence may lean on the one before it, or limit what that one says. When in doubt it does."""
-    return _TIES.search(mask(sentence)) is not None
-
-
-def limits_more(sentence: str) -> bool:
-    """Whether a sentence may limit any of those before it: "The exception is …", "None of this …"."""
-    return _LIMITS.search(mask(sentence)) is not None
+    """Whether a sentence may lean on what stands before it, or limit that. When in doubt it does."""
+    return _TIES.search(_SO.sub("", mask(sentence))) is not None
 
 
 def our_limit(sentence: str) -> int | None:
@@ -222,8 +219,11 @@ def claims(sentence: str) -> list[Claim]:
             out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), after,
                              leaves_out(m), m.end() + at.end() if at else None))
             continue
-        if kind == "none" and (_TELLING.match(after, _WHOSE.match(after).end()) or _TELLING_BEFORE.search(before)
-                               or _TELLS_WHERE.search(before) and re.match(f" {_WHAT}", after, re.I)):
+        telling = kind == "none" and (_TELLING.match(after, _WHOSE.match(after).end()) or _TELLING_BEFORE.search(before)
+                                      or _TELLS_WHERE.search(before) and re.match(f" {_WHAT}", after, re.I))
+        if telling:
+            if telling.group().lower().endswith("whether"):
+                continue
             out += [Claim(kind, m.group(), u["verb"], u["rest"], leaves_out(m), m.end() + _WHOSE.match(after).end())
                     for u in _AND_USES.finditer(after)]
             continue
@@ -268,8 +268,8 @@ def denies(sentence: str, label: str, handling: str, about: str, values: Iterabl
     s = re.sub(rf" of (?:the )?`{re.escape(about)}(?:\(\))?`", " OF", sentence)
     for v in values:
         s = re.sub(rf"`{re.escape(v)}`|(?<![\w.-]){re.escape(v)}(?![\w.])", "VALUE", s)
-    who = rf"(?<! of )`{re.escape(label)}(?:\(\))?`" + ("|^It\\b" if here else "")
-    return re.search(rf"(?:{who}){_DOES}(?:{verb})", s) is not None
+    who = rf"`{re.escape(label)}(?:\(\))?`" + ("|^It\\b" if here else "")
+    return any(not _THOSE_OF.search(s[:m.start()]) for m in re.finditer(rf"(?:{who}){_DOES}(?:{verb})", s))
 
 
 def numbers(text: str) -> list[tuple[str, float]]:

@@ -26,7 +26,6 @@ from codetortoise.llm.chapter_words import (
     handled,
     in_code_read,
     is_named,
-    limits_more,
     lines_named,
     mask,
     names_in,
@@ -513,20 +512,21 @@ def read(out: Answer, facts: ChapterFacts, asked: Asked) -> list[Piece]:
 
 
 def cut(p: Piece) -> Piece | None:
-    """The last resort for a text that can't be kept because some of its sentences claim too much about all code, and for
-    nothing else (R49): what stands before the first of them. Nothing after it is kept, for that may need it, nor what a
-    sentence taken out may limit or lean on, nor a question left last. None when nothing is left, when what is taken out may
-    limit any of the rest, and for a connection whose verdict may have rested on it (R46)."""
+    """The last resort for a text that can't be kept only because its last sentence claims too much about all code: the text
+    without it, and without a question then left last (R50). None when anything else is wrong, when the sentence may limit or
+    lean on what stands before it, when nothing is left, and for a connection whose verdict may have rested on it."""
     faults = [q for q in p.problems if not q.style and not q.absolute]
     if not faults or p.slot not in MAY_LOSE or not p.proven or any(q.too_wide is None for q in faults):
         return None
     rows = sentences(p.said.text)
-    n = min(q.too_wide for q in faults)
-    while n and (ties(rows[n]) or rows[n - 1].rstrip("\"')]”’").endswith("?")):
-        n -= 1
-    if not n or any(map(limits_more, rows[n:])):
+    n = len(rows) - 1
+    if any(q.too_wide != n for q in faults) or ties(rows[n]):
         return None
-    why = "; ".join(dict.fromkeys(q.reason for q in faults))
+    while n and rows[n - 1].rstrip("\"')]”’").endswith("?"):
+        n -= 1
+    if not n:
+        return None
+    why = "; ".join(q.reason for q in faults)
     return Piece(p.slot, p.name, p.said.model_copy(update={"text": " ".join(rows[:n])}),
                  uncovered={i: t for i, t in p.uncovered.items() if i < n}, limits={i: t for i, t in p.limits.items() if i < n},
                  cut=f"{p.name}, {len(rows) - n} of {len(rows)} sentences cut: {why}")

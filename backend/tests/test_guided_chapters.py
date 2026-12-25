@@ -395,6 +395,9 @@ def test_what_callers_do_is_told_of_those_outside_tests(uart):
     "Nowhere does the author say why the limit is 64.",
     "The reason is given nowhere.", "The reason for the limit isn't given anywhere.", "Nowhere is the reason given.",
     "No code comment tells why.", "Nobody said why the limit is 64.", "Nobody has explained why the limit is 64.",
+    "Nobody says why `uart_send` returns `-2` and drops the write.",
+    "Nobody explains why the driver adds 1 to `errors` and returns `-2`.",
+    "Nobody says whether callers should retry or ignore the result.",
     "Nobody documented why the limit is 64.", "Nobody ever gave the reason.",
     "The author doesn't say anywhere why the limit is 64."])
 def test_what_nobody_says_is_no_claim_about_code(uart, text):
@@ -636,25 +639,26 @@ def test_a_claim_that_goes_too_far_costs_its_sentence_only(uart):
     true = "Long writes send nothing. `errors` goes up by 1. Shorter writes go out."
     bad = _now(uart, true + " No code calls `uart_errors`, so only tests can notice.")
     ch, _, _ = _write(uart, bad, bad)
-    assert (ch.now.text, ch.dropped) == ("Long writes send nothing. `errors` goes up by 1.", [       # "only" may limit the third
-        'now, 2 of 4 sentences cut: says "No code" of tests too, which the facts leave out'])
+    assert (ch.now.text, ch.dropped) == (true, [
+        'now, 1 of 4 sentences cut: says "No code" of tests too, which the facts leave out'])
 
 
 @pytest.mark.parametrize("text, kept, n", [
     ("Long writes send nothing. `errors` goes up by 1. " + WRONG, "Long writes send nothing. `errors` goes up by 1.", 1),
-    ("Long writes send nothing. " + WRONG + " Shorter writes go out.", "Long writes send nothing.", 2),
     ("Nobody checks the count. " + WRONG, "Nobody outside tests checks the count, in the code this review has read.", 1),
-    (WRONG + " Long writes send nothing.", None, 0),       # what stands after a wrong sentence may need it
-    ("Every write now fails. This needs a `len` above 64. But nobody calls `uart_send`.", None, 0),    # it may limit what is before
+    ("Every write now fails. This needs a `len` above 64. " + WRONG, "Every write now fails. This needs a `len` above 64.", 1),
     ("Long writes send nothing. Is the count shown? " + WRONG, "Long writes send nothing.", 2),
-    ("Is the count shown? " + WRONG, None, 0), (WRONG, None, 0), (WRONG + " " + WRONG, None, 0),
-    # a sentence taken out that may limit more than the one before it
+    ("Is the count shown? " + WRONG, None, 0), (WRONG, None, 0),
+    # it isn't the last one, or not the only one: what stands after it may limit what stands before
+    (WRONG + " Long writes send nothing.", None, 0), ("Long writes send nothing. " + WRONG + " Shorter writes go out.", None, 0),
+    ("Every write now fails with `-2`. Nobody calls `uart_send`. But short writes still go out.", None, 0),
+    ("Long writes send nothing. " + WRONG + " " + WRONG, None, 0),
+    # it may limit what stands before
     *((f"Every write fails. `errors` goes up by 1. {last}", None, 0) for last in (
-        "Nobody calls `uart_send` unless `len` is 0.", "The exception: nobody calls `uart_send`.",
-        "However, nobody calls `uart_send`.", "All of this is new, and nobody calls `uart_send`.",
-        "Nobody calls `uart_send`, and none of these matter.", "This happens only when nobody calls `uart_send`.")),
-    ("Every write fails. `errors` goes up by 1. " + WRONG + " The exception is a short write.", None, 0)])
-def test_only_what_stands_before_a_claim_too_wide_is_kept(uart, text, kept, n):
+        "They happen only when nobody calls `uart_send`.", "Nobody calls `uart_send` unless `len` is 0.",
+        "The exception: nobody calls `uart_send`.", "However, nobody calls `uart_send`.",
+        "But nobody calls `uart_send`, so nothing is lost.", "Nobody calls `uart_send`, so far, unless `len` is 0."))])
+def test_only_a_last_sentence_that_claims_too_much_is_cut(uart, text, kept, n):
     bad = _now(uart, text)
     ch, notes, llm = _write(uart, bad, bad)
     assert (ch.now and ch.now.text, len(llm.prompts), len(ch.dropped)) == (kept, 2, 1)
