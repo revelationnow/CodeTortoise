@@ -79,8 +79,8 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
 
 1. A headline saying what the whole change does, and a paragraph of two to four sentences.
 2. **The batches.** "Five changelists, in four batches." Each row has a plain title, its changelists with the author's
-   words, its files, and its reach in one line. Code adds one line "Why: …" from the batch's confirmed reasons (§5.6),
-   when it has one. The model that writes the opening is given no reasons and tells none (R58).
+   words, its files, and its reach in one line. Code adds one line "Why: …" from the batch's confirmed reasons (§5.6:
+   its first trigger, else what went wrong, else how it came about), when it has one. The model that writes the opening is given no reasons and tells none (R58).
 3. **How this code works, and where the batches land.** Three to six parts of the system, what each does, what passes
    between them, and which batches change them.
 
@@ -145,11 +145,15 @@ separate decision can remove parts of Explore.
 Added 2026-12-25, after the owner judged the first trial: "The motivation behind the change is not clear. How did the
 developer know that a change was needed, who complained and what, or what realization from the dev triggered it."
 
-Every chapter opens with it, before Before and Now. It answers three things, each only when a source does:
+Every chapter opens with it, before Before and Now. It answers four things, each only when a source does:
 
-- **What triggered it:** a bug, a complaint, a request, a change elsewhere, or something the developer noticed.
+- **What triggered it:** what made somebody act now: a bug, a complaint, a request, a change elsewhere that this one
+  follows, a finding, or something the author says they realized. A purpose given for somebody else's change is the
+  trigger of the parts that bring it in.
 - **Who noticed:** the person, team or project the source names.
-- **What went wrong before,** or would have.
+- **How it came about:** the older change or circumstance that made the old code wrong. It never counts as a trigger: it
+  doesn't tell how anybody came to know (R59).
+- **What went wrong before,** or would have. A stated rule that the old code broke counts.
 
 Each answer is one sentence with the source's own words under it, quoted exactly; the server checks that the quote is in
 the source and shows the whole sentence around it. A second, independent call then judges each answer against that
@@ -158,15 +162,18 @@ the source's own words alone (R57). The sources are the changelist's description
 reason read only from the change itself (a comment, a new test) is shown apart, as "Inferred from the code". Nothing
 else is a reason: what the code does is never offered as why somebody wanted it.
 
-With no trigger and no problem from a person's words, the chapter says at its top: "No reason given.", or that the
-description gives one only for other parts, or that it may give one that couldn't be confirmed. Later it has an "Ask
+Under the reasons, code says what a description leaves open about the chapter's own parts, unless the change explains
+itself: "Not said: what triggered it, or who noticed.", then what the creator would be asked. With several changelists,
+each has its own line that names it. A chapter without any reason from a person's words says "No reason given."; a line
+can also say that a description gives one only for other parts, or that it may give one that couldn't be confirmed. The
+list of what the creator would be asked marks a reason that is "for part of the change" only. Later a chapter has an "Ask
 the author" button there, which opens a comment.
 
 ## 6. The creator
 
 1. Starts a review as today: changelists, with an optional "What is this change for?" (the existing design context).
    **While the review is being built, the creator is asked for the reasons that are missing.** Each changelist's description
-   is checked for the three things of §5.6 as soon as it is read, and at most two questions per changelist appear on the
+   is checked for the things of §5.6 as soon as it is read, and at most two questions per changelist appear on the
    build's page, each with a box and Skip. They name what the change is about, and say what was already found. A change
    that explains itself, such as a typo, gets none. Without AI nothing can judge a description, so there is one plain
    question per changelist: "What made you change this?"

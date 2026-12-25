@@ -19,6 +19,7 @@ from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
+from codetortoise.guided.gaps import gaps
 from codetortoise.guided.lookup import Look
 from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
@@ -321,6 +322,7 @@ def summary(read: GuidedRead) -> list[str]:
         cls = ", ".join(f"CL {c.cl}" + " part" * c.part for c in b.cls) or "no changelist"
         out.append(f"{b.id}  {b.title}  ({cls}): {_outcome(by[b.id])}")
         out += [f"    {why}"] if (why := by[b.id].reason()) else []
+        out += [f"    {g.text}" for g in gaps(b, read.reasons) if g.text]
     out += ["", *(f"CL {c.cl}  why: {c.found()}" + "".join(f'; would ask: "{q.text}"' for q in c.questions)
                   for c in read.reasons)]
     out += ["", *(f"note: {n}" for n in read.notes)]

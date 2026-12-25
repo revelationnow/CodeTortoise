@@ -15,13 +15,13 @@ from dataclasses import dataclass, field, replace
 from itertools import groupby
 
 from codetortoise.guided.facts import no_test_line
+from codetortoise.guided.gaps import Gap, gaps
 from codetortoise.guided.model import (
     ASKED,
     KIND_TOLD,
     Also,
     Batch,
     Chapter,
-    ClReasons,
     Connection,
     GuidedRead,
     Question,
@@ -439,8 +439,8 @@ def _about(q: Question) -> str:
 class _Chapter:
     """One chapter being written."""
 
-    def __init__(self, n: int, b: Batch, ch: Chapter, lines: _Lines, found: dict[int, ClReasons] | None = None):
-        self.found = found or {}                           # by changelist; one that nobody looked at isn't there
+    def __init__(self, n: int, b: Batch, ch: Chapter, lines: _Lines, open_: list[Gap] | None = None):
+        self.gaps = open_ or []
         self.n, self.b, self.ch, self.lines = n, b, ch, lines
         self.causes = {c.id: c for c in ch.causes}
         self.places = {p.id: p for p in ch.places}
@@ -620,8 +620,7 @@ class _Chapter:
         return f'<div class="top{edge}">{title}</div><p class="facts">{files}</p>{"".join(words)}'
 
     def exists(self) -> str:
-        """Why the change exists: a person's words, then what was read from the code. That no reason is given is said only
-        when every description of the batch was read whole, and has none that wasn't confirmed or that is about other parts."""
+        """Why the change exists: a person's words, what the descriptions leave open, then what was read from the code."""
         def rows(mine: list[Reason]) -> str:
             out = []
             for kind, some in groupby(mine, key=lambda r: r.kind):
@@ -632,21 +631,16 @@ class _Chapter:
                 out.append(f"<li><b>{KIND_TOLD[kind]}</b>{said}</li>")
             return f'<ul class="reasons">{"".join(out)}</ul>' if out else ""
         people, code = ([r for r in self.ch.why if (r.source == "code") is c] for c in (False, True))
-        out = ""
-        if not {r.kind for r in people} & {"trigger", "problem"} and self.b.cls and all(c.cl in self.found for c in self.b.cls):
-            asks = [sorted(self.found[c.cl].questions, key=lambda q: q.about != "trigger")[:1] for c in self.b.cls]
-            asks = list(dict.fromkeys(q.text for some in asks for q in some))
-            mine = [self.found[c.cl] for c in self.b.cls]
-            said = [f"CL {c.cl}'s description gives a reason only for other parts of it." for c in mine if c.given()]
-            if any(c.unsure for c in mine):
-                said.append("The description may give a reason, but it couldn't be confirmed.")
-            if not said and not any(c.told_by_owner for c in mine):
-                said = ["No reason given."]
-            out = "".join(f"<p><b>{_e(t)}</b></p>" for t in said)
-            out += "".join(_question(t, "The creator would be asked: ") for t in asks[:ASKS])
-            if len(asks) > ASKS:
-                out += f'<p class="s muted">and {_many(len(asks) - ASKS, "more question")}, listed near the top of this page</p>'
-        out += rows(people) + (f"<h4>Inferred from the code</h4>{rows(code)}" if code else "")
+        open_, asked, seen = "", 0, set()
+        for g in self.gaps:
+            open_ += f"<p><b>{_e(g.text)}</b></p>" if g.text else ""
+            for q in g.questions:
+                if q.text not in seen and (asked := asked + 1) <= ASKS:
+                    open_ += _question(q.text, "The creator would be asked: ")
+                seen.add(q.text)
+        if asked > ASKS:
+            open_ += f'<p class="s muted">and {_many(asked - ASKS, "more question")}, listed near the top of this page</p>'
+        out = rows(people) + open_ + (f"<h4>Inferred from the code</h4>{rows(code)}" if code else "")
         return f'<div class="exists"><h3>Why this change exists</h3>{out}</div>' if out else ""
 
     def told(self) -> str:
@@ -792,8 +786,8 @@ def _hash(text: str) -> str:
 def render(read: GuidedRead, title: str) -> str:
     """The page. `title` names the review; judgements are kept in the browser under it and what their chapter says."""
     by = {c.batch: c for c in reversed(read.chapters)}
-    lines, found = _Lines(read), {c.cl: c for c in read.reasons}
-    shown = [_Chapter(n, b, by.get(b.id) or Chapter(batch=b.id, source="none"), lines, found)
+    lines = _Lines(read)
+    shown = [_Chapter(n, b, by.get(b.id) or Chapter(batch=b.id, source="none"), lines, gaps(b, read.reasons))
              for n, b in enumerate(read.batches, 1)]
     keys: set[str] = set()
     chapters = "".join(c.html(_cl_names(read, c.b), after, c.key(title, keys))

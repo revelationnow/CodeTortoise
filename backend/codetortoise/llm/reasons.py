@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
 from codetortoise.cparse import norm_ws
-from codetortoise.guided.model import ASKED, Ask, Batch, ClReasons, Reason
+from codetortoise.guided.model import ASKED, KIND_TOLD, Ask, Batch, ClReasons, Reason
 from codetortoise.guided.parts import Part, Run
 from codetortoise.llm.batches import LIMIT, LINE_CHARS, LINES, changed_rows, first_rows, head, place_in_list
 from codetortoise.llm.chapter_answer import Ids, Piece, Problem, Shown, Text, statements
@@ -29,7 +29,7 @@ from codetortoise.llm.texts import common_cap, quoted
 from codetortoise.llm.tiers import TiersFailed
 
 PURPOSE = "read_reasons"              # in the ledger
-KINDS = ("trigger", "noticed", "problem")                  # in the order a chapter tells them
+KINDS = tuple(KIND_TOLD)              # in the order a chapter tells them
 MAX_REASONS = 6                       # of a changelist
 MAX_QUESTIONS = 2
 WORDS = 30                            # in a reason
@@ -47,13 +47,20 @@ then asked. When in doubt, leave it out.
 
 Give 1 entry for every changelist (CL), with its number in "cl", also when you find nothing.
 
-"reasons": at most {MAX_REASONS}. Each has:
+"reasons": at most {MAX_REASONS}. Go through every commit message, and every paragraph of a description, in turn, and look in each \
+for every kind below: a small commit among others has its own reasons. Each reason has:
 - "kind", one of these:
-  "trigger": what set the change off: a bug, a complaint, a request, a change elsewhere, or something that somebody realized.
+  "trigger": what made somebody act now: a bug that somebody hit, a complaint, a request, a change elsewhere that this one \
+follows, a finding, or something that the author says they realized. The purpose that the author gives for somebody else's change \
+is a trigger for the changes here that bring it in.
   "noticed": who noticed or asked: a person, a team, a project or a tool. Only when the text says that they noticed, found, hit, \
 reported or asked for it. Whoever wrote the text ("Name: summary") isn't by that alone the one who noticed. If the writer says "I" \
 or "we" noticed, write "The author".
-  "problem": what went wrong before the change, or would have.
+  "origin": the older change or circumstance that made the old code wrong. It tells how the fault came about, not how anybody came \
+to know of it. "The retry was added years ago without a limit" is an origin. "The new server drops long retries, so we limit them" \
+is a trigger.
+  "problem": what went wrong before the change, or would have. A rule that the author states and the old code broke is one too, \
+such as "A driver should free its buffers when it closes", also when nobody says outright that it was broken.
 - "text": 1 sentence of {WORDS} words or fewer that says it in plain words. Say nothing that the quote doesn't support, and add \
 no name, version, number, commit id, person or event that isn't in the source.
 - "quote": the exact words it rests on, copied without a change, {QUOTE_WORDS} words or more. Leave out the ">", "+" and "-" \
@@ -70,7 +77,10 @@ description doesn't say why the change as a whole was made, or why now, ask that
 from it, doesn't tell why somebody made it. Ask 1 thing in 1 question of {QUESTION_WORDS} \
 words or fewer, in plain words, and name what the change is about: "What made you update the parser now: a bug you hit, or routine \
 maintenance?" or "How did you find out that the parser hangs: a crash, a report, or reading the code?" A bare "Who …" question \
-is weak. Never ask what the code does or whether it is right, and never ask what the description or the owner's text answers.
+is weak. When a question offers choices and the description already gives a reason, make that reason one of them: "What made you \
+drop the old format now: that no tool reads it any more, or a request?" A name in the description that hints at who noticed, such \
+as a branch or a tool ("fuzz-fixes"), may go into a question: "Did a fuzzer find these crashes?" Such a name is never a reason. \
+Never ask what the code does or whether it is right, and never ask what the description or the owner's text answers.
 
 "plain": true only when the change explains itself: a typo, comments, formatting. Then ask nothing. Otherwise false.
 
@@ -322,7 +332,7 @@ def find_reasons(asker: Asker, parts: list[Part], runs: list[Run], cls_text: dic
         said = asker.stopped if isinstance(e, Refused) else e
         return [], [*notes, f"reasons: {said}; what was found couldn't be checked, so none of it is shown"]
     lost = {p.slot for p in bad if p.said is not None and getattr(p.said, "source", "") != "code"}
-    return [_settled(c.cl, entries[c.cl].plain, stands.get(c.cl) or Confirmed([], c.questions, [], []),
+    return [_settled(c.cl, list(checker.parts[c.cl]), entries[c.cl].plain, stands.get(c.cl) or Confirmed([], c.questions, [], []),
                      f"CL {c.cl}" in asked.left_out or f"reason {c.cl}" in lost) for c in claims], notes + more
 
 
@@ -335,7 +345,7 @@ def _claims(cl: int, good: list[_Reason | _Question], parts: list[str], plain: b
                               parts=list(dict.fromkeys(r.parts)) or parts) for r in good if isinstance(r, _Reason)], asks)
 
 
-def _settled(cl: int, plain: bool, c: Confirmed, unsure: bool) -> ClReasons:
+def _settled(cl: int, parts: list[str], plain: bool, c: Confirmed, unsure: bool) -> ClReasons:
     """What stands of a changelist's claims. Reasons that rest on the same words are one, about the parts of each. Without a
     trigger or a problem in its description the creator is asked for what triggered it, whatever a comment in the code says."""
     reasons: dict[tuple, Reason] = {}
@@ -343,8 +353,8 @@ def _settled(cl: int, plain: bool, c: Confirmed, unsure: bool) -> ClReasons:
         was = reasons.setdefault((r.kind, r.source, r.quote), r)
         reasons[(r.kind, r.source, r.quote)] = was.model_copy(update={
             "text": was.text or r.text, "parts": list(dict.fromkeys([*was.parts, *r.parts]))})
-    out = ClReasons(cl=cl, plain=plain, reasons=list(reasons.values())[:MAX_REASONS])
-    known = out.given()
+    out = ClReasons(cl=cl, parts=parts, plain=plain, reasons=list(reasons.values())[:MAX_REASONS])
+    known = any(r.source == "description" and r.kind in ("trigger", "problem") for r in out.reasons)
     answered, by_owner = (any(q.about == "trigger" for q in some) for some in (c.answered, c.by_owner))
     asks = [q for q in c.questions if q.text != ASKED or not known]
     if not plain and not known and not answered and not by_owner and all(q.about != "trigger" for q in asks):

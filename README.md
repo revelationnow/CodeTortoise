@@ -572,12 +572,12 @@ limits and today's total.
 `codetortoise guided-read` explains a finished review: its changes grouped into batches that each serve one purpose, a
 chapter for each batch (why the change exists, what the code did, what it does now, and what that means for the code
 around it), and an opening for the whole. Each reason stands with the exact words of the changelist's description, or of
-a comment, that it rests on. Where nobody gave one, the chapter says so, and what the change's creator would be asked.
-It is a trial: the command stores the result with the review and prints a summary, and no page of the web app shows it
-yet. `--out FILE` writes it as one HTML file, to read on any device, a phone too, and to judge: each chapter ends with
-Right, Thin or Wrong, two short questions and a note, and a button copies all the answers as text. The file holds the
-code it speaks of, so share it only with people who may see that code. The review must have run with its analysis, not
-as changes only.
+a comment, that it rests on. What the description leaves open (what triggered the change, or who noticed) the chapter
+says too, with what the change's creator would be asked. It is a trial: the command stores the result with the review
+and prints a summary, and no page of the web app shows it yet. `--out FILE` writes it as one HTML file, to read on any
+device, a phone too, and to judge: each chapter ends with Right, Thin or Wrong, two short questions and a note, and a
+button copies all the answers as text. The file holds the code it speaks of, so share it only with people who may see
+that code. The review must have run with its analysis, not as changes only.
 
 ```bash
 uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --dry-run   # sends nothing: the parts, and an estimate

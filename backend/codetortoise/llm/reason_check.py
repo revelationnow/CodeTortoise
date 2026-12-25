@@ -34,21 +34,29 @@ refuse does little harm. So when in doubt, say false.
 that it claims, nothing turned round, nothing made stronger or more certain.
 - "kind_ok": true only when the passage really tells what its kind asks for. Judge the passage here, also when the text is \
 wrong. It is false when the rest of the description denies or doubts what the passage says.
-  "trigger": what set the change off: a bug somebody hit, a complaint, a request, a change elsewhere, something somebody realized.
+  "trigger": what made somebody act now: a bug that somebody hit, a complaint, a request, a change elsewhere that this one \
+follows, a finding, or something that the author says they realized. The purpose that the author gives for somebody else's change \
+is a trigger for the changes here that bring it in.
   "noticed": who noticed it, reported it or asked for it.
-  "problem": what went wrong before the change, or would have.
+  "origin": the older change or circumstance that made the old code wrong. It tells how the fault came about, not how anybody came \
+to know of it. "The retry was added years ago without a limit" is an origin. "The new server drops long retries, so we limit them" \
+is a trigger.
+  "problem": what went wrong before the change, or would have. A rule that the author states and the old code broke is one too, \
+such as "A driver should free its buffers when it closes", also when nobody says outright that it was broken.
 Watch for these:
 - A sentence that denies it, doubts it, or says that it never happened or only could.
 - "Name: summary" is how a list of commits is written. The name is whoever wrote that commit, and not by that the one who \
 noticed, found or reported anything.
 - What the code does, returns or checks, offered as a motive. That is a fact about the code, also in a comment or a test.
 - A title or a sentence that only says what was done, such as "add a limit". It doesn't say that anybody needed it.
+- The name of a branch or a tool that only hints at who noticed.
 - "It", "this" and "they" that stand for something else than the text says.
 
 "questions": 1 entry for each Q, with its id. The creator of the change would be asked it.
 - "answered": true when the changelist's description, or the owner's text, already gives the answer to this very question. What an \
 update contains, or what had to follow from it, doesn't say why somebody made it, or why now. The reason for a detail doesn't \
-answer a question about the whole.
+answer a question about the whole. How the old code came to be wrong doesn't say what made somebody act, or how they found out. A \
+question may name a reason that is already given as one of its choices: it is still open when no text says which one it was.
 - "by_owner": true when it is answered, and only by the owner's text: the changelist's description doesn't say it.
 - "about_code": true when it asks what the code does or how it works, instead of what people wanted, saw or knew.
 

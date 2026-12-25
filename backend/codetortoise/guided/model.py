@@ -30,10 +30,13 @@ class Batch(BaseModel):
 
 
 # ------------------------------------------------------------------ why the change exists (§5.6)
+Kind = Literal["trigger", "noticed", "origin", "problem"]  # "origin": what made the old code wrong, not what made anybody act
+
+
 class Reason(BaseModel):
     """One thing that made somebody want a change, with the words it rests on: code has found them in their source."""
     cl: int                           # whose description or lines these are
-    kind: Literal["trigger", "noticed", "problem"]
+    kind: Kind
     text: str                         # "": the passage doesn't say quite what the text did, so it speaks for itself
     quote: str                        # the whole sentence, or comment, exact but on one line
     source: Literal["description", "code"]
@@ -43,11 +46,12 @@ class Reason(BaseModel):
 class Ask(BaseModel):
     """What the creator would be asked."""
     text: str
-    about: Literal["trigger", "noticed", "problem"]
+    about: Kind
 
 
 ASKED = "What made you change this?"   # asked by code, where nothing says what triggered a change and no model asks
-KIND_TOLD = {"trigger": "What triggered it", "noticed": "Who noticed", "problem": "What went wrong before"}      # to a reader
+KIND_TOLD = {"trigger": "What triggered it", "noticed": "Who noticed", "origin": "How it came about",
+             "problem": "What went wrong before"}          # to a reader, in this order
 
 
 class ClReasons(BaseModel):
@@ -55,6 +59,7 @@ class ClReasons(BaseModel):
     cl: int
     reasons: list[Reason] = Field(default_factory=list)
     questions: list[Ask] = Field(default_factory=list)
+    parts: list[str] = Field(default_factory=list)         # all of its parts
     plain: bool = False               # it explains itself, such as a typo
     unsure: bool = False              # its description may hold a reason that couldn't be read, or wasn't confirmed
     told_by_owner: bool = False       # what triggered it stands in the text of the review's owner, and only there
@@ -66,8 +71,12 @@ class ClReasons(BaseModel):
     def found(self) -> str:
         """What was found, in a line."""
         def kinds(source: str) -> str:
-            there = {r.kind for r in self.reasons if r.source == source}
-            return ", ".join(told[0].lower() + told[1:] for k, told in KIND_TOLD.items() if k in there)
+            about: dict[str, set[str]] = {}
+            for r in self.reasons:
+                if r.source == source:
+                    about.setdefault(r.kind, set()).update(r.parts)
+            return ", ".join(told[0].lower() + told[1:] + " (for part of the change)" * (not about[k] >= set(self.parts))
+                             for k, told in KIND_TOLD.items() if k in about)
         said = [f"{where}: {told}" for source, where in (("description", "in its description"), ("code", "inferred from the code"))
                 if (told := kinds(source))]
         if self.unsure and not said:
@@ -157,7 +166,7 @@ class Chapter(BaseModel):
     def reason(self) -> str:
         """Why the change was made, in a line; "" when nobody says. A person's words go before those read from the code."""
         for source, name in (("description", "Why"), ("code", "Why, inferred from the code")):
-            mine = [r for kind in ("trigger", "problem") for r in self.why if (r.source, r.kind) == (source, kind)]
+            mine = [r for kind in ("trigger", "problem", "origin") for r in self.why if (r.source, r.kind) == (source, kind)]
             if mine:
                 return f"{name}: " + next((r.text for r in mine if r.text), f"“{mine[0].quote}”")
         return ""

@@ -321,7 +321,36 @@ def test_a_look_that_lost_a_reason_is_unsure():
     assert found[10].unsure and found[10].questions == []
 
 
+def test_how_the_fault_came_about_is_no_trigger():
+    old = _reason("Version 1.9.1 grew no check.", "Before this, the hardware dropped the end of the line", "origin")
+    found, _, llm = _find(_answer(cl10={"reasons": [old]}))
+    assert [r.kind for r in found[10].reasons] == ["origin"] and [q.text for q in found[10].questions] == [ASKED]
+    assert found[10].found() == "in its description: how it came about" and "R1 | origin | " in llm.judged[0]
+    batch = Batch(id="B1", title="t", parts=["P1"], cls=[BatchCl(cl=10)])
+    found, _, _ = _find(_answer(cl10={"reasons": [LOST, old, SAW, HANG]}))
+    assert [r.kind for r in why(batch, list(found.values()))] == ["trigger", "noticed", "origin", "problem"]
+    for said in (llm.asked[0], llm.judged[0]):             # both calls are told the difference, with an example each way
+        assert "how anybody came to know" in said and "is an origin" in said and "is a trigger" in said
+        assert "A rule that the author states" in said and "somebody else's change" in said
+
+
+def test_a_reason_for_some_parts_is_not_told_as_the_changelists():
+    found, _, _ = _find(_answer(cl10={"reasons": [{**HANG, "parts": ["P1"]}, LOST]}))
+    assert found[10].found() == "in its description: what triggered it (for part of the change), what went wrong before"
+    found, _, _ = _find(_answer(cl10={"reasons": [{**HANG, "parts": ["P1"]}, {**HANG, "quote": SAW["quote"], "parts": ["P2"]}]}))
+    assert found[10].found() == "in its description: what triggered it"
+
+
 # ------------------------------------------------------------------ what the creator would be asked
+def test_a_name_that_hints_at_who_noticed_may_be_asked_about():
+    text = "deps: update (Merge branch 'js/coverity-fixes')"
+    ask = {"text": "Did the null checks come from a Coverity report?", "about": "noticed"}
+    found, notes, llm = _find({"changelists": [{"cl": 10, "questions": [ask]}]}, texts={10: text})
+    assert ask["text"] in [q.text for q in found[10].questions] and notes == []
+    assert "never a reason" in llm.asked[0] and "make that reason one of them" in llm.asked[0]
+    assert "Go through every commit message" in llm.asked[0]
+
+
 def test_a_changelist_without_a_reason_has_a_question():
     found, notes, _ = _find(_answer(cl11={"questions": [ASK_10]}, cl13={"plain": True, "questions": [ASK_10]}))
     assert [q.text for q in found[11].questions] == [ASK_10["text"]]

@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 
 import pytest
 
+from codetortoise.guided.build import summary
 from codetortoise.guided.causes import Cause
 from codetortoise.guided.model import (
     Also,
@@ -255,8 +256,9 @@ def test_a_chapter_opens_with_why_its_change_exists():
     order = ["the author wrote", "Why this change exists", "What triggered it", "A customer reported a hang.", "“its exact words”",
              "CL 7's description", "Who noticed", "“a customer noticed the hang”", "Inferred from the code",
              "What went wrong before", "The end of the line was lost.", "“lines vanished”", "Before.", "Now."]
+    order.insert(order.index("Inferred from the code"), "CL 8: no reason given.The creator would be asked: Who asked for two?")
     at = [said.index(t) for t in order]
-    assert at == sorted(at) and "No reason given." not in said and "would be asked" not in said
+    assert at == sorted(at) and "No reason given." not in said and "CL 7: " not in said and said.count("would be asked") == 1
     assert _flat(next(ch.all("h3")).text) == "Why this change exists"
     only = _flat(_chapter(render(_explained([HANG], read.reasons), "t")).text)
     assert not any(t in only for t in ("Who noticed", "What went wrong before", "Inferred from the code"))
@@ -274,8 +276,50 @@ def test_a_change_nobody_explained_says_so_and_what_would_be_asked():
     assert "No reason given." in said and "would be asked" not in said
 
 
+def _left(*found, one=False):
+    """The chapter's rows on what its descriptions leave open, with the reasons that are about its parts."""
+    read = _explained([r for c in found for r in c.reasons if "P1" in r.parts], list(found))
+    if one:
+        read.batches[0].cls = read.batches[0].cls[:1]
+    said = _flat(_chapter(render(read, "t")).text)
+    lines = summary(read)
+    lines = lines[:next(i for i, r in enumerate(lines) if r.startswith("B2 "))]
+    rows = [r for r in lines if "ot said" in r or "reason given" in r or "reason only" in r]
+    return said[:said.index("Before.")], rows
+
+
+def test_a_chapter_says_what_its_description_leaves_open():
+    open_ = "Not said: what triggered it, or who noticed."
+    bug, origin = _why("problem", "It lost lines."), _why("origin", "An old change left it out.")
+    said, rows = _left(ClReasons(cl=7, reasons=[origin, bug], questions=[ASK_7]), one=True)
+    assert said.index("How it came about") < said.index("What went wrong before") < said.index(open_)
+    assert f"{open_}The creator would be asked: {ASK_7.text}" in said and rows == [f"    {open_}"]
+    assert "Not said: who noticed." in _left(ClReasons(cl=7, reasons=[HANG]), one=True)[0]
+    assert "Not said: what triggered it." in _left(ClReasons(cl=7, reasons=[bug, FOUND]), one=True)[0]
+    for c in (ClReasons(cl=7, reasons=[HANG, FOUND], questions=[ASK_7]), ClReasons(cl=7, reasons=[bug], plain=True)):
+        said, rows = _left(c, one=True)
+        assert "ot said" not in said and "would be asked" not in said and rows == []
+    for c in ({"unsure": True}, {"told_by_owner": True}):
+        said, rows = _left(ClReasons(cl=7, reasons=[bug], questions=[ASK_7], **c), one=True)
+        assert "ot said" not in said and ASK_7.text in said and rows == []
+
+
+def test_each_changelist_of_a_chapter_is_named_with_what_it_leaves_open():
+    bug, elsewhere = _why("problem", "It lost lines."), HANG.model_copy(update={"cl": 8, "parts": ["P9"]})
+    said, rows = _left(ClReasons(cl=7, reasons=[bug], questions=[ASK_7]),
+                       ClReasons(cl=8, reasons=[elsewhere], questions=[ASK_8]))
+    first = "CL 7, not said: what triggered it, or who noticed."
+    second = "CL 8's description gives a reason only for other parts of it."
+    assert said.index(first) < said.index(ASK_7.text) < said.index(second) < said.index("Who asked for two?")
+    assert rows == [f"    {first}", f"    {second}"]
+    assert "CL 8: no reason given." in _left(ClReasons(cl=7, reasons=[bug]), ClReasons(cl=8))[0]
+    assert _left(ClReasons(cl=7, reasons=[bug]), ClReasons(cl=8, plain=True))[1] == [f"    {first}"]
+    assert _left(ClReasons(cl=7, reasons=[bug]))[1] == [f"    {first}"]           # nobody looked at it
+    assert _left(ClReasons(cl=7), ClReasons(cl=8))[1] == ["    No reason given."]
+
+
 def test_a_reason_of_other_parts_only_is_told_as_that():
-    found = [ClReasons(cl=7, reasons=[HANG], questions=[ASK_7]), ClReasons(cl=8)]
+    found = [ClReasons(cl=7, reasons=[HANG.model_copy(update={"parts": ["P9"]})], questions=[ASK_7]), ClReasons(cl=8)]
     said = _flat(_chapter(render(_explained([], found), "t")).text)
     assert "CL 7's description gives a reason only for other parts of it." in said and "No reason given." not in said
     found = [ClReasons(cl=7, reasons=[FOUND, LOST_IT]), ClReasons(cl=8)]      # neither says why, in somebody's words
@@ -288,6 +332,8 @@ def test_a_reason_of_other_parts_only_is_told_as_that():
     ([_why("trigger", "", "a hang came up"), _why("problem", "", "lost")], "Why: “a hang came up”"),
     ([LOST_IT], "Why, inferred from the code: The end of the line was lost."),
     ([_why("problem", "It lost lines."), _why("trigger", "A comment.", source="code")], "Why: It lost lines."),
+    ([_why("origin", "An old change left it out."), _why("problem", "It lost lines.")], "Why: It lost lines."),
+    ([_why("origin", "An old change left it out.")], "Why: An old change left it out."),
     ([FOUND], ""), ([], "")])
 def test_a_batch_in_the_list_says_why(why, line):
     row, other = _tree(render(_explained(why, []), "t")).one("ol", "batches").all("li")
@@ -307,8 +353,10 @@ def test_a_look_that_missed_something_does_not_say_that_no_reason_is_given():
     found = [ClReasons(cl=7, unsure=True, questions=[ASK_7]), ClReasons(cl=8)]
     root = _tree(render(_explained([], found), "t"))
     said = _flat(_chapter(render(_explained([], found), "t")).text)
-    assert "The description may give a reason, but it couldn't be confirmed." in said and "No reason given." not in said
+    assert "CL 7's description may give a reason, but it couldn't be confirmed." in said and "No reason given." not in said
+    assert "CL 8: no reason given." in said
     assert "couldn't be confirmed." in _flat(root.one("section", "creator").text)
+    found = [ClReasons(cl=7, reasons=[HANG], unsure=True)]
     assert "couldn't be confirmed" not in _flat(_chapter(render(_explained([HANG], found), "t")).text)
 
 
@@ -348,7 +396,7 @@ def test_reasons_and_questions_are_shown_as_data():
     read = _explained([bad, _why("problem", EVIL, EVIL, "code")], found)
     assert f"Why: {EVIL}" in _tree(render(read, "t")).one("ol", "batches").text
     root = _tree(render(read, "t"))
-    assert len(list(root.all("script"))) == 1 and not list(root.all("img")) and _chapter(render(read, "t")).text.count(EVIL) == 4
+    assert len(list(root.all("script"))) == 1 and not list(root.all("img")) and _chapter(render(read, "t")).text.count(EVIL) == 5
 
 
 def test_a_judgement_lasts_until_the_reasons_change():
