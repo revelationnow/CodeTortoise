@@ -200,3 +200,58 @@ def test_a_started_p4d_whose_setup_fails_still_says_how_to_stop_it(tmp_path, mon
     finally:
         if (root / "p4d.pid").exists():
             os.kill(int((root / "p4d.pid").read_text()), signal.SIGTERM)
+
+
+# ------------------------------------------------------------------ lab/import.sh
+P4 = """#!/usr/bin/env bash
+# as much of p4 as the script needs; each spec it is given is kept
+case "$1 ${2:-}" in
+  "client -o") printf 'Client:\\tlab-ws\\n\\nRoot:\\t/x\\n\\nView:\\n\\t//depot/... //lab-ws/...\\n' ;;
+  "client -i") cat > "$LAB/client.txt" ;;
+  "change -o") printf '# A form.\\n\\n'
+    printf 'Change:\\tnew\\n\\nDescription:\\n\\t<enter description here>\\n\\nFiles:\\n\\t//depot/libgit2/a.c\\t# edit\\n' ;;
+  "submit -i") n=$(($(ls "$LAB"/spec.* 2>/dev/null | wc -l) + 2)); cat > "$LAB/spec.$n"; echo "Change $n submitted." ;;
+  "submit -d") echo "Change 1 submitted." ;;
+  "-x -") cat > /dev/null ;;
+esac
+"""
+
+
+def test_a_merge_is_submitted_with_the_words_of_its_commits(tmp_path):
+    lab, up = tmp_path / "lab", tmp_path / "lab" / "upstream"
+    up.mkdir(parents=True)
+    git(up, "init", "-q", "-b", "main")
+    git(up, "config", "user.email", "lab@example.com")
+    git(up, "config", "user.name", "Robin Doe")
+    write(up, "a.c", "int a;\n")
+    commit(up, "base")
+    git(up, "tag", "36b887915")                            # the commit that the script starts from
+    git(up, "checkout", "-q", "-b", "topic")
+    write(up, "a.c", "int a, b;\n")
+    commit(up, "a: add 'b' & \"c\"\n\n#1234 says it hangs: `x` $HOME \\\\ %s\n\n# not a comment\nReported in review.\n\n"
+               "Signed-off-by: Robin Doe <r@example.com>\nCo-authored-by: Sam\nCC: sam@example.com\n"
+               "Reviewed-by: Sam <s@example.com>")
+    write(up, "a.c", "int a, b, c;\n")
+    commit(up, "a: add c")
+    git(up, "checkout", "-q", "main")
+    git(up, "merge", "-q", "--no-ff", "-m", "Merge pull request #7 from x/topic", "topic")
+    merge = git(up, "rev-parse", "HEAD")
+    write(up, "a.c", "int a;\n")
+    alone = commit(up, "Drop them\n\nNobody used them.")
+    (tmp_path / "bin").mkdir()
+    write(tmp_path / "bin", "p4", P4, exe=True)
+    write(lab, "env.sh", "")
+    env = {**os.environ, "LAB": str(lab), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    subprocess.run(["bash", str(SCRIPT.with_name("import.sh"))], check=True, capture_output=True, text=True, env=env, timeout=60)
+
+    def said(n):
+        spec = (lab / f"spec.{n}").read_text()
+        head, rest = spec.split("Description:\n")
+        text, files = rest.split("\nFiles:\n")
+        assert "Change:\tnew" in head and files == "\t//depot/libgit2/a.c\t# edit\n"
+        assert all(row.startswith("\t") for row in text.splitlines() if row)
+        return "\n".join(row[1:] for row in text.splitlines()).strip()
+    assert said(2) == (f"Merge pull request #7 from x/topic (upstream {merge[:9]})\n\nRobin Doe: a: add 'b' & \"c\"\n\n"
+                       "#1234 says it hangs: `x` $HOME \\\\ %s\n\n# not a comment\nReported in review.\n\nRobin Doe: a: add c")
+    assert said(3) == f"Drop them (upstream {alone[:9]})\n\nRobin Doe: Drop them\n\nNobody used them."
+    assert [row.split("\t")[0] for row in (lab / "cls.tsv").read_text().splitlines()] == ["cl", "2", "3"]

@@ -7,7 +7,7 @@ A local stand-in for a real Perforce shop, used to validate CodeTortoise on a me
 | p4d | Helix Core r26.1 in a rootless container, `127.0.0.1:1666` |
 | Swarm | `perforce/helix-swarm:2026.3` + Redis, `http://localhost:8081` |
 | Codebase | libgit2 `main` @ `36b887915` (~1,190 C files; 726 TUs in `compile_commands.json`, built with gcc) |
-| Submitted CLs 2–26 | the next 25 upstream first-parent commits (merged PRs), one CL each |
+| Submitted CLs 2–26 | the next 25 upstream first-parent commits (merged PRs), one CL each, described by the title and the messages of the commits it merged |
 | Shelved CLs 27–30 | planted side effects with known expected findings (below) |
 | LLM | LM Studio, `qwen/qwen3.5-9b` (16k context) on an 8 GB GPU |
 
