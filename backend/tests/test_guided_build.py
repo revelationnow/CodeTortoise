@@ -356,7 +356,7 @@ def test_a_kept_opening_is_held_to_the_facts_of_today(open_, fx):
         read = _read(svc)
     finally:
         later.unlink()
-    assert read.whole == claim[:-1] + ", in the code this review has read." and _steps(svc.big, n).count("opening") == 1
+    assert read.whole == kept[:-1] + ", in the code this review has read." and _steps(svc.big, n).count("opening") == 1
     assert "These entries of it have problems" in svc.big.prompts[-1]     # the first reply was there, its retry is real
 
 
@@ -750,11 +750,10 @@ def test_a_headline_past_14_words_is_asked_for_once_more(open_):
 @pytest.mark.parametrize("text, kept", [
     ("Long writes now fail. Every caller of `uart_send` checks the result.", "Long writes now fail."),    # logger_flush doesn't
     ("Long writes now fail. Nobody calls `uart_send`.", "Long writes now fail."),
-    ("Long writes now fail. `logger_flush` checks the result.", "Long writes now fail."),
-    ("Long writes now fail. `uart_send` returned `-2` before. Shorter ones don't.", "Long writes now fail."),
-    ("Long writes now fail. `uart_send` returned `-2` before, except for 1 byte.", None),
-    ("`uart_send` returned `-2` before. It still does.", None),
-    ("Long writes now fail. Nobody checks `len`.", "Long writes now fail. Nobody checks `len`, in the code this review has read."),
+    ("Long writes now fail. `logger_flush` checks the result.", None),
+    ("Long writes now fail. `uart_send` returned `-2` before.", None),
+    ("Long writes now fail. Nobody checks `len`.",
+     "Long writes now fail. Nobody outside tests checks `len`, in the code this review has read."),
     ("Long writes now fail. Nobody else calls `uart_send`.", "Long writes now fail. Nobody else outside tests calls `uart_send`."),
     ("5 changelists come in 4 batches. The first refuses long writes.",
      "5 changelists come in 4 batches. The first refuses long writes."),
@@ -768,9 +767,19 @@ def test_the_paragraph_is_held_to_the_chapters_rules(open_, text, kept):
             out["whole"] = {"text": text, "cites": ["B1"]}
         return out
     read = _read(open_(answer))
-    assert read.whole == (kept or "") and read.systems
-    assert read.whole_cut is (bool(kept) and len(kept) < len(text))
+    assert read.whole == (kept or "") and read.systems, read.notes
+    assert read.whole_cut is (len(kept or "") < len(text))      # shortened or dropped: the reader is told
     assert len(kept or "") >= len(text) or any("whole" in n for n in read.notes)
+
+
+def test_an_opening_without_a_paragraph_lost_none(open_):
+    read, _ = _opening(open_, whole=None)
+    assert (read.whole, read.whole_cut) == ("", False)
+
+
+def test_an_opening_of_which_nothing_is_left_says_so(open_):
+    read, _ = _opening(open_, headline=None, systems=[], passes=[], whole={"text": "`uart_reset` runs.", "cites": ["B1"]})
+    assert (read.headline, read.whole, read.whole_cut) == (READ_TITLES[0], "", True)
 
 
 def test_the_opening_is_given_no_open_check(open_):

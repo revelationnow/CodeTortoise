@@ -128,7 +128,7 @@ class GuidedRead(BaseModel):
     model: str                        # the model asked first; `notes` say where another answered
     headline: str
     whole: str = ""                   # two to four sentences; "": the opening has none
-    whole_cut: bool = False           # its end was left out: it couldn't be confirmed
+    whole_cut: bool = False           # its end, or all of it, was left out: it couldn't be confirmed
     systems: list[System] = Field(default_factory=list)
     passes: list[Passes] = Field(default_factory=list)
     batches: list[Batch]

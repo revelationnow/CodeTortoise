@@ -317,10 +317,10 @@ def _assemble(pieces: list[Piece], f: OpeningFacts) -> tuple[Opening, list[str]]
     kept: dict[str, Block] = {}
     good = [p for p in pieces if p.rank < 3]
     dropped += [p.cut for p in good if p.cut]
+    out.whole_cut = any(p.slot == "whole" and p.said is not None and p.said.text and (p.cut or p.rank == 3) for p in pieces)
     for p in good:
         if p.slot in ("headline", "whole"):
             setattr(out, p.slot, p.text)
-            out.whole_cut = out.whole_cut or bool(p.cut)
         elif p.slot == "system" and len(kept) == MAX_SYSTEMS:
             dropped.append(f"{p.name}: past the first {MAX_SYSTEMS}")
         elif p.slot == "system":
@@ -335,10 +335,11 @@ def _assemble(pieces: list[Piece], f: OpeningFacts) -> tuple[Opening, list[str]]
 
 
 def write_opening(asker: Asker, f: OpeningFacts, limit: int = LIMIT) -> tuple[Opening | None, list[str]]:
-    """The opening, None when nothing of the answer is right, and notes on what went wrong. A headline that fails gives way
-    to the first batch's title, another part is left out. Asked, and failing, as a chapter is (`write_chapter`)."""
+    """The opening, None when the answer has nothing to show or to tell of, and notes on what went wrong. A headline that
+    fails gives way to the first batch's title, another part is left out. Asked, and failing, as a chapter is
+    (`write_chapter`)."""
     call = Call(PURPOSE, "opening", "opening", "wrote the opening", SYSTEM, Answer)
     pieces, _, notes = ask_twice(asker, call, lambda most: prompt(f, most),
-                                 lambda asked: _Reader(f, asked), limit)
+                                 lambda answer, asked: _Reader(f, asked).pieces(answer), limit)
     out, dropped = _assemble(pieces, f)
-    return out if any(p.rank < 3 for p in pieces) else None, notes + left_out(call, dropped)
+    return out if out.whole_cut or any(p.rank < 3 for p in pieces) else None, notes + left_out(call, dropped)

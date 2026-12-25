@@ -29,7 +29,7 @@ _USE = r"read(s|ing)?|call(s|ed|ing)?|us(e|es|ed|ing)|check(s|ed|ing)?|handl(e|e
 _ANY_USE = "|".join([_USE, r"send(s|ing)?|sent|treat(s|ed|ing)?|retr(y|ies|ied|ying)", *HANDLED])
 # the words that may stand between who does something and the verb; code in backticks is blanked to x's
 _LINK = (r"(?: (?:of|in|from|outside|that|which|who|now|still|already|also|else|ever|yet|them|it|is|are|\w+ly|tests|x+|this batch"
-         r"|here|shown|listed"
+         r"|here|shown|listed|this review has read"
          r"|(?:the )?(?:other |parsed |listed |shown |\d+ |two |three |four )*(?:code|callers|readers|places|users|functions)))*")
 _KNOWN = r"(?:(?:the|its|their|other|existing|current|known|listed|shown|parsed|\d+|two|three|four) )*"
 
@@ -43,7 +43,7 @@ RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in
     "only one": rf"\b(?:the only|only one) {_KNOWN}(?:{_WHO})\b",
     # a claim about every time: only right after who it is about, or as "is never called"
     "ever": r"\b(always|never)\b",
-    "who ever": rf"\b(?:{_WHO}) (?:always|never)\b",
+    "who ever": rf"\b(?P<who>{_WHO}) (?:always|never)\b",
     "ever used": r"\b(?:always|never) (called|read|used|written|set|reset|cleared|changed|checked|handled|ignored)\b(?! by\b)",
     # a sentence that limits itself to what was shown makes no claim about the rest
     "limited": r"\b(listed|shown|in this batch|parsed code|this review has read|(nothing|nobody|no one|none|no code) here)\b",
@@ -53,8 +53,9 @@ RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in
     "not tests": r"\b(outside|apart from|except( in)?|not counting)( the)? tests?\b",
     # "No code outside tests calls it, so only tests can notice": what tests may do, not what they do
     "tests may": r"\bonly (the )?tests? (can|could|may|might|would)\b|\b(whether|if) (any |the |a )?tests?\b",
+    "leaves out tests": r"^\W*(outside|apart from|not counting)( of)?( the)? tests?\b|, (in the code )?outside( the)? tests?\W*$"
+                        r"|, in the code outside( the)? tests?\b",
     # "`f` has no callers" says that nothing calls it
-    "leaves out tests": r"^\W*(outside|apart from|not counting)( of)?( the)? tests?\b|, outside( the)? tests?\W*$",
     "has none": r"\b(has|have|had|there( is| are|'s)) ((still|now|yet|also|\w+ly) )?$",
     # what was, and what is new
     "past": r"\b(returned|gave back|gave|came back)\b",
@@ -69,15 +70,19 @@ _KINDS = (("only one", "one", _ANY_USE), ("everyone", "every", _ANY_USE), ("nobo
           ("no one", "none", _ANY_USE), ("nothing", "none", _USE))
 
 # "Nobody says why", "The reason is given nowhere": about what people wrote, not about code (R45)
-_TELLS = r"(?:say|explain|tell|state|mention|document|describe|give)s?"
+_TELLS = r"(?:(?:say|explain|tell|state|mention|document|describe|give)s?" \
+         r"|said|explained|told|stated|mentioned|documented|described|gave|given)"
 _TOLD = r"(?:said|explained|told|stated|mentioned|documented|described|given)"
 _WHAT = r"(?:why|what|how|whether|when|where|which|(?:the|a|any) reasons?)\b"
-_TELLING = re.compile(rf" (?:ever )?{_TELLS} (?:us |you |the reader )?{_WHAT}"
+_TELLING = re.compile(rf" (?:(?:has|have|had) )?(?:ever )?{_TELLS} (?:us |you |the reader )?{_WHAT}"
                       rf"|(?: (?:else|in \w+ \w+))? (?:do|does|did) (?:the |its |this |any )?\w+ (?:ever )?{_TELLS} {_WHAT}"
                       rf"| (?:is|are|was|were) (?:the|a|any) reasons? (?:[^,;:]* )?{_TOLD}\b"
-                      rf"| (?:is|was) it {_TOLD} {_WHAT}", re.I)
+                      rf"| (?:is|was) (?:it )?{_TOLD} {_WHAT}", re.I)
 _TELLING_BEFORE = re.compile(rf"\breasons?(?: [^,;:]*)? (?:is|are|was|were)(?:n't| not)? {_TOLD} $", re.I)
 _TELLS_WHERE = re.compile(rf"\b{_TELLS} $", re.I)
+# "Nobody says why or calls `f`" claims the second all the same
+_AND_USES = re.compile(rf"\b(?:or|and|nor) (?:(?:\w+ly|ever|even|also|now|then|still) )*(?P<verb>{_ANY_USE})\b"
+                       r"(?=(?P<rest>[^,;:]*))", re.I)
 # where "outside tests" goes: behind who a claim is about, "every caller of `f`"; and behind "never called"
 _WHOSE = re.compile(rf"(?: else)?(?: of (?:x+|them\b|{_KNOWN}(?:{_WHO})\b(?: of x+)?))?", re.I)
 _CALLED_AT = re.compile(r"(?: (?:again|yet|now|anymore|directly))?(?=[.,;:!?)]|$| (?:and|but|so|because)\b)", re.I)
@@ -99,12 +104,18 @@ _TIES = re.compile(
     r"|even|when(?:ever)?|while|if|until|once|where|provided|as long as|in (?:that|this|which) case|apart from|besides|other than"
     r"|without|unlike|also|too|again|anymore|no longer|not|n't|never|here|there|which|both|neither|either|another|others?"
     r"|the (?:first|second|third|last|former|latter|rest|one))\b|n't\b", re.I)
+# words by which a sentence may limit more than the one before it
+_LIMITS = re.compile(r"\b(?:unless|except(?:ion|ions|ing)?|however|(?:all|none|both|each) of (?:this|that|these|those|them|it)"
+                     r"|(?:this|that|it)\b.*\bonly)\b", re.I)
 READ = "in the code this review has read"
+READ_NOT_TESTS = "in the code outside tests that this review has read"
+_OUR_LIMIT = re.compile(r"\bthe code(?= this review has read\b)", re.I)
 
 _CODE = re.compile(r"`([^`]*)`")
 _QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')
 _END = re.compile(r"[.?!…]+[\"')\]”’]*(?=\s|$)")
-_SHORT = re.compile(r"(?<![\w.])(?:e\.g|i\.e|vs|approx|etc|cf|incl|excl|max|min|resp|ca)$", re.I)
+_SHORT = re.compile(r"(?<![\w.])(?:e\.g|i\.e|vs|approx|cf|incl|excl|max|min|resp|ca)$", re.I)
+_AND_SO_ON = re.compile(r"(?<!\w)etc$", re.I)            # "etc. Then it stops" is two sentences
 _NUMBERED = re.compile(r"(?<![\w.])(?:nos?|fig|sec)$", re.I)           # "no. 3", but "The answer is no."
 _LAST = re.compile(r"([.?!…]+[\"')\]”’]*)$")
 _CALLED = re.compile(r"\s*\((?:\s*(?:…|\.\.\.)\s*)?\)$")              # `f()` and `f(…)` name f
@@ -130,6 +141,7 @@ def sentences(text: str) -> list[str]:
     for m in _END.finditer(bare):
         rest = bare[m.end():].lstrip()
         if m.group()[0] == "." and (_SHORT.search(bare[:m.start()]) or text[start:m.start()].strip().isdecimal()
+                                    or _AND_SO_ON.search(bare[:m.start()]) and not rest[:1].isupper()
                                     or rest[:1].isdecimal() and _NUMBERED.search(bare[:m.start()])) or \
                 ("…" in m.group() or ".." in m.group()) and rest[:1].islower():      # code is blanked to x's
             continue
@@ -138,17 +150,28 @@ def sentences(text: str) -> list[str]:
     return [s for s in (*out, text[start:].strip()) if s]
 
 
-def in_code_read(sentence: str) -> str:
+def in_code_read(sentence: str, limit: str = READ) -> str:
     """The sentence, limited to what was read."""
     m = _LAST.search(sentence)
     if m is None:
-        return f"{sentence.rstrip(' ,;:')}, {READ}."
-    return f"{sentence[:m.start()].rstrip(' ,;:')}, {READ}{m.group(1)}"
+        return f"{sentence.rstrip(' ,;:')}, {limit}."
+    return f"{sentence[:m.start()].rstrip(' ,;:')}, {limit}{m.group(1)}"
 
 
 def ties(sentence: str) -> bool:
     """Whether a sentence may lean on the one before it, or limit what that one says. When in doubt it does."""
     return _TIES.search(mask(sentence)) is not None
+
+
+def limits_more(sentence: str) -> bool:
+    """Whether a sentence may limit any of those before it: "The exception is …", "None of this …"."""
+    return _LIMITS.search(mask(sentence)) is not None
+
+
+def our_limit(sentence: str) -> int | None:
+    """Where "outside tests" goes in "in the code this review has read", when a sentence says that; None when it doesn't."""
+    m = _OUR_LIMIT.search(mask(sentence))
+    return m.end() if m else None
 
 
 def code_in(text: str) -> list[str]:
@@ -201,6 +224,8 @@ def claims(sentence: str) -> list[Claim]:
             continue
         if kind == "none" and (_TELLING.match(after, _WHOSE.match(after).end()) or _TELLING_BEFORE.search(before)
                                or _TELLS_WHERE.search(before) and re.match(f" {_WHAT}", after, re.I)):
+            out += [Claim(kind, m.group(), u["verb"], u["rest"], leaves_out(m), m.end() + _WHOSE.match(after).end())
+                    for u in _AND_USES.finditer(after)]
             continue
         v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", after, re.I)
         if v and re.search(r"\boutside( the)? $", after[:v.start(1)]):         # the "tests" of "outside tests" is no verb
@@ -214,7 +239,7 @@ def claims(sentence: str) -> list[Claim]:
         elif rule == "nobody":
             out.append(Claim(kind, m.group(), **told))
     if m := RULES["who ever"].search(bare):
-        out.append(Claim("ever", m.group()))
+        out.append(Claim("ever", m.group(), not_tests=leaves_out(m), at=m.end("who")))
     return out
 
 
@@ -235,14 +260,15 @@ def speaks_of_handling(sentence: str) -> bool:
 
 def denies(sentence: str, label: str, handling: str, about: str, values: Iterable[str], here: bool) -> bool:
     """Whether a sentence says of a listed caller, right after its name, that it ignores a result it compares, or checks one
-    it ignores. `about`: the function whose result it is; `here`: a sentence starting with "It" is about this caller."""
+    it ignores. "Every caller of `f` checks it" says nothing of f. `about`: the function whose result it is; `here`: a
+    sentence starting with "It" is about this caller."""
     verb = _DENIES.get(handling.split()[0])
     if verb is None:
         return False
     s = re.sub(rf" of (?:the )?`{re.escape(about)}(?:\(\))?`", " OF", sentence)
     for v in values:
         s = re.sub(rf"`{re.escape(v)}`|(?<![\w.-]){re.escape(v)}(?![\w.])", "VALUE", s)
-    who = rf"`{re.escape(label)}(?:\(\))?`" + ("|^It\\b" if here else "")
+    who = rf"(?<! of )`{re.escape(label)}(?:\(\))?`" + ("|^It\\b" if here else "")
     return re.search(rf"(?:{who}){_DOES}(?:{verb})", s) is not None
 
 

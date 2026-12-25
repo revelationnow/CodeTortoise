@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -16,6 +16,8 @@ from codetortoise.guided.model import Also, Chapter, Connection, More, Question,
 from codetortoise.guided.places import Cause, Place
 from codetortoise.llm.chapter_prompt import Asked, check_ids, flat, label_of
 from codetortoise.llm.chapter_words import (
+    READ,
+    READ_NOT_TESTS,
     RULES,
     Claim,
     claims,
@@ -24,11 +26,13 @@ from codetortoise.llm.chapter_words import (
     handled,
     in_code_read,
     is_named,
+    limits_more,
     lines_named,
     mask,
     names_in,
     numbers,
     numbers_shown,
+    our_limit,
     sentences,
     speaks_of_handling,
     ties,
@@ -45,7 +49,7 @@ VERDICTS = ("copes", "ignores", "side_effect", "unclear")
 QUOTED_WORDS = 3                      # a quotation of this many words has to be one
 _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
-MAY_LOSE = ("before", "now", "connection", "whole")     # texts that may lose a wrong sentence: without it they still tell something
+MAY_LOSE = ("before", "now", "connection", "whole")     # texts that may be cut short: they still tell something
 Slot = Literal["before", "now", "connection", "question", "unknown", "headline", "whole", "system", "pass"]
 
 
@@ -111,6 +115,7 @@ class Problem:
     reason: str
     style: bool = False
     absolute: bool = False
+    too_wide: int | None = None       # the sentence whose claim about all code the listed places or facts go against
 
 
 @dataclass
@@ -120,14 +125,10 @@ class Piece:
     name: str                         # as `Problem.part`
     said: _Said | None                # None: it is missing
     problems: list[Problem] = field(default_factory=list)
-    uncovered: list[int] = field(default_factory=list)     # its sentences with an absolute word nothing covers
+    uncovered: dict[int, str] = field(default_factory=dict)         # sentence with an absolute word nothing covers -> its limit
     limits: dict[int, list[int]] = field(default_factory=dict)      # sentence -> where "outside tests" goes in it
     proven: bool = True               # a connection's verdict follows from the listed facts alone, whatever its text says
     cut: str = ""                     # which of its sentences were taken out, and why
-    given: _Said | None = field(init=False)                # `said` as the model gave it: a check may change that one
-
-    def __post_init__(self):
-        self.given = self.said
 
     @property
     def rank(self) -> int:
@@ -147,14 +148,14 @@ class Piece:
     @property
     def text(self) -> str:
         """Its text as the reader sees it: the sentences with an absolute word nothing covers are limited to the code
-        that was read, and one that rests on a fact leaving tests out leaves them out too."""
+        that was read, and what is said of all code leaves tests out, as the facts and the listed places do (R47)."""
         if not self.uncovered and not self.limits:
             return self.said.text
         out = []
         for i, s in enumerate(sentences(self.said.text)):
             for at in sorted(self.limits.get(i, ()), reverse=True):
                 s = f"{s[:at]} outside tests{s[at:]}"
-            out.append(in_code_read(s) if i in self.uncovered else s)
+            out.append(in_code_read(s, self.uncovered[i]) if i in self.uncovered else s)
         return " ".join(out)
 
     def answers(self, other: Piece) -> bool:
@@ -418,23 +419,26 @@ class Checker:
         does += [None] * (len(found) - len(does))
         for c, what in zip(found, does, strict=False):
             if wrong := self.contradicted(c, what, s, ids, at if fns else []):
-                self.wrong(p, f'says "{c.word}"{", " if wrong.startswith("but") else " "}{wrong}')
+                self.wrong(p, f'says "{c.word}"{", " if wrong.startswith("but") else " "}{wrong}', too_wide=i)
                 return
         bare = mask(s)
         known = [self.covered(p.said.cites, c, what is not None, ids, s) for c, what in zip(found, does, strict=False)]
         open_ = [c for c, ok in zip(found, known, strict=False) if not ok]
-        if not RULES["limited"].search(bare):              # the facts about callers and readers leave tests out
-            wide = [c for c, ok in zip(found, known, strict=False) if ok and not c.not_tests]
-            if any(c.at is None for c in wide):
-                self.wrong(p, f'says "{next(c.word for c in wide if c.at is None)}" of tests too, which the facts leave out')
-                return
-            if wide:
-                p.limits[i] = sorted({c.at for c in wide})
+        ours, limited = our_limit(s), RULES["limited"].search(bare) is not None
+        wide = [(c, ok) for c, ok in zip(found, known, strict=False) if not c.not_tests]       # it says more than is known
+        if limited:                                        # by our own words, or by the code shown, which is what it is
+            wide = wide if ours is not None else []
+        nowhere = [(c, ok) for c, ok in wide if c.at is None]
+        if any(ok for _, ok in nowhere) and ours is None:
+            self.wrong(p, f'says "{nowhere[0][0].word}" of tests too, which the facts leave out', too_wide=i)
+            return
+        if at := {c.at for c, _ in wide if c.at is not None} if not nowhere else {ours} - {None}:
+            p.limits[i] = sorted(at)
         never = any(ok and c.word.lower().startswith("never") for c, ok in zip(found, known, strict=False)) and \
             len(RULES["ever"].findall(bare)) == 1          # "`tx` is never read", which a fact covers
         word = open_[0].word if open_ else "" if never or self.local(p, s) else RULES["ever"].search(bare).group()
-        if word and not RULES["limited"].search(bare):
-            p.uncovered.append(i)
+        if word and not limited:
+            p.uncovered[i] = READ_NOT_TESTS if nowhere else READ
             self.wrong(p, f'says "{word}" without citing an A fact about that very thing', absolute=True)
 
     def contradicted(self, c: Claim, does: list[bool | None] | None, s: str, ids: dict[str, list[str]],
@@ -508,32 +512,24 @@ def read(out: Answer, facts: ChapterFacts, asked: Asked) -> list[Piece]:
     return Checker(facts, asked).pieces(out)
 
 
-def cut(p: Piece, check: Callable[[Piece], None]) -> Piece | None:
-    """The last resort for a text that can't be kept: what stands before its first wrong sentence. Nothing after it is kept,
-    for that may need it, nor what a sentence taken out may limit or lean on, nor a question left last. None when nothing is
-    left, when what is wrong isn't in a sentence, and for a connection whose verdict may have rested on what is gone (R46)."""
-    if p.rank < 3 or p.slot not in MAY_LOSE or p.said is None:
+def cut(p: Piece) -> Piece | None:
+    """The last resort for a text that can't be kept because some of its sentences claim too much about all code, and for
+    nothing else (R49): what stands before the first of them. Nothing after it is kept, for that may need it, nor what a
+    sentence taken out may limit or lean on, nor a question left last. None when nothing is left, when what is taken out may
+    limit any of the rest, and for a connection whose verdict may have rested on it (R46)."""
+    faults = [q for q in p.problems if not q.style and not q.absolute]
+    if not faults or p.slot not in MAY_LOSE or not p.proven or any(q.too_wide is None for q in faults):
         return None
-
-    def of(text: str) -> Piece:
-        out = Piece(p.slot, p.name, p.given.model_copy(update={"text": text}))
-        check(out)
-        return out
     rows = sentences(p.said.text)
-    wrong = {i: a for i, s in enumerate(rows) if (a := of(s)).rank == 3}
-    if not wrong:
-        return None
-    n = min(wrong)
+    n = min(q.too_wide for q in faults)
     while n and (ties(rows[n]) or rows[n - 1].rstrip("\"')]”’").endswith("?")):
         n -= 1
-    if not n:
+    if not n or any(map(limits_more, rows[n:])):
         return None
-    out = of(" ".join(rows[:n]))
-    if out.rank == 3 or not out.proven:
-        return None
-    why = dict.fromkeys(q.reason for a in wrong.values() for q in a.problems if not q.style and not q.absolute)
-    out.cut = f"{p.name}, {len(rows) - n} of {len(rows)} sentences cut: " + "; ".join(why)
-    return out
+    why = "; ".join(dict.fromkeys(q.reason for q in faults))
+    return Piece(p.slot, p.name, p.said.model_copy(update={"text": " ".join(rows[:n])}),
+                 uncovered={i: t for i, t in p.uncovered.items() if i < n}, limits={i: t for i, t in p.limits.items() if i < n},
+                 cut=f"{p.name}, {len(rows) - n} of {len(rows)} sentences cut: {why}")
 
 
 # ------------------------------------------------------------------ the chapter

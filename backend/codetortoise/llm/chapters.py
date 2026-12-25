@@ -1,20 +1,19 @@
 """One batch explained by one strong-model call (spec 2026-12-24-guided-read §5.3, §7): it picks from numbered facts, and
 each part of its answer is checked. The parts with problems are asked for once more, with the reasons; then a wrong
-sentence is cut, or a wrong part dropped alone, and a slip of style is kept.
+part is dropped alone, or cut short where it only claims too much, and a slip of style is kept.
 
 The facts are gathered in `guided/facts.py`, the prompt is made in `chapter_prompt.py`, the answer is checked in
 `chapter_answer.py`. What other steps need of them can be imported from here."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol
 
 from pydantic import BaseModel
 
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.model import Chapter
 from codetortoise.llm.batches import ANSWER_CHARS, LIMIT, PROBLEM_CHARS
-from codetortoise.llm.chapter_answer import Answer, Checker, Piece, Problem, assemble, check_answer, cut
+from codetortoise.llm.chapter_answer import Answer, Piece, Problem, assemble, check_answer, cut, read
 from codetortoise.llm.chapter_prompt import SYSTEM, Asked, flat, prompt
 from codetortoise.llm.chapter_words import sentences
 from codetortoise.llm.ledger import Refused
@@ -37,7 +36,7 @@ def write_chapter(asker: Asker, facts: ChapterFacts, limit: int = LIMIT) -> tupl
     that gave it; if that fails, the first answer's valid parts stand. Raises as `Asker.ask` does."""
     call = Call(PURPOSE, facts.batch.id, f"chapter {facts.batch.id}", "explained the batch", SYSTEM, Answer)
     pieces, asked, notes = ask_twice(asker, call, lambda most: prompt(facts, most),
-                                     lambda asked: Checker(facts, asked), limit)
+                                     lambda answer, asked: read(answer, facts, asked), limit)
     chapter = assemble(pieces, facts, asked)
     return chapter, notes + left_out(call, chapter.dropped)
 
@@ -47,60 +46,52 @@ def left_out(call: Call, dropped: list[str]) -> list[str]:
     return [f"{call.name}: left out of the answer: " + "; ".join(flat(d, PROBLEM_CHARS) for d in dropped)] if dropped else []
 
 
-class Reader[A](Protocol):
-    """Checks an answer to one prompt."""
-    def pieces(self, out: A) -> list[Piece]: ...
-
-    def check(self, p: Piece) -> None: ...
-
-
-def ask_twice[A: BaseModel](asker: Asker, call: Call[A], make: Callable[[int], Asked], reader: Callable[[Asked], Reader[A]],
+def ask_twice[A: BaseModel](asker: Asker, call: Call[A], make: Callable[[int], Asked], check: Callable[[A, Asked], list[Piece]],
                             limit: int) -> tuple[list[Piece], Asked, list[str]]:
     """The parts of an answer, each checked; the first prompt; and notes. An answer with problems is asked for once more, of
     the model that gave it, within `limit` too. `make`: the prompt in at most so many characters. Raises as `Asker.ask`
     does. A kept reply goes through the same checks, and is used only if it, or its kept second one, has something right. A
-    text that is still wrong after both loses only its wrong sentences, when the rest can stand (R43)."""
+    text that still claims too much after both is cut short, when the rest can stand (R49)."""
     asked = make(limit)
-    mine = reader(asked)
 
     def more(answer: A, pieces: list[Piece]) -> tuple[Asked, str]:
         extra = _again(answer, pieces, limit)
         again = asked if len(asked.text) + len(extra) <= limit else make(limit - len(extra))
         return again, again.text + extra
 
-    def right(pieces: list[Piece], reader: Reader[A]) -> bool:
-        return any(p.rank < 3 or cut(p, reader.check) for p in pieces)
+    def right(pieces: list[Piece]) -> bool:
+        return any(p.rank < 3 or cut(p) for p in pieces)
 
     def led(pieces: list[Piece], answer: A) -> bool:
         again, text = more(answer, pieces)
         second = asker.kept(call, text)
-        return second is not None and right((its := reader(again)).pieces(second), its)
-    tried = asker.ask(call, asked.text, lambda answer: right(p := mine.pieces(answer), mine) or led(p, answer))
+        return second is not None and right(check(second, again))
+    tried = asker.ask(call, asked.text, lambda answer: right(p := check(answer, asked)) or led(p, answer))
     client, answer = tried.value
     notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
-    pieces = mine.pieces(answer)
+    pieces = check(answer, asked)
     if any(p.problems for p in pieces):
         again, text = more(answer, pieces)
-        its, new = reader(again), []
+        new: list[Piece] = []
         try:                                               # a kept one is asked for again only if neither gives anything right
-            second = asker.again(client, call, text, lambda a: right(pieces, mine) or right(its.pieces(a), its))
-            new = its.pieces(second)
+            second = asker.again(client, call, text, lambda a: right(pieces) or right(check(a, again)))
+            new = check(second, again)
             pieces = _mend(pieces, new)
         except Refused:
             notes.append(f"{call.name}: {asker.stopped}; the first answer's valid parts stand")
         except Exception as e:  # what is right in the first answer is kept
             notes.append(f"{call.name}: asked again: {failure_text(e)}; the first answer's valid parts stand")
-        pieces = _without_wrong(pieces, mine, new, its)
+        pieces = _shortened(pieces, new)
     return pieces, asked, notes
 
 
-def _without_wrong(pieces: list[Piece], first: Reader, new: list[Piece], second: Reader) -> list[Piece]:
-    """The parts, each that can't be kept replaced by what is left of it, or of the retry's wording of it, without the wrong
-    sentences: whichever says more, the retry's when both say as much."""
+def _shortened(pieces: list[Piece], new: list[Piece]) -> list[Piece]:
+    """The parts, each that can't be kept replaced by what `cut` leaves of it, or of the retry's wording of it: whichever
+    says more, the retry's when both say as much."""
     out, seen = [], {p.same for p in pieces if p.rank < 3}
     for p in pieces:
         if p.rank == 3:
-            left = [cut(q, second.check) for q in new if p.said is not None and q.answers(p)] + [cut(p, first.check)]
+            left = [cut(q) for q in new if p.said is not None and q.answers(p)] + [cut(p)]
             left = [q for q in left if q is not None and q.same not in seen]
             if left:
                 best = max(left, key=lambda q: len(sentences(q.said.text)))
