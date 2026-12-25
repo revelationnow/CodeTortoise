@@ -79,16 +79,17 @@ def _again(answer: Answer, pieces: list[Piece], limit: int) -> str:
 
 def _mend(first: list[Piece], second: list[Piece]) -> list[Piece]:
     """The first answer with each part that had problems replaced by the second's, when that one is better. A part of the
-    second that repeats one already right is passed over: only what was asked for again may change."""
+    second that repeats one already right is passed over: only what was asked for again may change. A true part with a mere
+    slip gives way only to another wording of itself."""
     right = {p.same for p in first if not p.problems}
     pool = [p for p in second if p.said is not None and p.same not in right]
     better: dict[int, Piece] = {}
     todo = [p for p in first if p.problems]
-    for same in (True, False):                              # the same part again first, then one put in its place
+    for again in (True, False):                             # the same part again first, then one put in a wrong one's place
         for p in todo:
-            if id(p) in better:
+            if id(p) in better or not again and p.rank < 3:
                 continue
-            new = next((q for q in pool if q.slot == p.slot and (q.same == p.same) >= same), None)
+            new = next((q for q in pool if (q.answers(p) if again else q.slot == p.slot)), None)
             if new is not None:
                 pool.remove(new)
                 better[id(p)] = new

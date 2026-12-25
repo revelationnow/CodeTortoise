@@ -47,6 +47,11 @@ def test_internal_words_are_our_ids_and_our_names_for_things():
     assert internal_words("An overflow in `thread_start` starts partial writes", "") == []
 
 
+def test_part_of_is_plain_english():
+    assert internal_words("Part of the write goes out, the first part of it", "") == []
+    assert internal_words("See part 2, this part and the parts", "") == ["part", "parts"]
+
+
 def test_a_word_or_id_the_code_uses_is_not_internal():
     for shown in ("thread_start(&w)", "startThread", "DMAThread t;", "THREAD_MAX", "a thread", "pthread_join(t)"):
         assert internal_words("Worker threads are joined by the thread", shown) == []

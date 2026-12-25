@@ -35,7 +35,7 @@ class Coverage(BaseModel):
     id: str                           # "A1"
     kind: Literal["callers", "returns", "reads"]
     about: str                        # the node id of the function or field
-    names: list[str]                  # the names a sentence it covers may use
+    names: list[str]                  # its full name: a sentence it covers has to name it
     text: str
 
 
@@ -44,6 +44,7 @@ class ChapterFacts(BaseModel):
     batch: Batch                      # with its changelists' texts, the authors' own words
     context: str = ""                 # what the review's owner says the change is for
     code: list[Snippet] = Field(default_factory=list)      # C1…: the old and new code of its changes
+    whole: list[str] = Field(default_factory=list)         # the changed functions whose new code is there from end to end
     causes: list[Cause] = Field(default_factory=list)      # E1…
     places: list[Place] = Field(default_factory=list)      # L1…, one of each shape first
     around: list[Snippet] = Field(default_factory=list)    # the lines round each place, under the place's id
@@ -156,10 +157,10 @@ class _Rows:
                 if (path := rel_path(self.x, f.file)) in self.files}
 
 
-def _code(rows: _Rows) -> list[Snippet]:
+def _code(rows: _Rows) -> tuple[list[Snippet], list[str]]:
     """The batch's changes with what is round them: a changed function whole, or its start and the lines near each change
     when it is long; elsewhere a few lines. A function's old code is given only where the batch removes lines of it: else
-    the old code is the new without its added lines."""
+    the old code is the new without its added lines. Also the functions whose new code is whole."""
     keep: dict[tuple[str, Side], set[int]] = defaultdict(set)
     names: dict[tuple[str, Side], list[tuple[int, str]]] = defaultdict(list)
     fns: dict[Side, dict] = {"before": rows.functions("before"), "after": rows.functions("after")}
@@ -178,6 +179,7 @@ def _code(rows: _Rows) -> list[Snippet]:
                     keep[(path, side)].update(range(n - AROUND, n + AROUND + 1))
                 else:
                     touched[inner].add(side)
+    whole: list[str] = []
     for key, sides in touched.items():
         for side in ("before", "after"):
             if key not in fns[side] or side == "before" and side not in sides and key in fns["after"]:
@@ -186,6 +188,7 @@ def _code(rows: _Rows) -> list[Snippet]:
             near = {m for n in rows.mine[(path, side)] if a <= n <= b for m in range(max(a, n - NEAR), min(b, n + NEAR) + 1)}
             if b - a < WHOLE:
                 near = set(range(a, b + 1))
+                whole += [name] * (side == "after")
             elif near:
                 near |= set(range(a, a + HEAD))
             keep[(path, side)] |= near
@@ -204,7 +207,7 @@ def _code(rows: _Rows) -> list[Snippet]:
             held = [name for start, name in sorted(names[(path, side)]) if start <= b and any(
                 e >= a for key, e in ends.items() if fns[side][key][1] == start)]
             out.append(rows.cut(f"C{len(out) + 1}", path, side, a, b, ", ".join(dict.fromkeys(held))))
-    return out
+    return out, whole
 
 
 # ------------------------------------------------------------------ rewritten lines, and what is known of all
@@ -268,8 +271,7 @@ def _covered(x: _Ctx, src: Sources, causes: list[Cause], complete: Collection[st
 
     def add(kind: str, about: str, text: str) -> None:
         if all(a.text != text for a in out):
-            short = names[about].split("::")[-1]
-            out.append(Coverage(id=f"A{len(out) + 1}", kind=kind, about=about, names=[short], text=text))
+            out.append(Coverage(id=f"A{len(out) + 1}", kind=kind, about=about, names=[names[about]], text=text))
     for c in causes:
         if c.node in complete:                             # only a function with a cause has its callers listed
             add("callers", c.node, f"every caller of `{names[c.node]}` outside tests is listed")
@@ -290,9 +292,10 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
     rows = _Rows(x, src, batch, runs)
     offered, unknown = checks
     open_keys = {k.key for k in (*offered, *unknown)}
+    code, whole = _code(rows)
     names = {i: x.label(i) if i in x.im.nodes else i.rsplit("#", 1)[-1] for i in _ids(causes, places)}
     return ChapterFacts(
-        batch=batch, context=context, code=_code(rows), causes=causes, names=names,
+        batch=batch, context=context, code=code, whole=whole, causes=causes, names=names,
         places=[p.model_copy(update={"checks": [k for k in p.checks if k in open_keys]}) for p in places],
         around=[rows.cut(p.id, p.at.path, "after", p.at.line - AROUND, min(p.at.end_line, p.at.line + LONG_CALL) + AROUND)
                 for p in places],

@@ -275,7 +275,8 @@ def _join(uart, cause, place, verdict, text="A long line changes what happens he
 
 def test_a_side_effect_the_arguments_rule_out_is_refused(uart):
     _refused(uart, _join(uart, uart.refused, "logger_flush", "side_effect"), "connection 1", "rule out")
-    assert _check(uart, _join(uart, uart.refused, "logger_flush", "copes"))[1] == []
+    assert _check(uart, _join(uart, uart.refused, "logger_flush", "ignores"))[1] == []
+    assert _check(uart, _join(uart, uart.counted, "logger_flush", "copes"))[1] == []
 
 
 def test_a_cause_that_is_not_about_the_place_is_refused(uart):
@@ -299,9 +300,16 @@ def _changed(uart, place=None, cause=None):
 def test_an_unknown_handling_stays_unknown(uart):
     u = _changed(uart, place={"handling": "unknown"})
     assert "its result is: unknown; don't say how it is handled" in u.asked.text
-    _refused(u, _join(u, u.refused, "logger_write", "unclear", "It checks the result and counts it."), "connection 1", "unknown")
-    _refused(u, _join(u, u.refused, "logger_write", "copes"), "connection 1", "unknown")
-    assert _check(u, _join(u, u.refused, "logger_write", "unclear", "It isn't known how it uses the result."))[1] == []
+    for verdict in ("copes", "ignores", "side_effect"):    # R28: the code writes the sentence, whatever the model says
+        _refused(u, _join(u, u.refused, "logger_write", verdict, "A refused write now counts as a dropped line."),
+                 "connection 1", "unknown")
+    for text in ("It treats `-2` as a failure.", "If a write fails, it checks the result and drops the line."):
+        ch, problems = _check(u, _join(u, u.refused, "logger_write", "unclear", text))
+        assert problems == [] and ch.connections[0].text == \
+            "`logger_write` calls `uart_send` here, but how it handles the result isn't known."
+    _refused(u, {**_now(u, "`logger_write` checks the result."), "connections": []}, "now", "unknown")
+    ruled = _changed(uart, place={"handling": "unknown", "unreachable": [uart.refused]})
+    assert _check(ruled, _join(ruled, uart.refused, "logger_write", "copes"))[1] == []
 
 
 def test_a_value_that_may_be_old_is_not_called_new(uart):
@@ -325,7 +333,6 @@ def test_nobody_without_a_covering_fact_says_in_the_parsed_code(uart):
 @pytest.mark.parametrize("text, cites, flagged", [
     ("Nothing in the parsed code reads `tx`.", None, False), ("Nobody reads `tx`.", "reads", False),
     ("Nobody reads `tx`.", "callers", True),               # a fact about something else
-    ("Nobody checks `uart_send`.", "returns", True),       # old values say nothing about callers
     ("It returns `-2`, and nothing is sent.", None, True), ("It sends nothing.", None, False),
     ("Every caller of `uart_send` gets it.", None, True), ("Every byte is counted.", None, False),
     ("The code that logs is `always`.", None, True)])
@@ -344,6 +351,119 @@ def test_which_absolute_words_need_a_fact(uart, text, cites, flagged):
     ("Nobody calls `f`", "Nobody calls `f`, in the parsed code.")])
 def test_the_limit_is_put_before_the_end_mark(sentence, want):
     assert in_parsed_code(sentence) == want
+
+
+# ------------------------------------------------------------------ claims a fact doesn't bear out
+@pytest.mark.parametrize("text, cites, reason", [
+    ("Every caller of `uart_send` checks the result.", "callers", "bear it out"),
+    ("Nobody checks the result of `uart_send`.", "callers", "bear it out"),
+    ("`uart_send` returns `-2`. Nobody checks it.", "callers", "bear it out"),
+    ("Every caller of `uart_send` ignores the result.", "callers", "bear it out"),
+    ("Each caller checks the result.", None, "bear it out"), ("Both callers check the result.", None, "bear it out"),
+    ("None of them checks the result.", None, "bear it out"), ("Of the callers, none checks the result.", None, "bear it out"),
+    ("No caller handles the refusal.", None, "bear it out"),
+    ("Nothing reads `tx` or `errors`.", "reads", "is one"), ("There is nothing that reads `errors`.", None, "is one"),
+    ("Nobody reads `errors` after `uart_send` adds to it.", "callers", "is one"),
+    ("Nothing in the parsed code reads `errors`.", None, "is one"), ("Nobody calls `uart_send`.", "callers", "is one"),
+    ("`uart_send` is never called again.", "callers", "is one"),
+    ("Nobody else calls `uart_send`, not even a test.", "callers", "tests")])
+def test_a_claim_the_listed_places_contradict_is_refused(uart, text, cites, reason):
+    _refused(uart, _now(uart, text, [uart.a[cites]] if cites else None), "now", reason)
+
+
+def test_a_claim_about_every_caller_stands_when_the_whole_list_bears_it_out(uart):
+    places = [p.model_copy(update={"handling": "ignored"}) if p.label == "logger_write" else p for p in uart.f.places]
+    f = uart.f.model_copy(update={"places": places})
+    u = SimpleNamespace(**{**vars(uart), "f": f, "asked": prompt(f)})
+    text = "Every caller of `uart_send` ignores the result."
+    for cites, flagged in (("callers", False), ("returns", True), ("reads", True)):        # that the list is whole is cited
+        problems = _check(u, {"now": {"text": text, "cites": [u.a[cites]]}, "before": _good(u)["before"]})[1]
+        assert [p.absolute for p in problems] == [True] * flagged
+
+
+@pytest.mark.parametrize("text, cites, flagged", [
+    ("None of the bytes go out.", None, True), ("A long write is refused, with nothing reading the count.", None, True),
+    ("There is nothing to undo.", None, True), ("It does nothing for a long write.", None, False),
+    ("It told them nothing.", None, False), ("Nobody checks `len`.", None, True), ("Nobody uses `tx`.", "reads", True),
+    ("Nobody outside tests reads `tx`.", "reads", False), ("Nobody else calls `uart_send` or `uart_errors`.", "callers", True),
+    ("Nobody except `logger_write` calls `uart_send`.", "callers", True)])
+def test_other_words_for_everyone_need_a_fact_too(uart, text, cites, flagged):
+    _, problems = _check(uart, _now(uart, text, [uart.a[cites]] if cites else None))
+    assert [p.absolute for p in problems] == [True] * flagged, problems
+
+
+def test_a_fact_about_a_name_of_another_scope_covers_nothing(uart):
+    f = uart.f.model_copy(deep=True)
+    f.names |= {"Nt": "Tx::reset", "Nr": "Rx::reset"}
+    f.covered.append(Coverage(id="A4", kind="callers", about="Nt", names=["Tx::reset"],
+                              text="every caller of `Tx::reset` outside tests is listed"))
+    u = SimpleNamespace(**{**vars(uart), "f": f, "asked": prompt(f)})
+    for name, flagged in (("Rx::reset", True), ("reset", True), ("Tx::reset", False)):
+        assert [p.absolute for p in _check(u, _now(u, f"Nobody calls `{name}`.", ["A4"]))[1]] == [True] * flagged
+
+
+def test_always_and_never_stand_about_code_that_is_shown(uart):
+    for text in ("`uart_send` always returned 0.", "The loop never starts for a long write."):
+        assert _check(uart, _now(uart, text))[1] == []
+    assert _check(uart, _join(uart, uart.refused, "logger_flush", "ignores", "`logger_flush` always sends 1 byte."))[1] == []
+    for text in ("Callers never learn why.", "`Uart::errors` is never reset.", "`logger_write` always returns `-1`."):
+        assert [p.absolute for p in _check(uart, _now(uart, text))[1]] == [True], text
+    m = _many(0, rows=100)
+    m.f.whole = []                                         # a long function, of which only some lines are there
+    u = SimpleNamespace(f=m.f, asked=prompt(m.f))
+    assert [p.absolute for p in _check(u, {"now": {"text": "`f` never waits.", "cites": ["E1"]}})[1]] == [True]
+
+
+def test_a_question_claims_nothing(uart):
+    for text in ("Should a refused write always stop the program?", "Is it fine that nobody is told about a dropped line?"):
+        q = [{"text": text, "checks": [uart.k["confirm"]], "cites": []}]
+        ch, problems = _check(uart, _with(uart, questions=q))
+        assert (ch.questions[0].text, problems) == (text, [])
+    q = [{"text": "Nobody checks the count. Is that fine?", "checks": [uart.k["confirm"]], "cites": []}]
+    assert [p.absolute for p in _check(uart, _with(uart, questions=q))[1]] == [True]
+
+
+def test_the_new_value_was_not_returned_before(uart):
+    bad = {"text": "`uart_send` always returned `-2` for long writes.", "cites": [uart.a["returns"]]}
+    _refused(uart, _with(uart, before=bad), "before", "never was")
+    _refused(uart, _now(uart, "Before, `uart_send` returned -2 for long writes."), "now", "never was")
+    assert _check(uart, _now(uart, "Before, `uart_send` never returned `-2`."))[1] == []
+
+
+def test_a_number_has_to_be_shown_or_be_a_small_count(uart):
+    for text, bad in (("Writes longer than 128 bytes fail.", "128"), ("It returns -3.", "-3"), ("It returns 2 or -1.", None),
+                      ("With 65 bytes it returns `-2`.", "65"), ("Seven places see it.", "Seven"), ("Four places see it.", None),
+                      ("More than 0x40 bytes fail.", None), ("More than 0x41 bytes fail.", "0x41"), 
+                      ("It sends 1,000 bytes.", "1,000"), ("CL 101 stops at 64.", None)):
+        problems = _check(uart, _now(uart, text))[1]
+        assert [p.reason for p in problems] == ([f"says {bad}, a number the facts don't show"] if bad else []), text
+
+
+def test_ignores_and_copes_are_held_to_what_the_effect_is(uart):
+    _refused(uart, _join(uart, uart.tally, "logger_flush", "ignores"), "connection 1", "not a change of it")
+    _refused(uart, _join(uart, uart.counted, "logger_write", "copes"), "connection 1", "nothing listed shows")
+    _refused(uart, _join(uart, uart.counted, "uart_errors", "copes"), "connection 1", "nothing listed shows")
+    _refused(uart, _join(uart, uart.refused, "logger_flush", "copes"), "connection 1", '"ignores", also when')      # R27
+
+
+def test_newness_is_checked_whatever_is_cited(uart):
+    u = _changed(uart, cause={"new_value": False})
+    for text in ("A long write returns a new error, `-2`.", "Callers see `-2` for the first time.",
+                 "`uart_send` gives back a new result."):
+        _refused(u, _now(u, text, ["C2"]), "now", "returned before")
+
+
+def test_code_names_outside_backticks_are_checked(uart):
+    for name in ("HalReset", "halReset", "Uart.reset"):
+        _refused(uart, _now(uart, f"It calls {name} now."), "now", name)
+    assert _check(uart, _now(uart, "It is in uart.c, on part of the path."))[1] == []
+
+
+def test_people_can_be_cited_but_prove_nothing_alone(uart):
+    assert "D1 | CL 101, in its author's words:" in uart.asked.text and "D1" in uart.asked.ids
+    gap = [{"text": "The author doesn't say why.", "cites": ["D1"]}]
+    assert _check(uart, _with(uart, unknown=gap))[1] == []
+    _refused(uart, _now(uart, "It counts.", ["D1"]), "now", "prove nothing")
 
 
 def test_sentences_do_not_end_inside_code_or_a_quotation():
@@ -369,6 +489,21 @@ def test_a_retry_replaces_only_the_failed_parts(uart):
     good = _good(uart)
     assert ch.now.text == good["now"]["text"]
     assert [c.text for c in ch.connections] == [c["text"] for c in good["connections"]] and ch.dropped == []
+
+
+def test_a_slip_of_style_never_gives_way_to_another_connection_or_question(uart):
+    good = _good(uart)
+    slip = {**good["connections"][0], "text": "This branch simply could not run before."}
+    first = _with(uart, connections=[slip], questions=[{**good["questions"][0], "text": "Should it simply exit?"}])
+    ch, _, _ = _write(uart, first, {"connections": [good["connections"][2]], "questions": [
+        {"text": "Is the count shown?", "checks": [uart.k["reader"]], "cites": []}]})
+    assert [c.text for c in ch.connections] == [slip["text"]] and [q.text for q in ch.questions] == ["Should it simply exit?"]
+    ch, _, _ = _write(uart, first, {"connections": [good["connections"][0]], "questions": good["questions"]})
+    assert [c.text for c in ch.connections] == [good["connections"][0]["text"]]     # its own rewording is taken
+    assert [q.text for q in ch.questions] == [good["questions"][0]["text"]]
+    wrong = _with(uart, connections=[{**slip, "place": "L99"}])
+    ch, _, _ = _write(uart, wrong, {"connections": [good["connections"][2]]})
+    assert [c.text for c in ch.connections] == [good["connections"][2]["text"]]     # a wrong one may be replaced
 
 
 def test_a_worse_second_answer_does_not_cost_the_first(uart):
@@ -467,6 +602,65 @@ def test_what_is_cut_goes_in_order():
     assert 2 in n
 
 
+def _short_snippets(n, rows=3):
+    """`n` changes of one line each."""
+    return [Snippet(id=f"C{i}", path=f"drivers/some/file_{i % 50}.c", side="after", first=i * 9, rows=[f"r{i}_{k};" for k in
+                                                                                                      range(rows)],
+                    cls=[1] * rows, changed=[i * 9 + 1], label=f"some_function_{i}") for i in range(1, n + 1)]
+
+
+def test_many_small_changes_share_the_room_and_the_rest_is_counted():
+    m = _many(0)
+    f = m.f.model_copy(update={"code": _short_snippets(2000)})
+    asked = prompt(f)
+    listed = {i for i in asked.ids if i[0] == "C"}
+    lines = re.findall(r"^ *\d+ \+ \| r(\d+)_1;$", asked.text, re.M)
+    assert len(asked.text) <= 153600 and len(listed) > 1000
+    assert {f"C{i}" for i in lines} == listed == {f"C{i}" for i in range(1, len(listed) + 1)}
+    left = 2000 - len(listed)
+    assert asked.left_out == [f"{left} more changed lines", f"{left} more excerpts of the changed code"]
+    _, problems = check_answer(Answer.model_validate({"now": {"text": "It ends.", "cites": ["C2000"]}}), f, asked)
+    assert "C2000" in problems[0].reason
+
+
+def test_no_mix_of_facts_takes_more_than_the_limit():
+    rng = random.Random(8)
+    for _ in range(150):
+        m = _many(rng.choice([0, 3, 200]), rng.choice([("ignored",), ("a", "b", "c")]), rng.randint(1, 150))
+
+        def many():
+            return rng.choice([0, 1, 30, 600])
+        long = "w" * rng.randint(1, 400)
+        cause = m.f.causes[0]
+        f = m.f.model_copy(update={
+            "code": rng.choice([m.f.code, [*m.f.code, *_short_snippets(many(), rng.randint(3, 40))]]),
+            "covered": [Coverage(id=f"A{i}", kind="reads", about="N1", names=["f"], text=f"{long} {i}") for i in range(many())],
+            "rewritten": [long] * many(), "context": rng.choice(["", "\n".join([long] * 40), "a\n" * 3000]),
+            "offered": [Check(key=f"r|{i}", kind="result", path=f"u{i}.c", line=i, text=long) for i in range(many())],
+            "unknown": [Check(key=f"t|{i}", kind="untested", text=long) for i in range(many())],
+            "causes": [cause.model_copy(update={"id": f"E{i}", "when": long}) for i in range(1, many() + 2)],
+            "batch": m.f.batch.model_copy(update={"title": long, "cls": [BatchCl(cl=i, author_text=rng.choice([long, "b\n" * 900]))
+                                                                        for i in range(many())]})})
+        limit = rng.randint(14000, 160000)
+        asked = prompt(f, limit)
+        assert len(asked.text) <= limit
+        rows = re.findall(r"^ *\d+ (?:\+|-)(?: CL \d+)? \|", asked.text, re.M)
+        gone = sum(int(t.split()[0]) for t in asked.left_out if "changed line" in t)
+        assert gone + len(rows) >= sum(len(s.changed) for s in f.code)
+        assert {i for i in asked.ids if i[0] == "C"} == set(re.findall(r"^(C\d+) \| (?:NEW|OLD)", asked.text, re.M))
+
+
+def test_what_people_wrote_is_cut_only_as_far_as_it_has_to_be():
+    m = _many(0)
+    m.f.batch.cls[0].author_text, m.f.context = "a " * 500, "b " * 500
+    whole = prompt(m.f)
+    assert "…" not in whole.text.split("WHAT PEOPLE", 1)[1].split("CODE OF", 1)[0] and {"D1", "D2"} <= whole.ids
+    limit = 16000
+    said = prompt(m.f, limit).text.split("WHAT PEOPLE", 1)[1].split("CODE OF", 1)[0]
+    room = (limit - len(whole.text.split("THE BATCH", 1)[0]) - 1200) // 5
+    assert "…" in said and room * .8 < len(said) < room + 200
+
+
 def test_places_not_opened_are_folded_with_the_unlike_ones_first():
     m = _many(9, ("ignored", "ignored", "stored"))
     u = SimpleNamespace(f=m.f, asked=prompt(m.f))
@@ -557,7 +751,9 @@ JUNK = [None, 7, "", "text", [], {}, ["E1"], {"text": 3}, True]
 
 def _hostile(rng, u):
     ids = [*sorted(u.asked.ids), "E99", "L0", "K77", "A9", "", "uart.c", 5, None]
-    words = ["`uart_send`", "`uart_reset`", "nobody", "always", "It returns `-2`.", "just", "the story", "E1", "(E2)", "`", '"',
+    words = [*["stops. Nobody else calls `uart_send`.", "stops. Nothing reads `tx`."] * 4,
+             "none", "`tx`", "calls", "reads", "99 bytes", "-7", "4",
+             "`uart_send`", "`uart_reset`", "nobody", "always", "It returns `-2`.", "just", "the story", "E1", "(E2)", "`", '"',
              "stops.", "Every caller", "new error", "CL 101", "CL 7", "uart_nope", "\n", "<b>", "?", "ignores the result", "never."]
 
     def text():
@@ -587,7 +783,7 @@ def test_a_hostile_answer_never_gets_through(split, demo):
     f, offered, gaps = uart.f, {k.key for k in uart.f.offered}, {k.key for k in uart.f.unknown}
     of_all = {a.id for a in f.covered if a.kind != "returns"}
     assert offered and gaps
-    kept = 0
+    kept = covered = 0
     for _ in range(1000):
         ch, _, llm = _write(uart, _hostile(rng, uart), _hostile(rng, uart))
         assert Chapter.model_validate_json(ch.model_dump_json()) == ch and len(llm.prompts) <= 2
@@ -608,9 +804,16 @@ def test_a_hostile_answer_never_gets_through(split, demo):
         for p in (*mine, *ch.connections, *ch.questions):
             assert p.text and not re.search(r"uart_reset|uart_nope|CL 7|story|\bE1\b", p.text) and p.text.count("`") % 2 == 0
             for s in sentences(re.sub('"[^"]*"|`[^`]*`', "x", p.text)):
-                if re.search(r"\b(nobody|every caller)\b", s, re.I):
+                if re.search(r"\b(nobody|none|every caller)\b", s, re.I) and not s.endswith("?"):
                     assert "in the parsed code" in s or set(p.cites) & of_all
+                assert not re.search(r"\b99\b|-7", s)
+            for s in sentences(p.text):                    # a cited fact has to be about what the sentence names
+                if (claim := re.search(r"^(Nobody else calls `uart_send`|Nothing reads `tx`)\.$", s)):
+                    want = "uart_send` outside" if "calls" in claim.group() else "reads `Stats::tx`"
+                    assert any(want in a.text for a in f.covered if a.id in p.cites)
+                    covered += 1
         kept += len(mine) + len(ch.connections)
+    assert covered > 5
     assert kept > 1000                                     # the checks refuse what is wrong, not everything
 
 

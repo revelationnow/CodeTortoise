@@ -305,7 +305,7 @@ def test_a_line_with_no_known_changelist_adds_none():
 
 # ------------------------------------------------------------------ words
 @pytest.mark.parametrize("title, word", [("Story S1", "Story"), ("Changes of P1", "P1"), ("Two flows are joined", "flows"),
-                                         ("First part of the driver", "part"), ("E3 and T2 are set", "E3")])
+                                         ("The driver, part 2", "part"), ("E3 and T2 are set", "E3")])
 def test_reader_text_and_titles_have_no_internal_words(title, word):
     s = _change(3)
     llm = ScriptedLlm(lambda system, user: _answer((title, ["P1", "P2", "P3"])))

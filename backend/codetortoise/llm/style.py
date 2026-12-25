@@ -29,7 +29,7 @@ _NOT_VERBS = {"the", "a", "an", "this", "that", "these", "those", "it", "its", "
 # our names for things, which a reader never sees (spec 2026-12-24-guided-read §1), and the ids of our lists
 _OURS = {"thread": "thread", "threads": "thread", "story": "story", "stories": "story", "piece": "piece",
          "pieces": "piece", "flow": "flow", "flows": "flow", "part": "part", "parts": "part"}
-_INTERNAL = re.compile(r"\b(?:[SPTXEL]\d+|(?i:" + "|".join(_OURS) + r"))\b")
+_INTERNAL = re.compile(r"\b(?:[SPTXEL]\d+|(?i:" + "|".join(_OURS) + r"))\b(?!(?<=[Pp]art) of\b)")    # "part of" is plain English
 _TOKEN = re.compile(r"\w+")
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")          # the words of an identifier: DMAThread_start
 
