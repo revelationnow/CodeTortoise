@@ -3,10 +3,12 @@ threads that change it and the impact edges that cross into or out of it. Rules 
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Iterator
 from fnmatch import fnmatch
 
 from codetortoise.board import _layer_name
 from codetortoise.design import Component
+from codetortoise.impact import Edge
 from codetortoise.reading import rel_path
 
 MAX_CROSSING = 3          # sentences per block
@@ -36,6 +38,16 @@ def _names(x, nids) -> str:
     return head + (f" and {len(names) - NAMES} more" if len(names) > NAMES else "")
 
 
+def crossing_edges(x, node_comp: dict[str, str]) -> Iterator[tuple[Edge, str, str]]:
+    """The calls, reads and writes between two components that have changed code at one end, with both components."""
+    for e in x.im.edges:
+        if e.status == "removed" or e.kind not in _CROSSING_KINDS or (e.src not in x.changed and e.dst not in x.changed):
+            continue
+        a, b = node_comp.get(e.src), node_comp.get(e.dst)
+        if a is not None and b is not None and a != b:
+            yield e, a, b
+
+
 def build_components(x, ss, r, per, rules=None, details=None) -> tuple[list[Component], dict[str, str]]:
     """The components holding the change's files, highest layer first, and every node's component. An edge crosses
     when its ends sit in two components and one end is changed code; its sentence goes on its source's block when that
@@ -59,12 +71,7 @@ def build_components(x, ss, r, per, rules=None, details=None) -> tuple[list[Comp
             node_comp[nid] = comp
     groups: dict[tuple[str, str, str], set[str]] = {}       # (kind, block, the shared end) -> the other ends
     counted: set[str] = set()
-    for e in x.im.edges:
-        if e.status == "removed" or e.kind not in _CROSSING_KINDS or (e.src not in x.changed and e.dst not in x.changed):
-            continue
-        a, b = node_comp.get(e.src), node_comp.get(e.dst)
-        if a is None or b is None or a == b:
-            continue
+    for e, a, b in crossing_edges(x, node_comp):
         counted.update((a, b))
         home = a if a in files else b if b in files else None
         if home is None:

@@ -1,5 +1,6 @@
 """The checks on a chapter a model wrote (spec 2026-12-24-guided-read §5.3, §5.4, §7). Each part of the answer stands or
-falls alone. What the model leaves out is added by rules: every open check, every place, and what isn't known."""
+falls alone. What the model leaves out is added by rules: every open check, every place, and what isn't known. The rules
+on what a text may say (`Checker`) hold for the read's opening too."""
 from __future__ import annotations
 
 import re
@@ -37,12 +38,13 @@ from codetortoise.reading import Check
 MAX_CONNECTIONS = 4
 MAX_QUESTIONS = 3
 MAX_UNKNOWN = 3
-SENTENCES = {"before": 4, "now": 4, "connection": 3, "question": 2, "unknown": 2}
+SENTENCES = {"before": 4, "now": 4, "connection": 3, "question": 2, "unknown": 2, "headline": 1, "whole": 4, "system": 2,
+             "pass": 1}
 VERDICTS = ("copes", "ignores", "side_effect", "unclear")
 QUOTED_WORDS = 3                      # a quotation of this many words has to be one
 _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
-Slot = Literal["before", "now", "connection", "question", "unknown"]
+Slot = Literal["before", "now", "connection", "question", "unknown", "headline", "whole", "system", "pass"]
 
 
 # ------------------------------------------------------------------ the answer
@@ -62,6 +64,11 @@ class _Said(BaseModel):               # a wrong type in any of these costs that 
     text: Text = ""
     cites: Ids = Field(default_factory=list)
 
+    @property
+    def key(self) -> tuple:
+        """What makes an entry of another answer this one again."""
+        return (self.text,)
+
 
 class _Connection(_Said):
     cause: Text = ""
@@ -69,9 +76,17 @@ class _Connection(_Said):
     verdict: Annotated[Text, WithJsonSchema({"type": "string", "enum": list(VERDICTS)})] = ""
     checks: Ids = Field(default_factory=list)
 
+    @property
+    def key(self) -> tuple:
+        return self.cause, self.place
+
 
 class _Question(_Said):
     checks: Ids = Field(default_factory=list)
+
+    @property
+    def key(self) -> tuple:
+        return tuple(sorted(set(self.checks))) or super().key
 
 
 def _one(v: Any) -> Any:
@@ -113,20 +128,27 @@ class Piece:
     @property
     def same(self) -> tuple:
         """What makes a part of another answer this one again."""
-        if isinstance(self.said, _Connection):
-            return self.slot, self.said.cause, self.said.place
-        if isinstance(self.said, _Question) and self.said.checks:
-            return self.slot, *sorted(set(self.said.checks))
-        return self.slot, self.said.text if self.said is not None else ""
+        return (self.slot, *(self.said.key if self.said is not None else ("",)))
+
+    @property
+    def why(self) -> str:
+        """What keeps it out of the read."""
+        return f"{self.name}: " + "; ".join(q.reason for q in self.problems if not q.style and not q.absolute)
+
+    @property
+    def text(self) -> str:
+        """Its text as the reader sees it: the sentences with an absolute word nothing covers are limited to the parsed code."""
+        if not self.uncovered:
+            return self.said.text
+        return " ".join(in_parsed_code(s) if i in self.uncovered else s for i, s in enumerate(sentences(self.said.text)))
 
     def answers(self, other: Piece) -> bool:
         """Whether this is another wording of a part: the same effect and place, the same checks, else the same facts."""
         if self.slot != other.slot or self.said is None or other.said is None:
             return self.slot == other.slot
-        if self.slot in ("before", "now") or self.same == other.same:
+        if self.slot in ("before", "now", "headline", "whole") or self.same == other.same:
             return True
-        return not isinstance(self.said, _Connection) and not getattr(self.said, "checks", ()) and \
-            not getattr(other.said, "checks", ()) and set(self.said.cites) == set(other.said.cites)
+        return all(s.key == (s.text,) for s in (self.said, other.said)) and set(self.said.cites) == set(other.said.cites)
 
 
 # ------------------------------------------------------------------ what was shown
@@ -136,8 +158,8 @@ _QUOTE = re.compile(r'"[^"]*"|“[^”]*”')
 # words only code has: uart_send, Uart::errors, HalReset, halReset, Uart.reset
 _JOINED = re.compile(r"\w*[^\W_]_\w+|\w+(?:(?:::|->)\w+)+|\b[a-z]+[A-Z]\w*|\b(?:[A-Z][a-z0-9]+){2,}\b"
                      r"|\b[^\W\d]\w+(?:\.[^\W\d]\w+)+")
-_LISTED_ID = re.compile(r"[ACDEKL]\d+")
-_ASIDE = re.compile(r"\s*[(\[]((?:[ACDEKL]\d+)(?:(?:,| and|, and|;)\s*[ACDEKL]\d+)*)[)\]]")
+_LISTED_ID = re.compile(r"[A-Z]\d+")                    # only one the prompt lists counts as ours
+_ASIDE = re.compile(r"\s*[(\[]((?:[A-Z]\d+)(?:(?:,| and|, and|;)\s*[A-Z]\d+)*)[)\]]")
 _CL = re.compile(r"\bCLs?\s*#?(\d+)", re.I)
 
 
@@ -195,7 +217,9 @@ class Shown:
 
 
 # ------------------------------------------------------------------ one part
-class _Checker:
+class Checker:
+    """Holds each part of an answer against the facts and against what the prompt showed."""
+
     def __init__(self, facts: ChapterFacts, asked: Asked):
         self.facts, self.asked, self.shown = facts, asked, Shown(asked)
         self.keys = {i: k for i, k in check_ids(facts).items() if i in asked.ids}
@@ -242,6 +266,10 @@ class _Checker:
         if p.slot in ("before", "now") and said.cites and all(i[0] in "KD" for i in said.cites):
             self.wrong(p, "cites only open checks and people's words, which prove nothing")
         cause = self.connection(p, said) if isinstance(said, _Connection) else None
+        self.prose(p, cause)
+
+    def prose(self, p: Piece, cause: Cause | None = None) -> None:
+        """What holds for any text a reader sees: its words, its style, and what each sentence claims."""
         self.words(p, p.said)
         for i, s in enumerate(sentences(p.said.text)):
             self.unknown_result(p, s)
@@ -447,17 +475,10 @@ def _value(code: str) -> str:
 
 def read(out: Answer, facts: ChapterFacts, asked: Asked) -> list[Piece]:
     """The parts of an answer, each checked on its own."""
-    return _Checker(facts, asked).pieces(out)
+    return Checker(facts, asked).pieces(out)
 
 
 # ------------------------------------------------------------------ the chapter
-def _limited(p: Piece) -> str:
-    """A part's text, its uncovered absolute sentences limited to the parsed code."""
-    if not p.uncovered:
-        return p.said.text
-    return " ".join(in_parsed_code(s) if i in p.uncovered else s for i, s in enumerate(sentences(p.said.text)))
-
-
 def _explains(k: Check, cause: Cause, place: Place, via: Place | None) -> bool:
     """Whether an open check is about what a connection joins. One that isn't stays listed on its own, so that a
     connection can't hide it."""
@@ -485,9 +506,9 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
     said = 0
     for p in pieces:
         if p.rank == 3:
-            ch.dropped.append(f"{p.name}: " + "; ".join(q.reason for q in p.problems if not q.style and not q.absolute))
+            ch.dropped.append(p.why)
             continue
-        s, text, cites = p.said, _limited(p), list(dict.fromkeys(p.said.cites))
+        s, text, cites = p.said, p.text, list(dict.fromkeys(p.said.cites))
         if p.slot in ("before", "now"):
             setattr(ch, p.slot, Said(text=text, cites=cites))
         elif p.slot == "connection":

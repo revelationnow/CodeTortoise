@@ -1,4 +1,4 @@
-"""Command line: serve, index, review (headless), stories-check, fixture-demo."""
+"""Command line: serve, index, review (headless), stories-check, guided-read, fixture-demo."""
 from __future__ import annotations
 
 import argparse
@@ -89,6 +89,20 @@ def cmd_stories_check(args) -> int:
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 1
+
+
+def cmd_guided_read(args) -> int:
+    from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
+    svc = _workspace(args, args.review).svc
+    try:
+        if args.dry_run:
+            dry_run(svc, args.review)
+        else:
+            print("\n".join(["", *summary(build_read(svc, args.review, fresh=args.fresh))]))
+    except ReadFailed as e:
+        print(f"guided-read: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def cmd_llm_log(args) -> int:
@@ -230,6 +244,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("review", type=int)
     s.add_argument("--runs", type=int, default=3)
     s.set_defaults(fn=cmd_stories_check)
+    s = sub.add_parser("guided-read", help="explain a finished review: its changes in batches, a chapter for each, and an "
+                                           "opening (a trial: no page shows it yet)")
+    s.add_argument("--config", required=True)
+    s.add_argument("--workspace", help="the workspace's name (default: the review's)")
+    s.add_argument("review", type=int)
+    s.add_argument("--fresh", action="store_true", help="ask again also for what an earlier read answered")
+    s.add_argument("--dry-run", action="store_true", help="send nothing: print the change's parts and what a read would send")
+    s.set_defaults(fn=cmd_guided_read)
     s = sub.add_parser("llm-log", help="print a review's logged AI requests, and write them out as JSON files")
     s.add_argument("--config", required=True)
     s.add_argument("review", type=int)

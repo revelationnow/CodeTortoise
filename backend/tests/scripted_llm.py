@@ -71,3 +71,72 @@ def design_answer(user: str) -> dict:
             "walks": [{"id": w, "title": f"Case {i} of the change", "lead": "It follows the call to where the change "
                        "lands."} for i, w in enumerate(re.findall(r"^(W\d+) \| ", user, re.M), 1)],
             "conditions": [{"id": g, "false_case": "Writes that fit"} for g in re.findall(r"^(G\d+) \| ", user, re.M)]}
+
+
+READ_TITLES = ["Long writes are refused and counted", "The UART struct grows, and registers become unsigned",
+               "The logger gets a level", "The engine steps by 3, not 2"]
+
+
+def read_step(user: str) -> str:
+    """Which call of the guided read a prompt is: "batches", "opening", or the title of the batch to explain."""
+    import re
+    if user.startswith("Group the changes"):
+        return "batches"
+    m = re.search(r"^THE BATCH: (.*)$", user, re.M)
+    return m.group(1) if m else "opening"
+
+
+def read_answer(system: str, user: str) -> dict:
+    """The mockup's guided read of the demo's changelists 101 to 105 (spec 2026-12-24-guided-read), every id looked up in
+    the prompt."""
+    import re
+
+    def one(pattern: str) -> str:
+        return re.search(pattern, user, re.M).group(1)
+    step = read_step(user)
+    if step == "batches":
+        items: dict[str, list[str]] = {t: [] for t in reversed(READ_TITLES)}      # not in reading order
+        for pid, row in re.findall(r"^ *([PX]\d+) \| (.*)$", user, re.M):
+            k = 0 if "uart_send" in row else 3 if "engine" in row else 2 if "logger" in row else 1
+            items[READ_TITLES[k]].append(pid)
+        return {"batches": [{"title": t, "items": i} for t, i in items.items()]}
+    if step == READ_TITLES[0]:
+        tally, counted, refused = one(r"^(E\d+) .*`st->tx\+\+`"), one(r"^(E\d+) .*`\*err \+= 1`"), one(r"^(E\d+) .*`return -2`")
+        at = {name: one(rf"^(L\d+) \| `{name}` calls") for name in ("logger_write", "logger_flush", "main")}
+        return {"before": {"text": "`uart_send` pushed out every byte it was given, and always returned 0. Callers could "
+                                   "check the result, but it told them nothing.",
+                           "cites": ["C1", one(r"^(A\d+) \| before this change")]},
+                "now": {"text": "A write longer than 64 bytes sends nothing at all. It adds 1 to `errors` and returns `-2`. "
+                                "Shorter writes go out as before, and each byte is tallied.",
+                        "cites": [counted, refused, tally]},
+                "connections": [
+                    {"cause": refused, "place": at["logger_write"], "verdict": "copes", "checks": [],
+                     "text": "This branch could not run before. Now a long line is dropped whole and counted."},
+                    {"cause": refused, "place": at["logger_flush"], "verdict": "ignores",
+                     "checks": [one(r"^(K\d+) \| Result")], "text": "It always sends 1 byte, so it can't get `-2`."},
+                    {"cause": counted, "place": at["main"], "verdict": "side_effect",
+                     "checks": [one(r"^(K\d+) \| Unchanged reader")],
+                     "text": "A refused write now makes the program exit with an error."}],
+                "questions": [{"text": "Should one long log line make the whole program exit with an error?",
+                               "checks": [one(r"^(K\d+) \| Not judged")], "cites": []}],
+                "unknown": [{"text": "The author doesn't say why the limit is 64.", "cites": [refused]}]}
+    if step in READ_TITLES:
+        k = READ_TITLES.index(step)
+        before = ("Register numbers were signed.", "The logger had no level.", "`step` added 2.")[k - 1]
+        now = ("`Uart` gains `flags`, and `hal_write` takes an `unsigned reg`.", "`logger_init` sets `level` to 2, and "
+               "`logger_level` reads it back.", "Each step adds 3.")[k - 1]
+        return {"before": {"text": before, "cites": ["C1"]}, "now": {"text": now, "cites": ["C1"]}, "connections": [],
+                "questions": [], "unknown": []}
+    ids = re.findall(r"^(B\d+) \| ", user, re.M)
+    part = {name: one(rf"^(M\d+) \| {name} \|") for name in ("app", "service", "driver", "hal")}
+    return {"headline": {"text": "Sending over 64 bytes to the UART now fails, and the failure is counted",
+                         "cites": ids[:1]},
+            "whole": {"text": "The first batch changes behavior that the logger and the program's exit status depend on. The "
+                              "rest widen a struct, set a log level, and change one step size.", "cites": ids},
+            "systems": [{"component": part["app"], "text": "Logs a line, then exits with the UART's error count."},
+                        {"component": part["service"], "text": "Passes text on, and counts the lines it couldn't send."},
+                        {"component": part["driver"], "text": "Pushes bytes out one at a time."},
+                        {"component": part["hal"], "text": "Writes the control and status registers."}],
+            "passes": [{"src": part["app"], "dst": part["service"], "text": "sets it up"},
+                       {"src": part["service"], "dst": part["driver"], "text": "sends bytes"},
+                       {"src": part["driver"], "dst": part["hal"], "text": "sets a register"}]}

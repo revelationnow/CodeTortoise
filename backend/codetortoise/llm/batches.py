@@ -409,6 +409,19 @@ def make_batches(llm: LlmClient | None, ledger: Ledger | None, rid: int | None, 
     return _batches(groups, parts, runs, reach, cls_text), notes
 
 
+def by_story(parts: list[Part], ss: StorySet, runs: list[Run], reach: dict[str, set[str]], uses: set[tuple[str, str]],
+             cls_text: dict[int, str]) -> list[Batch]:
+    """The batches as if each story were one, and what no story holds the last: a guess to measure a read by, before a
+    model groups the change."""
+    by_id = {p.id: p for p in parts}
+    held: dict[str | None, list[str]] = defaultdict(list)
+    for p in sorted(parts, key=lambda p: _nat(p.id)):
+        held[p.story if p.story in {s.id for s in ss.stories} else None].append(p.id)
+    left = held.pop(None, [])
+    groups = [(_rule_title(ids, by_id), ids) for ids in held.values()] + ([(OTHER, left)] if left else [])
+    return _batches(order(_fold(groups, parts, runs, reach), uses, reach), parts, runs, reach, cls_text)
+
+
 def _again(answer: Answer, problems: list[str], limit: int) -> str:
     """What the retry adds to the prompt: the answer and its problems, each within an eighth of `limit`."""
     room, told = limit // 8, []

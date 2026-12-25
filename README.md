@@ -345,9 +345,10 @@ Sign-in is per Perforce server. With workspaces on several servers, the sign-in 
 and the menu under your name lists each sign-in ("`<server>` as `<user>`") with **Sign in to another server**. A link to
 a review on a server you aren't signed in to asks you to sign in there, then opens the review.
 
-On the command line, `index`, `review`, `stories-check` and `check-parse` take `--workspace NAME`; without it they use
-the workspace in `tortoise.yaml`, or the only one there is (`stories-check` uses its review's workspace). `serve` also
-starts from a file without a `workspace:` section when its data folder already holds a workspace.
+On the command line, `index`, `review`, `stories-check`, `guided-read` and `check-parse` take `--workspace NAME`; without
+it they use the workspace in `tortoise.yaml`, or the only one there is (`stories-check` and `guided-read` use their
+review's workspace). `serve` also starts from a file without a `workspace:` section when its data folder already holds a
+workspace.
 
 Upgrading a single-workspace server: the first start on its data folder gives the existing reviews and shared-sink marks
 to the workspace in `tortoise.yaml`, ends the old sign-ins (everyone signs in again), and rebuilds that workspace's
@@ -565,6 +566,35 @@ Every call is recorded and checked against `llm.budget` before it is made. On th
 200** in the `⋯` menu opens the review's usage (by person, by purpose, every call); the owner raises the review's budget
 there. Once 90% of the budget is used, an **AI 180/200** pill in the header opens it too. The Health page shows the
 limits and today's total.
+
+### Guided read (a trial)
+
+`codetortoise guided-read` explains a finished review: its changes grouped into batches that each serve one purpose, a
+chapter for each batch (what the code did, what it does now, and what that means for the code around it), and an opening
+for the whole. It is a trial: the command stores the result with the review and prints a summary, and no page shows it
+yet. The review must have run with its analysis, not as changes only.
+
+```bash
+uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --dry-run   # sends nothing: the parts, and an estimate
+uv run --project backend codetortoise guided-read --config tortoise.yaml 12
+```
+
+It sends the changed code and the code that uses it to the strong model, or to `llm` when that is the only one. Each call
+counts against `llm.budget.tier1_per_review`: one for the batches, one a batch, one for the opening, and one more for each
+answer that has to be put right. When the budget is spent, the batches that reach least stay unexplained. Answers are kept
+with the review, so running it again asks only about what changed; `--fresh` asks for everything again. With the Anthropic
+Messages API:
+
+```yaml
+llm:
+  strong:
+    base_url: "https://api.anthropic.com/v1"
+    model: "claude-opus-5-6"
+    api: messages
+    temperature: null               # leaves it out of requests; some models reject it
+    max_output_tokens: 16000        # the default of 8192 can cut a long chapter short
+    key_env: TORTOISE_STRONG_KEY    # name of the environment variable holding the key
+```
 
 ### Swarm
 

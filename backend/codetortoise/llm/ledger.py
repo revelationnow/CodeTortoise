@@ -7,7 +7,7 @@ recorded but cost nothing. The pipeline (user None) doesn't count against anyone
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from typing import TypeVar
 
@@ -137,6 +137,19 @@ class Ledger:
         """Calls made for the workspace rather than a review (layer naming)."""
         return self.store._all("SELECT COUNT(*) AS n FROM llm_calls WHERE review_id IS NULL AND outcome != 'refused'"
                                )[0]["n"]
+
+    def last_call(self) -> int:
+        """The id of the newest call; 0 before the first."""
+        return self.store._all("SELECT COALESCE(MAX(id), 0) AS id FROM llm_calls")[0]["id"]
+
+    def spent(self, rid: int, purposes: Collection[str], after: int) -> tuple[int, tuple[int, int]]:
+        """The calls made on the review for these purposes since call `after`, failed ones too, and the tokens they
+        sent and got."""
+        marks = ",".join("?" * len(purposes))
+        [r] = self.store._all("SELECT COUNT(*) AS n, COALESCE(SUM(prompt_tokens), 0) AS sent, "
+                              "COALESCE(SUM(completion_tokens), 0) AS got FROM llm_calls WHERE review_id=? AND id>? "
+                              f"AND outcome != 'refused' AND purpose IN ({marks})", (rid, after, *purposes))
+        return r["n"], (r["sent"], r["got"])
 
     def usage(self, rid: int) -> dict:
         calls = self.store._all("SELECT id, user, purpose, target, model, started_at, finished_at, prompt_tokens, "

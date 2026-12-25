@@ -6,6 +6,11 @@ The facts are gathered in `guided/facts.py`, the prompt is made in `chapter_prom
 `chapter_answer.py`. What other steps need of them can be imported from here."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from pydantic import BaseModel
+
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.model import Chapter
 from codetortoise.llm.batches import ANSWER_CHARS, LIMIT, PROBLEM_CHARS
@@ -31,37 +36,62 @@ def write_chapter(llm: LlmClient | None, ledger: Ledger | None, rid: int | None,
     """The batch's chapter, and notes on what went wrong. An answer with problems is asked for once more, of the model
     that gave it; if that fails, the first answer's valid parts stand. Raises TiersFailed when no model answers and
     Refused when the budget allows no call. `llm` None: `weak` does it."""
+    call = Call(PURPOSE, facts.batch.id, f"chapter {facts.batch.id}", "explained the batch", SYSTEM, Answer)
+    pieces, asked, notes = ask_twice(call, llm, weak, ledger, rid, lambda most: prompt(facts, most),
+                                     lambda answer, asked: read(answer, facts, asked), limit)
+    chapter = assemble(pieces, facts, asked)
+    return chapter, notes + left_out(call, chapter.dropped)
+
+
+@dataclass
+class Call[A: BaseModel]:
+    """One answer to ask for."""
+    purpose: str                      # in the ledger
+    target: str
+    name: str                         # in a note
+    did: str                          # what a model that answered did
+    system: str
+    schema: type[A]
+
+
+def left_out(call: Call, dropped: list[str]) -> list[str]:
+    """The note on an answer's parts that were dropped."""
+    return [f"{call.name}: left out of the answer: " + "; ".join(flat(d, PROBLEM_CHARS) for d in dropped)] if dropped else []
+
+
+def ask_twice[A: BaseModel](call: Call[A], llm: LlmClient | None, weak: LlmClient | None, ledger: Ledger | None,
+                            rid: int | None, make: Callable[[int], Asked], check: Callable[[A, Asked], list[Piece]],
+                            limit: int) -> tuple[list[Piece], Asked, list[str]]:
+    """The parts of an answer, each checked; the first prompt; and notes. An answer with problems is asked for once more, of
+    the model that gave it, within `limit` too. `make`: the prompt in at most so many characters. Raises as
+    `write_chapter` does."""
     strong, fallback = (llm, weak) if llm is not None else (weak, None)
     if strong is None:
         raise TiersFailed([], False)
-    name = f"chapter {facts.batch.id}"
-    asked = prompt(facts, limit)
-    tried = try_tiers(ledger, rid, PURPOSE, facts.batch.id, lambda c: (c, c.complete_json(SYSTEM, asked.text, Answer)),
-                      strong, fallback)
+    asked = make(limit)
+    tried = try_tiers(ledger, rid, call.purpose, call.target,
+                      lambda c: (c, c.complete_json(call.system, asked.text, call.schema)), strong, fallback)
     client, answer = tried.value                            # the client as that try used it, its raised limit kept
-    notes = [] if tried.tier == "strong" else [tried_note(name, tried.failures, done_text(tried, "explained the batch"))]
-    pieces = read(answer, facts, asked)
+    notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
+    pieces = check(answer, asked)
     if any(p.problems for p in pieces):
         extra = _again(answer, pieces, limit)
-        again = asked if len(asked.text) + len(extra) <= limit else prompt(facts, limit - len(extra))
+        again = asked if len(asked.text) + len(extra) <= limit else make(limit - len(extra))
 
-        def ask(c: LlmClient) -> Answer:
-            return c.complete_json(SYSTEM, again.text + extra, Answer)
+        def ask(c: LlmClient) -> A:
+            return c.complete_json(call.system, again.text + extra, call.schema)
         try:
-            second = ledger.call(client, rid, None, PURPOSE, f"{facts.batch.id} (again)", ask) if ledger is not None \
+            second = ledger.call(client, rid, None, call.purpose, f"{call.target} (again)", ask) if ledger is not None \
                 else ask(client)
-            pieces = _mend(pieces, read(second, facts, again))
+            pieces = _mend(pieces, check(second, again))
         except Refused as e:
-            notes.append(f"{name}: AI budget: {e.reason}; the first answer's valid parts stand")
+            notes.append(f"{call.name}: AI budget: {e.reason}; the first answer's valid parts stand")
         except Exception as e:  # what is right in the first answer is kept
-            notes.append(f"{name}: asked again: {failure_text(e)}; the first answer's valid parts stand")
-    chapter = assemble(pieces, facts, asked)
-    if chapter.dropped:
-        notes.append(f"{name}: left out of the answer: " + "; ".join(flat(d, PROBLEM_CHARS) for d in chapter.dropped))
-    return chapter, notes
+            notes.append(f"{call.name}: asked again: {failure_text(e)}; the first answer's valid parts stand")
+    return pieces, asked, notes
 
 
-def _again(answer: Answer, pieces: list[Piece], limit: int) -> str:
+def _again(answer: BaseModel, pieces: list[Piece], limit: int) -> str:
     """What the retry adds to the prompt: the answer and what is wrong with it, each within an eighth of `limit`."""
     rows, room = [], limit // 8
     for p in pieces:

@@ -5,7 +5,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Cause, Place
+
+BLOB = "guided_read"                   # the finished read; each run of the review starts by dropping it
+ANSWERS = "guided_answers"             # the checked answers it was made of, kept through re-runs
 
 Verdict = Literal["copes", "ignores", "side_effect", "unclear"]
 
@@ -99,3 +103,34 @@ class Chapter(BaseModel):
     snippets: list[Snippet] = Field(default_factory=list)  # the batch's code, then the lines round each place
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
+
+
+# ------------------------------------------------------------------ the whole read (§5.1)
+class System(BaseModel):
+    """A component of the code, as the opening's picture shows it."""
+    name: str
+    does: str
+    batches: list[str] = Field(default_factory=list)       # those that change its files, by code
+
+
+class Passes(BaseModel):
+    """What passes from one system of the picture to another."""
+    src: str
+    dst: str
+    text: str
+
+
+class GuidedRead(BaseModel):
+    """A review explained: the opening, then a chapter for each batch, both in reading order."""
+    version: int
+    model: str                        # the model asked first; `notes` say where another answered
+    headline: str
+    whole: str = ""                   # two to four sentences; "": the opening has none
+    systems: list[System] = Field(default_factory=list)
+    passes: list[Passes] = Field(default_factory=list)
+    batches: list[Batch]
+    chapters: list[Chapter]
+    runs: list[Run]                   # every changed line, with the part that holds it
+    notes: list[str] = Field(default_factory=list)         # what went wrong on the way
+    calls: int = 0                    # spent on this read; an answer kept from an earlier one costs nothing
+    tokens: tuple[int, int] = (0, 0)  # sent and got

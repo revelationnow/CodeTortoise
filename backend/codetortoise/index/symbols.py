@@ -67,8 +67,9 @@ def _parse_file(path: str) -> tuple[str, ParsedFile | None]:
         return path, None
 
 
-def iter_source_files(root: Path, cancel: threading.Event | None = None) -> list[str]:
-    """The C/C++ files under `root`; the walk ends early once `cancel` is set (its build then stops)."""
+def iter_source_files(root: Path, cancel: threading.Event | None = None, also: tuple[str, ...] = ()) -> list[str]:
+    """The C/C++ files under `root`, and those with an extension of `also`; the walk ends early once `cancel` is set (its
+    build then stops)."""
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
         if cancel is not None and cancel.is_set():
@@ -76,7 +77,7 @@ def iter_source_files(root: Path, cancel: threading.Event | None = None) -> list
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for f in filenames:
             p = os.path.join(dirpath, f)
-            if is_source(p):
+            if is_source(p) or f.lower().endswith(also):
                 out.append(canon(p))
     return sorted(out)
 

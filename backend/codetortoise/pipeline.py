@@ -30,6 +30,8 @@ from codetortoise.facts.runner import build_requests, parse_summary, run_extract
 from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
+from codetortoise.guided.model import ANSWERS as READ_ANSWERS
+from codetortoise.guided.model import BLOB as GUIDED_READ
 from codetortoise.impact import ImpactModel, build_impact
 from codetortoise.layers import LayerModel
 from codetortoise.llm.account import write_accounts
@@ -254,8 +256,9 @@ def run_mode(svc: Services) -> Mode:
     return mode_of(svc.cfg, svc)
 
 
-# the blobs a changes run keeps, beside each file's: its own, and what people wrote or chose
-CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen"}
+# the blobs a changes run keeps, beside each file's: its own, what people wrote or chose, and the guided read's answers,
+# which are looked up by what they were asked, so an old one is never shown for new code
+CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen", READ_ANSWERS}
 
 
 def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full") -> None:
@@ -264,6 +267,7 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
     store, cfg = svc.store, svc.cfg
     names = CHANGES_STAGES if mode == "changes" else STAGES
     store.put_blob(rid, "mode", mode)          # submit_review has said it already; a direct caller has not
+    store.replace_blobs(rid, [GUIDED_READ], [], {})        # it explains the last run's facts
     store.reset_stages(rid, names)
     if svc.ledger:
         svc.ledger.prune()                      # logged requests past llm.request_log_days
@@ -828,27 +832,14 @@ def _intro_from_fixed(store, rid: int, r: Reading, ss) -> None:
     fixed_introduction(r, ss)
 
 
-def _design_again(rid: int, svc: Services) -> tuple[str, list[str]]:
-    """The design stage's inputs as the review's last run stored them, and the stage's work on them: the analysis from
-    the stored change, the stories and their details, the reading and its stories', the files' lines."""
-    store, cfg = svc.store, svc.cfg
-    ss, raw, rcs = boardstore.stories(store, rid), store.get_blob(rid, "reading"), store.get_blob(rid, "changeset")
-    r = Reading.model_validate(raw) if ss is not None and raw and rcs else None
-    told, notes = "", []
-    if r is not None and svc.strong is not None and cfg.llm.strong is not None and r.threads:
-        cls_text = {m.cl: prompt_text(m.description) for m in ChangeSet.model_validate(rcs).cls}
-        _intro_from_fixed(store, rid, r, ss)
-        told, notes = _intro_text(svc, rid, r, ss, cls_text, context_text(load_context(store, rid)), fresh=False)
-        store.put_blob(rid, "reading", r)
-    if not cfg.analysis.design:                  # the context reaches the introduction all the same (phase 3 minor 6)
-        store.replace_blobs(rid, ["reading_design"], [], {})
-        return "off (analysis.design: false)" + told, notes
-    if r is None:
-        store.replace_blobs(rid, ["reading_design"], [], {})
-        return "no reading to describe", []
+def stored_analysis(store, svc: Services, rid: int):
+    """The review's change as its last run stored it, analysed again: (the lookups, the stories, their details, the reading,
+    its stories', the files' lines, a reader of the workspace's files). The run stored a reading and a change set."""
+    cfg = svc.cfg
+    ss, r = boardstore.stories(store, rid), Reading.model_validate(store.get_blob(rid, "reading"))
     per = {s.id: StoryReading.model_validate(v) for s in ss.stories if (v := store.get_blob(rid, f"story_reading:{s.id}"))}
     details = {s.id: d for s in ss.stories if (d := boardstore.story(store, rid, s.id)) is not None}
-    cs = ChangeSet.model_validate(rcs)
+    cs = ChangeSet.model_validate(store.get_blob(rid, "changeset"))
     lines = file_lines(cs)                       # as the run made them
     layers = store.get_blob(rid, "layers")
     bctx = BoardContext(cs, DiffMap.model_validate(store.get_blob(rid, "diffmap")),
@@ -864,6 +855,28 @@ def _design_again(rid: int, svc: Services) -> tuple[str, list[str]]:
         if path not in texts:
             texts[path] = _read_text(path)
         return texts[path]
+    return x, ss, details, r, per, lines, read_text
+
+
+def _design_again(rid: int, svc: Services) -> tuple[str, list[str]]:
+    """The design stage's work on what the review's last run stored (`stored_analysis`), after its introduction is asked
+    again."""
+    store, cfg = svc.store, svc.cfg
+    ss, raw, rcs = boardstore.stories(store, rid), store.get_blob(rid, "reading"), store.get_blob(rid, "changeset")
+    r = Reading.model_validate(raw) if ss is not None and raw and rcs else None
+    told, notes = "", []
+    if r is not None and svc.strong is not None and cfg.llm.strong is not None and r.threads:
+        cls_text = {m.cl: prompt_text(m.description) for m in ChangeSet.model_validate(rcs).cls}
+        _intro_from_fixed(store, rid, r, ss)
+        told, notes = _intro_text(svc, rid, r, ss, cls_text, context_text(load_context(store, rid)), fresh=False)
+        store.put_blob(rid, "reading", r)
+    if not cfg.analysis.design:                  # the context reaches the introduction all the same (phase 3 minor 6)
+        store.replace_blobs(rid, ["reading_design"], [], {})
+        return "off (analysis.design: false)" + told, notes
+    if r is None:
+        store.replace_blobs(rid, ["reading_design"], [], {})
+        return "no reading to describe", []
+    x, ss, details, r, per, lines, read_text = stored_analysis(store, svc, rid)
     msg, more = design_part(svc, rid, x, ss, details, r, per, lines=lines, read_text=read_text, intro=told)
     return msg, notes + more
 
