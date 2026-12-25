@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -22,8 +22,9 @@ from codetortoise.llm.chapter_words import (
     code_in,
     denies,
     handled,
-    in_parsed_code,
+    in_code_read,
     is_named,
+    leans,
     lines_named,
     mask,
     names_in,
@@ -32,7 +33,7 @@ from codetortoise.llm.chapter_words import (
     sentences,
     speaks_of_handling,
 )
-from codetortoise.llm.style import check_style, internal_words
+from codetortoise.llm.style import check_style, internal_words, is_about_prompt
 from codetortoise.reading import Check
 
 MAX_CONNECTIONS = 4
@@ -44,6 +45,7 @@ VERDICTS = ("copes", "ignores", "side_effect", "unclear")
 QUOTED_WORDS = 3                      # a quotation of this many words has to be one
 _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
+MAY_LOSE = ("before", "now", "connection", "whole")     # texts that may lose a wrong sentence: without it they still tell something
 Slot = Literal["before", "now", "connection", "question", "unknown", "headline", "whole", "system", "pass"]
 
 
@@ -119,6 +121,12 @@ class Piece:
     said: _Said | None                # None: it is missing
     problems: list[Problem] = field(default_factory=list)
     uncovered: list[int] = field(default_factory=list)     # its sentences with an absolute word nothing covers
+    proven: bool = True               # a connection's verdict follows from the listed facts alone, whatever its text says
+    cut: str = ""                     # which of its sentences were taken out, and why
+    given: _Said | None = field(init=False)                # `said` as the model gave it: a check may change that one
+
+    def __post_init__(self):
+        self.given = self.said
 
     @property
     def rank(self) -> int:
@@ -137,10 +145,11 @@ class Piece:
 
     @property
     def text(self) -> str:
-        """Its text as the reader sees it: the sentences with an absolute word nothing covers are limited to the parsed code."""
+        """Its text as the reader sees it: the sentences with an absolute word nothing covers are limited to the code
+        that was read."""
         if not self.uncovered:
             return self.said.text
-        return " ".join(in_parsed_code(s) if i in self.uncovered else s for i, s in enumerate(sentences(self.said.text)))
+        return " ".join(in_code_read(s) if i in self.uncovered else s for i, s in enumerate(sentences(self.said.text)))
 
     def answers(self, other: Piece) -> bool:
         """Whether this is another wording of a part: the same effect and place, the same checks, else the same facts."""
@@ -285,7 +294,10 @@ class Checker:
         if unseen := self.shown.unseen(text):
             self.wrong(p, f"names {', '.join(unseen[:5])}, which the facts don't show in those words")
         if hidden := self.shown.internal(text):
-            self.wrong(p, "uses " + ", ".join(f'"{w}"' for w in hidden) + ", which the reader doesn't know")
+            for slip in (False, True):
+                if mine := [f'"{w}"' for w in hidden if is_about_prompt(w) == slip]:
+                    self.wrong(p, "uses " + ", ".join(mine) + (", which the reader has never seen: speak of the code shown here"
+                                                               if slip else ", which the reader doesn't know"), style=slip)
         if made_up := self.shown.uncounted(text):
             self.wrong(p, f"says {', '.join(made_up[:5])}, a number the facts don't show")
         for slip in check_style(text, "explanation"):
@@ -306,6 +318,7 @@ class Checker:
             self.wrong(p, f"{said.cause} is not an effect of what {said.place} uses, or can't reach it that way")
             return None
         wrong = self.verdict(said.verdict, cause, place)
+        p.proven = said.verdict == "ignores" or said.verdict == "copes" and cause.id in place.unreachable
         if wrong:
             self.wrong(p, wrong)
         elif not_known(cause, place):
@@ -411,7 +424,8 @@ class Checker:
     def contradicted(self, c: Claim, does: list[bool | None] | None, s: str, ids: dict[str, list[str]],
                      called: list[Place]) -> str:
         """How a claim goes against what is listed; "" when it doesn't. `does`: whether each listed caller does what it says."""
-        if c.kind != "ever" and RULES["tests"].search(RULES["not tests"].sub(" ", mask(s))):
+        said = RULES["not tests"].sub(" ", mask(s))
+        if c.kind != "ever" and RULES["tests"].search(RULES["tests may"].sub(" ", said) if c.not_tests else said):
             return "of tests too, which the facts leave out"
         if does is not None:
             fits = {"every": all(does), "none": not any(does), "one": sum(map(bool, does)) == 1}[c.kind]
@@ -478,6 +492,36 @@ def read(out: Answer, facts: ChapterFacts, asked: Asked) -> list[Piece]:
     return Checker(facts, asked).pieces(out)
 
 
+def cut(p: Piece, check: Callable[[Piece], None]) -> Piece | None:
+    """The last resort for a text that can't be kept: what is left of it without its wrong sentences, and without those that
+    go on from one of them. None when nothing is left, when what is wrong isn't in a sentence, and for a connection whose
+    verdict may have rested on what is gone (R43)."""
+    if p.rank < 3 or p.slot not in MAY_LOSE or p.said is None:
+        return None
+
+    def of(text: str) -> Piece:
+        out = Piece(p.slot, p.name, p.given.model_copy(update={"text": text}))
+        check(out)
+        return out
+    rows, kept, why = sentences(p.said.text), [], []
+    gone = False                                           # whether the sentence before was taken out
+    for s in rows:
+        alone = of(s)
+        if alone.rank == 3:
+            why += [q.reason for q in alone.problems if not q.style and not q.absolute]
+            gone = True
+        elif not (gone and leans(s)):
+            kept.append(s)
+            gone = False
+    if not kept or not why:
+        return None
+    out = of(" ".join(kept))
+    if out.rank == 3 or not out.proven:
+        return None
+    out.cut = f"{p.name}, {len(rows) - len(kept)} of {len(rows)} sentences cut: " + "; ".join(dict.fromkeys(why))
+    return out
+
+
 # ------------------------------------------------------------------ the chapter
 def _explains(k: Check, cause: Cause, place: Place, via: Place | None) -> bool:
     """Whether an open check is about what a connection joins. One that isn't stays listed on its own, so that a
@@ -530,6 +574,8 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             continue
         else:
             ch.unknown.append(Said(text=text, cites=cites))
+        if p.cut:
+            ch.dropped.append(p.cut)
         said += 1
     ch.source = "model" if said else "none"
     ch.unknown += [Said(text=k.text, checks=[k.key]) for k in facts.unknown]

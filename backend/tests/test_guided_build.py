@@ -733,11 +733,12 @@ def test_a_headline_past_14_words_is_asked_for_once_more(open_):
 
 
 @pytest.mark.parametrize("text, kept", [
-    ("Long writes now fail. Every caller of `uart_send` checks the result.", None),       # logger_flush doesn't
-    ("Long writes now fail. Nobody calls `uart_send`.", None),
-    ("Long writes now fail. `logger_flush` checks the result.", None),
-    ("Long writes now fail. `uart_send` returned `-2` before.", None),
-    ("Long writes now fail. Nobody checks `len`.", "Long writes now fail. Nobody checks `len`, in the parsed code."),
+    ("Long writes now fail. Every caller of `uart_send` checks the result.", "Long writes now fail."),    # logger_flush doesn't
+    ("Long writes now fail. Nobody calls `uart_send`.", "Long writes now fail."),
+    ("Long writes now fail. `logger_flush` checks the result.", "Long writes now fail."),
+    ("Long writes now fail. `uart_send` returned `-2` before. Shorter ones don't.", "Long writes now fail. Shorter ones don't."),
+    ("`uart_send` returned `-2` before. It still does.", None),
+    ("Long writes now fail. Nobody checks `len`.", "Long writes now fail. Nobody checks `len`, in the code this review has read."),
     ("Long writes now fail. Nobody else calls `uart_send`.", "Long writes now fail. Nobody else calls `uart_send`."),
     ("5 changelists come in 4 batches. The first refuses long writes.",
      "5 changelists come in 4 batches. The first refuses long writes."),
@@ -752,7 +753,7 @@ def test_the_paragraph_is_held_to_the_chapters_rules(open_, text, kept):
         return out
     read = _read(open_(answer))
     assert read.whole == (kept or "") and read.systems
-    assert kept or any("whole" in n for n in read.notes)
+    assert kept == text or "has read" in (kept or "") or any("whole" in n for n in read.notes)
 
 
 def test_the_opening_is_given_no_open_check(open_):

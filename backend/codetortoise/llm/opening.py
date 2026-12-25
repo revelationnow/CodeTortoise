@@ -56,10 +56,12 @@ HOW TO WRITE IT
 1. "headline" and "whole" list in "cites" the ids of the batches (B) they rest on. Never write an id in "text".
 2. Put code names in backticks, exactly as they are written below, and name nothing that isn't below. Use only numbers that you \
 are given, and don't work out others.
-3. Call a batch by what it does. Don't call anything a thread, story, piece, flow or part, unless the code does.
+3. Call a batch by what it does. Don't call anything a thread, story, piece, flow or part, unless the code does. The reader \
+never sees this text: speak of "the code shown here", "the author", or the thing itself, for example "Nothing here says what \
+level 2 means", and never of facts, a prompt, lists, ids or what was parsed.
 4. Say no more than the explanations say. If one says that something can happen, or happens under a condition, keep it that way.
 5. Make a claim about all code or all callers ("nobody calls it", "nothing reads it", "every caller") only when an explanation \
-makes it, and with the limit it gives, such as "in the parsed code".
+makes it, and with the limit it gives, such as "outside tests".
 6. A batch marked "not explained" is known by its title and files only. Name what its title says, and nothing more.
 7. Tell what a component does from its functions, its calls and the explanations. If they don't show it, leave the component out.
 
@@ -313,6 +315,7 @@ def _assemble(pieces: list[Piece], f: OpeningFacts) -> tuple[Opening, list[str]]
     out, dropped = plain_opening(f.batches), [p.why for p in pieces if p.rank == 3]
     kept: dict[str, Block] = {}
     good = [p for p in pieces if p.rank < 3]
+    dropped += [p.cut for p in good if p.cut]
     for p in good:
         if p.slot in ("headline", "whole"):
             setattr(out, p.slot, p.text)
@@ -334,6 +337,6 @@ def write_opening(asker: Asker, f: OpeningFacts, limit: int = LIMIT) -> tuple[Op
     to the first batch's title, another part is left out. Asked, and failing, as a chapter is (`write_chapter`)."""
     call = Call(PURPOSE, "opening", "opening", "wrote the opening", SYSTEM, Answer)
     pieces, _, notes = ask_twice(asker, call, lambda most: prompt(f, most),
-                                 lambda answer, asked: _Reader(f, asked).pieces(answer), limit)
+                                 lambda asked: _Reader(f, asked), limit)
     out, dropped = _assemble(pieces, f)
     return out if any(p.rank < 3 for p in pieces) else None, notes + left_out(call, dropped)

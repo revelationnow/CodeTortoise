@@ -77,10 +77,13 @@ TRUE = [
     (4, "now", "Each step adds 3 to `n`, and `level` is still set to 3 every time."),
     (4, "now", "`n` now grows by three on every call, and the return value still comes from `base`."),
     (4, "now", "No parsed code outside tests calls `svc::Engine::step`."),
+    (4, "now", "No code outside tests calls `svc::Engine::step`, so only tests can notice a direct call."),
+    (4, "now", "`svc::Engine::step` has no callers outside tests, and nothing here says whether any test calls it."),
     (4, "now", "The author says the engine should step by three, but not why."),
+    (4, "unknown", "Nothing here says why the step is 3."),
 ]
 
-# what is about all code, without a name or a fact for it: "in the parsed code" may be added
+# what is about all code, without a name or a fact for it: "in the code this review has read" may be added
 MAY_BE_LIMITED = ("Nothing reads the tally yet.", "Nobody outside tests calls it yet.", "nothing calls that function yet.")
 
 REFUSED = [
@@ -97,6 +100,12 @@ REFUSED = [
     (1, "now", "Nobody in the listed code checks the result."),
     (1, "now", "Only one caller ignores the result, and none checks it."),
     (1, "now", "Until now, `uart_send` returned `-2` only when the hardware failed."),
+    (4, "now", "No code calls `svc::Engine::step`, so only tests can notice a direct call."),
+    (4, "now", "No code calls `svc::Engine::step`, and nothing outside tests reads `n`, so only tests can notice."),
+    (4, "now", "No code outside tests calls `svc::Engine::step`, so only tests call it."),
+    (4, "now", "No code calls `svc::Engine::step`, not even tests."),
+    (1, "now", "`uart_send` has no callers outside tests."), (1, "now", "There are no callers of `uart_send`."),
+    (1, "now", "None of the callers shown here checks the result."), (1, "now", "No code shown here calls `uart_send`."),
     (1, "now", "None of the 65 bytes is sent."), (1, "now", "The check on line 999 comes first."),
 ]
 LIMITED = [

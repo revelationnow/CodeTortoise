@@ -292,7 +292,7 @@ def _outcome(ch: Chapter) -> str:
     if ch.source == "none":
         return "no explanation"
     n = len(ch.dropped)
-    return f"{n} part{'s' * (n > 1)} dropped" if n else "whole"
+    return f"{n} part{'s' * (n > 1)} dropped or cut" if n else "whole"
 
 
 def summary(read: GuidedRead) -> list[str]:

@@ -29,8 +29,9 @@ _USE = r"read(s|ing)?|call(s|ed|ing)?|us(e|es|ed|ing)|check(s|ed|ing)?|handl(e|e
 _ANY_USE = "|".join([_USE, r"send(s|ing)?|sent|treat(s|ed|ing)?|retr(y|ies|ied|ying)", *HANDLED])
 # the words that may stand between who does something and the verb; code in backticks is blanked to x's
 _LINK = (r"(?: (?:of|in|from|outside|that|which|who|now|still|already|also|else|ever|yet|them|it|is|are|\w+ly|tests|x+|this batch"
+         r"|here|shown|listed"
          r"|(?:the )?(?:other |parsed |listed |shown |\d+ |two |three |four )*(?:code|callers|readers|places|users|functions)))*")
-_KNOWN = r"(?:(?:the|its|their|other|existing|current|known|listed|parsed|\d+|two|three|four) )*"
+_KNOWN = r"(?:(?:the|its|their|other|existing|current|known|listed|shown|parsed|\d+|two|three|four) )*"
 
 # ------------------------------------------------------------------ the rules: name -> words
 RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in {
@@ -45,11 +46,15 @@ RULES: dict[str, re.Pattern] = {name: re.compile(words, re.I) for name, words in
     "who ever": rf"\b(?:{_WHO}) (?:always|never)\b",
     "ever used": r"\b(?:always|never) (called|read|used|written|set|reset|cleared|changed|checked|handled|ignored)\b(?! by\b)",
     # a sentence that limits itself to what was shown makes no claim about the rest
-    "limited": r"\b(listed|shown|in this batch|parsed code)\b",
+    "limited": r"\b(listed|shown|in this batch|parsed code|this review has read|(nothing|nobody|no one|none|no code) here)\b",
     "others": r"\b(else|other)\b",
     "except": r"\b(except|apart from|besides|other than|but for)\b",
     "tests": r"\b(tests?|testing)\b(?! (the|it|its|for|whether|if|this|that|x+)\b)",
     "not tests": r"\b(outside|apart from|except( in)?|not counting)( the)? tests?\b",
+    # "No code outside tests calls it, so only tests can notice": what tests may do, not what they do
+    "tests may": r"\bonly (the )?tests? (can|could|may|might|would)\b|\b(whether|if) (any |the |a )?tests?\b",
+    # "`f` has no callers" says that nothing calls it
+    "has none": r"\b(has|have|had|there( is| are|'s)) ((still|now|yet|also|\w+ly) )?$",
     # what was, and what is new
     "past": r"\b(returned|gave back|gave|came back)\b",
     "before": r"\b(before|previously|earlier|used to|until now|so far|old)\b",
@@ -71,6 +76,16 @@ _DENIES = {"compared": r"(?:ignores|discards|drops|throws away) (?:the result|th
                        r"(?= ?(?:[,.;:!]|$|and\b|but\b|OF))"
                        r"|throws (?:the result|the return value|VALUE) away\b",
            "ignored": r"(?:checks|compares|tests) (?:the result|the return value|VALUE)\b(?! of\b(?<! OF))"}
+
+# how a sentence starts that goes on from the one before it
+_LEANS = re.compile(
+    r"(?:(?:and|but|or|if|when|once|while|because|since|after|before|in|for|as|by|until|unless|with|without|even|only|at|from|on"
+    r"|of|to|all|both|each|some|most|none|neither|either|one) )*(?:it|its|itself|this|that|they|their|them|these|those|such)\b"
+    r"|(?:so|then|otherwise|else|thus|therefore|hence|instead|however|but|and|or|nor|yet|still|also|both|neither|either|similarly"
+    r"|likewise|consequently|meanwhile|afterwards?|again|here|another|one|which|as a result|for example|for instance|in turn"
+    r"|(?:only|even|just|and|but|or) (?:so|then)|if (?:so|not)"
+    r"|the (?:others?|same|former|latter|rest|first|second|third|last))\b", re.I)
+READ = "in the code this review has read"
 
 _CODE = re.compile(r"`([^`]*)`")
 _QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')
@@ -101,12 +116,17 @@ def sentences(text: str) -> list[str]:
     return [s for s in (*out, text[start:].strip()) if s]
 
 
-def in_parsed_code(sentence: str) -> str:
+def in_code_read(sentence: str) -> str:
     """The sentence, limited to what was read."""
     m = _LAST.search(sentence)
     if m is None:
-        return f"{sentence.rstrip(' ,;:')}, in the parsed code."
-    return f"{sentence[:m.start()].rstrip(' ,;:')}, in the parsed code{m.group(1)}"
+        return f"{sentence.rstrip(' ,;:')}, {READ}."
+    return f"{sentence[:m.start()].rstrip(' ,;:')}, {READ}{m.group(1)}"
+
+
+def leans(sentence: str) -> bool:
+    """Whether a sentence needs the one before it: "It returns -2", "If that happens, …", "The second …"."""
+    return _LEANS.match(mask(sentence).lstrip("\"'([“‘* ")) is not None
 
 
 def code_in(text: str) -> list[str]:
@@ -131,6 +151,7 @@ class Claim:
     word: str                         # the word that makes it one
     verb: str = ""                    # what they do, right after who they are; "" when that is no verb of use
     rest: str = ""                    # what follows the verb, to the end of its clause
+    not_tests: bool = False           # it leaves tests out: "no code outside tests"
 
 
 def claims(sentence: str) -> list[Claim]:
@@ -140,9 +161,17 @@ def claims(sentence: str) -> list[Claim]:
     out = []
     for rule, kind, verbs in _KINDS:
         for m in RULES[rule].finditer(bare):
-            v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", bare[m.end():], re.I)
+            after = bare[m.end():]
+            v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", after, re.I)
+            if v and re.search(r"\boutside( the)? $", after[:v.start(1)]):     # the "tests" of "outside tests" is no verb
+                v = None
+            own = re.search(r"\boutside( the)? tests?,? $", bare[:m.start()], re.I) or \
+                RULES["not tests"].search(after[:v.end()] if v else re.split(r"[,;:]", after)[0])
+            who = re.search(r"\b(call|read)ers?$", m.group(), re.I) if rule == "no one" else None
             if v:
-                out.append(Claim(kind, m.group(), v.group(1), v.groups()[-1]))
+                out.append(Claim(kind, m.group(), v.group(1), v.groups()[-1], own is not None))
+            elif who and RULES["has none"].search(bare[:m.start()]):
+                out.append(Claim(kind, m.group(), who.group(1) + "s", "", own is not None))
             elif rule == "nobody":
                 out.append(Claim(kind, m.group()))
     if m := RULES["ever used"].search(bare):

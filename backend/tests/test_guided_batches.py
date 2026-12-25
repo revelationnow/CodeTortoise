@@ -322,6 +322,12 @@ def test_an_untitled_batch_of_files_is_named_by_them():
     assert batches[1].title == "Changes to `x1.md` and `x2.md`"
 
 
+def test_a_title_that_names_the_prompt_is_retried_then_kept():
+    s, llm = _change(1), ScriptedLlm(lambda system, user: _answer(("What the facts show", ["P1"])))
+    batches, _ = _make(s, llm)
+    assert len(llm.prompts) == 2 and '"the facts"' in llm.prompts[1] and batches[0].title == "What the facts show"
+
+
 def test_a_style_slip_in_a_title_is_retried_then_kept():
     s = _change(1)
     llm = ScriptedLlm(lambda system, user: _answer(("Writes are just counted.", ["P1"])))

@@ -23,7 +23,7 @@ from codetortoise.guided.places import MOST_REACHED
 from codetortoise.llm.ledger import Refused
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.stories import CHUNK_SHARE
-from codetortoise.llm.style import MODES, STYLE, check_style, internal_words
+from codetortoise.llm.style import MODES, STYLE, check_style, internal_words, is_about_prompt
 from codetortoise.llm.tiers import done_text, failure_text, tried_note
 from codetortoise.pieces import _KIND_TEXT, CL_CHARS, Piece, PieceLink, PieceSet
 from codetortoise.stories import StorySet
@@ -300,7 +300,9 @@ def settle(answer: Answer, parts: list[Part], ss: StorySet, shown: str) -> tuple
         if " ".join(re.findall(r"[^\W_]+", title)).casefold() == OTHER.casefold():
             left += mine
             continue
-        hidden, slips = internal_words(title, shown), check_style(title, "headline")
+        ours = internal_words(title, shown)
+        hidden = [w for w in ours if not is_about_prompt(w)]
+        slips = [*(f'uses "{w}"' for w in ours if w not in hidden), *check_style(title, "headline")]
         if not title:
             problems.append(f"the batch of {_named(mine)} has no title")
         elif hidden or slips:

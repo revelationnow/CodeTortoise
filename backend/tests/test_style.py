@@ -1,5 +1,5 @@
 """Microsoft style and Diátaxis modes for LLM text: the checkable rules."""
-from codetortoise.llm.style import MODES, STYLE, check_style, internal_words
+from codetortoise.llm.style import MODES, STYLE, check_style, internal_words, is_about_prompt
 
 
 def test_the_rule_set_names_the_guide_and_each_mode():
@@ -45,6 +45,14 @@ def test_internal_words_are_our_ids_and_our_names_for_things():
     assert internal_words("Story S1 and flows of P12, then S1", "") == ["Story", "S1", "flows", "P12"]
     assert internal_words("T1 X2 E3 L4 are set by K5 and P4_x", "") == ["T1", "X2", "E3", "L4"]
     assert internal_words("An overflow in `thread_start` starts partial writes", "") == []
+
+
+def test_our_names_for_the_prompt_are_internal():
+    assert internal_words("The facts don't say, and the prompt or these facts neither", "") == ["The facts", "the prompt",
+                                                                                               "these facts"]
+    assert internal_words("It facts out the fact that a prompt is shown", "") == []
+    assert internal_words("The facts and the prompt are printed", "print_facts(); PROMPT") == []
+    assert [is_about_prompt(w) for w in ("The facts", "the prompt", "story", "P1")] == [True, True, False, False]
 
 
 def test_part_of_is_plain_english():

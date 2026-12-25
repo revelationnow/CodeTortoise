@@ -180,8 +180,9 @@ Rules:
 - **The model never writes code.** It picks from numbered snippets and links the server offers; the server cuts the
   code and draws the lines.
 - Every part cites facts it was given. An invalid part is asked for once more with the reason, then dropped alone.
+  In a passage, a connection or the opening's text, only the wrong sentences are cut if the rest can stand without them.
 - A style slip never discards a true part: it is retried once, then kept.
-- "Nobody", "never" and "always" need a fact that covers them, otherwise the text says "in the parsed code".
+- "Nobody", "never" and "always" need a fact that covers them, otherwise the text says "in the code this review has read".
 - When a prompt is too long, far callers are cut first, then near ones. The batch's own old and new code is cut last,
   and the chapter says what was left out.
 - An unchanged batch reuses its chapter on a re-run.

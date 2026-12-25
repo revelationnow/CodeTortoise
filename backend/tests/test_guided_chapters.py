@@ -19,10 +19,12 @@ from codetortoise.guided.model import Batch, BatchCl, Chapter, Snippet
 from codetortoise.guided.parts import Part
 from codetortoise.guided.places import Cause, Expr, Place
 from codetortoise.index.symbols import iter_source_files
-from codetortoise.llm.chapter_answer import in_parsed_code, sentences
+from codetortoise.llm.chapter_answer import in_code_read, sentences
+from codetortoise.llm.chapter_prompt import ASK
 from codetortoise.llm.chapters import Answer, check_answer, plain_chapter, prompt, write_chapter
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger, Refused
+from codetortoise.llm.opening import ASK as OPENING_ASK
 from codetortoise.llm.replies import Asker
 from codetortoise.llm.tiers import TiersFailed
 from codetortoise.reading import Check, Reading, Thread, rel_path
@@ -322,10 +324,10 @@ def test_a_value_that_may_be_old_is_not_called_new(uart):
 
 
 # ------------------------------------------------------------------ absolute words
-def test_nobody_without_a_covering_fact_says_in_the_parsed_code(uart):
+def test_nobody_without_a_covering_fact_says_what_was_read(uart):
     bad = _now(uart, "Nobody checks the count. It returns `-2`.")
     ch, _, llm = _write(uart, bad, bad)
-    assert ch.now.text == "Nobody checks the count, in the parsed code. It returns `-2`." and ch.dropped == []
+    assert ch.now.text == "Nobody checks the count, in the code this review has read. It returns `-2`." and ch.dropped == []
     assert "without citing an A fact" in llm.prompts[1]
     covered = _now(uart, "Nobody else calls `uart_send`.", [uart.a["callers"]])
     assert _write(uart, covered)[0].now.text == "Nobody else calls `uart_send`."
@@ -346,12 +348,13 @@ def test_which_absolute_words_need_a_fact(uart, text, cites, flagged):
 
 
 @pytest.mark.parametrize("sentence, want", [
-    ("Nobody reads it.", "Nobody reads it, in the parsed code."),
-    ("Does nobody read it?", "Does nobody read it, in the parsed code?"),
-    ("Nobody reads it", "Nobody reads it, in the parsed code."), ("(Nobody reads it.)", "(Nobody reads it, in the parsed code.)"),
-    ("Nobody calls `f`", "Nobody calls `f`, in the parsed code.")])
+    ("Nobody reads it.", "Nobody reads it, in the code this review has read."),
+    ("Does nobody read it?", "Does nobody read it, in the code this review has read?"),
+    ("Nobody reads it", "Nobody reads it, in the code this review has read."),
+    ("(Nobody reads it.)", "(Nobody reads it, in the code this review has read.)"),
+    ("Nobody calls `f`", "Nobody calls `f`, in the code this review has read.")])
 def test_the_limit_is_put_before_the_end_mark(sentence, want):
-    assert in_parsed_code(sentence) == want
+    assert in_code_read(sentence) == want
 
 
 # ------------------------------------------------------------------ claims a fact doesn't bear out
@@ -520,6 +523,101 @@ def test_a_failed_retry_keeps_the_valid_parts(uart, second):
     ch, notes, _ = _write(uart, bad, second)
     assert (ch.before, ch.now, len(ch.connections), ch.source) == (None, None, 3, "model")
     assert any("valid parts stand" in n for n in notes)
+
+
+# ------------------------------------------------------------------ a wrong sentence
+WRONG = "`uart_reset` runs first."
+
+
+def test_a_claim_that_goes_too_far_costs_its_sentence_only(uart):
+    true = "Long writes send nothing. `errors` goes up by 1. Shorter writes go out."
+    bad = _now(uart, true + " No code calls `uart_errors`, so only tests can notice.")
+    ch, _, _ = _write(uart, bad, bad)
+    assert (ch.now.text, ch.dropped) == (true, [
+        'now, 1 of 4 sentences cut: says "No code" of tests too, which the facts leave out'])
+
+
+@pytest.mark.parametrize("text, kept, n", [
+    ("Long writes send nothing. `errors` goes up by 1. " + WRONG, "Long writes send nothing. `errors` goes up by 1.", 1),
+    (WRONG + " Long writes send nothing.", "Long writes send nothing.", 1),
+    ("Long writes send nothing. " + WRONG + " It returns `-2`. Shorter writes go out.",
+     "Long writes send nothing. Shorter writes go out.", 2),
+    (WRONG + " It returns `-2`. Then the loop is skipped. Shorter writes go out.", "Shorter writes go out.", 3),
+    (WRONG + " If that happens, `-2` comes back. When it doesn't, 0 does. Shorter writes go out.", "Shorter writes go out.", 3),
+    (WRONG + " Because `len` is checked first, no byte goes out.", "Because `len` is checked first, no byte goes out.", 1),
+    ("Nobody checks the count. " + WRONG, "Nobody checks the count, in the code this review has read.", 1),
+    (WRONG + " So it returns `-2`.", None, 0), (WRONG, None, 0), (WRONG + " " + WRONG, None, 0)])
+def test_only_the_wrong_sentences_are_cut(uart, text, kept, n):
+    bad = _now(uart, text)
+    ch, notes, llm = _write(uart, bad, bad)
+    assert (ch.now and ch.now.text, len(llm.prompts), len(ch.dropped)) == (kept, 2, 1)
+    [why] = ch.dropped
+    assert "`uart_reset`" in why and why in notes[-1]
+    assert why.startswith(f"now, {n} of {len(sentences(text))} sentences cut: names" if kept else "now: names")
+
+
+def test_an_answer_without_a_wrong_sentence_wins_over_a_cut_one(uart):
+    bad = _now(uart, "Long writes send nothing. Shorter writes go out. " + WRONG)
+    ch, _, _ = _write(uart, bad, {"now": {"text": "It returns `-2`.", "cites": [uart.refused]}})
+    assert (ch.now.text, ch.dropped) == ("It returns `-2`.", [])
+    ch, _, _ = _write(uart, bad, {"now": {"text": "It returns `-2`. " + WRONG, "cites": [uart.refused]}})
+    assert ch.now.text == "Long writes send nothing. Shorter writes go out."      # of two cut ones, the one that says more
+    ch, _, _ = _write(uart, bad, Refused("spent"))
+    assert ch.now.text == "Long writes send nothing. Shorter writes go out."
+
+
+def test_a_problem_of_the_whole_passage_still_drops_it(uart):
+    for said in ({"text": "Long writes fail. Shorter ones don't.", "cites": ["C99"]},
+                 {"text": "Long writes fail. Shorter ones don't.", "cites": []}):
+        ch, _, _ = _write(uart, _with(uart, now=said), _with(uart, now=said))
+        assert ch.now is None and ch.dropped[0].startswith("now: cites")
+
+
+def test_a_connection_is_cut_only_when_the_facts_alone_prove_its_verdict(uart):
+    good = _good(uart)["connections"]
+    bad = _with(uart, connections=[{**c, "text": c["text"] + " " + WRONG} for c in good])
+    ch, _, _ = _write(uart, bad, bad)
+    assert [(c.verdict, c.text) for c in ch.connections] == [("ignores", good[1]["text"])]      # its result is thrown away
+    assert sorted(d.split(":")[0] for d in ch.dropped) == [
+        "connection 1", "connection 2, 1 of 2 sentences cut", "connection 3"]
+    f = uart.f.model_copy(deep=True)
+    f.place(uart.at["main"]).unreachable = [uart.counted]
+    u = SimpleNamespace(**{**vars(uart), "f": f, "asked": prompt(f)})
+    ruled = {**good[2], "verdict": "copes", "text": good[2]["text"] + " " + WRONG}
+    ch, _, _ = _write(u, _with(u, connections=[ruled]), _with(u, connections=[ruled]))
+    assert [c.text for c in ch.connections] == [good[2]["text"]]
+
+
+def test_a_question_and_a_gap_are_never_cut(uart):
+    good = _good(uart)
+    bad = _with(uart, questions=[{**good["questions"][0], "text": good["questions"][0]["text"] + " " + WRONG}],
+                unknown=[{**good["unknown"][0], "text": good["unknown"][0]["text"] + " " + WRONG}])
+    ch, _, _ = _write(uart, bad, bad)
+    assert ch.questions == [] and [d.split(":")[0] for d in ch.dropped] == ["question 1", "unknown 1"]
+
+
+def test_an_answer_right_only_once_cut_is_paid_for_once(uart, tmp_path):
+    store, bad = Store(tmp_path / "s.db"), {"now": {"text": "Long writes send nothing. " + WRONG, "cites": [uart.refused]}}
+    llm = ScriptedLlm(lambda s, u: bad)
+    made = [write_chapter(Asker(llm, None, 1, store=store), uart.f)[0] for _ in range(2)]
+    assert made[0] == made[1] and made[0].now.text == "Long writes send nothing." and len(llm.prompts) == 2
+
+
+# ------------------------------------------------------------------ our own words
+def test_our_name_for_the_material_is_a_slip_of_style(uart):
+    ours = "The facts don't say what `errors` is for."
+    slip = _with(uart, unknown=[{"text": ours, "cites": [uart.refused]}])
+    ch, _, llm = _write(uart, slip, slip)
+    assert '"The facts"' in llm.prompts[1] and [u.text for u in ch.unknown if u.cites] == [ours] and ch.dropped == []
+    better = "Nothing here says what `errors` is for."
+    ch, _, _ = _write(uart, slip, {"unknown": [{"text": better, "cites": [uart.refused]}]})
+    assert [u.text for u in ch.unknown if u.cites] == [better]
+
+
+def test_the_model_is_told_how_to_speak_of_what_it_was_given(uart):
+    for ask in (ASK, OPENING_ASK):
+        said = " ".join(ask.split())
+        assert "the code shown here" in said and "Nothing here says" in said and "in the parsed code" not in said
 
 
 def test_both_calls_are_in_the_ledger_and_go_to_the_model_that_answered(uart, tmp_path):
@@ -817,7 +915,7 @@ def test_a_hostile_answer_never_gets_through(split, demo):
             assert p.text and not re.search(r"uart_reset|uart_nope|CL 7|story|\bE1\b", p.text) and p.text.count("`") % 2 == 0
             for s in sentences(re.sub('"[^"]*"|`[^`]*`', "x", p.text)):
                 if re.search(r"\b(nobody|none|every caller (calls|reads|ignores))\b", s, re.I) and not s.endswith("?"):
-                    assert "in the parsed code" in s or set(p.cites) & of_all
+                    assert "in the code this review has read" in s or set(p.cites) & of_all
                 assert not re.search(r"\b99\b|-7", s)
             for s in sentences(p.text):                    # a cited fact has to be about what the sentence names
                 if (claim := re.search(r"^(Nobody else calls `uart_send`|Nothing reads `tx`)\.$", s)):
