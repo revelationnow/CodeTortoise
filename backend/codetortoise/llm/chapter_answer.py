@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
-from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.facts import ChapterFacts, function_of
 from codetortoise.guided.model import Also, Chapter, Connection, More, Question, Said
 from codetortoise.guided.places import Cause, Place
 from codetortoise.llm.chapter_prompt import Asked, check_ids, flat, label_of
@@ -20,9 +20,11 @@ from codetortoise.llm.chapter_words import (
     READ_NOT_TESTS,
     RULES,
     Claim,
+    check_slip,
     claims,
     code_in,
     denies,
+    gap_slip,
     handled,
     in_code_read,
     is_named,
@@ -32,6 +34,7 @@ from codetortoise.llm.chapter_words import (
     numbers,
     numbers_shown,
     our_limit,
+    points,
     sentences,
     speaks_of_handling,
     ties,
@@ -41,15 +44,17 @@ from codetortoise.reading import Check
 
 MAX_CONNECTIONS = 4
 MAX_QUESTIONS = 3
-MAX_UNKNOWN = 3
-SENTENCES = {"before": 4, "now": 4, "connection": 3, "question": 2, "unknown": 2, "headline": 1, "whole": 4, "system": 2,
-             "pass": 1}
+MAX_TO_CHECK = 2
+MAX_UNKNOWN = 2
+NOW_WORDS = 25                        # in a sentence of "now"
+SENTENCES = {"before": 4, "now": 4, "connection": 3, "question": 2, "to_check": 2, "unknown": 2, "headline": 1, "whole": 4,
+             "system": 2, "pass": 1}
 VERDICTS = ("copes", "ignores", "side_effect", "unclear")
 QUOTED_WORDS = 3                      # a quotation of this many words has to be one
 _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
 MAY_LOSE = ("before", "now", "connection", "whole")     # texts that may be cut short: they still tell something
-Slot = Literal["before", "now", "connection", "question", "unknown", "headline", "whole", "system", "pass"]
+Slot = Literal["before", "now", "connection", "question", "to_check", "unknown", "headline", "whole", "system", "pass"]
 
 
 # ------------------------------------------------------------------ the answer
@@ -103,6 +108,7 @@ class Answer(BaseModel):
     now: Annotated[_Said | None, BeforeValidator(_one)] = None
     connections: Annotated[list[_Connection], BeforeValidator(_list)] = Field(default_factory=list)
     questions: Annotated[list[_Question], BeforeValidator(_list)] = Field(default_factory=list)
+    to_check: Annotated[list[_Said], BeforeValidator(_list)] = Field(default_factory=list)
     unknown: Annotated[list[_Said], BeforeValidator(_list)] = Field(default_factory=list)
 
 
@@ -173,6 +179,7 @@ _QUOTE = re.compile(r'"[^"]*"|“[^”]*”')
 # words only code has: uart_send, Uart::errors, HalReset, halReset, Uart.reset
 _JOINED = re.compile(r"\w*[^\W_]_\w+|\w+(?:(?:::|->)\w+)+|\b[a-z]+[A-Z]\w*|\b(?:[A-Z][a-z0-9]+){2,}\b"
                      r"|\b[^\W\d]\w+(?:\.[^\W\d]\w+)+")
+_SETTING = re.compile(r"(?:-D ?)?(?P<name>[^\W\d]\w*)(?:(?: ?= ?| )(?P<value>-?\w+|\"[^\"]*\"))?")      # NAME=1, NAME 1, -DNAME=1
 _LISTED_ID = re.compile(r"[A-Z]\d+")                    # only one the prompt lists counts as ours
 _ASIDE = re.compile(r"\s*[(\[]((?:[A-Z]\d+)(?:(?:,| and|, and|;)\s*[A-Z]\d+)*)[)\]]")
 _CL = re.compile(r"\bCLs?\s*#?(\d+)", re.I)
@@ -195,8 +202,18 @@ class Shown:
         self.numbers = numbers_shown(asked.shown)
 
     def has(self, code: str) -> bool:
+        def there(seq: list[str]) -> bool:
+            return "\0" + "\0".join(seq) + "\0" in self.code
         seq = _LEX.findall(code)
-        return not seq or "\0" + "\0".join(seq) + "\0" in self.code
+        if not seq or there(seq):
+            return True
+        m = _SETTING.fullmatch(code.strip())               # a name with its value, whichever way the change writes them
+        if m is None:
+            return False
+        name, value = m["name"], _LEX.findall(m["value"] or "")
+        if not value:
+            return there(["-", f"D{name}"])
+        return any(map(there, ([name, *value], [name, "=", *value], ["-", f"D{name}", "=", *value])))
 
     def unseen(self, text: str) -> list[str]:
         """The names, expressions and quotations that weren't shown. Whole words count: `send` isn't shown by `uart_send`."""
@@ -249,7 +266,8 @@ class Checker:
             if said is None and slot == "before" and adds:
                 continue                                   # nothing old is changed: there may be nothing to tell
             found.append(Piece(slot, slot, said if said is not None and said.text else None))
-        for slot, items in (("connection", out.connections), ("question", out.questions), ("unknown", out.unknown)):
+        for slot, items in (("connection", out.connections), ("question", out.questions), ("to_check", out.to_check),
+                            ("unknown", out.unknown)):
             found += [Piece(slot, f"{slot} {i}", said) for i, said in enumerate(items, 1)]
         seen: set[tuple] = set()
         for p in found:
@@ -280,6 +298,8 @@ class Checker:
             self.wrong(p, "cites nothing")
         if p.slot in ("before", "now") and said.cites and all(i[0] in "KD" for i in said.cites):
             self.wrong(p, "cites only open checks and people's words, which prove nothing")
+        if slip := gap_slip(said.text) if p.slot == "unknown" else check_slip(said.text) if p.slot == "to_check" else "":
+            self.wrong(p, slip)
         cause = self.connection(p, said) if isinstance(said, _Connection) else None
         self.prose(p, cause)
 
@@ -289,7 +309,8 @@ class Checker:
         for i, s in enumerate(sentences(p.said.text)):
             self.unknown_result(p, s)
             self.values(p, s, cause)
-            if p.slot != "question" or not s.rstrip("\"')]”’").endswith("?"):       # a question claims nothing
+            asks = p.slot == "question" and s.rstrip("\"')]”’").endswith("?") or p.slot == "to_check" and points(s)
+            if not asks:                                   # a question claims nothing, nor does a word on where to look
                 self.known_result(p, s)
                 self.claimed(p, i, s, cause)
 
@@ -310,6 +331,8 @@ class Checker:
             self.wrong(p, slip, style=True)
         if len(sentences(text)) > SENTENCES[p.slot]:
             self.wrong(p, f"has more than {SENTENCES[p.slot]} sentences", style=True)
+        if p.slot == "now" and any(len(mask(s).split()) > NOW_WORDS for s in sentences(text)):
+            self.wrong(p, f"has a sentence of more than {NOW_WORDS} words: tell one fact in each", style=True)
         if p.slot == "question" and "?" not in mask(text):
             self.wrong(p, "asks nothing", style=True)
 
@@ -336,7 +359,9 @@ class Checker:
         """What is wrong with a verdict, by what is known of the place; "" when nothing is."""
         ruled = cause.id in place.unreachable
         result = cause.kind in ("returns", "body") or cause.id in self.facts.new_type       # it changes what comes back (R30)
-        drops = place.handling == "ignored" and result
+        carries = cause.kind == "returns" and bool(_value(cause.at.text)) or \
+            cause.id in self.facts.new_type and not _VOID.search(cause.at.text)              # its result can tell of it (R52)
+        drops = place.handling == "ignored" and carries
         if verdict not in VERDICTS:
             return f'has the verdict "{flat(verdict, 40)}"; it has to be one of {", ".join(VERDICTS)}'
         if ruled and verdict in ("side_effect", "unclear"):
@@ -344,8 +369,8 @@ class Checker:
         if not_known(cause, place) and verdict != "unclear":
             return f'how {place.id} handles the result is unknown, so the verdict can only be "unclear"'
         if verdict == "ignores" and not drops:
-            return f'"ignores" is for a result that is thrown away; at {place.id} the result is "{place.handling}" and ' \
-                   f"{cause.id} " + ("changes it" if result else "is not a change of it")
+            return f'"ignores" is for a thrown away result that could tell of the effect; at {place.id} the result is ' \
+                   f'"{place.handling}" and {cause.id} ' + ("changes it" if carries else "is not known to change it")
         if verdict == "copes" and drops:
             return f'the result at {place.id} is ignored, so the verdict is "ignores", also when its arguments rule the effect out'
         if verdict == "copes" and not ruled and (cause.kind == "writes" or result and place.handling == "unknown"):
@@ -386,7 +411,7 @@ class Checker:
 
     def values(self, p: Piece, s: str, cause: Cause | None) -> None:
         """What a sentence says of returned values: one that may be old isn't new, and a new one was not returned before."""
-        returns = [c for c in self.facts.causes if c.kind == "returns" and c.id in self.asked.ids]
+        returns = [c for c in self.facts.causes if c.kind == "returns" and c.id in self.asked.ids and _value(c.at.text)]
         bare = mask(s)
         if not returns:
             return
@@ -501,6 +526,9 @@ def not_known(cause: Cause, place: Place) -> bool:
     return cause.kind == "returns" and place.kind == "call" and place.handling == "unknown" and cause.id not in place.unreachable
 
 
+_VOID = re.compile(r"\bvoid(?:\s+\w+)*?\s+[\w:~]+\s*\(")            # `void f(`, not `void *f(`
+
+
 def _value(code: str) -> str:
     """What a `return` gives back."""
     return re.sub(r"^return\b\s*|\s*;$", "", " ".join(code.split()))
@@ -577,21 +605,24 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             ch.connections.append(Connection(
                 cause=s.cause, place=s.place, verdict=s.verdict, text=text, cites=cites, cut=bool(p.cut),
                 checks=[k.key for k in named if _explains(k, cause, place, facts.place(place.via))]))
-        elif p.slot == "question" and s.checks:
+        elif p.slot == "question":
             if len(ch.questions) == MAX_QUESTIONS:
                 ch.dropped.append(f"{p.name}: past the first {MAX_QUESTIONS}")
                 continue
             ch.questions.append(Question(text=text, checks=[keys[i].key for i in dict.fromkeys(s.checks)], cites=cites))
-        elif len(ch.unknown) == MAX_UNKNOWN:               # a question that rests on no check goes here too (§5.4)
-            ch.dropped.append(f"{p.name}: past the first {MAX_UNKNOWN}")
-            continue
         else:
-            ch.unknown.append(Said(text=text, cites=cites))
+            told, most = (ch.to_check, MAX_TO_CHECK) if p.slot == "to_check" else (ch.unknown, MAX_UNKNOWN)
+            if len(told) == most:
+                ch.dropped.append(f"{p.name}: past the first {most}")
+                continue
+            told.append(Said(text=text, cites=cites))
         if p.cut:
             ch.dropped.append(p.cut)
         said += 1
     ch.source = "model" if said else "none"
-    ch.unknown += [Said(text=k.text, checks=[k.key]) for k in facts.unknown]
+    ch.unknown += [Said(text=k.text, checks=[k.key]) for k in facts.unknown if k.kind != "untested"]
+    ch.untested = [Also(check=k.key, kind=k.kind, text=function_of(k), path=k.path, line=k.line) for k in facts.unknown
+                   if k.kind == "untested"]
     ch.more = list(_more(facts, ch.connections))
     named = {k for part in (*ch.connections, *ch.questions) for k in part.checks}
     ch.also = [Also(check=k.key, kind=k.kind, text=k.text, path=k.path, line=k.line, label=label_of(k))

@@ -14,13 +14,13 @@ from codetortoise.config import LlmBudget
 from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
 from codetortoise.guided import places as pl
-from codetortoise.guided.facts import ChapterFacts, Coverage, chapter_checks, gather
+from codetortoise.guided.facts import ChapterFacts, Coverage, _completed, chapter_checks, gather, no_test_line
 from codetortoise.guided.model import Batch, BatchCl, Chapter, Snippet
 from codetortoise.guided.parts import Part
 from codetortoise.guided.places import Cause, Expr, Place
 from codetortoise.index.symbols import iter_source_files
-from codetortoise.llm.chapter_answer import in_code_read, sentences
-from codetortoise.llm.chapter_prompt import ASK
+from codetortoise.llm.chapter_answer import Shown, in_code_read, sentences
+from codetortoise.llm.chapter_prompt import ASK, Asked
 from codetortoise.llm.chapters import Answer, check_answer, plain_chapter, prompt, write_chapter
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger, Refused
@@ -93,7 +93,7 @@ def _good(u):
                  "text": "A refused write now makes the program exit with an error."}],
             "questions": [{"text": "Should one long log line make the whole program exit with an error?",
                            "checks": [u.k["confirm"]], "cites": []}],
-            "unknown": [{"text": "The author doesn't say why the limit is 64.", "cites": [u.refused]}]}
+            "unknown": [{"text": "The changelist description doesn't say why the limit is 64.", "cites": [u.refused]}]}
 
 
 def _with(u, **parts):
@@ -117,7 +117,7 @@ def _now(u, text, cites=None):
 
 def _keys(ch):
     return [*(k for c in ch.connections for k in c.checks), *(k for q in ch.questions for k in q.checks)], \
-        [a.check for a in ch.also], [k for s in ch.unknown for k in s.checks]
+        [a.check for a in ch.also], [*(k for s in ch.unknown for k in s.checks), *(a.check for a in ch.untested)]
 
 
 # ------------------------------------------------------------------ the demo's first batch
@@ -211,10 +211,11 @@ def test_a_connection_cannot_hide_a_check_about_another_place(uart):
     assert ch.connections[0].checks == [] and [a.kind for a in ch.also] == ["result"]
 
 
-def test_a_question_that_rests_on_no_check_is_not_known(uart):
+def test_a_question_that_rests_on_no_check_is_still_one_to_settle(uart):
     q = {"text": "Should the limit be configurable?", "checks": [], "cites": [uart.refused]}
     ch, _, llm = _write(uart, _with(uart, questions=[q]))
-    assert ch.questions == [] and q["text"] in [s.text for s in ch.unknown] and len(llm.prompts) == 1
+    assert [(x.text, x.checks) for x in ch.questions] == [(q["text"], [])] and len(llm.prompts) == 1
+    assert q["text"] not in [s.text for s in ch.unknown]
 
 
 # ------------------------------------------------------------------ one wrong part
@@ -269,7 +270,7 @@ def test_a_part_without_facts_is_refused(uart):
     _refused(uart, _with(uart, now={"text": "It counts.", "cites": []}), "now", "cites nothing")
     _refused(uart, _with(uart, now={"text": "It counts.", "cites": ["E77"]}), "now", "E77")
     _refused(uart, _with(uart, now=None), "now", "no text")
-    _refused(uart, _with(uart, unknown=[{"text": "Why 64?", "cites": []}]), "unknown 1", "cites nothing")
+    _refused(uart, _with(uart, unknown=[{"text": "The description doesn't say why.", "cites": []}]), "unknown 1", "cites nothing")
 
 
 def _join(uart, cause, place, verdict, text="A long line changes what happens here."):
@@ -533,7 +534,7 @@ def test_a_number_has_to_be_shown_or_be_a_small_count(uart):
 
 
 def test_ignores_and_copes_are_held_to_what_the_effect_is(uart):
-    _refused(uart, _join(uart, uart.tally, "logger_flush", "ignores"), "connection 1", "not a change of it")
+    _refused(uart, _join(uart, uart.tally, "logger_flush", "ignores"), "connection 1", "not known to change it")
     _refused(uart, _join(uart, uart.counted, "logger_write", "copes"), "connection 1", "nothing listed shows")
     _refused(uart, _join(uart, uart.counted, "uart_errors", "copes"), "connection 1", "nothing listed shows")
     _refused(uart, _join(uart, uart.refused, "logger_flush", "copes"), "connection 1", '"ignores", also when')      # R27
@@ -554,7 +555,7 @@ def test_code_names_outside_backticks_are_checked(uart):
 
 def test_people_can_be_cited_but_prove_nothing_alone(uart):
     assert "D1 | CL 101, in its author's words:" in uart.asked.text and "D1" in uart.asked.ids
-    gap = [{"text": "The author doesn't say why.", "cites": ["D1"]}]
+    gap = [{"text": "The changelist description doesn't say why.", "cites": ["D1"]}]
     assert _check(uart, _with(uart, unknown=gap))[1] == []
     _refused(uart, _now(uart, "It counts.", ["D1"]), "now", "prove nothing")
 
@@ -726,13 +727,165 @@ def test_an_answer_right_only_once_cut_is_paid_for_once(uart, tmp_path):
     assert made[0] == made[1] and made[0].now.text == "Long writes send nothing." and len(llm.prompts) == 2
 
 
+# ------------------------------------------------------------------ what isn't known, and where to look (R51)
+@pytest.mark.parametrize("text", [
+    "Nothing here shows whether other code relies on 64.", "The author doesn't say why the limit is 64.",
+    "The code shown here doesn't say how `errors` is used.", "The body of `main` isn't shown.",
+    "The changelist description doesn't say why, and the code of `main` is not visible.",
+    "The changelist description doesn't say whether other code relies on longer writes.",
+    "The description doesn't say which callers still ignore the result.", "No comment here gives a reason.",
+    "It is unclear what `errors` is for."])
+def test_a_gap_is_about_the_description_alone(uart, text):
+    bad = _with(uart, unknown=[{"text": text, "cites": [uart.refused]}])
+    ch, _, llm = _write(uart, bad, bad)                    # asked for once more, then left out
+    assert len(llm.prompts) == 2 and [u for u in ch.unknown if u.cites] == [] and ch.dropped[0].startswith("unknown 1: ")
+
+
+@pytest.mark.parametrize("text", [
+    "The changelist description doesn't say why the limit is 64.",
+    "The description of CL 101 doesn't say whether callers should retry a refused write.",
+    "The changelist description doesn't show why the code stops at 64."])
+def test_a_reason_the_description_leaves_out_is_a_gap(uart, text):
+    assert _check(uart, _with(uart, unknown=[{"text": text, "cites": [uart.refused]}]))[1] == []
+
+
+@pytest.mark.parametrize("text, right", [
+    ("Check whether anything outside this change relies on longer writes.", True),
+    ("Check whether nobody else calls `uart_send` with more than 64 bytes.", True),
+    ("Check who reads `errors`. `main` returns the count.", True),
+    ("Nothing here shows who relies on longer writes.", False), ("Other code may rely on longer writes.", False),
+    ("Check `main`, which isn't shown here.", False), ("Check `uart_reset`.", False),
+    ("Check who reads `errors`. Nobody calls `uart_send`.", False)])
+def test_what_is_worth_checking_says_where_to_look(uart, text, right):
+    ch, problems = _check(uart, _with(uart, to_check=[{"text": text, "cites": [uart.refused]}]))
+    assert ([t.text for t in ch.to_check] == [text] and problems == []) if right else (ch.to_check == [] and problems), problems
+
+
+def test_two_of_each_are_kept(uart):
+    def say(text):
+        return [{"text": f"{text} {n}.", "cites": [uart.refused]} for n in ("one", "two", "three")]
+    ch, _ = _check(uart, _with(uart, to_check=say("Check caller"), unknown=say("The description doesn't give reason")))
+    assert [len(ch.to_check), len([u for u in ch.unknown if u.cites])] == [2, 2]
+    assert [d.split(":")[0] for d in ch.dropped] == ["to_check 3", "unknown 3"]
+
+
+def test_the_prompt_says_that_no_gap_is_a_good_answer(uart):
+    said = " ".join(ASK.split())
+    assert 'None at all is a good answer for "to_check" and for "unknown"' in said
+    assert "failures, security checks" in said and "reaches every caller" in said and "at most 1 fact in a sentence" in said
+
+
+# ------------------------------------------------------------------ what a verdict and a sentence may say (R52, density)
+def test_only_a_result_that_can_tell_of_the_effect_is_ignored(uart):
+    assert _check(uart, _join(uart, uart.refused, "logger_flush", "ignores"))[1] == []
+    for cause in ({"kind": "body"}, {"at": uart.f.cause(uart.refused).at.model_copy(update={"text": "return;"})}):
+        u = _changed(uart, cause=cause)
+        f = u.f.model_copy(update={"places": [p.model_copy(update={"unreachable": []}) for p in u.f.places]})
+        u = SimpleNamespace(**{**vars(u), "f": f, "asked": prompt(f)})
+        _refused(u, _join(u, u.refused, "logger_flush", "ignores"), "connection 1", "not known to change it")
+        for verdict in ("copes", "side_effect", "unclear"):
+            assert _check(u, _join(u, u.refused, "logger_flush", verdict))[1] == []
+
+
+@pytest.mark.parametrize("text, ok", [("void f(int n)", False), ("static void S::f(int n)", False), ("void *f(int n)", True),
+                                      ("int f(void)", True)])
+def test_a_function_that_returns_nothing_has_no_result_to_ignore(uart, text, ok):
+    u = _changed(uart, cause={"kind": "signature", "at": uart.f.cause(uart.refused).at.model_copy(update={"text": text})})
+    u.f.new_type.append(u.refused)
+    try:
+        got = _check(u, _join(u, u.refused, "logger_flush", "ignores"))[1]
+    finally:
+        u.f.new_type.remove(u.refused)
+    assert (got == []) is ok, got
+
+
+def test_a_long_sentence_of_now_is_a_slip(uart):
+    long = "A write longer than 64 bytes sends nothing " + "and then it goes on " * 3 + "up to the end."
+    _, problems = _check(uart, _now(uart, long))
+    assert [(p.style, "25 words" in p.reason) for p in problems] == [(True, True)]
+
+
+@pytest.mark.parametrize("change, said, seen", [
+    ("#define LIMIT 1", "`LIMIT=1`", True), ("#define LIMIT 1", "`-DLIMIT=1`", True), ("add(-DLIMIT=1)", "`LIMIT=1`", True),
+    ("add(-DLIMIT=1)", "`LIMIT 1`", True), ("add(-DLIMIT)", "`LIMIT`", True), ("#define LIMIT 2", "`LIMIT=1`", False),
+    ("#define LIMIT", "`LIMIT=1`", False), ("f(LIMIT); g(1);", "`LIMIT=1`", False), ("#define XLIMIT 1", "`LIMIT=1`", False)])
+def test_a_name_with_its_value_is_known_however_it_is_written(change, said, seen):
+    shown = Shown(Asked("", [], set(), change, change))
+    assert (shown.unseen(f"The build sets {said}.") == []) is seen
+
+
+# ------------------------------------------------------------------ functions without a test (R53)
+def test_functions_without_a_test_are_listed_once(tmp_path):
+    many = "".join(f"int f{i}(void)\n{{\n    return %d;\n}}\n" for i in range(5))
+    s = _change(tmp_path, {"a.c": many.replace("%d", "0")},
+                {"a.c": many.replace("%d", "1").split("int f4")[0]})
+    checks = [Check(key=f"untested|{s.x.label(n)}", kind="untested", node=n, related=n, path="a.c", line=1,
+                    text=f"No test calls `{s.x.label(n)}`") for n in sorted(s.x.changed, key=s.x.label)]
+    f = _facts(s, Sources(s.x, _on_disk), [p.id for p in s.parts], Reading(checks=checks), [])
+    ch = plain_chapter(f)
+    assert len(checks) == 5 and [a.text for a in ch.untested] == ["`f0`", "`f1`", "`f2`", "`f3`"] and ch.unknown == []
+    assert "No test calls these directly: `f0`, `f1`, `f2` and 1 more." in prompt(f).text
+    assert no_test_line(["`f`"]) == "No test calls `f` directly."
+
+
+# ------------------------------------------------------------------ whole functions, whole comments
+def _commented(tmp_path):
+    long = "".join(f" * Line {i} goes on\n" for i in range(12))
+    head = f"/*\n{long} * and ends here.\n */\nint send(int n,\n         int m);\n"
+    pad = "".join(f"    pad += {i};\n" for i in range(14))
+    big = "".join(f"    pad += {i};\n" for i in range(60))
+    user = ('#include "a.h"\nint small(int pad)\n{\n    /* first word */\n' + pad + "    send(pad, 1);\n" + pad +
+            "    return pad;\n}\nint large(int pad)\n{\n" + big + "    /* It waits here,\n     * then it goes on,\n"
+            "     * and then\n     * it stops. */\n    send(pad, 2);\n    return pad;\n}\n")
+    body = '#include "a.h"\n/* Sends n bytes. */\nint send(int n, int m)\n{\n    return %s;\n}\n'
+    s = _change(tmp_path, {"a.h": head, "a.c": body % "0", "b.c": user},
+                {"a.h": head.replace("int m)", "long m)"), "a.c": (body % "n").replace("int m)", "long m)")})
+    return _facts(s, Sources(s.x, _on_disk), [p.id for p in s.parts], Reading(), [])
+
+
+def test_a_place_in_a_small_function_carries_all_of_it(tmp_path):
+    f = _commented(tmp_path)
+    text = prompt(f).text
+    at = {p.label: p.id for p in f.places}
+    assert [s.id for s in f.fuller] == [at["small"]] and "/* first word */" in text and "pad += 40;" not in text
+    assert not any("first word" in r for s in f.around for r in s.rows)      # the page keeps to the lines near it
+
+
+def test_no_comment_is_cut_in_a_sentence_and_a_declaration_keeps_its_own(tmp_path):
+    f = _commented(tmp_path)
+    [head] = [s for s in f.code if s.path == "a.h" and s.side == "after"]
+    assert head.first == 1 and head.rows[0] == "/*" and f.extra[head.id][0] == 1
+    [body] = [s for s in f.code if s.path == "a.c" and s.side == "after"]
+    assert body.rows[0].startswith("/* Sends")
+    near = next(s for s in f.around if s.id == next(p.id for p in f.places if p.label == "large"))
+    assert any("It waits here" in r for r in near.rows) and any("it stops." in r for r in near.rows)
+
+
+def test_a_comment_too_long_to_give_whole_starts_at_a_sentence():
+    rows = ["/*", *(f" * word {i}" + "." * (i == 50) for i in range(70)), " */", "int f(void);"]
+    got = _completed({69, 70, 71, 72, 73}, {73}, rows, "a.h")
+    assert min(got) == 53 and rows[52] == " * word 51"
+
+
+def test_what_is_added_goes_before_anything_else(tmp_path):
+    f = _commented(tmp_path)
+    full, seen = len(prompt(f).text), []
+    for limit in range(full, full - 2500, -40):
+        asked = prompt(f, limit)
+        assert len(asked.text) <= limit
+        seen.append(("first word" in asked.text, "Line 0 goes" in asked.text,
+                     len([i for i in asked.ids if i[0] == "L"]) == len(f.places)))
+    assert seen[0] == (True, True, True) and (False, True, True) in seen and (False, False, True) in seen
+    assert seen == sorted(seen, reverse=True)
+
+
 # ------------------------------------------------------------------ our own words
 def test_our_name_for_the_material_is_a_slip_of_style(uart):
-    ours = "The facts don't say what `errors` is for."
+    ours = "The facts and the changelist description don't say what `errors` is for."
     slip = _with(uart, unknown=[{"text": ours, "cites": [uart.refused]}])
     ch, _, llm = _write(uart, slip, slip)
     assert '"The facts"' in llm.prompts[1] and [u.text for u in ch.unknown if u.cites] == [ours] and ch.dropped == []
-    better = "Nothing here says what `errors` is for."
+    better = "The changelist description doesn't say what `errors` is for."
     ch, _, _ = _write(uart, slip, {"unknown": [{"text": better, "cites": [uart.refused]}]})
     assert [u.text for u in ch.unknown if u.cites] == [better]
 
@@ -740,7 +893,7 @@ def test_our_name_for_the_material_is_a_slip_of_style(uart):
 def test_the_model_is_told_how_to_speak_of_what_it_was_given(uart):
     for ask in (ASK, OPENING_ASK):
         said = " ".join(ask.split())
-        assert "the code shown here" in said and "Nothing here says" in said and "in the parsed code" not in said
+        assert "the code shown here" in said and "Nothing here says" not in said and "in the parsed code" not in said
 
 
 def test_both_calls_are_in_the_ledger_and_go_to_the_model_that_answered(uart, tmp_path):
@@ -1007,8 +1160,8 @@ def _hostile(rng, u):
     good = _good(u)
     out = {"before": entry("text", "cites"), "now": entry("text", "cites"),
            "connections": many("text", "cites", "checks", "cause", "place", "verdict"),
-           "questions": many("text", "cites", "checks"), "unknown": many("text", "cites")}
-    return {k: json.loads(json.dumps(good[k])) if rng.random() < .3 else v for k, v in out.items() if rng.random() < .95}
+           "questions": many("text", "cites", "checks"), "to_check": many("text", "cites"), "unknown": many("text", "cites")}
+    return {k: json.loads(json.dumps(good.get(k, []))) if rng.random() < .3 else v for k, v in out.items() if rng.random() < .95}
 
 
 def test_a_hostile_answer_never_gets_through(split, demo):
@@ -1031,9 +1184,10 @@ def test_a_hostile_answer_never_gets_through(split, demo):
         for c in ch.connections:
             assert {c.cause, c.place, *c.cites} <= uart.asked.ids and f.joins(f.cause(c.cause), f.place(c.place))
             assert c.cause not in f.place(c.place).unreachable or c.verdict in ("copes", "ignores")
-        mine = [p for p in (ch.before, ch.now, *ch.unknown) if p is not None and not p.checks]
+        mine = [p for p in (ch.before, ch.now, *ch.to_check, *ch.unknown) if p is not None and not p.checks]
         assert all(p.cites and set(p.cites) <= uart.asked.ids for p in mine)
-        assert all(q.checks and set(q.cites) <= uart.asked.ids for q in ch.questions)
+        assert all((q.checks or q.cites) and set(q.cites) <= uart.asked.ids for q in ch.questions)
+        assert len(ch.to_check) <= 2 and len([u for u in ch.unknown if not u.checks]) <= 2
         for p in (*mine, *ch.connections, *ch.questions):
             assert p.text and not re.search(r"uart_reset|uart_nope|CL 7|story|\bE1\b", p.text) and p.text.count("`") % 2 == 0
             for s in sentences(re.sub('"[^"]*"|`[^`]*`', "x", p.text)):

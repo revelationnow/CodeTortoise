@@ -51,8 +51,10 @@ TRUE = [
      "The comparison with 0 catches `-2`: `dropped` goes up by 1 and the caller gets -1, not `-2`.",
      ("E2", "logger_write", "copes")),
     (1, "question", "Should one over-long log line make the whole program exit with an error?"),
-    (1, "unknown", "The author doesn't say why the limit is 64."),
-    (1, "unknown", "No comment explains why the limit is 64, or whether anyone relies on longer writes."),
+    (1, "unknown", "The changelist description doesn't say why the limit is 64."),
+    (1, "unknown", "The description of CL 101 gives no reason for the limit, and doesn't say whether callers should retry."),
+    (1, "to_check", "Check whether anything outside this change relies on longer writes."),
+    (1, "to_check", "Look at who reads `errors`: a total that starts above 0 is reported as a failure."),
     (2, "before", "`baud` came straight after the register pointer."),
     (2, "now", "`flags` sits between `regs` and `baud`, so every later field moves."),
     (2, "now", "`flags` is never set in the code shown, so it holds whatever `uart_init` leaves there."),
@@ -80,7 +82,7 @@ TRUE = [
     (4, "now", "No code outside tests calls `svc::Engine::step`, so only tests can notice a direct call."),
     (4, "now", "`svc::Engine::step` has no callers outside tests, and nothing here says whether any test calls it."),
     (4, "now", "The author says the engine should step by three, but not why."),
-    (4, "unknown", "Nothing here says why the step is 3."),
+    (4, "unknown", "The changelist description doesn't say why the step is 3."),
 ]
 
 # what is about all code, without a name or a fact for it: "in the code this review has read" may be added
@@ -159,7 +161,7 @@ def _say(facts, batch, slot, text, join=None, cites=None):
     elif slot == "question":
         out = {"questions": [{**said, "checks": ["K1"]}]}
     else:
-        out = {"unknown": [said]} if slot == "unknown" else {slot: said}
+        out = {slot: [said]} if slot in ("unknown", "to_check") else {slot: said}
     mine = [p for p in check_answer(Answer.model_validate(out), f, asked)[1] if p.part.split()[0] == slot]
     return ("refused" if any(not p.style and not p.absolute for p in mine) else "limited" if any(p.absolute for p in mine)
             else "style" if mine else "", [p.reason for p in mine])
@@ -209,5 +211,5 @@ def test_a_signature_is_about_the_result_only_when_the_return_type_changed(facts
     assert say("ignores")[0] == "refused" and [say(v)[0] for v in ("copes", "side_effect", "unclear")] == [""] * 3
     typed = f.model_copy(update={"new_type": [sig]})
     assert say("ignores", typed)[0] == "" and say("copes", typed)[0] == "refused"
-    assert "only when the return type changed" in " ".join(asked.text.split())
+    assert "or a new return type, and nowhere else" in " ".join(asked.text.split())
     assert "its return type changed too" not in asked.text and "its return type changed too" in prompt(typed).text

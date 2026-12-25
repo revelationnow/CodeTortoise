@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from itertools import groupby
 
+from codetortoise.guided.facts import no_test_line
 from codetortoise.guided.model import Also, Batch, Chapter, Connection, GuidedRead, Question, Snippet
 from codetortoise.guided.parts import Run, Side
 from codetortoise.guided.places import MOST_REACHED, Cause, Expr, Place, joins
@@ -30,6 +31,7 @@ COLORS = 4
 GAP = 6                               # fewer lines than this are not worth a fold
 LOST = '<p class="s muted">Something was left out here because it couldn\'t be confirmed.</p>'
 ALIKE = 3                             # checks of one kind shown before the rest fold
+TOLD = 3                              # functions without a test named before the rest fold
 FILES = 4                             # files named for a batch; its changes name them all
 AUTHOR = 240                          # characters of an author's words shown before the rest fold
 INLINE = 90                           # characters of an expression named in a sentence
@@ -152,8 +154,14 @@ def _kept(rows: list[_Row]) -> set[int]:
     nothing but changes, and on a phone they would hide the code it affects."""
     if len(rows) <= LONG:
         return set(range(len(rows)))
-    brace = next((i for i, r in enumerate(rows[:HEAD]) if "{" in r.text), 1)
-    head = set(range(brace + 1))
+    start, inside = 0, False                               # the comment above it is no part of its start
+    for r in rows:
+        t = r.text.strip()
+        if not inside and not t.startswith(("//", "/*")):
+            break
+        start, inside = start + 1, "*/" not in t if inside or t.startswith("/*") else False
+    brace = next((i for i, r in enumerate(rows[start:start + HEAD], start) if "{" in r.text), start + 1)
+    head = {i for i in range(start, brace + 1) if i < len(rows)}
     count: dict[int, int] = defaultdict(int)               # a highlighted expression may itself be long
     marked = []
     for i, r in enumerate(rows):
@@ -607,10 +615,15 @@ class _Chapter:
         if self.ch.questions:
             asked = _items((f'<p class="ai">{_prose(q.text)}</p>{_about(q)}' for q in self.ch.questions), "settle")
             out += f'<div class="ask"><h3>To settle</h3>{asked}</div>'
-        if self.ch.unknown:                                # what a check stands for is worded by code, not by a model
-            out += "<h3>Not known from the code</h3>" + _items(
-                (f"<p{_ai(not s.checks)}>{_prose(s.text)}</p>" for s in self.ch.unknown), "rows")
-        return out
+        if self.ch.to_check:
+            out += "<h3>Worth checking</h3>" + _items((f'<p class="ai">{_prose(s.text)}</p>' for s in self.ch.to_check), "rows")
+        # what a check stands for is worded by code, not by a model
+        rows = [f"<p{_ai(not s.checks)}>{_prose(s.text)}</p>" for s in self.ch.unknown]
+        if names := [a.text for a in self.ch.untested]:
+            rest = names[TOLD:]
+            rows.append(f"<p>{_prose(no_test_line(names))}</p>"
+                        + (_fold("fold", f"The other {len(rest)}", f"<p>{_prose(', '.join(rest))}</p>") if rest else ""))
+        return out + ("<h3>Not known</h3>" + _items(rows, "rows") if rows else "")
 
     def changes(self) -> str:
         """Every line the batch changes, by file; a hunk names its changelist, a file the batches that change it too."""
@@ -644,6 +657,7 @@ class _Chapter:
             [(m.differs, [place(self.places.get(i)) for i in m.places]) for m in ch.more],
             [(a.kind, a.text, a.path, a.label) for a in ch.also], [q.text for q in ch.questions], [s.text for s in ch.unknown],
             ch.rewritten, ch.left_out, *([ch.lost] if ch.lost else []),
+            *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
             [(s.path, s.side, s.rows, [n - s.first for n in s.changed]) for s in self.own]))
         for i in range(len(seen) + 1):
             key = "guided-read-" + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]

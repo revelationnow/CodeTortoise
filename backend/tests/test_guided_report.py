@@ -22,7 +22,7 @@ from codetortoise.guided.model import (
 )
 from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Place
-from codetortoise.guided.report import render
+from codetortoise.guided.report import _kept, _Row, render
 from codetortoise.guided.source import Expr
 
 EVIL = '<script>alert("x")</script><img src=x onerror=alert(1)>'
@@ -132,7 +132,10 @@ def _read(**kw):
         also=[Also(check="k1", kind="caller", text="`far` still passes an int.", path="far.c", line=3),
               Also(check="k2", kind="confirm", text="The counter may wrap.", path="a.c", line=None, label="Not judged")],
         questions=[Question(text="Should one long line fail the program?", checks=["k9"])],
-        unknown=[Said(text="Why the limit is 64.", cites=["E1"]), Said(text="No test covers it.", checks=["k8"])],
+        unknown=[Said(text="Why the limit is 64.", cites=["E1"]),
+                 Said(text="Nothing ties these changes to the rest.", checks=["k8"])],
+        to_check=[Said(text="Check who reads the count.", cites=["E1"])],
+        untested=[Also(check="k7", kind="untested", text="`send`", path="a.c", line=1)],
         rewritten=["CL 8 replaces `x = 1;` (CL 7) with `x = 2;`"], left_out=["12 more callers of `send`", "1 more excerpt"],
         causes=[_cause("E1", 4, 8, "errors += 1", kind="writes", when="n > 64"), _cause("E2", 5, 8, "return -2;", when="n > 64")],
         places=[_place("L1", 13, 8, "send(n)", label="writer"), _place("L2", 22, 4, "send(1)", label="flush"),
@@ -214,13 +217,32 @@ def test_a_chapter_holds_all_of_its_read():
     for t in ("send always returned 0.", "Over 64 it sends nothing", "Copes. It drops the line.", "Ignores it. It sends one byte.",
               "Side effect. The program exits with an error.", "far still passes an int.", "far.c, line 3",
               "The counter may wrap.", "Not judged", "Should one long line fail the program?", "Why the limit is 64.",
-              "No test covers it.", "CL 8 replaces x = 1; (CL 7) with x = 2;", "12 more callers of send", "1 more excerpt"):
+              "Nothing ties these changes to the rest.", "Check who reads the count.",
+              "No test calls send directly.",
+              "CL 8 replaces x = 1; (CL 7) with x = 2;", "12 more callers of send", "1 more excerpt"):
         assert t in said, t
-    assert [h.text for h in ch.all("h3")] == ["Connected code", "Also affected", "To settle", "Not known from the code",
+    assert [h.text for h in ch.all("h3")] == ["Connected code", "Also affected", "To settle", "Worth checking", "Not known",
                                               "All changes in this batch", "Your judgement"]
-    order = ["always returned 0", "Over 64", "Copes.", "1 more, used", "Also affected", "To settle", "Not known", "All changes",
-             "Your judgement"]
+    order = ["always returned 0", "Over 64", "Copes.", "1 more, used", "Also affected", "To settle", "Worth checking",
+             "Not known", "All changes", "Your judgement"]
     assert [said.index(t) for t in order] == sorted(said.index(t) for t in order)
+
+
+def test_functions_without_a_test_take_one_line():
+    read = _read()
+    read.chapters[0].untested = [Also(check=f"k{i}", kind="untested", text=f"`fn_{i}`", path="a.c", line=i) for i in range(33)]
+    ch = _chapter(render(read, "t"))
+    said = _flat(ch.text)
+    assert said.count("No test calls") == 1 and "No test calls these directly: fn_0, fn_1, fn_2 and 30 more." in said
+    [fold] = [d for d in ch.all("details") if "The other 30" in d.text]
+    assert all(f"fn_{i}" in fold.text for i in range(3, 33)) and "fn_2," not in fold.text
+
+
+def test_a_long_comment_above_a_function_leaves_its_name_in_sight():
+    rows = ["/*", *(f" * word {i}" for i in range(12)), " */", *SEND, *(f"    x{i};" for i in range(20))]
+    lines = [_Row(i, r, "+" if r == SEND[4] else " ") for i, r in enumerate(rows, 1)]
+    kept = _kept(lines)
+    assert 14 in kept and 1 not in kept and 13 not in kept
 
 
 def test_an_unclear_place_says_unclear():

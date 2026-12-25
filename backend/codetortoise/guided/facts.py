@@ -24,6 +24,9 @@ WHOLE = 80                            # a changed function of at most this many 
 NEAR = 12                             # in a longer one, the lines kept each side of a change
 HEAD = 3                              # and those kept from its start
 AROUND = 3                            # lines kept round a place, and round a change outside functions
+SMALL = 40                            # a function that holds a place is shown whole up to this many lines
+COMMENT = 40                          # so is a comment that an excerpt meets; a longer one from or to the end of a sentence
+SIGNATURE = 10                        # lines a declaration may start above its changed line
 LONG_CALL = 8                         # lines of a place's own expression that are kept
 REWRITES = 12                         # rewritten lines told
 NAMED = 3                             # names in a fixed sentence
@@ -44,12 +47,15 @@ class ChapterFacts(BaseModel):
     batch: Batch                      # with its changelists' texts, the authors' own words
     context: str = ""                 # what the review's owner says the change is for
     code: list[Snippet] = Field(default_factory=list)      # C1…: the old and new code of its changes
+    extra: dict[str, list[int]] = Field(default_factory=dict)        # the lines of `code` and `around` that only complete a
+                                                           # comment, by snippet: the first to go when a prompt is too long
     whole: list[str] = Field(default_factory=list)         # the changed functions whose new code is there from end to end
     causes: list[Cause] = Field(default_factory=list)      # E1…
     new_type: list[str] = Field(default_factory=list)      # those that change a function's return type: a changed signature
                                                            # or declaration is about the result only then
     places: list[Place] = Field(default_factory=list)      # L1…, one of each shape first
     around: list[Snippet] = Field(default_factory=list)    # the lines round each place, under the place's id
+    fuller: list[Snippet] = Field(default_factory=list)    # the whole function round a place, where it is small and not in `code`
     names: dict[str, str] = Field(default_factory=dict)    # a cause's `node` or `field`, or a place's `about` -> its name
     rewritten: list[str] = Field(default_factory=list)     # lines of one changelist that a later one replaces
     offered: list[Check] = Field(default_factory=list)     # K1…: the open checks a connection or question may name
@@ -86,6 +92,20 @@ def _listed(names: list[str]) -> str:
     return ", ".join(shown[:-1]) + " and " + shown[-1] if len(shown) > 1 else "".join(shown)
 
 
+def no_test_line(names: list[str]) -> str:
+    """What is said of the functions that no test calls: tests may still reach them through others."""
+    if len(names) == 1:
+        return f"No test calls {names[0]} directly."
+    return "No test calls these directly: " + ", ".join(names[:NAMED]) + (
+        f" and {len(names) - NAMED} more" if len(names) > NAMED else "") + "."
+
+
+def function_of(k: Check) -> str:
+    """The function an "untested" check is about, in backticks as its text names it."""
+    m = re.search(r"`[^`]+`", k.text)
+    return m.group() if m else k.text
+
+
 def _untied(k: Check, batch: Batch, reading: Reading, parts: list[Part]) -> str:
     """An "ask" row in the reader's words. It is about one group of changes: when the batch isn't that very group, the
     sentence names it, since the batch's other changes may well be tied to something."""
@@ -116,6 +136,67 @@ def chapter_checks(batch: Batch, reading: Reading, findings: list[Finding], part
         else:
             offered.append(k)
     return offered, unknown
+
+
+# ------------------------------------------------------------------ comments
+_C_FILE = re.compile(r"\.(?:c|h|cc|cpp|cxx|hh|hpp|hxx|inc|inl|ipp|m|mm)$", re.I)
+_STOPS = re.compile(r"[.!?:][\"')\]]*\s*(?:\*/)?\s*$|^[\s/*#]*$")     # a comment's line that ends a sentence, or says nothing
+
+
+def _comments(rows: list[str], path: str) -> list[tuple[int, int]]:
+    """The first and last line number of each run of lines that hold nothing but a comment."""
+    lines, inside, hashes = [], False, not _C_FILE.search(path)
+    for n, row in enumerate(rows, 1):
+        t = row.strip()
+        if inside:
+            lines.append(n)
+            inside = "*/" not in t
+        elif t.startswith("//") or hashes and t.startswith("#"):
+            lines.append(n)
+        elif t.startswith("/*") and ("*/" not in t[2:] or t.endswith("*/")):
+            lines.append(n)
+            inside = "*/" not in t[2:]
+        elif not hashes and t.rfind("/*") > max(t.rfind("*/"), t.rfind("//")) and t.count('"') % 2 == 0:
+            inside = True                                  # it starts behind code: the lines that go on with it count
+    out: list[tuple[int, int]] = []
+    for n in lines:
+        if out and out[-1][1] == n - 1:
+            out[-1] = (out[-1][0], n)
+        else:
+            out.append((n, n))
+    return out
+
+
+def _completed(keep: set[int], starts: Iterable[int], rows: list[str], path: str) -> set[int]:
+    """The lines that complete the comments `keep` cuts, and the comment right above each declaration in `starts`."""
+    out: set[int] = set()
+    starts = set(starts)
+    for a, b in _comments(rows, path):
+        here = [n for n in range(a, b + 1) if n in keep]
+        if b + 1 in starts and not here:
+            here = [b]
+        if not here:
+            continue
+        first, last = here[0], here[-1]
+        if b - a < COMMENT:
+            first, last = a, b
+        else:
+            while first > a and not _STOPS.search(rows[first - 2]):
+                first -= 1
+            while last < b and not _STOPS.search(rows[last - 1]):
+                last += 1
+        out.update(range(first, last + 1))
+    return out - keep
+
+
+def _start_of(rows: list[str], n: int, comments: set[int]) -> int:
+    """The line a declaration outside functions starts on, from one of its lines."""
+    for _ in range(SIGNATURE):
+        above = rows[n - 2].strip() if n > 1 else ""
+        if not above or n - 1 in comments or above.endswith((";", "{", "}", ":")) or above.startswith("#"):
+            break
+        n -= 1
+    return n
 
 
 # ------------------------------------------------------------------ code
@@ -156,14 +237,27 @@ class _Rows:
                 if (path := rel_path(self.x, f.file)) in self.files}
 
 
-def _code(rows: _Rows) -> tuple[list[Snippet], list[str]]:
+def _spans(lines: Iterable[int]) -> list[tuple[int, int]]:
+    """Runs of line numbers. A single line between two of them is not left out."""
+    spans: list[list[int]] = []
+    for n in sorted(lines):
+        if spans and n - spans[-1][1] <= 2:
+            spans[-1][1] = n
+        else:
+            spans.append([n, n])
+    return [(a, b) for a, b in spans]
+
+
+def _code(rows: _Rows) -> tuple[list[Snippet], list[str], dict[str, list[int]]]:
     """The batch's changes with what is round them: a changed function whole, or its start and the lines near each change
     when it is long; elsewhere a few lines. A function's old code is given only where the batch removes lines of it: else
-    the old code is the new without its added lines. Also the functions whose new code is whole."""
+    the old code is the new without its added lines. Comments are not cut in the middle of a sentence, and one right above a
+    changed declaration is given with it. Also the functions whose new code is whole, and the lines there for a comment only."""
     keep: dict[tuple[str, Side], set[int]] = defaultdict(set)
     names: dict[tuple[str, Side], list[tuple[int, str]]] = defaultdict(list)
     fns: dict[Side, dict] = {"before": rows.functions("before"), "after": rows.functions("after")}
     touched: dict[str, set[Side]] = defaultdict(set)
+    starts: dict[tuple[str, Side], set[int]] = defaultdict(set)      # of changed functions and declarations
     for side, there in fns.items():
         in_file = defaultdict(list)
         for key, (path, a, b, _) in there.items():
@@ -171,11 +265,14 @@ def _code(rows: _Rows) -> tuple[list[Snippet], list[str]]:
         for (path, s), lines in rows.mine.items():
             if s != side:
                 continue
-            spans = sorted(in_file[path])
+            spans, text = sorted(in_file[path]), rows.text(path, side)
+            comments = {n for a, b in _comments(text, path) for n in range(a, b + 1)}
             for n in lines:
                 inner = next((key for _, a, b, key in spans if a <= n <= b), None)       # the innermost
                 if inner is None:
                     keep[(path, side)].update(range(n - AROUND, n + AROUND + 1))
+                    if n not in comments:
+                        starts[(path, side)].add(_start_of(text, n, comments))
                 else:
                     touched[inner].add(side)
     whole: list[str] = []
@@ -191,22 +288,45 @@ def _code(rows: _Rows) -> tuple[list[Snippet], list[str]]:
             elif near:
                 near |= set(range(a, a + HEAD))
             keep[(path, side)] |= near
+            if near:
+                starts[(path, side)].add(a)
             names[(path, side)].append((a, name))
     out: list[Snippet] = []
+    extra: dict[str, list[int]] = {}
     for path, side in sorted(keep, key=lambda t: (t[0], t[1] == "after")):
-        total = len(rows.text(path, side))
-        spans: list[list[int]] = []
-        for n in sorted(n for n in keep[(path, side)] if 1 <= n <= total):
-            if spans and n - spans[-1][1] <= 2:            # a single line between two snippets is not left out
-                spans[-1][1] = n
-            else:
-                spans.append([n, n])
+        text = rows.text(path, side)
+        mine = {n for n in keep[(path, side)] if 1 <= n <= len(text)}
+        plain = {n for a, b in _spans(mine) for n in range(a, b + 1)}
+        spans = _spans(plain | _completed(plain, starts[(path, side)], text, path))
         ends = {key: b for key, (p, _, b, _) in fns[side].items() if p == path}
         for a, b in spans:
             held = [name for start, name in sorted(names[(path, side)]) if start <= b and any(
                 e >= a for key, e in ends.items() if fns[side][key][1] == start)]
             out.append(rows.cut(f"C{len(out) + 1}", path, side, a, b, ", ".join(dict.fromkeys(held))))
-    return out, whole
+            if more := [n for n in range(a, b + 1) if n not in plain]:
+                extra[out[-1].id] = more
+    return out, whole, extra
+
+
+def _round(rows: _Rows, places: list[Place], whole: list[str]) -> tuple[list[Snippet], list[Snippet], dict[str, list[int]]]:
+    """The lines round each place, the whole function where it is small, and which of the former only complete a comment."""
+    near, fuller, extra = [], [], {}
+    for p in places:
+        text = rows.text(p.at.path, "after")
+        first = max(1, p.at.line - AROUND)
+        last = min(len(text), min(p.at.end_line, p.at.line + LONG_CALL) + AROUND)
+        plain = set(range(first, last + 1))
+        more = _completed(plain, (), text, p.at.path)
+        near.append(rows.cut(p.id, p.at.path, "after", min(plain | more, default=first), max(plain | more, default=last)))
+        if more:
+            extra[p.id] = sorted(more)
+        node = rows.x.im.nodes.get(p.node) if p.node else None
+        fn = rows.x.fa.get(node.key) if node is not None else None
+        if fn is None or rel_path(rows.x, fn.file) != p.at.path or not fn.start_line <= p.at.line <= fn.end_line:
+            continue
+        if fn.end_line - fn.start_line < SMALL and not (p.changed and p.label in whole):
+            fuller.append(rows.cut(p.id, p.at.path, "after", min(first, fn.start_line), max(last, fn.end_line)))
+    return near, fuller, extra
 
 
 # ------------------------------------------------------------------ rewritten lines, and what is known of all
@@ -310,14 +430,18 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
     that `complete` holds for. `lines`: `sequence.file_lines`."""
     rows = _Rows(x, src, batch, runs)
     offered, unknown = checks
+    # a function the change deletes needs no test
+    gone = {i for i, n in x.im.nodes.items() if n.kind == "function" and n.key not in x.fa}
+    unknown = [k for k in unknown if k.kind != "untested" or k.node not in gone]
     open_keys = {k.key for k in (*offered, *unknown)}
-    code, whole = _code(rows)
+    code, whole, extra = _code(rows)
+    around, fuller, more = _round(rows, places, whole)
     names = {i: x.label(i) if i in x.im.nodes else i.rsplit("#", 1)[-1] for i in _ids(causes, places)}
     return ChapterFacts(
-        batch=batch, context=context, code=code, whole=whole, causes=causes, new_type=_new_type(x, causes), names=names,
+        batch=batch, context=context, code=code, extra=extra | more, whole=whole,
+        causes=causes, new_type=_new_type(x, causes), names=names,
         places=[p.model_copy(update={"checks": [k for k in p.checks if k in open_keys]}) for p in places],
-        around=[rows.cut(p.id, p.at.path, "after", p.at.line - AROUND, min(p.at.end_line, p.at.line + LONG_CALL) + AROUND)
-                for p in places],
+        around=around, fuller=fuller,
         rewritten=_rewritten(rows, batch, runs, lines), offered=offered, unknown=unknown,
         covered=_covered(x, src, causes, complete, names))
 

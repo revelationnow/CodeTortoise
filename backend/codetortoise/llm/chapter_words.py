@@ -109,6 +109,19 @@ _TIES = re.compile(
     r"|the (?:first|second|third|last|former|latter|rest|one))\b|n't\b", re.I)
 # a closing ", so …" says what follows from the sentence itself, unless it has a condition of its own
 _SO = re.compile(r", so (?!far\b)(?:(?!\b(?:unless|except\w*|if|when|while|until|but|however|though|although)\b)[^,;:])*$", re.I)
+# what a gap may not speak of: the code shown, and what isn't there
+_ABSENT = (r"\b(?:nothing|nobody|no \w+)\b[^.;]{0,40}?\b(?:here|shows?|shown|visible)\b"
+           r"|(?:\bnot|n't|\bnever) (?:\w+ )?(?:shown|visible|included|listed|seen)\b")
+_NOT_THERE = re.compile(_ABSENT, re.I)
+_OF_CODE_SHOWN = re.compile(rf"{_ABSENT}|\bexcerpts?\b|\bvisible\b|\bcode (?:that is |that's )?(?:shown|here|above|below)\b"
+                            r"|\bnothing in the code\b|\b(?:code|comments?|here) (?:doesn't|don't|does not|do not|never) "
+                            r"(?:say|show|tell|explain)", re.I)
+# "whether other code relies on it": code answers that. "Whether callers should retry" is a matter of intent
+_CODE_ANSWERS = re.compile(rf"\b(?:whether|if|which|what|how many) (?:any |other |another |the |its |existing )*"
+                           rf"(?:{_WHO}|callers?|tests?|anyone|anybody|anything|something)(?: (?:else|outside [\w ]+?))?"
+                           rf"(?: (?:still|also|now|already|ever|\w+ly))? (?:{_ANY_USE}|rel(?:y|ies) on)\b", re.I)
+_DESCRIPTION = re.compile(r"\bdescriptions?\b", re.I)
+_POINTS = re.compile(r"(?:Check|Look|See|Find|Search|Compare|Confirm|Read|Trace|Follow|Test)\b")
 READ = "in the code this review has read"
 READ_NOT_TESTS = "in the code outside tests that this review has read"
 _OUR_LIMIT = re.compile(r"\bthe code(?= this review has read\b)", re.I)
@@ -163,6 +176,30 @@ def in_code_read(sentence: str, limit: str = READ) -> str:
 def ties(sentence: str) -> bool:
     """Whether a sentence may lean on what stands before it, or limit that. When in doubt it does."""
     return _TIES.search(_SO.sub("", mask(sentence))) is not None
+
+
+def gap_slip(text: str) -> str:
+    """What is wrong with a text on what isn't known: it may only tell what a description leaves unsaid (R51)."""
+    bare = mask(text)
+    if _OF_CODE_SHOWN.search(bare) or _CODE_ANSWERS.search(bare):
+        return 'speaks of what code shows or could answer; make it an entry of "to_check" that says where to look, or leave it out'
+    if not _DESCRIPTION.search(bare):
+        return 'doesn\'t say what the changelist description leaves unsaid: "The changelist description doesn\'t say why …"'
+    return ""
+
+
+def points(sentence: str) -> bool:
+    """Whether a sentence tells where to look."""
+    return _POINTS.match(sentence) is not None
+
+
+def check_slip(text: str) -> str:
+    """What is wrong with a text on what is worth checking: it says where to look, never that something isn't there."""
+    if not points(text):
+        return 'doesn\'t start with what to look at: "Check whether …"'
+    if _NOT_THERE.search(mask(text)):
+        return "says that something isn't shown; say only where to look"
+    return ""
 
 
 def our_limit(sentence: str) -> int | None:

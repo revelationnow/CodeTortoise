@@ -101,7 +101,7 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
 3. **Connected code.** The changed code on the left. On the right, the code it affects, joined by lines from the exact
    expression that causes the effect to the exact expression that receives it. On a phone they stack, and matching
    highlights replace the lines. Under each snippet, one or two sentences open with a verdict: *copes*, *ignores it*,
-   *side effect* or *unclear*.
+   *side effect* or *unclear*. *Ignores it* is only for a caller that discards a result which could tell of the effect.
 4. At most four connected snippets are open. The rest fold into "27 more like this", with any that behave differently
    shown first.
 5. **Also affected.** Every open check of this batch that no question or snippet covers, one line each with a Looks right
@@ -110,7 +110,10 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
    A high or medium finding that no model has judged appears here as "Not judged", instead of hidden as Confirm.
    "No test" and "ask the author" checks go under item 7.
 6. **To settle.** At most three questions, each with Looks right, Ask the author, and Raise a problem.
-7. **Not known from the code**: gaps such as a missing reason or no test.
+   **Worth checking**, under it: at most two pointers to code the model wasn't shown and that decides something here. They
+   say where to look, never that something isn't there.
+7. **Not known**: at most two reasons, meanings or intents that the changelist's description leaves unsaid and code can't
+   answer; then one line on the changed functions no test calls directly, three by name and the rest folded.
 8. **All changes in this batch**: its full diffs, folded, with line comments as in §4.
 9. **Mark as read**, private to the reader, which moves to the next batch.
 
@@ -127,7 +130,7 @@ approval stays in Swarm.
 A question rests on one or more existing checks and has no state of its own: it is settled when all its checks are marked.
 "Looks right" marks them all, with the same shared mark as today's "Looks fine", so Explore always agrees. "Ask the
 author" and "Raise a problem" open a comment at the snippet. Resolving it (anyone can, as today) offers "Looks right" but
-doesn't press it. A model question that rests on no check goes under "Not known", without buttons. Checks a model
+doesn't press it. A model question that rests on no check stays under "To settle", without buttons. Checks a model
 judged Confirm stay hidden and never reach a prompt.
 
 ### 5.5 What happens to today's workspace
@@ -185,6 +188,9 @@ Rules:
 - A style slip never discards a true part: it is retried once, then kept.
 - "Nobody", "never" and "always" need a fact that covers them, otherwise the text says "in the code this review has read".
   A fact about callers or readers leaves tests out, as the listed places do, so the text says "outside tests" too.
+- A place in a function of up to 40 lines is given with the whole function, a comment is never cut in the middle of a
+  sentence, and a changed declaration keeps the comment above it. These go first when a prompt is too long.
+- The opening's paragraph names the most serious risk the chapters found, in words as strong as theirs and no stronger.
 - When a prompt is too long, far callers are cut first, then near ones. The batch's own old and new code is cut last,
   and the chapter says what was left out.
 - An unchanged batch reuses its chapter on a re-run.

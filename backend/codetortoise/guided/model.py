@@ -36,7 +36,7 @@ class Batch(BaseModel):
 class Said(BaseModel):
     """One to four sentences, with the ids of the facts they rest on."""
     text: str
-    cites: list[str] = Field(default_factory=list)         # C, E, L, A or K ids of the chapter's facts
+    cites: list[str] = Field(default_factory=list)         # C, E, L, A, K or D ids of the chapter's facts
     checks: list[str] = Field(default_factory=list)        # under "Not known": keys of the checks this stands for
 
 
@@ -54,12 +54,12 @@ class Connection(BaseModel):
 class Question(BaseModel):
     """A decision for a person; it is settled when all its checks are."""
     text: str
-    checks: list[str]
+    checks: list[str]                 # none: it rests on no check
     cites: list[str] = Field(default_factory=list)
 
 
 class Also(BaseModel):
-    """An open check that no connection or question names."""
+    """An open check that no connection or question names. Of one in `Chapter.untested`, `text` is the function."""
     check: str                        # its key
     kind: str
     text: str
@@ -96,7 +96,9 @@ class Chapter(BaseModel):
     more: list[More] = Field(default_factory=list)         # every other place, those unlike the connections first
     also: list[Also] = Field(default_factory=list)
     questions: list[Question] = Field(default_factory=list)
-    unknown: list[Said] = Field(default_factory=list)      # "Not known from the code"
+    to_check: list[Said] = Field(default_factory=list)     # "Worth checking": where to look for what the model wasn't shown
+    unknown: list[Said] = Field(default_factory=list)      # "Not known": what the changelists' descriptions leave unsaid
+    untested: list[Also] = Field(default_factory=list)     # the changed functions that no test calls directly
     rewritten: list[str] = Field(default_factory=list)
     left_out: list[str] = Field(default_factory=list)      # what the model wasn't shown: "12 more callers of `uart_send`"
     causes: list[Cause] = Field(default_factory=list)

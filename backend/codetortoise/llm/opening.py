@@ -45,7 +45,11 @@ WHAT TO WRITE
 - "headline": what the change does, as someone who uses this code would notice it. {HEADLINE_WORDS} words or fewer, sentence case, \
 no final period. Lead with the batch that changes behavior most; don't try to name them all.
 - "whole": {MIN_WHOLE} to 4 sentences that go on from the headline without repeating it: which batch matters most and what \
-depends on it, then what the others do. Say so when batches have nothing to do with each other.
+depends on it, then what the others do. One of them has to name the most serious risk that the explanations found, whichever \
+batch it is in: memory freed or used wrongly, lost data, a security check that turns out differently, a new failure. Look for it \
+in what they say at a place (side effect), to settle and worth checking. Use words as strong as theirs and no stronger: a batch \
+that frees its caller's memory isn't one that only copies. If they found no risk, name none. Say so when batches have nothing \
+to do with each other.
 - "systems": the {MIN_SYSTEMS} to {MAX_SYSTEMS} components (M) a reviewer has to know to see where the change lands, in the order \
 that work goes through them, callers first. Pick fewer only when fewer are listed. "text" is 1 short sentence on what that code \
 does for the rest, not on what changed: the page adds which batches change it.
@@ -57,8 +61,8 @@ HOW TO WRITE IT
 2. Put code names in backticks, exactly as they are written below, and name nothing that isn't below. Use only numbers that you \
 are given, and don't work out others.
 3. Call a batch by what it does. Don't call anything a thread, story, piece, flow or part, unless the code does. The reader \
-never sees this text: speak of "the code shown here", "the author", or the thing itself, for example "Nothing here says what \
-level 2 means", and never of facts, a prompt, lists, ids or what was parsed.
+never sees this text: speak of "the code shown here", "the author", or the thing itself, for example "The code shown here \
+sets level 2", and never of facts, a prompt, lists, ids or what was parsed.
 4. Say no more than the explanations say. If one says that something can happen, or happens under a condition, keep it that way.
 5. Make a claim about all code or all callers ("nobody calls it", "nothing reads it", "every caller") only when an explanation \
 makes it, and with the limit it gives, such as "outside tests".
@@ -172,6 +176,8 @@ def _told(ch: Chapter) -> Iterator[tuple[str, str]]:
         yield f"at `{flat(label[c.place], NAME)}` ({c.verdict.replace('_', ' ')})", c.text
     for q in ch.questions:
         yield "to settle", q.text
+    for t in ch.to_check:
+        yield "worth checking", t.text
     for u in ch.unknown:
         yield "not known", u.text
 

@@ -119,14 +119,14 @@ def read_answer(system: str, user: str) -> dict:
                      "text": "A refused write now makes the program exit with an error."}],
                 "questions": [{"text": "Should one long log line make the whole program exit with an error?",
                                "checks": [one(r"^(K\d+) \| Not judged")], "cites": []}],
-                "unknown": [{"text": "The author doesn't say why the limit is 64.", "cites": [refused]}]}
+                "unknown": [{"text": "The changelist description doesn't say why the limit is 64.", "cites": [refused]}]}
     if step in READ_TITLES:
         k = READ_TITLES.index(step)
         before = ("The logger had no level.", "Register numbers were signed.", "`step` added 2.")[k - 1]
         now = ("`logger_init` sets `level` to 2, and `logger_level` reads it back.", "`Uart` gains `flags`, and "
                "`hal_write` takes an `unsigned reg`.", "Each step adds 3.")[k - 1]
         return {"before": {"text": before, "cites": ["C1"]}, "now": {"text": now, "cites": ["C1"]}, "connections": [],
-                "questions": [], "unknown": []}
+                "questions": [], "to_check": [], "unknown": []}
     ids = re.findall(r"^(B\d+) \| ", user, re.M)
     part = {name: one(rf"^(M\d+) \| {name} \|") for name in ("app", "service", "driver", "hal")}
     return {"headline": {"text": "Sending over 64 bytes to the UART now fails, and the failure is counted",

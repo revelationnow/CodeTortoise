@@ -789,11 +789,25 @@ def test_the_opening_is_given_no_open_check(open_):
     assert "new return value" not in text and "Not judged" not in text
 
 
+def test_the_opening_is_told_of_every_risk_and_asked_for_the_worst(open_):
+    def answer(system, user):
+        out = read_answer(system, user)
+        if read_step(user) == READ_TITLES[0]:
+            out["to_check"] = [{"text": "Check who reads `errors` next.", "cites": ["C1"]}]
+        return out
+    svc = open_(answer)
+    _read(svc)
+    [text] = [p for p in svc.big.prompts if read_step(p) == "opening"]
+    assert "at `main` (side effect): A refused write now makes the program exit" in text
+    assert "to settle: Should one long log line" in text and "worth checking: Check who reads `errors` next." in text
+    assert "name the most serious risk that the explanations found" in " ".join(text.split())
+
+
 def test_the_openings_prompt_stays_within_its_limit():
     batches = [Batch(id=f"B{i}", title=f"Batch number {i} " + "x" * 400, parts=[f"P{i}"], files=[f"d{i}/f{k}.c" for k in range(50)])
                for i in range(1, 13)]
     said = Said(text="It writes. " * 400, cites=["C1"])
-    told = [Chapter(batch=b.id, before=said, now=said, unknown=[said] * 3) for b in batches]
+    told = [Chapter(batch=b.id, before=said, now=said, to_check=[said], unknown=[said] * 2) for b in batches]
     blocks = [Block(f"M{i}", f"dir{i}", "low", batches[i - 1].files, [f"fn_{i}_{k}" for k in range(90)], [f"B{i}"])
               for i in range(1, 13)]
     joints = [Joint(f"W{i}", f"M{i}", f"M{i + 1}", [f"`fn_{i}_{k}` calls `g{k}`" for k in range(40)]) for i in range(1, 12)]

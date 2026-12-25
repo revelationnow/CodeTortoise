@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
-from codetortoise.guided.facts import ChapterFacts, Coverage
+from codetortoise.guided.facts import ChapterFacts, Coverage, function_of, no_test_line
 from codetortoise.guided.model import Snippet
 from codetortoise.guided.places import Cause, Place
 from codetortoise.llm.batches import LIMIT, _cut, _said, _short
@@ -25,38 +26,49 @@ _CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\x85\u2028\u2029]")
 SYSTEM = ("You are a senior C/C++ reviewer who explains a change to a colleague before they review it. You explain; you "
           "don't approve or reject. Use only the facts you are given, and pick them by id. Reply with one JSON object: "
           '{"before": {"text", "cites"}, "now": {"text", "cites"}, "connections": [{"cause", "place", "verdict", "text", '
-          '"checks", "cites"}], "questions": [{"text", "checks", "cites"}], "unknown": [{"text", "cites"}]}. ' + STYLE)
+          '"checks", "cites"}], "questions": [{"text", "checks", "cites"}], "to_check": [{"text", "cites"}], "unknown": '
+          '[{"text", "cites"}]}. ' + STYLE)
 
 ASK = f"""Explain the batch of changes below to a reviewer who half knows this code, as you would at a whiteboard. When they \
 have read it, they can say what the code did, what it does now, and who notices. Explain why things happen and what follows from \
-them. Don't tell the reviewer what to do.
+them. Don't tell the reviewer what to do, except under "to_check".
 
 WHAT TO WRITE
 - "before": what the code did, as its callers would notice it: what it did with what it was given, what it returned, and \
 what a caller could learn from that. Write it in the past tense, and everything else in the present. 1 to 4 sentences. Use \
 null only when everything here is new.
 - "now": what it does now, step by step and with the values: when the new behavior starts, what then happens and in which \
-order, what comes back, and what stays as it was. If the author gives a reason, tell it as theirs: "The author says …", and \
+order, what comes back, and what stays as it was. Tell at most 1 fact in a sentence, in 25 words or fewer. If there are more than \
+3 facts, keep those that change behavior. If the author gives a reason, tell it as theirs: "The author says …", and \
 cite their text (D). If nobody gives one, don't supply one. 1 to 4 sentences.
 - "connections": where other code meets the change. Each joins 1 effect (E) to 1 place (L) that lists that effect. Pick at \
-most 4 that teach the most, and no 2 that behave alike: first a place that now behaves differently, then one that copes, \
-then one that ignores the result or can't be reached. "text" is 1 to 3 sentences on what happens at that place now: what \
+most 4, and no 2 that behave alike. Choose by what they do to someone who uses this code: first new failures, security checks \
+that now turn out differently, lost data and memory that is freed; then other places that behave differently; then one that \
+copes. If the effect reaches every caller of the changed code and not only the path shown, say so: "This happens on every call, \
+not only after an error". "text" is 1 to 3 sentences on what happens at that place now: what \
 arrives there, which branch runs, and what that branch does. Say who sees it next only if the code or a fact below shows it. \
 Give the values. Say what is different from before. The page shows the verdict before your text, so don't repeat it.
-- "verdict" is one of these:
-  "ignores": the code there throws away the result that this effect changes. Use it at every place whose result is "ignored", \
-for a new or changed return or a change inside the function; for a changed signature or declaration only when the return type \
-changed. If the arguments also rule the effect out, still \
-use "ignores", and say in the text that it can't happen there.
-  "copes": the code there already deals with this effect, or its arguments rule the effect out. For a write (E "now writes") \
-only when the arguments rule it out.
-  "side_effect": something there now behaves differently without having been changed for it.
-  "unclear": nothing below settles it. Say what is missing.
+- "verdict" is one of these. The reader takes it as the answer to "do I have to worry about this place?":
+  "ignores" tells them that the code there throws away a result that could have told it of the effect, so it never finds out. Use \
+it at every place whose result is "ignored" when the effect is a new or changed return of a value, or a new return type, and \
+nowhere else. A call that returns nothing, a caller that sets the value itself and a call that brings the effect about don't \
+ignore it. If the arguments also rule the effect out, still use "ignores", and say in the text that it can't happen there.
+  "copes" tells them that nothing goes wrong there: the code already deals with this effect, isn't touched by it, or its \
+arguments rule it out. For a write (E "now writes") only when the arguments rule it out.
+  "side_effect" tells them that something there now behaves differently without having been changed for it, also when the call \
+there is what brings the effect about.
+  "unclear" tells them that the code shown doesn't settle it. Say what to look at to settle it.
 - "questions": at most 3 decisions that only a person can make, the most important first. Ask about a consequence you have \
 explained: "Should a failed save stop the whole import?" Each names in "checks" the open checks (K) \
-that its answer would settle, and no others.
-- "unknown": at most 3 gaps the reviewer would ask about and nothing below answers, such as the reason for a limit: \
-"The author doesn't say why the limit is 64."
+that its answer would settle, and no others; leave "checks" empty when none is.
+- "to_check": at most 2 places worth a look, where code that you weren't shown decides something that matters here. You see \
+excerpts, and the reviewer has all the code. So name what to look at, starting with "Check": "Check whether anything outside this \
+change relies on the old values." Never say that something is missing, not shown or not there.
+- "unknown": at most 2 things that the changelist description (D) leaves unsaid and no code could answer: a reason, a \
+meaning or an intent. Word each about the description: "The changelist description doesn't say why the limit is 64." Never write \
+"nothing here shows" or "the author doesn't say", and never speak of code there. Look first for a comment below that gives the \
+reason.
+None at all is a good answer for "to_check" and for "unknown", and better than a weak one.
 
 HOW TO WRITE IT
 1. Teach what the diff alone doesn't show. Don't go through the diff line by line, and don't say the same thing twice.
@@ -68,8 +80,8 @@ it teaches something. Empty lists are good answers.
 what is listed.
 5. Call the places by their function names. Don't call anything a thread, story, piece, flow or part, unless the code or \
 the author does.
-6. The reader never sees this text. Speak of "the code shown here", "the author", or the thing itself, for example "Nothing \
-here says what level 2 means", and never of facts, a prompt, lists, ids or what was parsed: write "no code outside tests", not \
+6. The reader never sees this text. Speak of "the code shown here", "the author", or the thing itself, for example "The \
+code shown here sets level 2", and never of facts, a prompt, lists, ids or what was parsed: write "no code outside tests", not \
 "no parsed code".
 
 WHAT THE FACTS MEAN
@@ -122,11 +134,12 @@ def _row(text: str) -> str:
     return _short(_CONTROL.sub(" ", text), ROW)
 
 
-def _snippet(s: Snippet, near: int | None, most: int | None, by_cl: bool) -> tuple[list[str], list[str], int]:
+def _snippet(s: Snippet, near: int | None, most: int | None, by_cl: bool,
+             skip: Collection[int] = ()) -> tuple[list[str], list[str], int]:
     """A snippet's lines as shown, their text alone, and how many changed lines are left out. `near`: the lines of
-    context kept round a change; `most`: the changed lines kept."""
+    context kept round a change; `most`: the changed lines kept; `skip`: lines not to show."""
     changed = s.changed if most is None else s.changed[:most]
-    keep = range(s.first, s.first + len(s.rows))
+    keep = [n for n in range(s.first, s.first + len(s.rows)) if n not in skip]
     if near is not None:
         close = {m for n in changed for m in range(n - near, n + near + 1)} - (set(s.changed) - set(changed))
         keep = [n for n in keep if n in close]
@@ -177,7 +190,7 @@ def _cause(c: Cause, facts: ChapterFacts) -> str:
     return " | ".join([c.id, what, *when, *value, f"{c.at.path} line {c.at.line}"])
 
 
-def _place(p: Place, facts: ChapterFacts, causes: list[Cause], keys: dict[str, str], around: Snippet | None) -> str:
+def _place(p: Place, facts: ChapterFacts, causes: list[Cause], keys: dict[str, str]) -> str:
     about = facts.names[p.about]
     does = {"call": f"calls `{about}`", "reads": f"reads `{about}`", "use": f"uses `{about}`"}[p.kind]
     via = f", which passes on the value from {p.via}" if p.via else ""
@@ -196,7 +209,7 @@ def _place(p: Place, facts: ChapterFacts, causes: list[Cause], keys: dict[str, s
         rows.append(f"  its arguments rule out {_some(known)}: from this call they can't happen")
     if named := [keys[k] for k in p.checks if k in keys]:
         rows.append(f"  open checks: {_some(named)}")
-    return "\n".join([head, *rows, *(_snippet(around, None, None, False)[0] if around is not None else [])])
+    return "\n".join([head, *rows])
 
 
 def _some(ids: list[str]) -> str:
@@ -278,10 +291,11 @@ def _missing(facts: ChapterFacts, listed: list[Place]) -> list[str]:
 def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
     """What the model is asked, in at most `limit` characters (or as little as can be asked, when that is more), and what
     it may cite. What people wrote, the causes, the checks, the rewritten lines and what is known for certain have a fixed
-    share each. Of the rest, values that come through another place are cut first, then places of a shape already listed,
-    then the other places, then the lines round the batch's changes. Its changed lines go last, and are given out snippet by
-    snippet; at the very end whole snippets are left out. Room that is left when lines round the changes are cut goes to
-    places again, the most telling first."""
+    share each. The whole functions round places go first, the last listed first, then what completes a comment. Of the rest,
+    values that come through another place are cut first, then places of a shape already listed, then the other places, then
+    the lines round the batch's changes. Its changed lines go last, and are given out snippet by snippet; at the very end
+    whole snippets are left out. Room that is left when lines round the changes are cut goes to places again, the most
+    telling first."""
     room = max(0, limit - len(ASK) - FRAME)
     blocks, texts, unread = _people(facts, room // 5)
     ranked = sorted(facts.causes, key=lambda c: not any(facts.joins(c, p) for p in facts.places))
@@ -294,7 +308,9 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
     keys = {ids[i].key: i for i in checks}
     rewritten = [flat(t) for t in facts.rewritten]
     rewritten = rewritten[:_within(rewritten, room // 16)]
-    said = [flat(k.text) for k in facts.unknown[:FEW]]
+    said = [flat(k.text) for k in facts.unknown if k.kind != "untested"][:FEW]
+    if untested := [function_of(k) for k in facts.unknown if k.kind == "untested"]:
+        said.insert(0, flat(no_test_line(untested)))
     said = said[:_within(said, room // 16)]
     certain = facts.covered[:_within([f"{a.id} | {flat(a.text)}" for a in facts.covered], room // 16)]
     around = {s.id: s for s in facts.around}
@@ -302,16 +318,31 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
     shapes: set[str] = set()
     again = {p.id for p in usable if p.shape in shapes or shapes.add(p.shape)}
     usable.sort(key=lambda p: (p.via is not None, p.id in again))
-    listing = [_place(p, facts, causes, keys, around.get(p.id)) for p in usable]
+    heads = [_place(p, facts, causes, keys) for p in usable]
+    bare = [_snippet(s, None, None, False, facts.extra.get(p.id, ())) if (s := around.get(p.id)) else ([], [], 0) for p in usable]
+    completed = [_snippet(s, None, None, False) if (s := around.get(p.id)) else ([], [], 0) for p in usable]
+    fuller = {s.id: s for s in facts.fuller}
+    known: set[tuple[str, int]] = set()                    # the functions given whole once
+    entire = []
+    for p, short in zip(usable, completed, strict=True):
+        s = fuller.get(p.id)
+        entire.append(short if s is None or (s.path, s.first) in known else _snippet(s, None, None, False))
+        known |= {(s.path, s.first)} if s is not None else set()
     by_cl = len(facts.batch.cls) > 1
     changed = sum(len(s.changed) for s in facts.code)
 
-    def build(near: int | None, most: list[int] | None, n: int) -> Asked:
+    def places_shown(n: int, shown: list[tuple[list[str], list[str], int]]) -> list[str]:
+        return [row for head, (rows, *_) in zip(heads[:n], shown, strict=True) for row in (head, *rows)]
+
+    def build(near: int | None, most: list[int] | None, n: int, full: int | None = None) -> Asked:
         """The prompt with `near` lines round each change and the first `n` places. `most`: how many changed lines of each
-        snippet are shown; those past its end are left out."""
+        snippet are shown; those past its end are left out. `full`: comments are complete, and so many places stand in their
+        whole function; None: neither."""
         listed = usable[:n]
+        lines_at = (bare if full is None else [*entire[:full], *completed[full:]])[:n]
         code = facts.code if most is None else facts.code[:len(most)]
-        cut = [_snippet(s, near, most[i] if most is not None else None, by_cl) for i, s in enumerate(code)]
+        cut = [_snippet(s, near, most[i] if most is not None else None, by_cl,
+                        facts.extra.get(s.id, ()) if full is None else ()) for i, s in enumerate(code)]
         left = _missing(facts, listed)
         if len(causes) < len(facts.causes):
             left.append(f"{len(facts.causes) - len(causes)} more effects of these changes")
@@ -332,13 +363,13 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
             out += [_code_head(s), *rows]
         out += ["", "EFFECTS OF THE CHANGE (E):", *([_cause(c, facts) for c in causes] or
                                                     ["none is known, so there are no connections to write"])]
-        out += ["", "PLACES THAT MEET THEM (L):", *(listing[:n] or ["none is known"])]
+        out += ["", "PLACES THAT MEET THEM (L):", *(places_shown(n, lines_at) or ["none is known"])]
         if left:
             out += ["", "LEFT OUT FOR LENGTH: " + "; ".join(left)]
         if rewritten:
             out += ["", "LINES REWRITTEN WITHIN THE REVIEW:", *rewritten]
         out += ["", "OPEN CHECKS (K):", *([_check(i, ids[i]) for i in checks] or
-                                         ['none: put what you would ask under "unknown"'])]
+                                         ['none: leave "checks" empty in what you ask'])]
         if len(checks) < len(ids):
             out.append(f"({len(ids) - len(checks)} more, which the page lists)")
         if said:
@@ -347,9 +378,8 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
                 *([f"{a.id} | {flat(a.text)}" for a in covered] or ["nothing about all callers or readers"])]
         own = [*texts, *(t for _, rows, _ in cut for t in rows), *rewritten,
                *(flat(t) for c in causes for t in (c.at.text, c.when)), *facts.names.values()]
-        for p in listed:
-            own += [p.label, flat(p.at.text), flat(", ".join(p.args))]
-            own += _snippet(around[p.id], None, None, False)[1] if p.id in around else []
+        for p, (_, rows, _) in zip(listed, lines_at, strict=False):
+            own += [p.label, flat(p.at.text), flat(", ".join(p.args)), *rows]
         shown = [*own, *(p.handling for p in listed), *(f"CL {c.cl}" for c in facts.batch.cls),
                  *(s.path for s in code), *(s.label for s in code), *(p.at.path for p in listed),
                  *(flat(t) for i in checks for t in (ids[i].text, ids[i].path)), *said, *(flat(a.text) for a in covered)]
@@ -367,6 +397,13 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
             most.pop()
         return asked
     near = fits[0]
+    if near is None and len((best := build(None, None, len(usable), 0)).text) <= limit:
+        low, high = 0, len(usable) + 1                     # there is room for more than the lines round the places
+        while high - low > 1:
+            mid = (low + high) // 2
+            more = build(None, None, len(usable), mid)
+            low, high, best = (mid, high, more) if len(more.text) <= limit else (low, mid, best)
+        return best
     asked = build(near, None, 0)
     if len((every := build(near, None, len(usable))).text) <= limit:
         return every
