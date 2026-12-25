@@ -96,7 +96,7 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
 
 ### 5.3 A chapter
 
-1. Title, changelists, files, and the author's words.
+1. Title, changelists, files, the author's words, then **Why this change exists** (§5.6).
 2. **Before** and **Now**: how it behaved, how it behaves, in terms a caller would notice.
 3. **Connected code.** The changed code on the left. On the right, the code it affects, joined by lines from the exact
    expression that causes the effect to the exact expression that receives it. On a phone they stack, and matching
@@ -139,9 +139,36 @@ It stays reachable as **Explore all code**, unchanged, for AI reviews. Old addre
 guided read. Reviews made before this keep the old page until re-run. Once the guided read has proved itself, a
 separate decision can remove parts of Explore.
 
+### 5.6 Why this change exists
+
+Added 2026-12-25, after the owner judged the first trial: "The motivation behind the change is not clear. How did the
+developer know that a change was needed, who complained and what, or what realization from the dev triggered it."
+
+Every chapter opens with it, before Before and Now. It answers three things, each only when a source does:
+
+- **What triggered it:** a bug, a complaint, a request, a change elsewhere, or something the developer noticed.
+- **Who noticed:** the person, team or project the source names.
+- **What went wrong before,** or would have.
+
+Each answer is one sentence with the source's own words under it, quoted exactly; the server checks that the quote is in
+the source. The sources are the changelist's description and, later, the creator's answer. A reason read only from the
+change itself (a comment, a new test) is shown apart, as "Inferred from the code". Nothing else is a reason: what the code
+does is never offered as why somebody wanted it.
+
+With no trigger and no problem from a person's words, the chapter says at its top: "No reason given." Later it has an "Ask
+the author" button there, which opens a comment.
+
 ## 6. The creator
 
 1. Starts a review as today: changelists, with an optional "What is this change for?" (the existing design context).
+   **While the review is being built, the creator is asked for the reasons that are missing.** Each changelist's description
+   is checked for the three things of §5.6 as soon as it is read, and at most two questions per changelist appear on the
+   build's page, each with a box and Skip. They name what the change is about, and say what was already found. A change
+   that explains itself, such as a typo, gets none. Without AI nothing can judge a description, so there is one plain
+   question per changelist: "What made you change this?"
+   Nothing waits for an answer. It can be given or edited later from the review, and renews only the chapters it belongs
+   to. An answer is shown as it was written, with the name of whoever wrote it; the AI may connect it to the code, never
+   reword it. A skipped question leaves "No reason given." for the readers. A link in an answer stays a link: it isn't read.
 2. With AI, the review opens as a **draft** only the owner can see. Without AI there is no draft: it is shared at once.
 3. On the draft, every AI sentence block can be edited in place, and "Not known" items have an Answer box. An answer
    shows with the owner's name.
@@ -172,6 +199,7 @@ The analysis pipeline stays. Stories and threads remain internal working units; 
 | Step | Model | Given | Returns |
 |---|---|---|---|
 | 1. Batch | strong | Each part of the change with its first changed lines, links between them, changelist texts, design context | Batches of ids, with titles; rules set the order |
+| Reasons, once, before step 1 | strong | Changelist texts, each part with its first changed lines | Per changelist: reasons with exact quotes and the parts they belong to, and what to ask the creator |
 | 2. Explain, once per batch | strong | Old and new code of its changes, code of the affected callers and readers, call arguments, return values handled, open checks, changelist texts, design context | The chapter's parts |
 | 3. Open | strong | The finished chapters, components and the calls between them | Headline, paragraph, system picture |
 
@@ -196,7 +224,7 @@ Rules:
 - An unchanged batch reuses its chapter on a re-run.
 - With no strong model, the weak one does all three steps.
 
-**Cost:** one call per batch plus two, and at most one retry each, on the strong model's own per-review limit (40 calls
+**Cost:** one call per batch plus three, and at most one retry each, on the strong model's own per-review limit (40 calls
 today, shared with grouping and risk review). The owner can raise that limit per review, which isn't possible today. At
 most 12 batches; smaller ones join "Other changes". Chapters are written widest reach first, so if calls run out, the
 least important batches are the ones showing plain changes. Story accounts, thread names, the
@@ -229,7 +257,9 @@ order from the 2026-11-02 spec. They still hold inside Explore.
    many chapters come out right, thin or wrong before building the page. The owner names the change and the model, and
    confirms the code may be sent to it; public libgit2 code from the lab is the default. The owner judges the result.
    Going on needs no false statement in any chapter, and most of them teaching something the diff alone doesn't.
-3. **The guided read page,** desktop and phone.
+   Added 2026-12-25: the reasons (§5.6) and the creator's questions as data, shown in the report, then a second trial with the
+   changelists' full descriptions. The first had only their titles.
+3. **The guided read page,** desktop and phone, with the creator's questions during the build (§6).
 4. **The creator's draft:** edit, answer, regroup, share.
 
 Each step gets its own plan and can ship alone.
