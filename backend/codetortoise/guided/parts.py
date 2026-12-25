@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from itertools import groupby
+from itertools import groupby, zip_longest
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -92,9 +92,32 @@ class _File:
         self.fns = sorted(fns, key=lambda f: min(f.at.values()))
         self.held = held              # the pieces of the file: (id, changelist, whether it is declarations)
 
-    def owner(self, side: Side, n: int, other: Span, cl: int | None) -> str:
-        """The part owning line n of a file some piece holds. `other` is where its edit stands on the other side,
-        for the distance to a function that is only there."""
+    def owners(self, edit: dict[Side, Span], cls: dict[Side, list[int | None]]) -> dict[Side, list[str]]:
+        """The part owning each line of an edit, in a file some piece holds. `edit` is the lines it takes up on each side
+        (first after last where it takes none), `cls` the changelist of each. Lines no function or declarations hold go
+        by block, consecutive lines of one changelist, so that a comment stays whole; a block that another replaces goes
+        where its replacement goes, so that a rewording stays whole too."""
+        out: dict[Side, list[str | None]] = {}
+        blocks: dict[int | None, dict[Side, list[Span]]] = defaultdict(lambda: {"before": [], "after": []})
+        for side, (first, _) in edit.items():
+            out[side] = [self._holder(side, n, cl) for n, cl in enumerate(cls[side], first)]
+            n = first
+            for (cl, pid), same in groupby(zip(cls[side], out[side], strict=True)):
+                last = n + len(list(same)) - 1
+                if pid is None:
+                    blocks[cl][side].append((n, last))
+                n = last + 1
+        for cl, of in blocks.items():
+            for old, new in zip_longest(of["before"], of["after"]):
+                pid = self._nearest("after", new, edit, cl) if new else self._nearest("before", old, edit, cl)
+                for side, block in (("before", old), ("after", new)):
+                    if block:
+                        lo, hi = (n - edit[side][0] for n in block)
+                        out[side][lo:hi + 1] = [pid] * (hi - lo + 1)
+        return out
+
+    def _holder(self, side: Side, n: int, cl: int | None) -> str | None:
+        """The part of the changed function holding line n or, outside functions, of the file's declarations."""
         inside = [f for f in self.fns if side in f.at and f.at[side][0] <= n <= f.at[side][1]]
         changed = [f for f in inside if f.part]
         if changed:
@@ -102,19 +125,28 @@ class _File:
         decls = [(p, c) for p, c, is_decl in self.held if is_decl]
         if decls and not inside:
             return next((p for p, c in decls if c == cl), decls[0][0])
+        return None
+
+    def _nearest(self, side: Side, block: Span, edit: dict[Side, Span], cl: int | None) -> str:
+        """The part of the changed function nearest to a block, one of its changelist first; of two as near, the one that
+        follows it, which a comment introduces. A function that is only on the other side is measured from where the edit
+        stands there."""
+        def far(f: _Fn) -> tuple[int, bool]:
+            there = side if side in f.at else next(iter(f.at))
+            here = block if there == side else edit[there]
+            return _gap(here, f.at[there]), f.at[there][0] <= here[1]        # False, a function below, comes first
         fns = [f for f in self.fns if f.part]
         near = [f for f in fns if f.cl == cl] or fns
         if near:
-            return min(near, key=lambda f: _gap((n, n), f.at[side]) if side in f.at
-                       else _gap(other, next(iter(f.at.values())))).part
+            return min(near, key=far).part
         return next((p for p, c, _ in self.held if c == cl), self.held[0][0])
 
 
 def split_change(x: _Ctx, ps: PieceSet, ss: StorySet, lines: dict[str, FileLines]) -> tuple[list[Part], list[Run]]:
     """The parts of the change, the pieces first and then each file no piece holds, and its changed lines as runs, by
     file and place. A changed line goes to the first of: the changed function holding it; outside functions, the file's
-    declarations, those of its changelist first; the nearest changed function of the file, one of its changelist first;
-    the file itself. `lines` is `sequence.file_lines` of the change set."""
+    declarations, those of its changelist first; the changed function of the file nearest to the line's block, one of its
+    changelist first; the file itself. `lines` is `sequence.file_lines` of the change set."""
     fns = _functions(x, ps)
     held: dict[str, list[tuple[str, int | None, bool]]] = defaultdict(list)
     for p in ps.pieces:
@@ -140,15 +172,15 @@ def split_change(x: _Ctx, ps: PieceSet, ss: StorySet, lines: dict[str, FileLines
         for tag, i1, i2, j1, j2 in linediff.opcodes(fc.before, fc.after):
             if tag == "equal":
                 continue
-            place = {"before": (i1 + 1, i2), "after": (j1 + 1, j2)}
-            for side, other in (("before", "after"), ("after", "before")):
-                first, last = place[side]
-                owned = [(n, cls[side][n - 1]) for n in range(first, last + 1)]
-                owned = [(n, cl, alone.id if alone else file.owner(side, n, place[other], cl)) for n, cl in owned]
-                for (cl, pid), same in groupby(owned, key=lambda t: t[1:]):
-                    ns = [n for n, *_ in same]
-                    runs.append(Run(path=path, side=side, first=ns[0], last=ns[-1], cl=cl, part=pid,
-                                    rows=rows[side][ns[0] - 1:ns[-1]]))
+            edit = {"before": (i1 + 1, i2), "after": (j1 + 1, j2)}
+            wrote = {"before": cls["before"][i1:i2], "after": cls["after"][j1:j2]}
+            owners = {s: [alone.id] * len(c) for s, c in wrote.items()} if alone else file.owners(edit, wrote)
+            for side, (n, _) in edit.items():
+                for (cl, pid), same in groupby(zip(wrote[side], owners[side], strict=True)):
+                    k = len(list(same))
+                    runs.append(Run(path=path, side=side, first=n, last=n + k - 1, cl=cl, part=pid,
+                                    rows=rows[side][n - 1:n - 1 + k]))
+                    n += k
     for r in runs:
         p = by_id[r.part]
         p.cls = sorted({*p.cls, r.cl} - {None})

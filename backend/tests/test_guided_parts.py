@@ -170,6 +170,32 @@ def test_a_macro_no_function_of_its_changelist_is_near_goes_with_the_nearest_of_
     assert one.cls == [11, 12]                              # its own changelist and the macro's
 
 
+def _between(tmp, before, after):
+    """`one` and `two`, both edited by CL 11, which also replaces the lines `before` between them with `after`."""
+    text = "int one(void)\n{{\n\treturn {0};\n}}\n{1}int two(int v)\n{{\n{2}\treturn v;\n}}\n"
+    s = _change(tmp, {"m.c": text.format(1, before, "")}, {"m.c": text.format(2, after, "\tv += 7;\n")})
+    _check(s)
+    return s
+
+
+def test_a_comment_of_several_lines_between_two_functions_goes_whole_to_the_nearest_one(tmp_path):
+    s = _between(tmp_path, "\n\n\n", "\n/* a\n * b\n * c\n * d */\n\n\n")
+    got = _owners(s, "m.c")
+    assert [got[r] for r in ("/* a", " * b", " * c", " * d */")] == [(["one"], 11)] * 4
+
+
+def test_a_comment_as_near_to_both_functions_goes_whole_to_the_one_it_introduces(tmp_path):
+    s = _between(tmp_path, "\n\n", "\n/* a\n * b\n * c */\n\n")
+    got = _owners(s, "m.c")
+    assert [got[r] for r in ("/* a", " * b", " * c */")] == [(["two"], 11)] * 3
+
+
+def test_a_comment_goes_where_its_replacement_goes_when_the_edit_also_adds_a_function(tmp_path):
+    # one edit puts `fresh` and a new comment in place of the old one; `fresh` isn't on the before side to measure to
+    s = _between(tmp_path, "/* old */\n", "int fresh(void)\n{\n\treturn 3;\n}\n/* new */\n")
+    assert _owners(s, "m.c")["/* new */"] == _owners(s, "m.c", "before")["/* old */"] == (["two"], 11)
+
+
 def test_a_headers_lines_go_with_the_declarations_of_their_changelist_and_its_functions_keep_theirs(tmp_path):
     h = "#define A {a}\n#define B {b}\n{note}static inline int twice(int v)\n{{\n\treturn {v};\n}}\n"
     c = '#include "h.h"\nint use(void)\n{\n\treturn twice(A) + B;\n}\n'
