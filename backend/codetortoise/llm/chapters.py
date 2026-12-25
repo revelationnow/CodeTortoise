@@ -7,7 +7,6 @@ The facts are gathered in `guided/facts.py`, the prompt is made in `chapter_prom
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 
 from pydantic import BaseModel
 
@@ -16,9 +15,9 @@ from codetortoise.guided.model import Chapter
 from codetortoise.llm.batches import ANSWER_CHARS, LIMIT, PROBLEM_CHARS
 from codetortoise.llm.chapter_answer import Answer, Piece, Problem, assemble, check_answer, read
 from codetortoise.llm.chapter_prompt import SYSTEM, Asked, flat, prompt
-from codetortoise.llm.client import LlmClient
-from codetortoise.llm.ledger import Ledger, Refused
-from codetortoise.llm.tiers import TiersFailed, done_text, failure_text, tried_note, try_tiers
+from codetortoise.llm.ledger import Refused
+from codetortoise.llm.replies import Asker, Call
+from codetortoise.llm.tiers import done_text, failure_text, tried_note
 
 __all__ = ["Answer", "ChapterFacts", "Problem", "chapter_checks", "check_answer", "gather", "plain_chapter", "prompt",
            "write_chapter"]
@@ -31,27 +30,14 @@ def plain_chapter(facts: ChapterFacts) -> Chapter:
     return assemble([], facts, Asked("", [], set(), ""))
 
 
-def write_chapter(llm: LlmClient | None, ledger: Ledger | None, rid: int | None, facts: ChapterFacts, limit: int = LIMIT,
-                  weak: LlmClient | None = None) -> tuple[Chapter, list[str]]:
+def write_chapter(asker: Asker, facts: ChapterFacts, limit: int = LIMIT) -> tuple[Chapter, list[str]]:
     """The batch's chapter, and notes on what went wrong. An answer with problems is asked for once more, of the model
-    that gave it; if that fails, the first answer's valid parts stand. Raises TiersFailed when no model answers and
-    Refused when the budget allows no call. `llm` None: `weak` does it."""
+    that gave it; if that fails, the first answer's valid parts stand. Raises as `Asker.ask` does."""
     call = Call(PURPOSE, facts.batch.id, f"chapter {facts.batch.id}", "explained the batch", SYSTEM, Answer)
-    pieces, asked, notes = ask_twice(call, llm, weak, ledger, rid, lambda most: prompt(facts, most),
+    pieces, asked, notes = ask_twice(asker, call, lambda most: prompt(facts, most),
                                      lambda answer, asked: read(answer, facts, asked), limit)
     chapter = assemble(pieces, facts, asked)
     return chapter, notes + left_out(call, chapter.dropped)
-
-
-@dataclass
-class Call[A: BaseModel]:
-    """One answer to ask for."""
-    purpose: str                      # in the ledger
-    target: str
-    name: str                         # in a note
-    did: str                          # what a model that answered did
-    system: str
-    schema: type[A]
 
 
 def left_out(call: Call, dropped: list[str]) -> list[str]:
@@ -59,33 +45,36 @@ def left_out(call: Call, dropped: list[str]) -> list[str]:
     return [f"{call.name}: left out of the answer: " + "; ".join(flat(d, PROBLEM_CHARS) for d in dropped)] if dropped else []
 
 
-def ask_twice[A: BaseModel](call: Call[A], llm: LlmClient | None, weak: LlmClient | None, ledger: Ledger | None,
-                            rid: int | None, make: Callable[[int], Asked], check: Callable[[A, Asked], list[Piece]],
+def ask_twice[A: BaseModel](asker: Asker, call: Call[A], make: Callable[[int], Asked], check: Callable[[A, Asked], list[Piece]],
                             limit: int) -> tuple[list[Piece], Asked, list[str]]:
     """The parts of an answer, each checked; the first prompt; and notes. An answer with problems is asked for once more, of
-    the model that gave it, within `limit` too. `make`: the prompt in at most so many characters. Raises as
-    `write_chapter` does."""
-    strong, fallback = (llm, weak) if llm is not None else (weak, None)
-    if strong is None:
-        raise TiersFailed([], False)
+    the model that gave it, within `limit` too. `make`: the prompt in at most so many characters. Raises as `Asker.ask`
+    does. A kept reply goes through the same checks, and is used only if it, or its kept second one, has something right."""
     asked = make(limit)
-    tried = try_tiers(ledger, rid, call.purpose, call.target,
-                      lambda c: (c, c.complete_json(call.system, asked.text, call.schema)), strong, fallback)
-    client, answer = tried.value                            # the client as that try used it, its raised limit kept
+
+    def more(answer: A, pieces: list[Piece]) -> tuple[Asked, str]:
+        extra = _again(answer, pieces, limit)
+        again = asked if len(asked.text) + len(extra) <= limit else make(limit - len(extra))
+        return again, again.text + extra
+
+    def right(answer: A, asked: Asked) -> bool:
+        return any(p.rank < 3 for p in check(answer, asked))
+
+    def led(answer: A) -> bool:
+        again, text = more(answer, check(answer, asked))
+        second = asker.kept(call, text)
+        return second is not None and right(second, again)
+    tried = asker.ask(call, asked.text, lambda answer: right(answer, asked) or led(answer))
+    client, answer = tried.value
     notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
     pieces = check(answer, asked)
     if any(p.problems for p in pieces):
-        extra = _again(answer, pieces, limit)
-        again = asked if len(asked.text) + len(extra) <= limit else make(limit - len(extra))
-
-        def ask(c: LlmClient) -> A:
-            return c.complete_json(call.system, again.text + extra, call.schema)
-        try:
-            second = ledger.call(client, rid, None, call.purpose, f"{call.target} (again)", ask) if ledger is not None \
-                else ask(client)
+        again, text = more(answer, pieces)
+        try:                                               # one that says nothing leaves out what the facts can't support
+            second = asker.again(client, call, text, lambda a: a == call.schema() or right(a, again))
             pieces = _mend(pieces, check(second, again))
-        except Refused as e:
-            notes.append(f"{call.name}: AI budget: {e.reason}; the first answer's valid parts stand")
+        except Refused:
+            notes.append(f"{call.name}: {asker.stopped}; the first answer's valid parts stand")
         except Exception as e:  # what is right in the first answer is kept
             notes.append(f"{call.name}: asked again: {failure_text(e)}; the first answer's valid parts stand")
     return pieces, asked, notes

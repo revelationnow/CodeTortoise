@@ -9,7 +9,7 @@ from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Cause, Place
 
 BLOB = "guided_read"                   # the finished read; each run of the review starts by dropping it
-ANSWERS = "guided_answers"             # the checked answers it was made of, kept through re-runs
+REPLIES = "guided_answer:"            # with a key after it: a model's raw reply (llm/replies.py), kept through re-runs
 
 Verdict = Literal["copes", "ignores", "side_effect", "unclear"]
 

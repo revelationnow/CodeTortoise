@@ -164,7 +164,7 @@ def test_the_tier_1_budget_stops_tier_1_and_the_rules_take_the_rest(tmp_path):
     plan = form_stories(llm, ledger, rid, ps, a.x, StrongLlmConfig(base_url="http://x", model="big",
                                                                             context_tokens=_per_target(ps)), [])
     assert [s.source for s in plan.stories][:1] == ["tier1"] and "rules" in {s.source for s in plan.stories}
-    assert plan.notes[0].startswith("chunk 2: AI budget: this review has used its 1 tier-1 AI calls")
+    assert plan.notes[0].startswith("chunk 2: AI budget: this review has used its 1 AI calls for analysis")
 
 
 def test_the_cache_key_changes_with_the_cards_the_rules_and_the_model():
@@ -276,7 +276,7 @@ def test_agreement_mode_keeps_the_first_run_when_the_budget_stops_the_second(tmp
     plan = form_stories(llm, Ledger(store, LlmBudget(tier1_per_review=1)), rid, ps, a.x,
                         StrongLlmConfig(base_url="http://x", model="big", agree=2), [])
     assert [(s.key, s.source) for s in plan.stories] == [("a", "tier1"), ("b", "tier1")] and not plan.complete
-    assert plan.notes == ["chunk 1: AI budget: this review has used its 1 tier-1 AI calls; its first run's answer stands"]
+    assert plan.notes == ["chunk 1: AI budget: this review has used its 1 AI calls for analysis; its first run's answer stands"]
 
 
 @pytest.fixture(autouse=True)

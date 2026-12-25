@@ -73,8 +73,8 @@ def design_answer(user: str) -> dict:
             "conditions": [{"id": g, "false_case": "Writes that fit"} for g in re.findall(r"^(G\d+) \| ", user, re.M)]}
 
 
-READ_TITLES = ["Long writes are refused and counted", "The UART struct grows, and registers become unsigned",
-               "The logger gets a level", "The engine steps by 3, not 2"]
+READ_TITLES = ["Long writes are refused and counted", "The logger gets a level",
+               "The UART struct grows, and registers become unsigned", "The engine steps by 3, not 2"]
 
 
 def read_step(user: str) -> str:
@@ -97,7 +97,7 @@ def read_answer(system: str, user: str) -> dict:
     if step == "batches":
         items: dict[str, list[str]] = {t: [] for t in reversed(READ_TITLES)}      # not in reading order
         for pid, row in re.findall(r"^ *([PX]\d+) \| (.*)$", user, re.M):
-            k = 0 if "uart_send" in row else 3 if "engine" in row else 2 if "logger" in row else 1
+            k = 0 if "uart_send" in row else 3 if "engine" in row else 1 if "logger" in row else 2
             items[READ_TITLES[k]].append(pid)
         return {"batches": [{"title": t, "items": i} for t, i in items.items()]}
     if step == READ_TITLES[0]:
@@ -122,9 +122,9 @@ def read_answer(system: str, user: str) -> dict:
                 "unknown": [{"text": "The author doesn't say why the limit is 64.", "cites": [refused]}]}
     if step in READ_TITLES:
         k = READ_TITLES.index(step)
-        before = ("Register numbers were signed.", "The logger had no level.", "`step` added 2.")[k - 1]
-        now = ("`Uart` gains `flags`, and `hal_write` takes an `unsigned reg`.", "`logger_init` sets `level` to 2, and "
-               "`logger_level` reads it back.", "Each step adds 3.")[k - 1]
+        before = ("The logger had no level.", "Register numbers were signed.", "`step` added 2.")[k - 1]
+        now = ("`logger_init` sets `level` to 2, and `logger_level` reads it back.", "`Uart` gains `flags`, and "
+               "`hal_write` takes an `unsigned reg`.", "Each step adds 3.")[k - 1]
         return {"before": {"text": before, "cites": ["C1"]}, "now": {"text": now, "cites": ["C1"]}, "connections": [],
                 "questions": [], "unknown": []}
     ids = re.findall(r"^(B\d+) \| ", user, re.M)

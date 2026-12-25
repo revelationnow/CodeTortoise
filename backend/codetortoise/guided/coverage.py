@@ -23,10 +23,11 @@ def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str]) -> bool:
     every C and C++ file of the workspace, not only those a compile database names (a function that isn't static may be
     called or have its address taken in any). False whenever a caller can't be ruled out: one the symbol index knows from
     a file not parsed, or too many of them to list; a virtual, special or same-named function; a file clang didn't parse
-    whole; any mention of the name in code that is neither its declaration nor a call listed here (its address, a macro's
-    body, code this build leaves out); a macro that pastes names together; and an included file that isn't among `files`
-    (a system header aside). A static function's callers are looked for in its file and those including it. A function
-    this review leaves alone was never looked up in the index, and one whose key stands for several can't be told.
+    whole that names it; any mention of the name in code that is neither its declaration nor a call listed here (its
+    address, a macro's body, code this build leaves out); a macro that pastes names together; and an included file that
+    isn't among `files` (a system header aside). A static function's callers are looked for in its file and those
+    including it. A function this review leaves alone was never looked up in the index, and one whose key stands for
+    several can't be told.
     Calls from tests count as known; `find_places` lists none."""
     n = x.im.nodes[nid]
     fn = x.fa.get(n.key) or x.fb.get(n.key)
@@ -60,9 +61,8 @@ def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str]) -> bool:
             todo += [f for f in found if f not in held]
             held.update(found)
     parses = {fx.tu.file: fx.tu.confidence for fx in x.c.after}
-    if any(parses.get(f) != "precise" and not (is_header(f) and f not in parses) for f in held):
-        return False
-    return all(_accounted(look, f, fn.name, n.key) for f in sorted(held))
+    return all(_accounted(look, f, fn.name, n.key, parses.get(f) == "precise" or is_header(f) and f not in parses)
+               for f in sorted(held))
 
 
 def _including(look: _Look, path: str, files: Collection[str]) -> set[str] | None:
@@ -108,17 +108,21 @@ def _included(path: str, inc: str, known: dict[str, list[str]]) -> list[str] | N
     return [] if m.group(1) == "<" and (is_header(name) or "." not in posixpath.basename(name)) else None
 
 
-def _accounted(look: _Look, path: str, name: str, key: str) -> bool:
+def _accounted(look: _Look, path: str, name: str, key: str, whole: bool) -> bool:
     """Whether each mention of a function's name in a file is its declaration or a parsed call to it, and no macro there
-    can make the name out of pieces."""
+    can make the name out of pieces. `whole`: clang parsed all of the file, or it is a header; any other may not name the
+    function at all, since nothing says what it does with it."""
     text = look.src.text(path)
-    if not text:                                           # empty, or it couldn't be read
-        return False
+    if not text:                                           # an empty file calls nothing; one that can't be read may
+        read = look.src.read_text
+        return path in look.x.texts or read is not None and read(path) is not None
     if "##" in text and any(b"##" in _COMMENT_BYTES.sub(b"", n.text) for n in _within(
             look.code(path).tree.root_node, {"preproc_def", "preproc_function_def"})):
         return False
-    if name not in text:
+    if name not in text or not whole and re.search(rf"\b{re.escape(name)}\b", text) is None:
         return True
+    if not whole:
+        return False
     code = look.code(path)
     if code.partial:
         return False

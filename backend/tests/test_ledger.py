@@ -10,7 +10,7 @@ import pytest
 from codetortoise.config import LlmBudget
 from codetortoise.llm import request_log
 from codetortoise.llm.client import LlmClient, LlmError
-from codetortoise.llm.ledger import Ledger, Refused
+from codetortoise.llm.ledger import Counted, Ledger, Refused
 from codetortoise.store import Store
 
 
@@ -118,7 +118,7 @@ def test_tier_1_calls_count_against_their_own_budget_not_the_review_s(tmp_path):
     ledger, _, rid = _ledger(tmp_path, per_review=1, tier1_per_review=2)
     for purpose in ("stories", "review"):
         ledger.call(_llm(), rid, None, purpose, "x", _ask)
-    with pytest.raises(Refused, match="this review has used its 2 tier-1 AI calls"):
+    with pytest.raises(Refused, match="this review has used its 2 AI calls for analysis"):
         ledger.call(_llm(), rid, None, "stories_merge", "x", _ask)
     ledger.call(_llm(), rid, "bob", "flow", "FL1", _ask)        # the tier-2 budget is untouched
     u = ledger.usage(rid)
@@ -214,3 +214,28 @@ def test_the_log_is_exported_as_one_json_file_per_request_and_one_line_each(tmp_
     import io
     import zipfile
     assert sorted(zipfile.ZipFile(io.BytesIO(request_log.zip_bytes(rows))).namelist()) == sorted(files)
+
+
+def test_a_call_stopped_by_hand_is_not_left_running(tmp_path):
+    ledger, _, rid = _ledger(tmp_path)
+
+    def stop(c):
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        ledger.call(_llm(), rid, None, "read_chapter", "B1", stop)
+    [c] = ledger.usage(rid)["calls"]
+    assert (c["outcome"], c["error"]) == ("failed", "interrupted") and c["finished_at"]
+
+
+def test_a_counted_ledger_knows_its_own_calls(tmp_path):
+    ledger, _, rid = _ledger(tmp_path, tier1_per_review=3)
+    mine = Counted(ledger)
+    assert mine.spent() == (0, (0, 0))
+    mine.call(_llm(), rid, None, "read_chapter", "B1", _ask)
+    ledger.call(_llm(), rid, None, "read_chapter", "B1", _ask)
+    one = mine.spent()
+    assert one[0] == 1 and one[1][0] > 0
+    mine.call(_llm(), rid, None, "read_chapter", "B2", _ask)
+    with pytest.raises(Refused):
+        mine.call(_llm(), rid, None, "read_chapter", "B3", _ask)
+    assert mine.spent() == (2, (2 * one[1][0], 2 * one[1][1]))

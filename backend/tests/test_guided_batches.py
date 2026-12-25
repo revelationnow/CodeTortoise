@@ -16,6 +16,7 @@ from codetortoise.guided.parts import Part, Run
 from codetortoise.llm.batches import LIMIT, Answer, make_batches, order, prompt, settle
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger, Refused
+from codetortoise.llm.replies import Asker
 from codetortoise.llm.tiers import TiersFailed
 from codetortoise.pieces import Piece, PieceLink, PieceSet
 from codetortoise.reading import rel_path
@@ -49,7 +50,7 @@ def _change(n, stories=None, lines=None, extra=0):
 
 
 def _make(s, llm, ledger=None, rid=None, reach=None, uses=(), context="", weak=None):
-    return make_batches(llm, ledger, rid, s.parts, s.ss, s.ps, s.runs, reach or {}, set(uses), s.cls, context, weak=weak)
+    return make_batches(Asker(llm, ledger, rid, weak), s.parts, s.ss, s.ps, s.runs, reach or {}, set(uses), s.cls, context)
 
 
 def _prompt(s, context="", limit=LIMIT):
@@ -90,6 +91,7 @@ def split(demo):
 
 
 def test_the_demo_gives_the_four_batches_of_the_mockup(split):
+    """In the mockup's order, since this reach holds no users of declarations; a real read's does (test_guided_build)."""
     llm = _script(_answer((TITLES[2], ["S3", "S5"]), (TITLES[3], ["S4"]), (TITLES[1], ["S2", "P2"]), (TITLES[0], ["S1"])))
     batches, notes = _make(split, llm, reach=split.reach, uses=split.uses)
     _whole(split, batches)
@@ -221,7 +223,7 @@ def test_a_retry_that_fails_leaves_the_first_answer_repaired(tmp_path, why):
     batches, notes = _make(s, llm, ledger, rid)
     assert [(b.title, b.parts) for b in batches] == [("One", ["P1", "P2"]), ("Other changes", ["P3"])]
     assert len(llm.prompts) == (1 if why == "budget" else 2)
-    assert any(("1 tier-1 AI calls" if why == "budget" else "down") in n for n in notes)
+    assert any(("1 AI calls for analysis" if why == "budget" else "down") in n for n in notes)
 
 
 def test_a_retry_that_places_less_does_not_replace_the_first_answer():
@@ -464,7 +466,7 @@ def test_other_changes_is_known_however_it_is_written(title):
 def test_the_retry_stays_within_the_limit_and_counts_the_ids_it_leaves_out():
     s = _change(400, lines={f"P{i}": 12 for i in range(1, 401)})
     llm = ScriptedLlm(lambda system, user: _answer(*(("long title " * 200, [f"Q{i}"] * 9) for i in range(300))))
-    make_batches(llm, None, None, s.parts, s.ss, s.ps, s.runs, {}, set(), s.cls, "", limit=60000)
+    make_batches(Asker(llm), s.parts, s.ss, s.ps, s.runs, {}, set(), s.cls, "", limit=60000)
     assert len(llm.prompts) == 2 and all(40000 < len(p) <= 60000 for p in llm.prompts)
     assert re.search(r"P1, P2, .* and 380 more are in no batch", llm.prompts[1])
 

@@ -1,0 +1,42 @@
+"""One guided read of a review at a time (spec 2026-12-24-guided-read §7): two would pay for the same answers twice."""
+from __future__ import annotations
+
+import fcntl
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from codetortoise.store import Store
+
+
+@contextmanager
+def alone(store: Store, rid: int) -> Iterator[bool]:
+    """Whether no other read of the review is being made, by this process or another; if so, none can start until this ends.
+    It is a lock on a file beside the database, which the system lets go of when its process ends, however that ends."""
+    path = store.path.with_name(f"{store.path.name}.read-{rid}.lock")
+    while True:
+        f = open(path, "a")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.close()
+            yield False
+            return
+        except BaseException:
+            f.close()
+            raise
+        if _same(f.fileno(), path):
+            break
+        f.close()                                          # the one before removed it just now: this lock keeps nobody out
+    try:
+        yield True
+    finally:
+        os.unlink(path)
+        f.close()
+
+
+def _same(fd: int, path: os.PathLike) -> bool:
+    try:
+        return os.path.samestat(os.fstat(fd), os.stat(path))
+    except FileNotFoundError:
+        return False

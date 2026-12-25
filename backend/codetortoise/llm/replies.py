@@ -1,0 +1,120 @@
+"""How a guided read asks its models, and the replies it keeps (spec 2026-12-24-guided-read §7).
+
+Each reply is stored as it arrives, one blob each, before anything is checked: a paid answer is never lost. It is kept
+under exactly what was asked, and says nothing about the code: whoever uses it again checks it against today's facts, as
+if it had just come. A kept reply costs no call."""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from pydantic import BaseModel, ValidationError
+
+from codetortoise.guided.model import REPLIES
+from codetortoise.llm.client import LlmClient, LlmUnreachable
+from codetortoise.llm.ledger import Ledger, Refused
+from codetortoise.llm.tiers import TiersFailed, Tried, try_tiers
+from codetortoise.store import Store
+
+VERSION = 1                           # raised when a reply no longer means what it did: older ones are asked for again
+
+
+@dataclass
+class Call[A: BaseModel]:
+    """One answer to ask for."""
+    purpose: str                      # in the ledger
+    target: str
+    name: str                         # in a note
+    did: str                          # what a model that answered did
+    system: str
+    schema: type[A]
+
+
+def _key(model: str, call: Call, text: str) -> str:
+    return REPLIES + hashlib.sha256(json.dumps([VERSION, model, call.system, text]).encode()).hexdigest()
+
+
+class Asker:
+    """The models of one read, asked in turn. `llm` None: `weak` does it all. Only the replies of the model asked first are
+    used again, so that a better model is never passed over for what a weaker one said. `store` None: none is kept.
+    `fresh`: none is used again, and new ones take their place."""
+
+    def __init__(self, llm: LlmClient | None, ledger: Ledger | None = None, rid: int | None = None,
+                 weak: LlmClient | None = None, store: Store | None = None, fresh: bool = False):
+        self.first, self.fallback = (llm, weak) if llm is not None else (weak, None)
+        self.ledger, self.rid, self.store, self.fresh = ledger, rid, store, fresh
+        self.down = False                                  # the first model couldn't be reached: it is asked no more
+        self.stopped = ""                                  # why nothing more is asked
+
+    def kept[A: BaseModel](self, call: Call[A], text: str) -> A | None:
+        """The first model's reply to this very prompt, from an earlier read."""
+        if self.store is None or self.fresh or self.first is None:
+            return None
+        blob = self.store.get_blob(self.rid, _key(self.first.model, call, text))
+        try:
+            return call.schema.model_validate(blob["reply"]) if blob is not None else None
+        except (KeyError, TypeError, ValidationError):
+            return None
+
+    def _send[A: BaseModel](self, client: LlmClient, call: Call[A], text: str) -> A:
+        out = client.complete_json(call.system, text, call.schema)
+        if self.store is not None:
+            self.store.put_blob(self.rid, _key(client.model, call, text),
+                                {"purpose": call.purpose, "model": client.model, "reply": out.model_dump(mode="json")})
+        return out
+
+    def _unreachable(self) -> None:
+        self.down = True
+        if self.fallback is None:
+            self.stopped = f"{self.first.model} can't be reached"
+
+    def ask[A: BaseModel](self, call: Call[A], text: str, right: Callable[[A], bool]) -> Tried[tuple[LlmClient, A]]:
+        """An answer, with the client as the try that gave it used it, its raised limit kept. A kept reply is used when
+        `right`, with today's checks, finds something in it. Raises TiersFailed when no model answers, and Refused when
+        the budget allows no call or none is worth making (`stopped`)."""
+        if self.first is None:
+            raise TiersFailed([], False)
+        old = self.kept(call, text)
+        if old is not None and right(old):
+            return Tried((self.first.with_start(self.first.max_output_tokens), old), "strong", self.first.model)
+        if self.stopped:
+            raise Refused(self.stopped)
+        try:
+            tried = try_tiers(self.ledger, self.rid, call.purpose, call.target, lambda c: (c, self._send(c, call, text)),
+                              self.first, self.fallback, skip_strong=self.down)
+        except Refused as e:
+            self.stopped = f"AI budget: {e.reason}"
+            raise
+        except TiersFailed as e:
+            if e.strong_unreachable:
+                self._unreachable()
+            raise
+        if tried.strong_unreachable:
+            self._unreachable()
+        return tried
+
+    def again[A: BaseModel](self, client: LlmClient, call: Call[A], text: str, right: Callable[[A], bool]) -> A:
+        """The second answer of the model that gave the first, asked for with its problems (`text`). Raises Refused as `ask`
+        does, and whatever keeps the model from answering."""
+        mine = client.model == self.first.model
+        old = self.kept(call, text) if mine else None
+        if old is not None and right(old):
+            return old
+        if self.stopped:
+            raise Refused(self.stopped)
+        if mine and self.down:
+            raise LlmUnreachable(f"{client.model} can't be reached")
+        try:
+            if self.ledger is None:
+                return self._send(client, call, text)
+            return self.ledger.call(client, self.rid, None, call.purpose, f"{call.target} (again)",
+                                    lambda c: self._send(c, call, text))
+        except Refused as e:
+            self.stopped = f"AI budget: {e.reason}"
+            raise
+        except LlmUnreachable:
+            if mine:
+                self._unreachable()
+            raise

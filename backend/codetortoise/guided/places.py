@@ -64,16 +64,17 @@ class Place(BaseModel):
 
 def find_places(x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
                 includers: Callable[[str], Collection[str]] | None,
-                read_text: Callable[[str], str | None] | None, files: Collection[str] = ()) -> list[Place]:
+                read_text: Callable[[str], str | None] | None, files: Collection[str] = (),
+                most: float = USES) -> list[Place]:
     """The code outside the tests that uses what the causes change: calls to the functions, reads of the fields newly
     written (elsewhere than in the one function writing them), uses of the declarations in files including their header
-    (USES a name); and, where such a value is in a `return`, the calls that receive it (hop 2; there is no hop 3). Only
+    (`most` a name); and, where such a value is in a `return`, the calls that receive it (hop 2; there is no hop 3). Only
     parsed code gives calls and reads: callers known from the symbol index alone make `complete` false instead. `checks`
     are the open checks the reader may see. Order: one of each shape first, changed behaviour before a changed body,
     then path and line. `files` as for `find_causes`."""
     f = _Finder(x, src, causes, checks, files)
     f.first_hop()
-    f.uses(includers, read_text)
+    f.uses(includers, read_text, most)
     f.second_hop()
     return f.numbered()
 
@@ -306,7 +307,7 @@ class _Finder:
             if not several or sum(f.file == path for f in self.look.after[self.x.im.nodes[p.node].key]) == 1:
                 self.calls(p.node, [], behaves, path if several else None, via=p)
 
-    def uses(self, includers, read_text) -> None:
+    def uses(self, includers, read_text, most: float) -> None:
         """The lines naming a changed declaration, one place a line. A line a call place already covers is left to it."""
         decls = {declaration_key(self.x, t): t for t in self.x.c.dm.types}
         names: dict[str, dict[str, str]] = defaultdict(dict)       # header -> name -> what its uses are about
@@ -316,7 +317,7 @@ class _Finder:
         called = {(p.at.path, p.at.line, self.x.label(p.about).split("::")[-1]) for p, _ in self.found if p.kind == "call"}
         spans = _Spans(self.x) if names else None
         for header, want in names.items():
-            left = Counter({n: USES for n in want})
+            left = Counter(dict.fromkeys(want, most))
             for path in sorted(includers(header)) if includers is not None else ():
                 if is_test_path(rel_path(self.x, path)) or path == header:
                     continue

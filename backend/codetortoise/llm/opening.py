@@ -20,9 +20,8 @@ from codetortoise.llm.batches import LIMIT, _cut
 from codetortoise.llm.chapter_answer import Checker, Piece, Text, _list, _one, _Said
 from codetortoise.llm.chapter_prompt import CUT, FEW, FRAME, NAME, Asked, _within, flat
 from codetortoise.llm.chapter_words import lines_named, sentences
-from codetortoise.llm.chapters import Call, ask_twice, left_out
-from codetortoise.llm.client import LlmClient
-from codetortoise.llm.ledger import Ledger
+from codetortoise.llm.chapters import ask_twice, left_out
+from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.style import STYLE
 
 PURPOSE = "read_opening"              # in the ledger
@@ -329,12 +328,11 @@ def _assemble(pieces: list[Piece], f: OpeningFacts) -> tuple[Opening, list[str]]
     return out, dropped
 
 
-def write_opening(llm: LlmClient | None, ledger: Ledger | None, rid: int | None, f: OpeningFacts, limit: int = LIMIT,
-                  weak: LlmClient | None = None) -> tuple[Opening | None, list[str]]:
+def write_opening(asker: Asker, f: OpeningFacts, limit: int = LIMIT) -> tuple[Opening | None, list[str]]:
     """The opening, None when nothing of the answer is right, and notes on what went wrong. A headline that fails gives way
     to the first batch's title, another part is left out. Asked, and failing, as a chapter is (`write_chapter`)."""
     call = Call(PURPOSE, "opening", "opening", "wrote the opening", SYSTEM, Answer)
-    pieces, _, notes = ask_twice(call, llm, weak, ledger, rid, lambda most: prompt(f, most),
+    pieces, _, notes = ask_twice(asker, call, lambda most: prompt(f, most),
                                  lambda answer, asked: _Reader(f, asked).pieces(answer), limit)
     out, dropped = _assemble(pieces, f)
     return out if any(p.rank < 3 for p in pieces) else None, notes + left_out(call, dropped)

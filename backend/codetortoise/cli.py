@@ -102,6 +102,10 @@ def cmd_guided_read(args) -> int:
     except ReadFailed as e:
         print(f"guided-read: {e}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("guided-read: stopped" + ("" if args.dry_run else "; the answers so far are kept: run it again, without --fresh, "
+                                        "to go on from there"), file=sys.stderr)
+        return 130
     return 0
 
 

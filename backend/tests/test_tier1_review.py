@@ -133,7 +133,7 @@ def test_the_tier_1_budget_stops_the_review_and_the_rest_stay_as_the_detectors_l
     out, _, llm = _review(lambda s, u: _verdicts(("F1", "hazard", "old_user is left behind.", ["N3"]),
                                                  ("F2", "hazard", "The DSP breaks.", ["N4"])), ledger, rid)
     assert len(llm.prompts) == 1 and out.reviewed == ["a"]
-    assert out.notes == ["story b: AI budget: this review has used its 1 tier-1 AI calls; its findings stay as the "
+    assert out.notes == ["story b: AI budget: this review has used its 1 AI calls for analysis; its findings stay as the "
                          "detectors left them"]
 
 

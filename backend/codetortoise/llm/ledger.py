@@ -6,8 +6,9 @@ recorded but cost nothing. The pipeline (user None) doesn't count against anyone
 """
 from __future__ import annotations
 
+import json
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TypeVar
 
@@ -75,7 +76,7 @@ class Ledger:
         """Why a call by `user` on review `rid` would be refused now, or None."""
         if rid is not None and purpose in TIER1:
             n = self.limits.tier1_per_review
-            return f"this review has used its {n} tier-1 AI calls" if self.tier1_used(rid) >= n else None
+            return f"this review has used its {n} AI calls for analysis" if self.tier1_used(rid) >= n else None
         if rid is not None:
             budget = self.budget(rid)
             if self.used(rid) >= budget:
@@ -115,6 +116,10 @@ class Ledger:
             self.finish(call_id, "failed", llm.take_usage(), f"{type(e).__name__}: {e}"[:500])
             self._log(call_id, rid, llm.take_log(), failed=True)
             raise
+        except KeyboardInterrupt:                          # it may have cost tokens, and must not read as running for good
+            self.finish(call_id, "failed", llm.take_usage(), "interrupted")
+            self._log(call_id, rid, llm.take_log(), failed=True)
+            raise
         self.finish(call_id, "ok", llm.take_usage())
         self._log(call_id, rid, llm.take_log(), failed=False)
         return out
@@ -138,19 +143,6 @@ class Ledger:
         return self.store._all("SELECT COUNT(*) AS n FROM llm_calls WHERE review_id IS NULL AND outcome != 'refused'"
                                )[0]["n"]
 
-    def last_call(self) -> int:
-        """The id of the newest call; 0 before the first."""
-        return self.store._all("SELECT COALESCE(MAX(id), 0) AS id FROM llm_calls")[0]["id"]
-
-    def spent(self, rid: int, purposes: Collection[str], after: int) -> tuple[int, tuple[int, int]]:
-        """The calls made on the review for these purposes since call `after`, failed ones too, and the tokens they
-        sent and got."""
-        marks = ",".join("?" * len(purposes))
-        [r] = self.store._all("SELECT COUNT(*) AS n, COALESCE(SUM(prompt_tokens), 0) AS sent, "
-                              "COALESCE(SUM(completion_tokens), 0) AS got FROM llm_calls WHERE review_id=? AND id>? "
-                              f"AND outcome != 'refused' AND purpose IN ({marks})", (rid, after, *purposes))
-        return r["n"], (r["sent"], r["got"])
-
     def usage(self, rid: int) -> dict:
         calls = self.store._all("SELECT id, user, purpose, target, model, started_at, finished_at, prompt_tokens, "
                                 "completion_tokens, outcome, error, (SELECT COUNT(*) FROM llm_requests r "
@@ -162,3 +154,21 @@ class Ledger:
                 "tier1": {"used": len(tier1), "budget": self.limits.tier1_per_review},
                 "by_person": dict(Counter(c["user"] for c in counted)),
                 "by_purpose": dict(Counter(c["purpose"] for c in counted)), "calls": calls}
+
+
+class Counted(Ledger):
+    """The same ledger, which also knows the calls made through it: what one piece of work cost, whoever else is asking."""
+
+    def __init__(self, ledger: Ledger):
+        super().__init__(ledger.store, ledger.limits, ledger.request_log, ledger.request_log_days)
+        self.ids: list[int] = []
+
+    def reserve(self, rid: int | None, user: str | None, purpose: str, target: str, model: str | None = None) -> int:
+        self.ids.append(super().reserve(rid, user, purpose, target, model))
+        return self.ids[-1]
+
+    def spent(self) -> tuple[int, tuple[int, int]]:
+        """How many calls, failed ones too, and the tokens they sent and got."""
+        [r] = self.store._all("SELECT COALESCE(SUM(prompt_tokens), 0) AS sent, COALESCE(SUM(completion_tokens), 0) AS got "
+                              "FROM llm_calls WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(self.ids),))
+        return len(self.ids), (r["sent"], r["got"])

@@ -23,6 +23,7 @@ from codetortoise.llm.chapter_answer import in_parsed_code, sentences
 from codetortoise.llm.chapters import Answer, check_answer, plain_chapter, prompt, write_chapter
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger, Refused
+from codetortoise.llm.replies import Asker
 from codetortoise.llm.tiers import TiersFailed
 from codetortoise.reading import Check, Reading, Thread, rel_path
 from codetortoise.sequence import file_lines
@@ -100,7 +101,7 @@ def _with(u, **parts):
 def _write(u, *answers, **kw):
     replies = iter(answers)
     llm = ScriptedLlm(lambda system, user: next(replies))
-    ch, notes = write_chapter(llm, kw.pop("ledger", None), kw.pop("rid", None), u.f, **kw)
+    ch, notes = write_chapter(Asker(llm, kw.pop("ledger", None), kw.pop("rid", None)), u.f, **kw)
     return ch, notes, llm
 
 
@@ -525,13 +526,13 @@ def test_both_calls_are_in_the_ledger_and_go_to_the_model_that_answered(uart, tm
     ledger = Ledger(Store(tmp_path / "s.db"), LlmBudget())
     strong = ScriptedLlm(lambda s, u: LlmError("LLM HTTP 500"))
     weak = ScriptedLlm(lambda s, u: _now(uart, "It simply returns `-2`."), model="small")
-    ch, notes = write_chapter(strong, ledger, 1, uart.f, weak=weak)
+    ch, notes = write_chapter(Asker(strong, ledger, 1, weak), uart.f)
     calls = ledger.usage(1)["calls"]
     assert [(c["model"], c["target"]) for c in calls] == [("big", "B1"), ("big", "B1 (fresh)"), ("small", "B1 (weak)"),
                                                           ("small", "B1 (again)")]
     assert {c["purpose"] for c in calls} == {"read_chapter"} and ch.now and "small" in notes[0]
     with pytest.raises(TiersFailed):
-        write_chapter(None, None, None, uart.f)
+        write_chapter(Asker(None), uart.f)
 
 
 # ------------------------------------------------------------------ size and shape
@@ -570,7 +571,7 @@ def test_three_hundred_callers_fit_and_are_counted():
     assert k and int(k.group(1)) + listed == 300 and listed > 5 and left in asked.text
     assert "every caller of `f`" not in asked.text and "A1" not in asked.ids      # not all are listed now
     llm = ScriptedLlm(lambda s, u: {"now": {"text": "`f` returns `-7`.", "cites": ["E1"]}})
-    ch, _ = write_chapter(llm, None, None, m.f, limit=24000)
+    ch, _ = write_chapter(Asker(llm), m.f, limit=24000)
     assert ch.left_out == [left] and sum(len(x.places) for x in ch.more) == 300
 
 
@@ -694,7 +695,7 @@ def test_a_batch_that_only_edits_a_readme_needs_no_connection(tmp_path):
     s = _change(tmp_path, {**SEND, "README.md": "one\n"}, {"README.md": "one\ntwo\n"})
     f = _facts(s, Sources(s.x, _on_disk), [p.id for p in s.parts], Reading(), [])
     assert (f.causes, f.places) == ([], []) and "none is known, so there are no connections" in prompt(f).text
-    ch, notes = write_chapter(ScriptedLlm(lambda a, b: {"now": {"text": "It has a second line.", "cites": ["C1"]}}), None, None, f)
+    ch, notes = write_chapter(Asker(ScriptedLlm(lambda a, b: {"now": {"text": "It has a second line.", "cites": ["C1"]}})), f)
     assert ch.now and ch.connections == [] and notes == []
 
 

@@ -30,8 +30,8 @@ from codetortoise.facts.runner import build_requests, parse_summary, run_extract
 from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
-from codetortoise.guided.model import ANSWERS as READ_ANSWERS
 from codetortoise.guided.model import BLOB as GUIDED_READ
+from codetortoise.guided.model import REPLIES as READ_REPLIES
 from codetortoise.impact import ImpactModel, build_impact
 from codetortoise.layers import LayerModel
 from codetortoise.llm.account import write_accounts
@@ -258,7 +258,8 @@ def run_mode(svc: Services) -> Mode:
 
 # the blobs a changes run keeps, beside each file's: its own, what people wrote or chose, and the guided read's answers,
 # which are looked up by what they were asked, so an old one is never shown for new code
-CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen", READ_ANSWERS}
+CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen"}
+CHANGES_KEEP_PREFIXES = (filestore.FILE, READ_REPLIES)
 
 
 def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full") -> None:
@@ -267,13 +268,13 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
     store, cfg = svc.store, svc.cfg
     names = CHANGES_STAGES if mode == "changes" else STAGES
     store.put_blob(rid, "mode", mode)          # submit_review has said it already; a direct caller has not
-    store.replace_blobs(rid, [GUIDED_READ], [], {})        # it explains the last run's facts
     store.reset_stages(rid, names)
     if svc.ledger:
         svc.ledger.prune()                      # logged requests past llm.request_log_days
     if mode == "full":
         store.clear_ticks(rid)                 # a re-run starts every reader's reading plan over
     store.set_review_status(rid, "running")
+    store.replace_blobs(rid, [GUIDED_READ], [], {})        # it explains the last run's facts; none is stored from here on
     status: dict[str, str] = {}
     ctx: dict = {}
     cls = store.get_review(rid)["cls"]
@@ -307,7 +308,7 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
             store.upsert_cl(rid, meta)
         filestore.save(store, rid, cs)
         if mode == "changes":                  # only now: a failed ingest leaves the review what it had
-            store.drop_analysis(rid, CHANGES_KEEP, filestore.FILE)     # with the ticks: a re-run starts readers over
+            store.drop_analysis(rid, CHANGES_KEEP, CHANGES_KEEP_PREFIXES)     # with the ticks: a re-run starts readers over
         msg = f"{len(cs.files)} file(s), {len(cs.drift)} drift warning(s)"
         if cs.warnings:
             more = f" (+{len(cs.warnings) - 5} more)" if len(cs.warnings) > 5 else ""

@@ -37,8 +37,20 @@ def test_a_file_that_was_not_parsed_whole_leaves_callers_unknown(tmp_path):
         assert not _complete(s)
     tu.confidence = "precise"
     assert _complete(s)
-    (tmp_path / "ws" / "far.c").write_text("int x;\n")
-    assert not _complete(s, files=iter_source_files(tmp_path / "ws"))
+
+
+@pytest.mark.parametrize("name", ["far.c", "far.inc"])
+@pytest.mark.parametrize("text, whole", [
+    ("int x;\n", True), ("", True), ("int resend(void);\n", True), ("void o(void) { send(2); }\n", False),
+    ("int (*op)(int) = send;\n", False), ("#define CALL(x) se##x(700)\n", False)])
+def test_a_file_nobody_parsed_matters_only_when_it_may_name_the_function(tmp_path, name, text, whole):
+    s = _ws(tmp_path, ["send"], CALLER, LONG)
+    far = tmp_path / "ws" / name
+    far.write_text(text)
+    assert _complete(s, files=[*s.files, str(far)]) is whole
+    s.src._text.clear()
+    far.unlink()                                           # it can't be read: who knows what it holds
+    assert not _complete(s, files=[*s.files, str(far)])
 
 
 @pytest.mark.parametrize("more", ["int (*op)(int) = send;\n", "#define S(n) send(n)\n",
@@ -98,4 +110,4 @@ def test_a_file_that_includes_a_statics_file_may_use_it_too(tmp_path, more, whol
     if by != "s.c":
         base["mid.inc"] = '#include "s.c"\n'
     s = _ws(tmp_path, ["send"], base, {"s.c": _twins("static ", LONG_BODY, own)})
-    assert _complete(s) is (whole and by == "s.c")          # a .inc is never parsed by itself
+    assert _complete(s) is whole                           # the .inc between them is parsed by no one, and names nothing

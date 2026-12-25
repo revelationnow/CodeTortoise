@@ -579,11 +579,14 @@ uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --dr
 uv run --project backend codetortoise guided-read --config tortoise.yaml 12
 ```
 
-It sends the changed code and the code that uses it to the strong model, or to `llm` when that is the only one. Each call
-counts against `llm.budget.tier1_per_review`: one for the batches, one a batch, one for the opening, and one more for each
-answer that has to be put right. When the budget is spent, the batches that reach least stay unexplained. Answers are kept
-with the review, so running it again asks only about what changed; `--fresh` asks for everything again. With the Anthropic
-Messages API:
+It sends the changed code and the code that uses it to the strong model, or to `llm` when that is the only one. There is
+one step for the batches, one for each batch's chapter, and one for the opening. A step usually takes one call, and two when
+its answer has to be put right. At worst it takes four: the strong model, the strong model again from the start, then `llm`,
+and one more to put the answer right (three with only one model). So a change in 6 batches takes 8 calls, or 32 at worst.
+Each call counts against `llm.budget.tier1_per_review`. When the budget is spent, or the only model can't be reached, the
+batches that reach least stay unexplained. The model's replies are kept with the review as they arrive, so running it again,
+also after Ctrl-C, asks only about what changed; `--fresh` asks for everything again. A review can have only one guided read
+in the making at a time. With the Anthropic Messages API:
 
 ```yaml
 llm:

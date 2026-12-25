@@ -6,6 +6,7 @@ import json
 import secrets
 import sqlite3
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,7 @@ def _dump(obj: Any) -> str:
 class Store:
     def __init__(self, path: Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.path = Path(path)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
@@ -232,6 +234,15 @@ class Store:
     def put_blob(self, rid: int, key: str, obj: Any) -> None:
         self._exec("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", (rid, key, _dump(obj)))
 
+    def put_blob_if(self, rid: int, key: str, obj: Any, check: Callable[[], None]) -> None:
+        """Stores a blob unless `check` raises. Nothing, in another process either, is written between the two. `check` only
+        reads."""
+        text = _dump(obj)
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            check()
+            self._db.execute("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", (rid, key, text))
+
     def replace_blobs(self, rid: int, keys: list[str], prefixes: list[str], puts: dict[str, Any]) -> None:
         """In one transaction: remove the review's blobs named in `keys` or starting with one of `prefixes`, then store
         `puts`. Every value is serialised first, so a value that can't be stored changes nothing."""
@@ -274,14 +285,14 @@ class Store:
         return {(r["kind"], r["title"]): r["state"] for r in
                 self._all("SELECT kind, title, state FROM findings WHERE review_id=? ORDER BY rowid", (rid,))}
 
-    def drop_analysis(self, rid: int, keep: set[str], keep_prefix: str) -> None:
+    def drop_analysis(self, rid: int, keep: set[str], keep_prefixes: tuple[str, ...]) -> None:
         """In one transaction: remove the review's findings, risk, read ticks and every blob but those named in `keep` or
-        starting with `keep_prefix`. The states people gave findings wait in a blob for the next put_findings."""
+        starting with one of `keep_prefixes`. The states people gave findings wait in a blob for the next put_findings."""
         with self._lock, self._db:
             decided = [[kind, title, state] for (kind, title), state in self._finding_states(rid).items()
                        if state != "open"]
             for key in self.blob_keys(rid, ""):
-                if key not in keep and key != FINDING_STATES and not key.startswith(keep_prefix):
+                if key not in keep and key != FINDING_STATES and not key.startswith(keep_prefixes):
                     self._db.execute("DELETE FROM blobs WHERE review_id=? AND key=?", (rid, key))
             if decided:                          # none: an earlier drop's still wait, or every finding was open
                 self._db.execute("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)",

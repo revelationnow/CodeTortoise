@@ -228,15 +228,36 @@ def test_dropping_an_analysis_is_all_or_nothing(tmp_path):
     rid = store.create_review("t", "owner", [1])
     store.put_blob(rid, "impact", {})
     store.put_blob(rid, "kept", 1)
+    store.put_blob(rid, "changed_file:a", 1)
+    store.put_blob(rid, "guided_answer:b", 1)
     store.put_findings(rid, [Finding(id="F1", kind="contract", severity="high", title="a", summary="s")])
     store.set_review_status(rid, "done", "high")
     store.set_tick(rid, "bob", "story", "S1")
     store._db.execute("CREATE TRIGGER no BEFORE DELETE ON read_ticks BEGIN SELECT RAISE(ABORT, 'stopped'); END")
     with pytest.raises(sqlite3.IntegrityError, match="stopped"):
-        store.drop_analysis(rid, {"kept"}, "changed_file:")
-    assert store.blob_keys(rid, "") == ["impact", "kept"] and len(store.list_findings(rid)) == 1
+        store.drop_analysis(rid, {"kept"}, ("changed_file:", "guided_answer:"))
+    assert store.blob_keys(rid, "") == ["changed_file:a", "guided_answer:b", "impact", "kept"]
+    assert len(store.list_findings(rid)) == 1
     assert store.get_review(rid)["risk"] == "high" and store.list_ticks(rid, "bob")["stories"] == ["S1"]
     store._db.execute("DROP TRIGGER no")
-    store.drop_analysis(rid, {"kept"}, "changed_file:")
-    assert store.blob_keys(rid, "") == ["kept"] and not store.list_findings(rid)
+    store.drop_analysis(rid, {"kept"}, ("changed_file:", "guided_answer:"))
+    assert store.blob_keys(rid, "") == ["changed_file:a", "guided_answer:b", "kept"] and not store.list_findings(rid)
     assert store.get_review(rid)["risk"] is None and store.list_ticks(rid, "bob")["stories"] == []
+
+
+def test_a_blob_stored_under_a_condition_is_one_step(tmp_path):
+    """Nothing another process writes may come between the check and the store."""
+    store, other = Store(tmp_path / "t.db"), Store(tmp_path / "t.db")
+    other._db.execute("PRAGMA busy_timeout=10")
+    rid = store.create_review("t", "owner", [1])
+
+    def fine():
+        assert store.get_review(rid)["title"] == "t"
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            other.set_review_status(rid, "running")
+    store.put_blob_if(rid, "a", 1, fine)
+    assert other.get_blob(rid, "a") == 1
+    with pytest.raises(ZeroDivisionError):
+        store.put_blob_if(rid, "a", 2, lambda: 1 / 0)
+    other.set_review_status(rid, "running")
+    assert store.get_blob(rid, "a") == 1

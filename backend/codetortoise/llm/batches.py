@@ -19,11 +19,11 @@ from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 from codetortoise.config import StrongLlmConfig
 from codetortoise.guided.model import Batch, BatchCl
 from codetortoise.guided.parts import Part, Run
-from codetortoise.llm.client import LlmClient
-from codetortoise.llm.ledger import Ledger, Refused
+from codetortoise.llm.ledger import Refused
+from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.stories import CHUNK_SHARE
 from codetortoise.llm.style import MODES, STYLE, check_style, internal_words
-from codetortoise.llm.tiers import TiersFailed, done_text, failure_text, tried_note, try_tiers
+from codetortoise.llm.tiers import done_text, failure_text, tried_note
 from codetortoise.pieces import _KIND_TEXT, CL_CHARS, Piece, PieceLink, PieceSet
 from codetortoise.stories import StorySet
 from codetortoise.targets import UNKNOWN
@@ -362,47 +362,49 @@ def _all_needs(k: int, needs: dict[int, set[int]], left: set[int]) -> set[int]:
 
 
 # ------------------------------------------------------------------ the step
-def make_batches(llm: LlmClient | None, ledger: Ledger | None, rid: int | None, parts: list[Part], ss: StorySet,
-                 ps: PieceSet, runs: list[Run], reach: dict[str, set[str]], uses: set[tuple[str, str]],
-                 cls_text: dict[int, str], context: str, weak: LlmClient | None = None,
+def make_batches(asker: Asker, parts: list[Part], ss: StorySet, ps: PieceSet, runs: list[Run], reach: dict[str, set[str]],
+                 uses: set[tuple[str, str]], cls_text: dict[int, str], context: str,
                  limit: int = LIMIT) -> tuple[list[Batch], list[str]]:
     """The change's batches in reading order, and notes on what went wrong. `reach` maps a part to the functions its
     places are in that the change leaves alone, `uses` holds (a part, the part it depends on). An answer with problems
     is asked for once more, of the model that gave it; if that fails, the first answer stands, made whole by the rules.
-    Raises TiersFailed when no model answers and Refused when the budget allows no call. `llm` None: `weak` does it."""
+    A kept reply is settled again, and used only if it, or its kept second one, places something. Raises as `Asker.ask`
+    does."""
     if not parts:
         return [], []
-    strong, fallback = (llm, weak) if llm is not None else (weak, None)
-    if strong is None:
-        raise TiersFailed([], False)
     parts = sorted(parts, key=lambda p: _nat(p.id))         # nothing below depends on the order they came in
     text, shown = prompt(parts, ss, ps, runs, cls_text, context, limit)
-    tried = try_tiers(ledger, rid, PURPOSE, "batches", lambda c: (c, c.complete_json(SYSTEM, text, Answer)),
-                      strong, fallback)
-    client, answer = tried.value                            # the client as that try used it, its raised limit kept
-    notes = [] if tried.tier == "strong" else [tried_note("batches", tried.failures, done_text(tried, "grouped the changes"))]
+    call = Call(PURPOSE, "batches", "batches", "grouped the changes", SYSTEM, Answer)
+
+    def more(answer: Answer, problems: list[str]) -> str:
+        extra = _again(answer, problems, limit)
+        if len(text) + len(extra) <= limit:
+            return text + extra                             # else the list of changes gives way to the reasons
+        return prompt(parts, ss, ps, runs, cls_text, context, limit - len(extra))[0] + extra
+
+    def places(answer: Answer) -> bool:
+        return _worth(*settle(answer, parts, ss, shown))[0] > 0
+
+    def led(answer: Answer) -> bool:
+        second = asker.kept(call, more(answer, settle(answer, parts, ss, shown)[1]))
+        return second is not None and places(second)
+    tried = asker.ask(call, text, lambda answer: places(answer) or led(answer))
+    client, answer = tried.value
+    notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
     groups, problems = settle(answer, parts, ss, shown)
     if problems:
-        extra = _again(answer, problems, limit)
-        again = text + extra
-        if len(again) > limit:                              # the list of changes gives way to the reasons
-            again = prompt(parts, ss, ps, runs, cls_text, context, limit - len(extra))[0] + extra
-
-        def ask(c: LlmClient) -> Answer:
-            return c.complete_json(SYSTEM, again, Answer)
         try:
-            second = settle(ledger.call(client, rid, None, PURPOSE, "batches (again)", ask) if ledger is not None
-                            else ask(client), parts, ss, shown)
+            second = settle(asker.again(client, call, more(answer, problems), places), parts, ss, shown)
             if _worth(*second) >= _worth(groups, problems):
                 groups, problems = second
-        except Refused as e:
-            notes.append(f"batches: AI budget: {e.reason}; the first answer stands")
+        except Refused:
+            notes.append(f"batches: {asker.stopped}; the first answer stands")
         except Exception as e:  # the first answer is whole already
             notes.append(f"batches: asked again: {failure_text(e)}; the first answer stands")
         if problems:
-            more = f"; {len(problems) - NOTED} more" if len(problems) > NOTED else ""
+            more_of = f"; {len(problems) - NOTED} more" if len(problems) > NOTED else ""
             told = "; ".join(_short(p, PROBLEM_CHARS) for p in problems[:NOTED])
-            notes.append(f"batches: problems in the answer used: {told}{more}")
+            notes.append(f"batches: problems in the answer used: {told}{more_of}")
     rank = {p.id: ((p.cls or [float("inf")])[0], i) for i, p in enumerate(parts)}
     groups.sort(key=lambda g: min(rank[i] for i in g[1]))   # by first changelist: what a tie in the order falls back to
     groups = order(_fold(groups, parts, runs, reach), uses, reach)
