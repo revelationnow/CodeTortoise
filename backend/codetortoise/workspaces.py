@@ -17,7 +17,7 @@ from codetortoise.health import Check, HealthReport, run_health
 from codetortoise.llm.client import LlmClient
 from codetortoise.llm.ledger import Ledger
 from codetortoise.paths import canon, within
-from codetortoise.pipeline import AiPool, JobRunner
+from codetortoise.pipeline import AiPool, JobRunner, has_model, mode_of
 from codetortoise.services import Services, build_services, make_llm, make_strong, strip_flags_key
 from codetortoise.sinks import MARKS_KEY, marks_key
 from codetortoise.store import Store
@@ -84,6 +84,17 @@ class Workspace:
     # ends before this one's starts, and whether the index is to catch up with new settings or a new compile database
     after: JobRunner | None = field(default=None, repr=False, compare=False)
     reindex: bool = False
+    unread: bool = False              # its settings do not load: `cfg` leaves them out
+
+    @property
+    def model(self) -> bool:
+        """Whether a model is configured for it, also before its bundle is built."""
+        return has_model(self.cfg, self.svc)
+
+    @property
+    def ai(self) -> bool:
+        """Whether its reviews are analysed, by the rule their runs go by; yes when its settings can't say."""
+        return self.unread or mode_of(self.cfg, self.svc) == "full"
 
     @property
     def ready(self) -> bool:
@@ -195,7 +206,7 @@ class Registry:
         """A stored workspace, with its effective configuration. Settings that no longer load leave it not ready, with
         the reason, until its owner edits them."""
         seed = row["source"] == "config" and self.base.workspace is not None
-        reason = LOADING
+        reason, unread = LOADING, False
         if seed:
             cfg = self.base
         else:
@@ -206,12 +217,12 @@ class Registry:
                     cfg = effective_config(self.base, {**row, "settings": ""})
                 except ConfigError as e2:
                     raise ConfigError(f"the stored workspace {row['name']}: {e2}") from e2
-                reason = f"its settings do not load: {e}"
+                reason, unread = f"its settings do not load: {e}", True
         overlap = None if seed else self._overlap(row["root"])
         if overlap and reason == LOADING:
             reason = f"its root {overlap}: change its root or the toolchain folders"
         ws = Workspace(id=row["id"], name=row["name"], server=server_of(row["p4port"]), owner=row["p4user"],
-                       seed=seed, cfg=cfg, reason=reason)
+                       seed=seed, cfg=cfg, reason=reason, unread=unread)
         if reason != LOADING:
             ws.loaded.set()                              # nothing to build until its owner edits it
         return ws

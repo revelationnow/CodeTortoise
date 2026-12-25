@@ -54,6 +54,30 @@ def test_a_request_right_after_startup_waits_for_its_workspace_to_load(fx, tmp_p
     assert ws.ready and ws.loaded.is_set()
 
 
+@pytest.mark.parametrize("config,ai", [
+    ({"analysis": {}}, False), ({"analysis": {"without_ai": "full"}}, True),
+    ({"analysis": {}, "llm": {"base_url": "http://127.0.0.1:9/v1"}}, True),
+    ({"analysis": {}, "llm": {"strong": {"base_url": "http://127.0.0.1:9/v1", "model": "m"}}}, True)])
+def test_whether_reviews_are_analysed_is_known_while_a_bundle_loads_and_stays_so(fx, tmp_path, config, ai):
+    waiting = []
+    reg = Registry.open(make_config(fx, tmp_path / "data", **config), spawn=waiting.append, runner_class=InlineRunner)
+    reg.load()
+    ws = reg.seed()
+    assert ws.reason == workspaces.LOADING and ws.svc is None and ws.ai is ai
+    waiting.pop()()
+    assert ws.svc is not None and ws.ai is ai
+
+
+def test_a_workspace_whose_settings_do_not_load_is_taken_to_analyse_its_reviews(fx, fx_b, tmp_path):
+    reg = server(fx, tmp_path, analysis={})
+    reg.load()
+    wid = reg.store.add_workspace(fields(fx_b.root, settings="analysis: {without_ai: maybe}"), "ui", "owner")
+    again = server(fx, tmp_path, analysis={})
+    again.load()
+    ws = again.get(wid)
+    assert ws.reason.startswith("its settings do not load") and ws.ai
+
+
 def test_ai_answers_wait_for_a_loading_workspace(fx, tmp_path):
     """Right after a start, the AI panel and an @tortoise question wait for the workspace's bundle as other requests
     do, rather than saying it isn't loaded (final review M6 of spec 2026-10-31)."""

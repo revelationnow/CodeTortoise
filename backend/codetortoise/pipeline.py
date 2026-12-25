@@ -17,7 +17,7 @@ from codetortoise.attribution import changed_functions, unparsed
 from codetortoise.board import BoardContext, analyse, build_boards, is_test_path
 from codetortoise.brief import Brief, cache_key
 from codetortoise.cltext import prompt_text
-from codetortoise.config import seed_name
+from codetortoise.config import Config, seed_name
 from codetortoise.design import build_design
 from codetortoise.design_context import BLOB as CONTEXT
 from codetortoise.design_context import context_text, load_context
@@ -236,10 +236,22 @@ def design_part(svc: Services, rid: int, x, ss, details, r: Reading, per, *, lin
 Mode = Literal["changes", "full"]
 
 
+def mode_of(cfg: Config, svc: Services | None) -> Mode:
+    """What a review queued in a workspace of this configuration runs: the analysis when a model is configured or
+    `analysis.without_ai` asks for it, else the changes alone. `svc`: its bundle, None while it has none."""
+    return "full" if has_model(cfg, svc) else cfg.analysis.without_ai
+
+
+def has_model(cfg: Config, svc: Services | None) -> bool:
+    """Whether a model is configured, the weak or the strong one: what the bundle holds, else what it would be built
+    with (services.make_llm, make_strong)."""
+    if svc is not None:
+        return svc.llm is not None or svc.strong is not None
+    return bool(cfg.llm.base_url) or cfg.llm.strong is not None
+
+
 def run_mode(svc: Services) -> Mode:
-    """What a queued review of this workspace runs: the analysis when a model is configured or `analysis.without_ai`
-    asks for it, else the changes alone."""
-    return "full" if svc.llm is not None or svc.strong is not None else svc.cfg.analysis.without_ai
+    return mode_of(svc.cfg, svc)
 
 
 # the blobs a changes run keeps, beside each file's: its own, and what people wrote or chose

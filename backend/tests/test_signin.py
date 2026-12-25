@@ -65,7 +65,7 @@ def test_a_review_on_a_server_the_session_isnt_signed_in_to_is_hidden_and_names_
     assert amy.patch(f"/api/comments/{comment['id']}", json={"resolved": True}).status_code == 401
     assert amy.get("/api/reviews/999").status_code == 404
     d = amy.get(f"/api/reviews/{here}").json()
-    assert d["workspace"] == {"id": 1, "name": reg.get(1).name, "server": "local"}
+    assert d["workspace"] == {"id": 1, "name": reg.get(1).name, "server": "local", "ai": True, "model": False}
     assert d["viewer"] == {"user": "amy", "is_owner": False}
     assert both.get(f"/api/reviews/{there}").json()["viewer"] == {"user": "owner", "is_owner": True}
 

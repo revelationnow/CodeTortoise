@@ -590,6 +590,20 @@ def test_the_reviews_list_shows_each_reviews_headline(env):
     assert owner.get(f"/api/reviews/{rid}/stories/S1").json()["reading"] is None
 
 
+def test_the_reviews_list_says_no_risk_of_a_changes_review_even_when_its_run_failed(env, monkeypatch):
+    svc, app, _ = env
+    owner, rid = _review(app)
+    (item,) = owner.get("/api/reviews").json()
+    assert item["risk"] and item["headline"]
+
+    def load(cls):
+        raise RuntimeError("no such changelist")
+    monkeypatch.setattr(svc.source, "load", load)
+    run_review(rid, svc, mode="changes")                      # it keeps the earlier analysis, which its page doesn't show
+    (item,) = owner.get("/api/reviews").json()
+    assert (item["status"], item["risk"], item["headline"]) == ("failed", None, None) and svc.store.get_review(rid)["risk"]
+
+
 def test_the_reviews_list_reads_only_each_reviews_small_headline_blob_and_survives_one_it_cannot_read(env):
     from urllib.parse import quote
     svc, app, _ = env
@@ -997,6 +1011,20 @@ def test_a_review_says_its_mode_and_one_stored_before_modes_is_full(changes_env)
     assert owner.get(f"/api/reviews/{rid}").json()["mode"] == "changes"
     svc.store.replace_blobs(rid, ["mode"], [], {})
     assert owner.get(f"/api/reviews/{rid}").json()["mode"] == "full"
+
+
+def test_a_review_says_whether_a_re_run_would_analyse_it_and_whether_by_a_model(changes_env):
+    svc, app, _ = changes_env
+    owner, rid = _review(app)
+
+    def said():
+        w = owner.get(f"/api/reviews/{rid}").json()["workspace"]
+        return w["ai"], w["model"]
+    assert said() == (False, False)
+    svc.cfg.analysis.without_ai = "full"
+    assert said() == (True, False)
+    svc.cfg.analysis.without_ai, svc.strong = "changes", object()
+    assert said() == (True, True)
 
 
 def test_a_changes_review_has_files_but_no_analysis_to_serve(changes_env):

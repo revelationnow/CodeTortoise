@@ -27,7 +27,7 @@ from codetortoise.llm import ondemand, request_log, tortoise
 from codetortoise.llm.design import MAX_INSTRUCTION
 from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
-from codetortoise.pipeline import end_design_reruns, run_mode
+from codetortoise.pipeline import end_design_reruns
 from codetortoise.provenance import tag_board
 from codetortoise.reading import Check, Reading, headline_from, with_marks
 from codetortoise.services import Services
@@ -384,7 +384,11 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             if ws is None or ws.server not in logins:
                 continue
             r["workspace"] = ws_ref(ws)
-            r["headline"] = review_headline(r["id"])
+            # a changes review's page shows no analysis, so its row names none: an earlier run's is there until a run ends
+            if store.review_mode(r["id"]) == "changes":
+                r["risk"] = r["headline"] = None
+            else:
+                r["headline"] = review_headline(r["id"])
             out.append(r)
         return out
 
@@ -413,9 +417,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.get("/api/reviews/{rid}")
     def get_review(rid: int, a: Access = Depends(in_review)):
         """The review, what its run was asked for, its CLs and stages, its workspace, and who the session is inside it
-        (§8)."""
+        (§8). The workspace comes with whether a run would analyse the review now (`ai`) and has a model (`model`)."""
         return {"review": a.review, "mode": store.review_mode(rid), "cls": store.list_cls(rid), "stages": store.list_stages(rid),
-                "workspace": ws_ref(a.ws), "viewer": {"user": a.user, "is_owner": a.is_owner}}
+                "workspace": {**ws_ref(a.ws), "ai": a.ws.ai, "model": a.ws.model},
+                "viewer": {"user": a.user, "is_owner": a.is_owner}}
 
     @app.post("/api/reviews/{rid}/rerun")
     def rerun(rid: int, request: Request, fresh: bool = False, a: Access = Depends(owner_in_review)):
@@ -756,14 +761,12 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     # ---- workspaces (spec 2026-10-31 §8) ----------------------------------------------
     def ws_row(ws: Workspace, logins: dict[str, str]) -> dict:
-        """A workspace as the Workspaces page lists it, with whether its reviews are analysed (`ai`: taken as yes until
-        its bundle has loaded); whoever may edit it (its owner, or the seed's) also gets its fields."""
+        """A workspace as the Workspaces page lists it, with whether its reviews are analysed (`ai`); whoever may
+        edit it (its owner, or the seed's) also gets its fields."""
         mine = logins.get(ws.server) == ws.owner
         manage = mine or hosts(logins)
-        svc = ws.svc                                 # read once: not waited for or built just to list it
         out = {**ws_ref(ws), "client": ws.cfg.workspace.client, "vcs": ws.cfg.workspace.vcs, "ready": ws.ready,
-               "reason": ws.reason, "seed": ws.seed, "is_owner": mine, "can_manage": manage,
-               "ai": svc is None or run_mode(svc) == "full"}
+               "reason": ws.reason, "seed": ws.seed, "is_owner": mine, "can_manage": manage, "ai": ws.ai}
         row = store.get_workspace(ws.id) if manage else None
         if row is not None:
             cc = json.loads(row["compile_commands"])

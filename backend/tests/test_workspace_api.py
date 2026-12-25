@@ -94,8 +94,8 @@ def test_a_workspace_row_says_whether_its_reviews_are_analysed(app, fx, fx_b, tm
     owner.post("/api/workspaces", json=body(tmp_path, name="c", compile_commands=str(broken),
                                             settings="analysis: {without_ai: changes}"))
     rows = {w["name"]: w for w in owner.get("/api/workspaces").json()}
-    assert rows["c"]["reason"].startswith("could not load")                   # no bundle to ask, and none built for this
-    assert {n: w["ai"] for n, w in rows.items()} == {"b": False, "c": True, fx.root.name: True}
+    assert rows["c"]["reason"].startswith("could not load")                   # no bundle to ask: its config says
+    assert {n: w["ai"] for n, w in rows.items()} == {"b": False, "c": False, fx.root.name: True}
 
 
 def test_detect_fills_the_add_form_from_what_is_at_a_root(app, tmp_path, monkeypatch):
