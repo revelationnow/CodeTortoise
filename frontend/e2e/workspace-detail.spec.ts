@@ -1,5 +1,5 @@
 import { devices, expect, type Page } from "@playwright/test";
-import { expectIconsOnly, expectNamed, expectNoNodeIds, hold, LARGE, openFold, openIndex, sideways, startReview, test } from "./helpers";
+import { commentOnReturn, expectIconsOnly, expectNamed, expectNoNodeIds, hold, LARGE, openFold, openIndex, sideways, startReview, test } from "./helpers";
 
 /** The detail panel (spec 2026-10-04-review-workspace §3.7): a node's code or a file's diff, on demand. */
 
@@ -108,6 +108,20 @@ test.describe("desktop", () => {
     const send = Object.entries(names as Record<string, { label: string }>).find(([, n]) => n.label === "uart_send")![0];
     await page.goto(`${base}?open=${send}`);
     await expect(page.getByRole("complementary", { name: "Code: uart_send" }).getByText("Does logger_flush handle -2?")).toBeVisible();
+  });
+
+  test("a draft survives a box opened above it, and goes with the changelist it was for", async ({ page }) => {
+    await startReview(page);
+    await openIndex(page, "Files");
+    await page.getByRole("link", { name: "Open uart.c's diff" }).click();
+    const { viewer, box } = await commentOnReturn(page);
+    await box.fill("Not sent yet");
+    await viewer.locator('.bd-ln[data-n="16"]').click();
+    await expect(viewer.locator(".bd-thread")).toHaveCount(2);
+    const lower = viewer.locator(".bd-thread").last().getByRole("textbox");
+    await expect(lower).toHaveValue("Not sent yet");
+    await viewer.getByLabel("Changelist").selectOption("101");             // the same line, but a comment there would be on CL 101
+    await expect(lower).toHaveValue("");
   });
 
   test("one changelist's diff keeps the comments made on it", async ({ page }) => {
@@ -459,6 +473,23 @@ test.describe("a split review", () => {
     await panel.getByRole("button", { name: "Fold again" }).click();
     await expect(panel.getByRole("button", { name: "Fold again" })).toHaveCount(0);
     expect(await panel.locator(".bd-code").innerText()).toBe(before);
+  });
+
+  test("a draft survives a fold opened above it", async ({ page }) => {
+    const base = await startReview(page, "201 202");
+    const files = await (await page.request.get(`/api/reviews/${base.split("/")[2]}/files`)).json() as { depot: string }[];
+    await page.goto(`${base}?open=${encodeURIComponent(`file:${files.find((f) => f.depot.endsWith("/uart_b.c"))!.depot}`)}`);
+    const panel = page.getByRole("complementary", { name: "Code: uart_b.c" });
+    await panel.getByRole("button", { name: "Stacked" }).click();
+    const gaps = panel.locator(".bd-gap");
+    await expect(gaps.first()).toBeVisible();
+    const folds = await gaps.count();
+    await panel.locator(".bd-gap ~ .bd-ln").last().click();
+    const box = panel.locator(".bd-thread").getByPlaceholder("Leave a comment…");
+    await box.fill("Not sent yet");
+    await gaps.first().getByRole("button", { name: /^Show all/ }).click();
+    await expect(gaps).toHaveCount(folds - 1);
+    await expect(box).toHaveValue("Not sent yet");
   });
 
   test("a field without a story shows its struct from the story being read; a context function its slice on its part", async ({ page }) => {

@@ -73,6 +73,11 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
   const blocks = useMemo<Block[]>(() => (runs ?? [{ kind: "show", start: win.start, end: win.end } as Run]).map((r) =>
     r.kind === "gap" ? { kind: "gap", run: r } : { kind: "items", items: codeItems(lines.slice(r.start, r.end), mode, mine, threads) }),
   [runs, win.start, win.end, lines, mode, mine, threads]);
+  // a fold's key: the change after it, which stays as the fold opens from either end, so its buttons keep the focus
+  const gapKey = (run: Run) => {
+    const next = lines.findIndex((l, i) => i >= run.end && l.t !== "=");
+    return `gap:${next}:${blocks.filter((b) => b.kind === "gap" && b.run.end > run.end && (next < 0 || b.run.end <= next)).length}`;
+  };
   const more = (side: "above" | "below", n: number) => setExtra({ ...grow, [side]: grow[side] + n });
   const openKey = (key: string) => setOpened((s) => new Set(s).add(key));
   const open = (side: Side, no: number) => openKey(lineKey(side, no));
@@ -95,25 +100,27 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
           <span>{win.start} lines above</span>
         </div>
       )}
-      {blocks.map((blk, bi) => blk.kind === "gap" ? (
-        <div key={`g${bi}`} className="bd-gap">
+      {/* one flat list, each item keyed by what it is, not where: a comment box keeps its draft and focus as boxes and folds open
+          and shut above it. A thread's key holds its file and CL: a draft must not move to another's line */}
+      {blocks.flatMap((blk) => blk.kind === "gap" ? [
+        <div key={gapKey(blk.run)} className="bd-gap">
           <FoldButton icon="down" label={`Show ${Math.min(STEP, blk.run.end - blk.run.start)} more lines, downward`} onClick={() => onExpand?.(blk.run, "down")} />
           <FoldButton icon="all" label={`Show all ${blk.run.end - blk.run.start} hidden lines`} onClick={() => onExpand?.(blk.run, "all")} />
           <FoldButton icon="up" label={`Show ${Math.min(STEP, blk.run.end - blk.run.start)} more lines, upward`} onClick={() => onExpand?.(blk.run, "up")} />
           <span>{blk.run.end - blk.run.start} lines hidden</span>
-        </div>
-      ) : blk.items.map((it, j) => {
-        const i = `${bi}-${j}`;
+        </div>,
+      ] : blk.items.map((it, j) => {
         if (it.kind === "ann")
           return (
-            <div key={i} className={`bd-ann ${it.ann.severity}`}>
+            <div key={`ann:${lineKey(it.ann.side, it.ann.line)}:${blk.items.slice(0, j).filter((x) => x.kind === "ann" && x.ann.side === it.ann.side && x.ann.line === it.ann.line).length}`}
+                 className={`bd-ann ${it.ann.severity}`}>
               <span className="k">{ICON[it.ann.severity]}{it.ann.title}</span>{it.ann.text}
               {it.ann.field && <> <SinkMark label={it.ann.field} /></>}
             </div>
           );
         if (it.kind === "thread")
           return (
-            <div key={i} className="bd-thread" data-thread={keyboard ? lineKey(it.side, it.no) : undefined} onPointerDown={(e) => e.stopPropagation()}>
+            <div key={`thread:${path}:${cl}:${lineKey(it.side, it.no)}`} className="bd-thread" data-thread={keyboard ? lineKey(it.side, it.no) : undefined} onPointerDown={(e) => e.stopPropagation()}>
               <Comments reviewId={reviewId} comments={comments} kind="line" anchor={lineAnchor(path, it.side, it.no, cl)}
                         match={(c) => onLine(c, path, it.side, it.no, cl)} onChange={onComments}
                         autoFocus={opened.has(lineKey(it.side, it.no))} />
@@ -122,7 +129,7 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
         if (it.kind === "line") {
           const l = it.line, tag = tags?.get(lineKey(it.side, it.no));
           return (
-            <div key={i} data-n={l.n ?? undefined} onClick={() => open(it.side, it.no)}
+            <div key={`line:${lineKey(it.side, it.no)}`} data-n={l.n ?? undefined} onClick={() => open(it.side, it.no)}
                  className={`bd-ln${l.t === "+" ? " a" : l.t === "-" ? " d" : ""}${it.hot ? " hot" : ""}${focus && l.n === focus ? " focus" : ""}${tag?.grey ? " rw" : ""}`}>
               <span className="no" {...button(it.side, it.no)}>{l.n ?? l.o}</span><span className="sg">{l.t === "=" ? "" : l.t}</span>
               <span className="src" {...code(it.side, it.no)}><Src text={l.text} /><Chip tag={tag} onTag={onTag} />{plus}</span>
@@ -132,7 +139,7 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
         const { l, r } = it;
         const lt = l?.t === "-" ? tags?.get(lineKey("old", l.o!)) : undefined, rt = r ? tags?.get(lineKey("new", r.n!)) : undefined;
         return (
-          <Fragment key={i}>
+          <Fragment key={`pair:${lineKey(it.side, it.no)}`}>
             <div data-n={r?.n ?? undefined} onClick={() => open(it.side, it.no)}
                  className={`bd-sbs${it.hot ? " hot" : ""}${focus && r?.n === focus ? " focus" : ""}${rt?.grey ? " rw" : ""}`}>
               {l ? <><span className={`no l${l.t === "-" ? " d" : ""}`} {...(r ? {} : button(it.side, it.no))}>{l.o}</span><span className={`src l${l.t === "-" ? " d" : ""}`} {...(r ? {} : code(it.side, it.no))}><Src text={l.text} /><Chip tag={lt} onTag={onTag} /></span></>

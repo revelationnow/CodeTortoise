@@ -277,6 +277,33 @@ test("a line comment is made with the keyboard alone", async ({ page }) => {
   await expectNamed(page);
 });
 
+test("with two boxes open, Escape in the upper goes back to its line, not to the lower box", async ({ page }) => {
+  await startChanges(page, ALL);
+  const uart = diff(page, "driver/uart.c in CL 101"), line = (n: number) => uart.getByRole("button", { name: `Comment on line ${n}`, exact: true });
+  await line(20).press("Enter");
+  await line(16).press("Enter");
+  await expect(uart.locator('[data-thread="new:16"] textarea')).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(uart.locator(".bd-thread")).toHaveCount(1);
+  await expect(line(16)).toBeFocused();
+});
+
+test("a draft survives a box opened above it, folds opened above it and the other ways to show the file", async ({ page }) => {
+  await startChanges(page, ALL);
+  const uart = diff(page, "driver/uart.c in CL 101"), draft = uart.locator('[data-thread="new:20"] textarea');
+  await uart.locator('.bd-ln[data-n="20"]').click();
+  await draft.fill("Not sent yet");
+  await uart.locator('.bd-ln[data-n="16"]').click();
+  await expect(uart.locator(".bd-thread")).toHaveCount(2);
+  await expect(draft).toHaveValue("Not sent yet");
+  await uart.locator(".bd-gap").first().getByRole("button", { name: /^Show all/ }).click();      // its two neighbours become one block
+  await expect(uart.locator('.bd-ln[data-n="1"]')).toBeVisible();
+  await expect(draft).toHaveValue("Not sent yet");
+  await uart.getByRole("button", { name: "Full file" }).click();
+  await uart.getByRole("button", { name: "Side by side" }).click();
+  await expect(draft).toHaveValue("Not sent yet");
+});
+
 test.describe("a review analysed before", () => {
   test.use({ baseURL: "http://127.0.0.1:8799" });                                       // the default server: its reviews are analysed
   const OLD = "deterministic storyboard only";                                           // what that run's stages say
