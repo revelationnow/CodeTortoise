@@ -64,6 +64,8 @@ _IN_TEST = re.compile(r"#\s*(if|elif|else|endif)")        # a condition some of 
 _DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?((?:\\\r?\n|[^\n])*)", re.M)
 _LEAVES = re.compile(r"\b(return|goto|break|continue|throw|co_return|asm|__asm__)\b|##")
 _DECIDES = re.compile(r"\b(if|else|for|switch|case|default)\b|\bwhile\b(?!\s*\(\s*(0|false)\s*\))")
+# An assignment, ++, --, or an address taken (`&` with nothing before it to be the other operand of).
+_MAY_WRITE = re.compile(r"(?<![=!<>])=(?!=)|<<=|>>=|\+\+|--|\basm\b|__asm__|##|(?<![\w\]&])\s*(?<!\w )&(?!&)")
 _CALLED = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 _NO_CALL = {"sizeof", "alignof", "_Alignof", "defined", "while", "if", "for", "switch", "decltype", "typeof", "__typeof__"}
 _QUOTED = re.compile(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*', re.S)
@@ -150,10 +152,11 @@ def _includes(text: str) -> tuple[str, ...]:
 
 class _Arms:
     """The branches of a file's `#if`s, by line, and which of them the build compiled: one clang reported a line of, or
-    `#if 1`; not one written `#if 0`, nor one beside a compiled one (except in a header: files may include it with
-    other macros defined). Read from the lines, not the tree, whose shape an `#if` can tangle."""
+    `#if 1`; not one written `#if 0`, one holding a constant return clang didn't report (`unseen`), nor one beside a
+    compiled one (except in a header: files may include it with other macros defined). Read from the lines, not the
+    tree, whose shape an `#if` can tangle."""
 
-    def __init__(self, rows: list[str], seen: set[int], header: bool):
+    def __init__(self, rows: list[str], seen: set[int], header: bool, unseen: Collection[int] = ()):
         self.of: dict[int, int] = {}                       # line -> its innermost branch
         self.directive: dict[int, list[int]] = {}          # a directive's line -> its conditional's branches
         self.up: list[int | None] = []
@@ -191,6 +194,10 @@ class _Arms:
             while a is not None and self.live[a] is None:
                 self.live[a] = True
                 a = self.up[a]
+        for k in unseen:
+            a = self.of.get(k)
+            if a is not None and self.live[a] is None:
+                self.live[a] = False
         for group in {id(g): g for g in self.directive.values()}.values():
             over = False                                   # a branch before is surely taken
             before = True                                  # none before can be
@@ -235,10 +242,27 @@ class _Code:
         self.partial = self.src != self.text.encode("utf-8", "replace")
         self.memo: dict = {}                               # `gates._switch`'s
         self.seen: set[int] = set()                        # lines clang compiled something of, set by `_Look.code`
+        self.parsed: list[Function] = []                   # and the functions it parsed whole
 
     @functools.cached_property
     def arms(self) -> _Arms:
-        return _Arms(self.rows, self.seen, is_header(self.path))
+        return _Arms(self.rows, self.seen, is_header(self.path), self._unseen())
+
+    def _unseen(self) -> set[int]:
+        """The lines of constant returns clang didn't report of the functions it parsed whole: it gives each value's first
+        line, so one standing before that isn't compiled either. None in a header, which files may read differently."""
+        if not self.parsed or is_header(self.path):
+            return set()
+        out = set()
+        for r in _within(self.tree.root_node, {"return_statement"}):
+            said = norm_ws(_txt(self.src, next((c for c in r.named_children if c.type != "comment"), None)))
+            if (n := _integer(said)) is None or not said[-1:].isalnum() or said[-1:] in "uUlL":
+                continue
+            line = self.point(r.start_point)[0]
+            for f in self.parsed:
+                if f.start_line <= line <= f.end_line and line < f.return_lines.get(str(n[0]), f.end_line + 1):
+                    out.add(line)
+        return out
 
     def built(self, line: int) -> bool | None:
         """Whether the build compiles a line: True for one no `#if` holds; None when nothing tells."""
@@ -467,8 +491,12 @@ def _read_fate(node, src: bytes) -> tuple[str, bool]:
 
 # ------------------------------------------------------------------ lookups shared by causes and places
 class _Look:
-    def __init__(self, x: _Ctx, src: Sources):
+    def __init__(self, x: _Ctx, src: Sources, files: Collection[str] = ()):
         self.x, self.src = x, src
+        self.ends: dict[str, set[str]] = defaultdict(set)  # base name -> the workspace's files of it, as far as known
+        for f in {*files, *x.texts, *(f.file for fx in (*x.c.after, *x.c.before) for f in fx.functions),
+                  *(a.record_file for a in x.fields_after if a.record_file)}:
+            self.ends[posixpath.basename(f)].add(f)
         self._code: dict[tuple[str, str], _Code] = {}
         self._calls: dict[tuple[str, int, str], list[CallEdge]] = defaultdict(list)
         self._sites: dict[str, set[tuple[str, int, str]]] = defaultdict(set)
@@ -481,10 +509,11 @@ class _Look:
         self._leaves: dict[tuple, list] = {}
         self._macros: dict[tuple[str, str], tuple[dict[str, list[tuple[str, str]]], bool]] = {}
         self._found: dict[str, bool] = {}
-        self._reach: dict[tuple[str, str], tuple[list[str], bool]] = {}
+        self._reach: dict[tuple[str, str], list[str]] = {}
         self._called = {"after": set(self._calls), "before": {
             (e.file, e.line, e.callee_name.split("::")[-1]) for fx in x.c.before for e in fx.calls}}
         self._seen: dict[tuple[str, str], set[int]] = defaultdict(set)
+        self._parsed: dict[tuple[str, str], list[Function]] = defaultdict(list)
         for facts, side in ((x.c.after, "after"), (x.c.before, "before")):
             for fx in facts:
                 if fx.tu.extractor != "clang":
@@ -496,6 +525,7 @@ class _Look:
                     self._seen[(g.file, side)].add(g.line)
                 if fx.tu.confidence == "precise":
                     for f in fx.functions:
+                        self._parsed[(f.file, side)].append(f)
                         self._seen[(f.file, side)].update((f.start_line, f.end_line, *f.return_lines.values()))
         self._callees: dict[str, set[str]] | None = None
         self._back: dict[str, bool] = {}
@@ -555,26 +585,26 @@ class _Look:
         if (path, side) not in self._code:
             self._code[(path, side)] = _Code(self.src, path, rel_path(self.x, path), side)
             self._code[(path, side)].seen = self._seen.get((path, side), set())
+            self._code[(path, side)].parsed = self._parsed.get((path, side), [])
         return self._code[(path, side)]
 
-    def reach(self, path: str, side: str = "after") -> tuple[list[str], bool]:
-        """A file and the headers it includes, transitively, as far as they can be read; and whether that is all of them,
-        the system's own aside. A name that fits several files stands for each."""
+    def reach(self, path: str, side: str = "after") -> list[str]:
+        """A file and the headers it includes, transitively, as far as they can be found. A name that fits several files
+        stands for each."""
         if (path, side) not in self._reach:
-            seen, todo, whole = {path: None}, [path], True
+            seen, todo = {path: None}, [path]
             while todo:
                 at = todo.pop()
                 for inc in _includes(self.src.text(at, side)):
                     hits = self.included(at, inc)
-                    whole &= bool(hits) or _SYSTEM.match(inc) is not None
                     todo += [q for q in hits if q not in seen]
                     seen.update(dict.fromkeys(hits))
-            self._reach[(path, side)] = list(seen), whole
+            self._reach[(path, side)] = list(seen)
         return self._reach[(path, side)]
 
     def included(self, path: str, inc: str) -> list[str]:
         """The files an `#include` may name: beside the file, or below a folder of the workspace above it (or its
-        `include` folder), or a changed one whose path ends that way."""
+        `include` folder), or any known one whose path ends that way: a build may name any folder with `-I`."""
         m = re.match(r"""["<]([^">]+)[">]""", inc)
         if m is None:
             return []
@@ -586,7 +616,7 @@ class _Look:
         name = posixpath.normpath(m.group(1))
         hits = {q for b in dirs if self._there(q := posixpath.normpath(posixpath.join(b, name)))}
         tail = "/" + re.sub(r"^(\.\./)+", "", name)
-        return sorted(hits | {q for q in self.x.texts if q.endswith(tail)})
+        return sorted(hits | {q for q in self.ends.get(posixpath.basename(name), ()) if q.endswith(tail)})
 
     def _there(self, path: str) -> bool:
         if path not in self._found:
@@ -597,7 +627,7 @@ class _Look:
         """The macros a file and the headers it includes define: name -> each definition's parameters and body."""
         if (path, side) not in self._macros:
             out: dict[str, list[tuple[str, str]]] = defaultdict(list)
-            for f in self.reach(path, side)[0]:
+            for f in self.reach(path, side):
                 for name, params, body in _DEFINE.findall(self.src.text(f, side)):
                     out[name].append((params, _QUOTED.sub(" ", body.replace("\\\r\n", " ").replace("\\\n", " "))))
             self._macros[(path, side)] = dict(out)
@@ -625,6 +655,20 @@ class _Look:
             if any(n in own or quiet and n not in self.macros(path, side) for n in called):
                 return False
         return True
+
+    def may_write(self, path: str, name: str, over: tuple[str, ...] = ()) -> bool:
+        """Whether a macro may change a variable: unless each definition found, and those of the macros it names, holds no
+        assignment, call or address taken."""
+        known = self.macros(path)
+        if name not in known or len(over) > 8:
+            return True
+        for params, body in known[name]:
+            if _MAY_WRITE.search(body) or set(_CALLED.findall(body)) - _NO_CALL - set(known):
+                return True
+            for n in set(_NAME.findall(body)) - set(_NAME.findall(params)) - {name, *over}:
+                if n in known and self.may_write(path, n, (*over, name)) or n not in known and n.isupper() and len(n) > 1:
+                    return True
+        return False
 
     def definition(self, fn: Function, side: str):
         """A function's definition in its file's tree; None when tree-sitter finds none on its lines."""
@@ -734,18 +778,19 @@ class _Look:
                     out.append(stated)
             child, up = up, up.parent
         unread = False
-        for n, macro, stays in self._leaving(code, fn, d):
-            if n.start_byte < node.start_byte and not _holds(n, node) and _matters(n, node, macro):
+        for n, writes, stays in self._leaving(code, fn, d):
+            if n.start_byte < node.start_byte and not _holds(n, node) and _matters(n, node):
                 more |= not stays
-                unread |= macro
-            elif macro and (again or any(True for _ in _within(d, {"labeled_statement"}))):
+                unread |= writes
+            elif writes and (again or any(True for _ in _within(d, {"labeled_statement"}))):
                 unread = True
         return out[::-1], more, unread
 
     def _leaving(self, code: _Code, fn: Function, d) -> list[tuple[object, bool, bool]]:
         """What in a function may keep the code after it from running: its jumps, loops without an end, calls that by their
-        name may not return, and (second: True) macros, which may hide a jump or a write; third, whether it surely
-        doesn't after all (`stays`). What the build surely leaves out isn't there."""
+        name may not return, and macros, which may hide a jump; with each, whether it is a macro that may write
+        (`may_write`), and whether it surely keeps nothing from running after all (`stays`). What the build surely leaves
+        out isn't there."""
         at = (fn.file, fn.start_line, fn.end_line)
         if at not in self._leaves:
             out = []
@@ -760,7 +805,7 @@ class _Look:
                 elif n.type.endswith("identifier"):
                     name = _txt(code.src, n)
                     if name in known and _declared_by(n) is None:
-                        out.append((n, True, self.stays(fn.file, name)))
+                        out.append((n, self.may_write(fn.file, name), self.stays(fn.file, name)))
                 elif n.type == "expression_statement":     # `CHECK;`
                     if n.named_child_count == 1 and n.named_children[0].type == "identifier" and \
                             _txt(code.src, n.named_children[0]) not in known:
@@ -820,10 +865,10 @@ def _holds(outer, inner) -> bool:
     return outer.start_byte <= inner.start_byte and inner.end_byte <= outer.end_byte
 
 
-def _matters(jump, node, macro: bool) -> bool:
+def _matters(jump, node) -> bool:
     """Whether a jump (or a macro) before an expression may keep it from running: not when it is in another arm of an if
     or another case of a switch round both, nor when it only leaves a loop or switch the expression is outside of."""
-    if not macro and jump.type in ("break_statement", "continue_statement"):
+    if jump.type in ("break_statement", "continue_statement"):
         up = jump.parent
         while up is not None and up.type not in _LOOPS and not (jump.type == "break_statement" and up.type == "switch_statement"):
             up = up.parent
@@ -848,11 +893,13 @@ def _when(conditions: list[tuple[str, Branch | None, bool]]) -> str:
 
 
 # ------------------------------------------------------------------ causes
-def find_causes(x: _Ctx, src: Sources, nodes: list[str], decls: Collection[TypeChange]) -> list[Cause]:
+def find_causes(x: _Ctx, src: Sources, nodes: list[str], decls: Collection[TypeChange],
+                files: Collection[str] = ()) -> list[Cause]:
     """What the changed functions `nodes` and declarations `decls` do that code elsewhere may notice, in their order: a
     value a function did not return before, a field write it adds (not to a shared sink), a changed signature, a removed
-    function; a changed function with none of these, its first changed line. Then each changed or removed declaration."""
-    look = _Look(x, src)
+    function; a changed function with none of these, its first changed line. Then each changed or removed declaration. `files`:
+    the workspace's C and C++ files, to find an included header in."""
+    look = _Look(x, src, files)
     out: list[Cause] = []
     for nid in dict.fromkeys(nodes):
         if x.im.nodes[nid].kind == "function":
@@ -1179,7 +1226,7 @@ def _beside(code: _Code, d, a: FieldAccess, node) -> bool:
         if n.type == "identifier":
             break
         if moved and _address_of(None, n):
-            return True
+            return not _of_element(n)
         if n.type == "subscript_expression":
             held = n.child_by_field_name("indices") or n.child_by_field_name("index")
             at = _integer(_txt(code.src, held).strip("[] ")) if held is not None else None
@@ -1190,10 +1237,23 @@ def _beside(code: _Code, d, a: FieldAccess, node) -> bool:
     if not moved or n is None or _txt(code.src, n) not in aliases or d is None:
         return False
     for m in _within(d, {"init_declarator"}):
+        value = m.child_by_field_name("value")
         if _LAST_NAME.search(_txt(code.src, m.child_by_field_name("declarator"))).group(0) in aliases and \
-                b"&" in (m.child_by_field_name("value").text or b""):
+                b"&" in value.text and not _of_element(value):
             return True
     return False
+
+
+def _of_element(node) -> bool:
+    """Whether an address is an array element's, `&p->buf[0]`: what is beside it is the array's too."""
+    while node is not None and node.type in ("parenthesized_expression", "cast_expression"):
+        node = node.child_by_field_name("value") or next(iter(node.named_children), None)
+    if node is None or node.type not in ("pointer_expression", "unary_expression") or not _address_of(None, node):
+        return False
+    node = node.child_by_field_name("argument")
+    while node is not None and node.type == "parenthesized_expression":
+        node = next(iter(node.named_children), None)
+    return node is not None and node.type == "subscript_expression"
 
 
 def _one_target(look: _Look, code: _Code, d, a: FieldAccess) -> bool:
@@ -1259,14 +1319,14 @@ def _declaration_cause(look: _Look, t: TypeChange) -> list[Cause]:
 # ------------------------------------------------------------------ places
 def find_places(x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
                 includers: Callable[[str], Collection[str]] | None,
-                read_text: Callable[[str], str | None] | None) -> list[Place]:
+                read_text: Callable[[str], str | None] | None, files: Collection[str] = ()) -> list[Place]:
     """The code outside the tests that uses what the causes change: calls to the functions, reads of the fields newly
     written (elsewhere than in the one function writing them), uses of the declarations in files including their header
     (USES a name); and, where such a value is in a `return`, the calls that receive it (hop 2; there is no hop 3). Only
     parsed code gives calls and reads: callers known from the symbol index alone make `complete` false instead. `checks`
     are the open checks the reader may see. Order: one of each shape first, changed behaviour before a changed body,
-    then path and line."""
-    f = _Finder(x, src, causes, checks)
+    then path and line. `files` as for `find_causes`."""
+    f = _Finder(x, src, causes, checks, files)
     f.first_hop()
     f.uses(includers, read_text)
     f.second_hop()
@@ -1274,8 +1334,9 @@ def find_places(x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
 
 
 class _Finder:
-    def __init__(self, x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check]):
-        self.x, self.src, self.causes, self.look = x, src, causes, _Look(x, src)
+    def __init__(self, x: _Ctx, src: Sources, causes: list[Cause], checks: list[Check],
+                 files: Collection[str] = ()):
+        self.x, self.src, self.causes, self.look = x, src, causes, _Look(x, src, files)
         self.checks: dict[str | None, list[Check]] = defaultdict(list)
         for k in checks:
             self.checks[k.node].append(k)
@@ -1415,7 +1476,7 @@ class _Finder:
 
     def binding(self, code: _Code, node, line: int) -> str:
         """What C++ makes of an expression naming a field where a reference may bind to it: "address" when one does,
-        "unknown" when only a declaration not found would tell, "" where its value is read."""
+        "unknown" when it is a `const` one or only a declaration not found would tell, "" where its value is read."""
         n, up = node, node.parent
         while up is not None:
             t = up.type
@@ -1438,11 +1499,14 @@ class _Finder:
         if up.type in ("initializer_list", "argument_list") and up.parent.type == "init_declarator":
             kind = up.parent.parent.child_by_field_name("type")
             if up.parent.child_by_field_name("declarator").type == "reference_declarator":
-                return "address"
+                return _reference(code.src[up.parent.parent.start_byte:up.parent.child_by_field_name("declarator").start_byte])
             return "" if kind is not None and kind.type == "primitive_type" else "unknown"
         if up.type in ("init_declarator", "for_range_loop"):
             to = up.child_by_field_name("declarator")
-            return "address" if to is not None and to.type == "reference_declarator" else ""
+            if to is None or b"&" not in to.text.split(b"[")[0]:
+                return ""
+            start = up.start_byte if up.type == "for_range_loop" else up.parent.start_byte
+            return _reference(code.src[start:to.start_byte] + to.text.split(b"&")[0])
         if up.type == "return_statement":
             return self.returned_as(code, up)
         if up.type == "argument_list" and up.parent.type == "call_expression":
@@ -1462,12 +1526,14 @@ class _Finder:
         n, kind = up.child_by_field_name("declarator"), up.child_by_field_name("type")
         if kind is not None and kind.type in ("decltype", "placeholder_type_specifier") and b"decltype" in kind.text:
             return "unknown"
-        while n is not None and n.type != "function_declarator" and n.type != "abstract_function_declarator":
-            if n.type == "reference_declarator":
-                return "address"
+        head = n
+        while n is not None and n.type not in ("function_declarator", "abstract_function_declarator"):
             n = n.child_by_field_name("declarator") or next(iter(n.named_children), None)
         tail = next((c for c in n.children if c.type == "trailing_return_type"), None) if n is not None else None
-        return "address" if tail is not None and b"&" in tail.text else ""
+        if tail is not None:
+            return _reference(tail.text.split(b"&")[0]) if b"&" in tail.text else ""
+        said = code.src[up.start_byte:n.start_byte] if n is not None and head.id != n.id else b""
+        return _reference(said.split(b"&")[0]) if b"&" in said else ""
 
     def passed_as(self, code: _Code, args, arg, line: int) -> str:
         """How a call takes one argument: by the callee's own definition where clang saw it, else by every declaration of
@@ -1478,15 +1544,16 @@ class _Finder:
         edges, _ = self.look.on_line(code.path, line, name)
         if not name or not edges:
             return "unknown"
-        found: set[bool] = set()
+        found: set[str] = set()
         for key in {e.callee for e in edges}:
             for f in self.look.after.get(key, ()):
-                found.add("&" in f.params[i].type if i < len(f.params) else False)
+                kind = f.params[i].type if i < len(f.params) else ""
+                found.add(_reference(kind.split("&")[0].encode()) if "&" in kind else "")
         if not found:
-            for path in self.look.reach(code.path)[0]:
+            for path in self.look.reach(code.path):
                 if name in self.src.text(path):
                     found |= _takes_reference(self.look.code(path), name, i)
-        return "unknown" if len(found) != 1 else "address" if found == {True} else ""
+        return next(iter(found)) if len(found) == 1 else "unknown"
 
     def second_hop(self) -> None:
         for p, path, behaves in list(self.returned):
@@ -1531,14 +1598,12 @@ class _Finder:
 
     def alike(self, t: TypeChange, path: str) -> bool:
         """Whether a plain mention of a declaration's last name in a file may mean another one: a second type of the name
-        in another scope, or a second function of it, is declared in the file, in a header it includes, or in one that
-        can't be read. C has one scope and no overloads."""
+        in another scope, or a second function of it, is seen in the file or in a header it includes. One that can't be
+        found is passed over. C has one scope and no overloads."""
         name, kind = t.name.split("::")[-1], t.kind.split("_")[0]
         if kind == "macro" or path.endswith(".c"):
             return False
-        reach, whole = self.look.reach(path)
-        if not whole:
-            return True
+        reach = self.look.reach(path)
         own = {(tuple(t.name.split("::")[:-1]), "")}
         if kind == "type":
             return any(_declared(self.look.code(p), name, kind) - own for p in {t.file, *reach})
@@ -1636,8 +1701,15 @@ def _declared(code: _Code, name: str, kind: str) -> frozenset[tuple[tuple[str, .
     return frozenset(out)
 
 
-def _takes_reference(code: _Code, name: str, i: int) -> set[bool]:
-    """Whether the functions of that name a file declares take their argument `i` by reference; both when they differ."""
+def _reference(before: bytes) -> str:
+    """What binding to a reference makes of a field, from the words before its `&`: a `const` one only lets it be read,
+    any other gives its place away."""
+    said = re.sub(rb"<[^<>]*>", b"", before).rsplit(b"*", 1)[-1]      # `const char *&` isn't const itself
+    return "unknown" if re.search(rb"\bconst\b", said) else "address"
+
+
+def _takes_reference(code: _Code, name: str, i: int) -> set[str]:
+    """Whether the functions of that name a file declares take their argument `i` by reference, in `binding`'s words."""
     out = set()
     for n in _within(code.tree.root_node, {"function_declarator"}):
         if _LAST_NAME.search(_txt(code.src, n.child_by_field_name("declarator"))).group(0) != name:
@@ -1647,8 +1719,8 @@ def _takes_reference(code: _Code, name: str, i: int) -> set[bool]:
         while up is not None and up.type != "template_declaration":
             up = up.parent
         if i < len(params) and "..." not in _txt(code.src, params[i]):
-            by = b"&" in params[i].text
-            out |= {by} if by or up is None else {True, False}     # a template's `T` may be a reference
+            said = params[i].text
+            out.add(_reference(said.split(b"&")[0]) if b"&" in said else "" if up is None else "unknown")   # `T` may be one
     return out
 
 
@@ -1759,7 +1831,7 @@ def complete(x: _Ctx, nid: str, src: Sources, files: Collection[str]) -> bool:
     scope = fn.qualname.split("::")
     if len(scope) > 1 and scope[-2] == fn.name:            # a constructor's calls aren't recorded
         return False
-    look = _Look(x, src)
+    look = _Look(x, src, files)
     if x.outside_callers(nid) or fn.name in x.im.capped or look.several(nid) or look.versions(nid)[2:] != (None, False):
         return False
     if any(m != nid and x.label(m).split("::")[-1] == fn.name for m in x.changed):    # the index is searched by name
