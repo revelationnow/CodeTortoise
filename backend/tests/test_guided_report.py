@@ -282,6 +282,27 @@ def test_a_reason_of_other_parts_only_is_told_as_that():
     assert "No reason given." in _flat(_chapter(render(_explained([], found), "t")).text)
 
 
+@pytest.mark.parametrize("why, line", [
+    ([HANG, LOST_IT], "Why: A customer reported a hang."), ([FOUND, _why("problem", "It lost lines.")], "Why: It lost lines."),
+    ([_why("trigger", "", "a hang came up"), _why("problem", "It lost lines.")], "Why: It lost lines."),
+    ([_why("trigger", "", "a hang came up"), _why("problem", "", "lost")], "Why: “a hang came up”"),
+    ([LOST_IT], "Why, inferred from the code: The end of the line was lost."),
+    ([_why("problem", "It lost lines."), _why("trigger", "A comment.", source="code")], "Why: It lost lines."),
+    ([FOUND], ""), ([], "")])
+def test_a_batch_in_the_list_says_why(why, line):
+    row, other = _tree(render(_explained(why, []), "t")).one("ol", "batches").all("li")
+    assert line in _flat(row.text) and ("Why" in row.text) == bool(line) and "Why" not in other.text
+
+
+def test_a_reason_that_the_owner_gives_is_not_missing():
+    found = [ClReasons(cl=7, told_by_owner=True), ClReasons(cl=8, told_by_owner=True)]
+    said = _flat(_chapter(render(_explained([], found), "t")).text)
+    assert not any(t in said for t in ("Why this change exists", "No reason given", "couldn't be confirmed"))
+    found[1] = ClReasons(cl=8, unsure=True)
+    said = _flat(_chapter(render(_explained([], found), "t")).text)
+    assert "couldn't be confirmed" in said and "No reason given" not in said
+
+
 def test_a_look_that_missed_something_does_not_say_that_no_reason_is_given():
     found = [ClReasons(cl=7, unsure=True, questions=[ASK_7]), ClReasons(cl=8)]
     root = _tree(render(_explained([], found), "t"))
@@ -325,6 +346,7 @@ def test_reasons_and_questions_are_shown_as_data():
     bad = _why("trigger", EVIL, EVIL)
     found = [ClReasons(cl=7, reasons=[bad], questions=[Ask(text=EVIL, about="noticed")]), ClReasons(cl=8)]
     read = _explained([bad, _why("problem", EVIL, EVIL, "code")], found)
+    assert f"Why: {EVIL}" in _tree(render(read, "t")).one("ol", "batches").text
     root = _tree(render(read, "t"))
     assert len(list(root.all("script"))) == 1 and not list(root.all("img")) and _chapter(render(read, "t")).text.count(EVIL) == 4
 

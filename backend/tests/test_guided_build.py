@@ -511,7 +511,6 @@ def test_a_chapter_opens_with_why_its_changes_were_made(open_):
     assert all(c.questions[0].about == "trigger" for c in read.reasons[1:])
     asked = {read_step(p): p for p in svc.big.prompts}
     assert f"What triggered it: {WHY}" in asked[READ_TITLES[0]] and "WHY THE CHANGE WAS MADE" not in asked[ENGINE]
-    assert f'Y1 why: what triggered it: {WHY} ("{WHY}")' in asked["opening"]
     assert "CL 101  why: in its description: what triggered it" in summary(read)
     assert any(row.startswith("CL 102  why: no reason found; would ask: ") for row in summary(read))
 
@@ -542,38 +541,15 @@ def test_reasons_nobody_could_check_are_not_shown(open_):
     assert "no answer" in note and "couldn't be checked" in note
 
 
-FAILS = "Writes over 64 bytes now fail. The logger gets a level."
-
-
-@pytest.mark.parametrize("line, cites, kept", [
-    (f"{FAILS} A customer reported a hang.", ["B1", "Y1"], None),
-    (f"{FAILS} A customer reported a hang.", ["B1"], FAILS),
-    (f"{FAILS} Dana Whitfield reported the hang. This was done to pass a security audit.", ["B1"], FAILS),
-    (f"{FAILS} The rest is there because of a complaint.", ["B1"], FAILS),
-    ("Writes over 64 bytes now fail. A write that fails is reported by `uart_send`.", ["B1"], None),
-    (f"{FAILS} A customer reported a hang.", ["B1", "Y9"], "")])
-def test_the_opening_gives_no_reason_but_a_chapters(open_, line, cites, kept):
-    def answer(system, user):
-        out = read_answer(system, user)
-        if read_step(user) == "opening":
-            out["whole"] = {"text": line, "cites": cites}
-        return out
-    svc = open_(answer)
+def test_the_opening_is_told_no_reason_and_code_shows_them(open_):
+    svc = open_()
     _described(svc, cl101=WHY)
     read = _read(svc)
-    assert read.whole == (line if kept is None else kept) and read.whole_cut == (kept is not None)
-    assert kept != FAILS or any("cites no why line" in n for n in read.notes)
-
-
-def test_an_opening_without_any_reason_tells_none(open_):
-    def answer(system, user):
-        out = read_answer(system, user)
-        if read_step(user) == "opening":
-            out["headline"]["text"] = "Dana Whitfield reported the hang"
-            out["whole"]["text"] = "Dana Whitfield reported the hang. This was done to pass a security audit."
-        return out
-    read = _read(open_(answer))
-    assert (read.headline, read.whole, read.whole_cut) == (READ_TITLES[0], "", True)
+    asked = next(p for p in svc.big.prompts if read_step(p) == "opening")
+    assert WHY not in asked and "Leave out why the change was made" in asked
+    rows = summary(read)
+    at = next(i for i, r in enumerate(rows) if r.startswith("B1  "))
+    assert rows[at + 1] == f"    Why: {WHY}" and sum("Why: " in r for r in rows) == 1
 
 
 # ------------------------------------------------------------------ what fails

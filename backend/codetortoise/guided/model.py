@@ -57,6 +57,7 @@ class ClReasons(BaseModel):
     questions: list[Ask] = Field(default_factory=list)
     plain: bool = False               # it explains itself, such as a typo
     unsure: bool = False              # its description may hold a reason that couldn't be read, or wasn't confirmed
+    told_by_owner: bool = False       # what triggered it stands in the text of the review's owner, and only there
 
     def given(self) -> bool:
         """Whether its description says why, of any of its parts."""
@@ -71,6 +72,8 @@ class ClReasons(BaseModel):
                 if (told := kinds(source))]
         if self.unsure and not said:
             return "the description may give a reason, but it couldn't be confirmed"
+        if self.told_by_owner and not said:
+            return "told in the text of the review's owner"
         return "; ".join(said) or ("no reason found, but it explains itself" if self.plain else "no reason found")
 
 
@@ -150,6 +153,14 @@ class Chapter(BaseModel):
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
     lost: list[Literal["before", "now"]] = Field(default_factory=list)       # those that were cut short, or dropped whole
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
+
+    def reason(self) -> str:
+        """Why the change was made, in a line; "" when nobody says. A person's words go before those read from the code."""
+        for source, name in (("description", "Why"), ("code", "Why, inferred from the code")):
+            mine = [r for kind in ("trigger", "problem") for r in self.why if (r.source, r.kind) == (source, kind)]
+            if mine:
+                return f"{name}: " + next((r.text for r in mine if r.text), f"“{mine[0].quote}”")
+        return ""
 
 
 # ------------------------------------------------------------------ the whole read (§5.1)

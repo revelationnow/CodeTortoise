@@ -301,12 +301,13 @@ def _files(b: Batch) -> list[str]:
 
 
 def _batches(read: GuidedRead) -> str:
-    rows = []
+    rows, by = [], {c.batch: c for c in reversed(read.chapters)}
     for n, b in enumerate(read.batches, 1):
+        why = by[b.id].reason() if b.id in by else ""
         words = "".join(f'<p class="s muted">{_e(name)}{": " * bool(c.author_text)}{_e(_first_line(c.author_text))}</p>'
                         for name, c in zip(_cl_names(read, b), b.cls, strict=True))
         rows.append(f'<li><span class="n">{n}</span><div{_ai(not b.other)}>'
-                    f'<a class="go" href="#batch-{n}">{_prose(b.title)}</a>{words}</div>'
+                    f'<a class="go" href="#batch-{n}">{_prose(b.title)}</a>{words}{f"<p>{_prose(why)}</p>" if why else ""}</div>'
                     f'<div class="side s">{"".join(_files(b))}</div><div class="side s">{_reach(b)}</div></li>')
     known = {c.cl for b in read.batches for c in b.cls}
     batches = _spelled(len(read.batches), "batch")
@@ -639,7 +640,9 @@ class _Chapter:
             said = [f"CL {c.cl}'s description gives a reason only for other parts of it." for c in mine if c.given()]
             if any(c.unsure for c in mine):
                 said.append("The description may give a reason, but it couldn't be confirmed.")
-            out = "".join(f"<p><b>{_e(t)}</b></p>" for t in said or ["No reason given."])
+            if not said and not any(c.told_by_owner for c in mine):
+                said = ["No reason given."]
+            out = "".join(f"<p><b>{_e(t)}</b></p>" for t in said)
             out += "".join(_question(t, "The creator would be asked: ") for t in asks[:ASKS])
             if len(asks) > ASKS:
                 out += f'<p class="s muted">and {_many(len(asks) - ASKS, "more question")}, listed near the top of this page</p>'

@@ -322,7 +322,7 @@ def find_reasons(asker: Asker, parts: list[Part], runs: list[Run], cls_text: dic
         said = asker.stopped if isinstance(e, Refused) else e
         return [], [*notes, f"reasons: {said}; what was found couldn't be checked, so none of it is shown"]
     lost = {p.slot for p in bad if p.said is not None and getattr(p.said, "source", "") != "code"}
-    return [_settled(c.cl, entries[c.cl].plain, stands.get(c.cl) or Confirmed([], c.questions, []),
+    return [_settled(c.cl, entries[c.cl].plain, stands.get(c.cl) or Confirmed([], c.questions, [], []),
                      f"CL {c.cl}" in asked.left_out or f"reason {c.cl}" in lost) for c in claims], notes + more
 
 
@@ -345,11 +345,12 @@ def _settled(cl: int, plain: bool, c: Confirmed, unsure: bool) -> ClReasons:
             "text": was.text or r.text, "parts": list(dict.fromkeys([*was.parts, *r.parts]))})
     out = ClReasons(cl=cl, plain=plain, reasons=list(reasons.values())[:MAX_REASONS])
     known = out.given()
-    answered = any(q.about == "trigger" for q in c.answered)
+    answered, by_owner = (any(q.about == "trigger" for q in some) for some in (c.answered, c.by_owner))
     asks = [q for q in c.questions if q.text != ASKED or not known]
-    if not plain and not known and not answered and all(q.about != "trigger" for q in asks):
+    if not plain and not known and not answered and not by_owner and all(q.about != "trigger" for q in asks):
         asks.insert(0, Ask(text=ASKED, about="trigger"))
-    return out.model_copy(update={"questions": asks[:MAX_QUESTIONS], "unsure": unsure or answered and not known})
+    return out.model_copy(update={"questions": asks[:MAX_QUESTIONS], "told_by_owner": by_owner,
+                                 "unsure": unsure or c.unjudged or answered and not known})
 
 
 def why(batch: Batch, found: list[ClReasons]) -> list[Reason]:

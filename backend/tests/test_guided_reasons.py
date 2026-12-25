@@ -180,6 +180,29 @@ def test_a_quote_is_widened_to_what_was_said(quote, whole):
     assert passage(FAR, quote) == whole and passage(FAR.replace("\n", "\r\n"), quote) == whole
 
 
+BUGS = "This commit contains a bunch of changes:\n\n- Several bugs have been fixed in the reader.\n- The tests are faster."
+
+
+@pytest.mark.parametrize("text, quote, whole", [
+    ("The following never happened in the field:\n- the queue overflows in practice", "queue overflows in practice",
+     "The following never happened in the field: - the queue overflows in practice"),
+    ("We do not claim that:\n\n- the queue overflows", "queue overflows", "We do not claim that: - the queue overflows"),
+    ("We never saw the reset\n- or a hang of the whole board.", "hang of the whole board",
+     "We never saw the reset - or a hang of the whole board."),
+    ("We never saw\n1. The reset of the board", "reset of the board", "We never saw 1. The reset of the board"),
+    (BUGS, "Several bugs have been fixed",
+     "This commit contains a bunch of changes: - Several bugs have been fixed in the reader."),
+    (BUGS, "tests are faster", "This commit contains a bunch of changes: … - The tests are faster."),
+    ("Never seen:\n\n- a\n\n- the board hangs", "board hangs", "Never seen: … - the board hangs"),
+    ("Never seen:\n- on boards:\n  - the reset hangs", "reset hangs", "Never seen: - on boards: - the reset hangs"),
+    ("It works. All is well.\n- the board hangs", "board hangs", "the board hangs"),
+    ("Never seen:\n\n\n- the board hangs", "board hangs", "the board hangs"),
+    ("Never seen:\n- the board hangs", "Never seen: - the board", "Never seen: - the board hangs"),
+    ("No customer in the U.S. Army saw that it hangs.", "saw that it hangs", "No customer in the U.S. Army saw that it hangs.")])
+def test_a_list_item_keeps_the_line_that_leads_to_it(text, quote, whole):
+    assert passage(text, quote) == whole
+
+
 @pytest.mark.parametrize("rows, quote, whole", [
     (["x = 1; // No board", "// lost lines so far.", "y();"], "lost lines so far", "No board lost lines so far."),
     (["/*", " * We never saw", " * that it hangs.", " */", "f();"], "saw that it hangs", "We never saw that it hangs."),
@@ -238,11 +261,27 @@ def test_what_the_second_look_refuses_is_not_told(text, entry, shown):
 
 @pytest.mark.parametrize("verdict", [
     [], [{"id": "R2", "text_ok": True, "kind_ok": True}], [{"id": "R1", "text_ok": "yes", "kind_ok": 1}],
-    [{"id": "R1", "text_ok": True, "kind_ok": ok} for ok in (True, False)]])
+    [{"id": "R1", "text_ok": True, "kind_ok": ok} for ok in (True, False)], [{"id": "Q1"}], [{"id": "10", "kind_ok": True}]])
 def test_a_verdict_that_is_missing_or_unclear_confirms_nothing(verdict):
     found, notes, llm = _find({"changelists": [{"cl": 10, "reasons": [HANG]}]}, texts={10: BODY},
                               judge=lambda user: {"reasons": verdict, "questions": [{"id": "Q1"}]})
     assert found[10].reasons == [] and len(llm.judged) == 1 and notes
+    judged = any(v["id"] == "R1" for v in verdict)          # nobody said that it is no reason
+    assert found[10].unsure is not judged and [q.text for q in found[10].questions] == [ASKED]
+
+
+def test_only_a_reason_that_would_answer_leaves_a_doubt_when_it_is_not_judged():
+    code = _reason("The boot log lost lines.", "The boot log lost lines", "problem", "code", ["P3"])
+    found, _, _ = _find(_answer(cl10={"reasons": [SAW]}, cl11={"reasons": [code]}),
+                        judge=lambda user: {"questions": [{"id": "Q1"}]})
+    assert not found[10].reasons and not found[11].reasons and not found[10].unsure and not found[11].unsure
+
+
+def test_what_the_owner_says_leaves_no_doubt_and_nothing_missing():
+    found, _, llm = _find({"changelists": [{"cl": 11}]}, texts={11: "net: add a limit"}, context="A customer hit an endless queue.",
+                          judge=_judge(Q1={"answered": True, "by_owner": True}))
+    assert found[11].told_by_owner and not found[11].unsure and found[11].questions == []
+    assert "owner" in found[11].found() and "no reason" not in found[11].found()
 
 
 def test_the_second_look_is_not_told_how_the_first_was_made():

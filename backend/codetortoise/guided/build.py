@@ -320,6 +320,7 @@ def summary(read: GuidedRead) -> list[str]:
     for b in read.batches:
         cls = ", ".join(f"CL {c.cl}" + " part" * c.part for c in b.cls) or "no changelist"
         out.append(f"{b.id}  {b.title}  ({cls}): {_outcome(by[b.id])}")
+        out += [f"    {why}"] if (why := by[b.id].reason()) else []
     out += ["", *(f"CL {c.cl}  why: {c.found()}" + "".join(f'; would ask: "{q.text}"' for q in c.questions)
                   for c in read.reasons)]
     out += ["", *(f"note: {n}" for n in read.notes)]
