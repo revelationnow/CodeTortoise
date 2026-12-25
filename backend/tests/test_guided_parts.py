@@ -67,10 +67,11 @@ def _change(tmp, base, *cls):
     for i, files in enumerate(cls):
         commit(files, f"CL {11 + i}: step {i}")
     git("checkout", "-q", f"HEAD~{len(cls)}")
-    sources = {p for files in (base, *cls) for p in files if p.endswith(".c")}
+    sources = {p for files in (base, *cls) for p in files if p.endswith((".c", ".cpp"))}
     cc = tmp / "compile_commands.json"
     cc.write_text(json.dumps([{"directory": str(root), "file": str(root / p),
-                               "arguments": ["clang", "-xc", "-I.", "-c", str(root / p)]} for p in sorted(sources)]))
+                               "arguments": ["clang", "-xc" if p.endswith(".c") else "-xc++",
+                                             "-I.", "-c", str(root / p)]} for p in sorted(sources)]))
     return _read(FixtureWorkspace(root=root, compile_commands=cc, cls=[11 + i for i in range(len(cls))]), tmp)
 
 

@@ -71,9 +71,41 @@ def call_text(src: Sources, path: str, line: int, callee: str) -> str:
 
 def call_args(src: Sources, path: str, line: int, callee: str) -> list[str]:
     """That call's arguments, each whole (a label is capped); none when the call isn't found."""
-    node = _call_node(src, path, line, callee)
+    return node_args(src.tree(path)[1], _call_node(src, path, line, callee))
+
+
+def node_args(s: bytes, node) -> list[str]:
+    """A call node's arguments as written in its source `s`; none for no node."""
     args = node.child_by_field_name("arguments") if node is not None else None
-    return [_txt(src.tree(path)[1], a) for a in (args.named_children if args is not None else []) if a.type != "comment"]
+    return [_txt(s, a) for a in (args.named_children if args is not None else []) if a.type != "comment"]
+
+
+def decided_params(src: Sources, F: str, gate: Branch | None) -> list[tuple[str, str]]:
+    """F's parameters by name and type, when its condition compares one that surely holds what the call gave it, with
+    a literal its type holds too; else none."""
+    fn = src.definition(F) if gate is not None else None
+    if fn is None:
+        return []
+    s = src.tree(gate.path)[1]
+    params = param_types(fn, s)
+    said = compared(gate.test, [n for n, _ in params])
+    if said is None or not keeps(dict(params)[said[0]], said[1]) or not only_read(fn, s, said[0], gate.at):
+        return []
+    return params
+
+
+def never_meets(src: Sources, x, F: str, gate: Branch | None, site, case: bool = True) -> bool:
+    """Whether the literal arguments of `site`, a call to F, surely keep it off this side of F's condition: they never
+    meet it (the true side), or always do (the false side)."""
+    params = decided_params(src, F, gate)
+    if not params:
+        return False
+    names = [n for n, _ in params]
+    args = call_args(src, site.file, site.line, x.label(F))
+    if literal_side(gate.test, names, args) is not (not case):
+        return False
+    i = names.index(compared(gate.test, names)[0])
+    return keeps(params[i][1], args[i])
 
 
 def access_text(src: Sources, path: str, line: int, field: str) -> str:
@@ -392,18 +424,10 @@ class _Walker:
     def _spine(self, sid: str, F: str, gate: Branch | None = None, case: bool | None = None) -> tuple:
         """The calls from an entry down to F (R3): the story's first flow through F, else its first call path ending at
         F, else F alone; and the flow, when one gave it. A path whose call into F can't take this side is passed over."""
-        params = self._decided(F, gate) if case is not None else []
-        names = [n for n, _ in params]
 
         def ruled_out(path: list[str]) -> bool:
-            e = self._site(path[-2], F) if params and len(path) >= 2 else None
-            if e is None:
-                return False
-            args = call_args(self.src, e.file, e.line, self.x.label(F))
-            if literal_side(gate.test, names, args) is not (not case):
-                return False
-            i = names.index(compared(gate.test, names)[0])
-            return keeps(params[i][1], args[i])
+            e = self._site(path[-2], F) if case is not None and len(path) >= 2 else None
+            return e is not None and never_meets(self.src, self.x, F, gate, e, case)
         for fl in self.flows.get(sid, []):
             if fl.cause == F and F in fl.path:
                 path = list(fl.path[:fl.path.index(F) + 1])
@@ -414,19 +438,6 @@ class _Walker:
             if p.steps and p.steps[-1] == F and not ruled_out(p.steps):
                 return None, list(p.steps)
         return None, [F]
-
-    def _decided(self, F: str, gate: Branch | None) -> list[tuple[str, str]]:
-        """F's parameters by name and type, when its condition compares one that surely holds what the call gave it, with
-        a literal its type holds too; else none."""
-        fn = self.src.definition(F) if gate is not None else None
-        if fn is None:
-            return []
-        s = self.src.tree(gate.path)[1]
-        params = param_types(fn, s)
-        said = compared(gate.test, [n for n, _ in params])
-        if said is None or not keeps(dict(params)[said[0]], said[1]) or not only_read(fn, s, said[0], gate.at):
-            return []
-        return params
 
     def _result_flow(self, sid: str, F: str, caller: str | None):
         """The story's contract flow from F whose checks sit on the return to the caller."""

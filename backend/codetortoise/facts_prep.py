@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 from codetortoise.board import _Ctx
 from codetortoise.detectors.base import Finding
+from codetortoise.facts.model import CallEdge
 from codetortoise.sinks import why_text
 from codetortoise.targets import UNKNOWN
 
@@ -75,19 +76,26 @@ def signature_facts(x: _Ctx, nid: str, targets: dict[str, list[str]], read: dict
     return rows
 
 
+def call_handling(x: _Ctx, call: CallEdge, text: str) -> str:
+    """How a caller handles a call's result: what clang saw, then what the call's line `text` says before the call."""
+    if call.confidence == "heuristic":
+        return "handling not parsed (call matched by name)"
+    if not call.result_used:
+        return "ignored"
+    if call.compared:
+        return "compared with " + ", ".join(f"{call.compared_names[v]} ({v})" if v in call.compared_names else v
+                                            for v in call.compared)
+    before_call = text.split(call.callee_name, 1)[0] if call.callee_name in text else ""
+    return "propagated" if re.search(r"\breturn\b", before_call) else "stored" if _ASSIGN.search(before_call) else "used"
+
+
 def returns_facts(x: _Ctx, nid: str, read: dict[str, str] | None = None) -> list[str]:
     n = x.im.nodes[nid]
     rows = [f"callers of {n.label} ({nid}) and how each handles its result:"]
     for c in _call_sites(x, nid):
         caller = x.id_of.get(c.caller)
         text = _line(x, c.file, c.line, read)
-        before_call = text.split(c.callee_name, 1)[0] if c.callee_name in text else ""
-        how = ("handling not parsed (call matched by name)" if c.confidence == "heuristic"
-               else "ignored" if not c.result_used
-               else "compared with " + ", ".join(f"{c.compared_names[v]} ({v})" if v in c.compared_names else v
-                                                 for v in c.compared) if c.compared
-               else "propagated" if re.search(r"\breturn\b", before_call)
-               else "stored" if _ASSIGN.search(before_call) else "used")
+        how = call_handling(x, c, text)
         rows.append(f"  {_rel(x, c.file)}:{c.line} in {x.label(caller) if caller else c.caller} ({caller or '-'}): {how}: "
                     f"`{text}`")
     if len(rows) == 1:
