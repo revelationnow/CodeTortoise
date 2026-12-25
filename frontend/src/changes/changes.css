@@ -37,8 +37,7 @@
 .ch-file-talk { padding: 4px 13px; border-bottom: 1px solid var(--line); }
 .ch-file-talk > .link { padding: 0; }
 .ch-file .bd-code { padding: 7px 0; }
-.ch-off { padding: 4px 13px 12px; border-top: 1px solid var(--line); }
-.ch-about { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.ch-file .cm-off { padding: 4px 13px 12px; border-top: 1px solid var(--line); }
 .ch-whole { margin-top: 26px; padding: 14px 20px 18px; background: var(--surface); border: 2px solid var(--ink); border-radius: 10px; }
 
 @media (max-width: 760px) {

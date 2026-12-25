@@ -27,6 +27,8 @@ interface Props {
   onExpand?: (run: Run, how: "up" | "down" | "all") => void;
   /** Comments made on one changelist's diff are anchored to it. */
   cl?: number | null;
+  /** The file's CLs, when it shows them all together: comments made on one CL's diff show too where its text is this one's. */
+  cls?: number[];
   /** Rows' CLs by lineKey (spec 2026-10-07-review-reading-phase2 §5): chips, and greyed lines a later CL replaced. */
   tags?: Map<string, Tag>;
   /** A chip was clicked: show that CL alone. */
@@ -52,18 +54,23 @@ function Chip({ tag, onTag }: { tag?: Tag; onTag?: (cl: number) => void }) {
 }
 
 /** Code lines (diff or plain) with inline annotations and line comment threads; click a line to comment. */
-function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, focus, windowed, runs, onExpand, cl = null, tags, onTag, keyboard = false }: Props) {
+function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, focus, windowed, runs, onExpand, cl = null, cls, tags, onTag, keyboard = false }: Props) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
+  const at = `${cl}:${path}`, [openedAt, setOpenedAt] = useState(at);
+  if (openedAt !== at) {                                   // another diff: boxes opened on the last one's lines would open on this one's and take focus
+    setOpenedAt(at);
+    setOpened(new Set());
+  }
   const mine = useMemo(() => anns.filter((a) => a.path === path), [anns, path]);
   const threads = useMemo(() => {
     const keys = new Set(opened);
     for (const c of comments) {
       if (c.parent_id !== null || c.anchor_kind !== "line") continue;
       const side = c.anchor.side as Side, line = c.anchor.line as number;
-      if (onLine(c, path, side, line, cl)) keys.add(lineKey(side, line));
+      if (onLine(c, path, side, line, cl, cls)) keys.add(lineKey(side, line));
     }
     return keys;
-  }, [comments, opened, path, cl]);
+  }, [comments, opened, path, cl, cls]);
   const [extra, setExtra] = useState({ above: 0, below: 0, focus });
   const grow = extra.focus === focus ? extra : { above: 0, below: 0, focus };       // a new focus starts a new window
   const win = useMemo(() => (windowed && !runs ? windowAround(lines, mine, focus ?? null, grow) : { start: 0, end: lines.length }),
@@ -121,8 +128,9 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
         if (it.kind === "thread")
           return (
             <div key={`thread:${path}:${cl}:${lineKey(it.side, it.no)}`} className="bd-thread" data-thread={keyboard ? lineKey(it.side, it.no) : undefined} onPointerDown={(e) => e.stopPropagation()}>
+              {it.beside && <p className="cm-about">on old line {it.no}</p>}
               <Comments reviewId={reviewId} comments={comments} kind="line" anchor={lineAnchor(path, it.side, it.no, cl)}
-                        match={(c) => onLine(c, path, it.side, it.no, cl)} onChange={onComments}
+                        match={(c) => onLine(c, path, it.side, it.no, cl, cls)} onChange={onComments}
                         autoFocus={opened.has(lineKey(it.side, it.no))} />
             </div>
           );

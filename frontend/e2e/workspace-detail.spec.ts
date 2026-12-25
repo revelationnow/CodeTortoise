@@ -121,10 +121,12 @@ test.describe("desktop", () => {
     const lower = viewer.locator(".bd-thread").last().getByRole("textbox");
     await expect(lower).toHaveValue("Not sent yet");
     await viewer.getByLabel("Changelist").selectOption("101");             // the same line, but a comment there would be on CL 101
-    await expect(lower).toHaveValue("");
+    await expect(viewer.locator(".bd-thread")).toHaveCount(0);
+    await viewer.locator(".bd-ln.a", { hasText: "return -2;" }).first().click();
+    await expect(box).toHaveValue("");
   });
 
-  test("one changelist's diff keeps the comments made on it", async ({ page }) => {
+  test("a comment made on one changelist's diff stays with it, and shows with all CLs together where their text is the same", async ({ page }) => {
     await startReview(page);
     await openIndex(page, "Files");
     await page.getByRole("link", { name: "Open uart.c's diff" }).click();
@@ -133,13 +135,13 @@ test.describe("desktop", () => {
     await file.getByRole("button", { name: "Stacked" }).click();
     await file.getByLabel("Changelist").selectOption("101");
     await file.locator(".bd-ln.a").first().click();
-    await file.locator("textarea").fill("only in CL 101");
+    await file.locator("textarea").fill("made on CL 101");
     await file.getByRole("button", { name: "Comment", exact: true }).click();
-    await expect(file.getByText("only in CL 101")).toBeVisible();
+    await expect(file.getByText("made on CL 101")).toBeVisible();
     await file.getByLabel("Changelist").selectOption("all");
-    await expect(file.getByText("only in CL 101")).toHaveCount(0);
+    await expect(file.getByText("made on CL 101")).toHaveCount(1);              // CL 101 is the file's only one
     await file.getByLabel("Changelist").selectOption("101");
-    await expect(file.getByText("only in CL 101")).toBeVisible();
+    await expect(file.getByText("made on CL 101")).toBeVisible();
   });
 
   test("the diff goes side by side when the panel is wide enough, until the reader picks", async ({ page }) => {

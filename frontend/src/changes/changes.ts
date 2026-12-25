@@ -1,7 +1,8 @@
 /** What the Changes page shows (spec 2026-12-24-guided-read): a review's CLs, their files, and where each comment
  * lands. Pure, so it is tested without the page. */
 import type { AnchorKind, ChangedFile, ClRow, Comment, PerCl } from "../api";
-import { codeItems, type Line, lineDiff, lineKey, plainLines, type Side } from "../board/codeRows";
+import { codeItems, type Line, lineDiff, lineKey, plainLines, type Side, where } from "../board/codeRows";
+import { textCl } from "../lib/anchors";
 import type { ReadTicks } from "../reading/plan";
 
 /** One file as one CL changed it. */
@@ -67,7 +68,7 @@ function endingsChanged(before: string, after: string, lines: Line[]): boolean {
 }
 
 /** The depot path a line or file comment names. M1 line anchors used `depot`; a file thread is matched by `path` only. */
-function pathOf(c: Comment): string | undefined {
+export function pathOf(c: Comment): string | undefined {
   const p = c.anchor_kind === "line" ? c.anchor.path ?? c.anchor.depot : c.anchor_kind === "file" ? c.anchor.path : undefined;
   return typeof p === "string" ? p : undefined;
 }
@@ -83,8 +84,11 @@ export function placeOf(c: Comment, files: ChangedFile[]): FileAt | null {
   if ((side !== "new" && side !== "old") || typeof line !== "number") return null;      // no diff row would draw it
   if (cl != null) return file.cls.includes(cl as number) ? at(cl as number) : null;
   // made on the combined diff: its new side is the last CL's text, its old side the first CL's
-  return at(side === "new" ? Math.max(...file.cls) : Math.min(...file.cls));
+  return at(textCl(file.cls, side));
 }
+
+/** A root comment shown away from what it is about, which `about` says. */
+export interface Listed { root: Comment; about: string }
 
 const ABOUT: Record<Exclude<AnchorKind, "line" | "file" | "review">, string> = {
   story: "on a story", check: "on a check", finding: "on a finding", flow: "on a flow", function: "on a function",
@@ -99,7 +103,7 @@ function aboutOf(c: Comment): string {
 }
 
 /** Root comments no file on the page shows, each with what it was about. */
-export function elsewhere(comments: Comment[], files: ChangedFile[]): { root: Comment; about: string }[] {
+export function elsewhere(comments: Comment[], files: ChangedFile[]): Listed[] {
   return comments.filter((c) => c.parent_id === null && c.anchor_kind !== "review" && !placeOf(c, files))
     .map((root) => ({ root, about: aboutOf(root) }));
 }
@@ -121,19 +125,22 @@ const lineRoots = (here: Comment[]) => here.filter((c) => c.parent_id === null &
 /** The rows (indices into `lines`) with a thread, of `here` from `commentsAt`: the changes view never folds them. */
 export function threadRows(here: Comment[], lines: Line[]): Set<number> {
   const keys = new Set(lineRoots(here).map(threadKey));
-  return new Set(lines.flatMap((l, i) => (l.n !== null && keys.has(lineKey("new", l.n)) ? [i] : [])));
+  return new Set(lines.flatMap((l, i) => (keys.has(lineKey(...where(l))) ? [i] : [])));
 }
 
 /** The line threads of `here` the code view draws under no row, each with the line it was on: an old line a later CL
- * removed is a context line in this CL's diff, a re-run can shorten the file, and side by side a removed line shares
- * its replacement's row. */
-export function offDiff(here: Comment[], lines: Line[], mode: "unified" | "split"): { root: Comment; about: string }[] {
+ * removed is a context line in this CL's diff, and a re-run can shorten the file. */
+export function offDiff(here: Comment[], lines: Line[], mode: "unified" | "split"): Listed[] {
   const roots = lineRoots(here);
   if (!roots.length) return [];
   const drawn = new Set(codeItems(lines, mode, [], new Set(roots.map(threadKey)))
     .flatMap((i) => (i.kind === "thread" ? [lineKey(i.side, i.no)] : [])));
-  return roots.filter((c) => !drawn.has(threadKey(c)))
-    .map((root) => ({ root, about: `on ${root.anchor.side === "old" ? "old " : ""}line ${root.anchor.line}` }));
+  return roots.filter((c) => !drawn.has(threadKey(c))).map((root) => ({ root, about: lineAbout(root) }));
+}
+
+/** The line a comment was on, for one shown away from it. */
+export function lineAbout({ anchor: { side, line } }: Comment): string {
+  return typeof line === "number" ? `on ${side === "old" ? "old " : ""}line ${line}` : "on this file";
 }
 
 export function viewedText(groups: ClGroup[], ticks: ReadTicks | null): string {

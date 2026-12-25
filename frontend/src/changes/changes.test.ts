@@ -183,10 +183,10 @@ describe("line comments the diff has no row for", () => {
     expect(offDiff(here, [], "unified").map((t) => t.about)).toEqual(["on line 99", "on line 2"]);
   });
 
-  it("lists one on a removed line drawn beside its replacement, whose row is the new line's", () => {
+  it("lists none on a removed line, stacked or beside its replacement", () => {
     const here = place(comment("line", lineAnchor(LOG, "old", 1, 103)));
     expect(offDiff(here, first, "unified")).toEqual([]);
-    expect(offDiff(here, first, "split").map((t) => t.about)).toEqual(["on old line 1"]);
+    expect(offDiff(here, first, "split")).toEqual([]);
   });
 
   it("keeps the rows of threads out of the folds", () => {

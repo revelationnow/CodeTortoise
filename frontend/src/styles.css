@@ -101,6 +101,7 @@ h4 { font-size: 15px; font-weight: 650; color: var(--ink); margin: 20px 0 6px; }
 .thread.resolved > :not(.cm-err):not(.comment), .thread.resolved > .comment > :not(.cm-err) { opacity: .6; }
 .comment + .comment { border-top: 1px dashed var(--line); margin-top: 6px; padding-top: 6px; }
 .comment-head { display: flex; gap: 8px; align-items: baseline; } .comment-body { white-space: pre-wrap; }
+.cm-about { margin: 10px 0 0; color: var(--muted); font-size: 13px; }       /* what a thread shown away from it is about */
 .thread-actions { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
 .composer { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; flex: 1; } .composer textarea { flex: 1; }
 .cm-err { margin-top: 4px; color: var(--bad); font-size: 12px; }

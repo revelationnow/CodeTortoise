@@ -46,7 +46,8 @@ export function useLineKeys(on: boolean, onOpen: (key: string) => void, onClose:
     } else if (e.key === "Escape" && el.matches(".composer textarea") && !(el as HTMLTextAreaElement).value.trim()) {
       const key = el.closest<HTMLElement>("[data-thread]")?.dataset.thread;
       if (!key) return;
-      lineOf(key)?.focus();
+      // side by side, a removed line has no button of its own: the row its box is under has one
+      (lineOf(key) ?? lines().filter((l) => l.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1))?.focus();
       onClose(key);
     }
   };

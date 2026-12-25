@@ -370,6 +370,7 @@ a.ov-block { display: block; color: var(--ink); text-decoration: none; }
 .ws-file-tools { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 8px; }
 .ws-file-tools .sp { flex: 1; } .ws-file-tools select { width: auto; padding: 3px 6px; }
 .ws-file-tools .cnt { font: 12px var(--mono); } .ws-file-tools .cnt .p { color: var(--ok); } .ws-file-tools .cnt .m { color: var(--bad); }
+.ws-file-others { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 8px; } .ws-file-others .link { padding: 0; }
 .ws-file-tools .act { font: 600 11px var(--sans); text-transform: uppercase; color: var(--muted); }
 .ws-fn .effects { margin-bottom: 8px; font-size: 13px; color: var(--bad); }
 /* a function's code scrolls both ways in its own box, so its sideways scrollbar is always on screen */

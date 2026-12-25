@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Comment, errorText, type PerCl } from "../api";
 import CodeView from "../board/CodeView";
-import { type Line, WINDOW, windowAround } from "../board/codeRows";
+import { WINDOW, windowAround } from "../board/codeRows";
 import DiffModes, { type DiffMode } from "../board/DiffModes";
 import { expandRange, foldRuns, type Range } from "../board/fold";
 import { loadViewerView, type ViewerView } from "../board/prefs";
 import type { Annotation } from "../board/types";
 import { isChange, useEnsureSource, useSources } from "../board/useSources";
-import Comments, { Thread } from "../components/Comments";
+import Comments from "../components/Comments";
+import { OffDiff } from "../components/ListedThreads";
 import type { ReviewData } from "../workspace/useReview";
 import { actionOf, clDiff, commentsAt, type FileAt, offDiff, sharedFolder, threadRows, tickKey } from "./changes";
 
@@ -24,6 +25,7 @@ export default function ChangesFile({ data, at, onNext }: { data: ReviewData; at
     : isChange(src) && !step ? `CL ${at.cl}'s change to this file could not be found.` : null;
   const [view, setView] = useState<ViewerView>(loadViewerView);          // these two stay as picked from file to file
   const [mode, setMode] = useState<DiffMode>("unified");
+  const comments = useMemo(() => commentsAt(data.comments, data.files ?? [], at), [data.comments, data.files, at.depot, at.cl]);
   const name = at.depot.slice(sharedFolder(files).length), key = tickKey(at);
   return (
     <section className="ch-file" aria-label={`${name} in CL ${at.cl}`}>
@@ -33,12 +35,16 @@ export default function ChangesFile({ data, at, onNext }: { data: ReviewData; at
         <span className="ch-modes"><DiffModes view={view} onView={setView} mode={mode} onMode={setMode} /></span>
         <Viewed data={data} tick={key} onNext={onNext} />
       </header>
-      {step ? <Diff key={key} data={data} at={at} step={step} view={view} mode={mode} />
+      <div key={`talk:${key}`} className="ch-file-talk">
+        <Comments reviewId={data.id} comments={comments} kind="file" anchor={{ path: at.depot, cl: at.cl }} match={(c) => c.anchor_kind === "file"}
+                  onChange={data.loadComments} compact add="Comment on this file" />
+      </div>
+      {step ? <Diff key={key} data={data} at={at} step={step} comments={comments} view={view} mode={mode} />
         : error ? (
           <>
             <div className="bd-note error"><span role="alert">{error}</span>{" "}
               <button className="bd-ibtn" onClick={() => sources.reload(at.depot)}>Retry</button></div>
-            <OffDiff data={data} comments={commentsAt(data.comments, files, at)} lines={[]} mode={mode} />
+            <OffDiff threads={offDiff(comments, [], mode)} comments={comments} reviewId={data.id} onChange={data.loadComments} />
           </>
         ) : <div className="bd-note" role="status">Fetching {name}…</div>}
     </section>
@@ -71,10 +77,10 @@ function Viewed({ data, tick, onNext }: { data: ReviewData; tick: string; onNext
   );
 }
 
-function Diff({ data, at, step, view, mode }: { data: ReviewData; at: FileAt; step: PerCl; view: ViewerView; mode: DiffMode }) {
+function Diff({ data, at, step, comments, view, mode }:
+  { data: ReviewData; at: FileAt; step: PerCl; comments: Comment[]; view: ViewerView; mode: DiffMode }) {
   const [shown, setShown] = useState<Range[]>([]);
   const { lines, note } = useMemo(() => clDiff(step.before, step.after), [step]);
-  const comments = useMemo(() => commentsAt(data.comments, data.files ?? [], at), [data.comments, data.files, at.depot, at.cl]);
   const keep = useMemo(() => threadRows(comments, lines), [comments, lines]);
   const runs = useMemo(() => {
     if (view === "changes") return foldRuns(lines, shown, keep);
@@ -82,35 +88,15 @@ function Diff({ data, at, step, view, mode }: { data: ReviewData; at: FileAt; st
     const win = windowAround(lines, NO_ANNS, null, { above: 0, below: 0 });    // a big file whole: a window of it, the changes and the threads
     return foldRuns(lines, [[win.start, win.end], ...shown], keep);
   }, [view, lines, shown, keep]);
+  const off = useMemo(() => offDiff(comments, lines, mode), [comments, lines, mode]);
   return (
     <>
-      <div className="ch-file-talk">
-        <Comments reviewId={data.id} comments={comments} kind="file" anchor={{ path: at.depot, cl: at.cl }} match={(c) => c.anchor_kind === "file"}
-                  onChange={data.loadComments} compact add="Comment on this file" />
-      </div>
       {note && <div className="bd-note">{note}</div>}
       {lines.length > 0 && (
         <CodeView reviewId={data.id} path={at.depot} lines={lines} mode={mode} anns={NO_ANNS} comments={comments} onComments={data.loadComments}
                   cl={at.cl} keyboard runs={runs} onExpand={(run, how) => setShown((s) => [...s, expandRange(run, how)])} />
       )}
-      <OffDiff data={data} comments={comments} lines={lines} mode={mode} />
+      <OffDiff threads={off} comments={comments} reviewId={data.id} onChange={data.loadComments} />
     </>
-  );
-}
-
-/** The line comments the diff has no row for, each with the line it was on, so none is lost. */
-function OffDiff({ data, comments, lines, mode }: { data: ReviewData; comments: Comment[]; lines: Line[]; mode: DiffMode }) {
-  const off = useMemo(() => offDiff(comments, lines, mode), [comments, lines, mode]);
-  if (!off.length) return null;
-  return (
-    <section className="ch-off" aria-labelledby="ch-off">
-      <h3 id="ch-off">Comments on lines this diff doesn't show</h3>
-      {off.map(({ root, about }) => (
-        <div key={root.id}>
-          <p className="ch-about">{about}</p>
-          <Thread root={root} replies={comments.filter((c) => c.parent_id === root.id)} reviewId={data.id} onChange={data.loadComments} />
-        </div>
-      ))}
-    </section>
   );
 }

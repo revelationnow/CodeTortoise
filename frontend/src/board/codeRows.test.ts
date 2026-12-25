@@ -36,6 +36,11 @@ describe("code rows", () => {
     expect(pairs).toEqual(["a|a", "b|B", "c|c", "_|x", "d|d"]);
     expect(items[2]).toMatchObject({ kind: "ann" });
   });
+
+  it("keeps the thread of a removed line beside its replacement, told from the new line's", () => {
+    const items = codeItems(lineDiff(before, after), "split", [], new Set(["old:2", "new:2", "old:1"]));
+    expect(items.filter((i) => i.kind === "thread")).toEqual([{ kind: "thread", side: "old", no: 2, beside: true }, { kind: "thread", side: "new", no: 2 }]);
+  });
 });
 
 describe("windowing big files", () => {

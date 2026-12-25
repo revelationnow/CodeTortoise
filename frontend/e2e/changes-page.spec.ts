@@ -166,6 +166,18 @@ test("comments on the whole review, and on what the page doesn't show, are at th
   await expect(whole.locator(".comment-body")).toHaveText(["Ship it", "This one worries me"]);
 });
 
+test("side by side, a comment on a removed line stays under it, told from the new line's", async ({ page }) => {
+  const base = await startChanges(page, ALL);
+  await post(page, base, "line", { path: LOGGER, side: "old", line: 7, cl: 105 }, "One was right");
+  await page.goto(addressOf(base, LOGGER, 105));
+  const at105 = diff(page, "service/logger.c in CL 105"), thread = at105.locator(".bd-thread");
+  await expect(thread).toContainText("One was right");
+  await expect(thread).not.toContainText("on old line 7");
+  await at105.getByRole("button", { name: "Side by side" }).click();
+  await expect(thread).toContainText(/on old line 7[\s\S]*One was right/);
+  await expect(at105.getByRole("region", { name: "Comments on lines this diff doesn't show" })).toHaveCount(0);
+});
+
 test("a failed ingest says why, over the files already stored, and the owner can run it again", async ({ page }) => {
   const base = await startChanges(page, ALL);
   await ingestSays(page, base, "failed", "P4Error: the server is away");
@@ -204,20 +216,24 @@ test("while the changelists are read the page says so, and lists the files as so
 
 test("a file that can't be loaded says so, and Retry asks again", async ({ page }) => {
   const base = await startChanges(page, ALL);
+  await post(page, base, "file", { path: "//fixture/driver/uart.c", cl: 101 }, "On the whole file");
+  await post(page, base, "line", { path: "//fixture/driver/uart.c", side: "new", line: 18, cl: 101 }, "On a line");
   await page.route(`**/api/reviews/${rid(base)}/file?**`, (r) => r.fulfill({ status: 500, json: { detail: "the store is locked" } }));
   await page.reload();
   const uart = diff(page, "driver/uart.c in CL 101");
   await expect(uart.getByRole("alert")).toHaveText("the store is locked");
+  await expect(uart.locator(".comment-body")).toHaveText(["On the whole file", "On a line"]);
   await page.unrouteAll();
   await uart.getByRole("button", { name: "Retry" }).click();
   await expect(uart).toContainText("return -2;");
+  await expect(uart.locator(".comment-body")).toHaveText(["On the whole file", "On a line"]);
 });
 
 /** Serves the file as one its CLs changed from `before` to `after`. */
 async function serveText(page: Page, base: string, texts: { before: string; after: string }) {
   await page.route(`**/api/reviews/${rid(base)}/file?**`, async (route) => {
     const res = await route.fetch(), j = await res.json();
-    j.per_cl = j.per_cl.map((p: object) => ({ ...p, ...texts }));
+    Object.assign(j, texts, { per_cl: j.per_cl.map((p: object) => ({ ...p, ...texts })) });
     await route.fulfill({ response: res, json: j });
   });
 }
@@ -304,6 +320,16 @@ test("with two boxes open, Escape in the upper goes back to its line, not to the
   await expect(line(16)).toBeFocused();
 });
 
+test("side by side, Escape in a removed line's box goes back to the row it is under", async ({ page }) => {
+  await startChanges(page, ALL);
+  const uart = diff(page, "driver/uart.c in CL 101");
+  await uart.getByRole("button", { name: "Comment on removed line 14", exact: true }).press("Enter");
+  await uart.getByRole("button", { name: "Side by side" }).click();
+  await uart.locator('[data-thread="old:14"] textarea').press("Escape");
+  await expect(uart.locator(".bd-thread")).toHaveCount(0);
+  await expect(uart.locator(".bd-sbs [data-line]:focus")).toHaveCount(1);
+});
+
 test("a draft survives a box opened above it, folds opened above it and the other ways to show the file", async ({ page }) => {
   await startChanges(page, ALL);
   const uart = diff(page, "driver/uart.c in CL 101"), draft = uart.locator('[data-thread="new:20"] textarea');
@@ -366,6 +392,104 @@ test.describe("a review analysed before", () => {
     await page.getByRole("button", { name: "Re-run" }).click();
     await railReady(page);
     await expect(files(page)).toHaveCount(0);
+  });
+});
+
+test.describe("a review analysed after it was read without AI", () => {
+  test.use({ baseURL: "http://127.0.0.1:8799" });
+  const panel = (page: Page, name: string) => page.getByRole("complementary", { name: `Code: ${name}` });
+
+  test("a comment made on a line is on that line when the file opens, stacked and side by side", async ({ page }) => {
+    const base = await startReview(page, ALL), now = { mode: "changes" };
+    await page.route(`**/api/reviews/${rid(base)}`, async (route) => {
+      const res = await route.fetch(), j = await res.json();
+      await route.fulfill({ response: res, json: { ...j, mode: now.mode } });
+    });
+    await page.goto(addressOf(base, "//fixture/driver/uart.c", 101));
+    const uart = diff(page, "driver/uart.c in CL 101");
+    for (const [row, body] of [[".bd-ln.a >> text=return -2;", "Why two?"], [".bd-ln.d", "This loop was fine"]]) {
+      await uart.locator(row).first().click();
+      const thread = uart.locator(".bd-thread").filter({ has: page.getByPlaceholder("Leave a comment…") });
+      await thread.getByPlaceholder("Leave a comment…").fill(body);
+      await thread.getByRole("button", { name: "Comment", exact: true }).click();
+      await expect(uart.locator(".bd-thread .comment-body", { hasText: body })).toBeVisible();
+    }
+    now.mode = "full";
+    await page.reload();                                        // the page's own address opens the file in the full review
+    const code = panel(page, "uart.c");
+    await expect(code.getByLabel("Changelist")).toHaveValue("all");
+    for (const mode of ["Stacked", "Side by side"]) {
+      await code.getByRole("button", { name: mode }).click();
+      await expect(code.locator(".bd-thread .comment-body")).toHaveText(["This loop was fine", "Why two?"]);
+    }
+    await expect(code.locator(".ws-file-others, .cm-off")).toHaveCount(0);
+    const thread = code.locator(".bd-thread", { hasText: "Why two?" });
+    await thread.getByPlaceholder("Reply…").fill("The driver's own code.");
+    await thread.getByRole("button", { name: "Reply" }).click();
+    await expect(thread.locator(".comment-body")).toHaveText(["Why two?", "The driver's own code."]);
+    const saved = await (await page.request.get(`/api/reviews/${rid(base)}/comments`)).json();
+    expect(saved.map((c: { anchor: { cl: number } }) => c.anchor.cl)).toEqual([101, 101, 101]);
+  });
+
+  test("threads on a CL's diff that all CLs together don't show are named by the picker, which goes there", async ({ page }) => {
+    const base = await startReview(page, ALL);
+    const on = (cl: number | null, side: string, line: number, body: string) => post(page, base, "line", { path: LOGGER, side, line, ...(cl ? { cl } : {}) }, body);
+    await on(105, "new", 7, "last, new");
+    await on(105, "new", 14, "last, on a folded line");
+    await on(105, "old", 7, "last, old");
+    await on(104, "new", 25, "middle, new");
+    await on(104, "new", 7, "middle, unchanged");
+    await on(103, "new", 7, "first, new");
+    await on(null, "new", 26, "all CLs");
+    await on(null, "new", 99, "past the end");
+    await page.goto(`${base}?${new URLSearchParams({ open: `file:${LOGGER}` })}`);
+    const code = panel(page, "logger.c"), others = code.locator(".ws-file-others button"), picker = code.getByLabel("Changelist");
+    const off = code.getByRole("region", { name: "Comments on lines this diff doesn't show" });
+    await expect(code.locator(".bd-thread .comment-body")).toHaveText(["last, new", "last, on a folded line", "all CLs"]);
+    await expect(others).toHaveText(["1 comment on CL 103's diff", "2 comments on CL 104's diff", "1 comment on CL 105's diff"]);
+    await expect(off).toContainText(/on line 99[\s\S]*past the end/);
+    await others.nth(1).click();
+    await expect(picker).toHaveValue("104");
+    await expect(picker).toBeFocused();
+    await expect(code.locator(".comment-body")).toHaveText(["middle, unchanged", "middle, new"]);
+    await expect(others).toHaveText(["2 comments on all CLs' diff", "1 comment on CL 103's diff", "3 comments on CL 105's diff"]);
+    await others.last().click();
+    for (const mode of ["Stacked", "Side by side"]) {
+      await code.getByRole("button", { name: mode }).click();
+      await expect(code.locator(".comment-body")).toHaveText(["last, old", "last, new", "last, on a folded line"]);
+    }
+    await others.first().click();
+    await expect(picker).toHaveValue("all");
+    await expect(off).toBeVisible();
+  });
+
+  test("a big file shown whole shows a thread far from its first change", async ({ page }) => {
+    const base = await startReview(page), text = (first: string) => [first, ...Array.from({ length: 1999 }, (_, i) => `int line_${i + 2};`)].join("\n") + "\n";
+    await serveText(page, base, { before: text("int a;"), after: text("int b;") });
+    await post(page, base, "line", { path: "//fixture/driver/uart.c", side: "new", line: 1500, cl: 101 }, "Far down");
+    await page.goto(`${base}?${new URLSearchParams({ open: "file://fixture/driver/uart.c" })}`);
+    const code = panel(page, "uart.c");
+    await expect(code.locator(".bd-thread")).toContainText("Far down");
+    await code.getByRole("button", { name: "Full file" }).click();
+    await expect(code.locator(".bd-thread")).toContainText("Far down");
+    await expect(code.locator('[data-n="390"]')).toBeAttached();                // the window it always opened with
+    await expect(code.locator('[data-n="900"]')).toHaveCount(0);
+  });
+
+  test("changing the changelist shuts the boxes opened on lines, and the picker keeps focus", async ({ page }) => {
+    const base = await startReview(page, ALL);
+    await page.goto(`${base}?${new URLSearchParams({ open: `file:${LOGGER}` })}`);
+    const code = panel(page, "logger.c"), picker = code.getByLabel("Changelist");
+    await code.getByRole("button", { name: "Stacked" }).click();
+    await code.locator('.bd-ln[data-n="6"]').click();                        // line 7's middle is its CL chip
+    await expect(code.locator(".bd-thread textarea")).toBeFocused();
+    await picker.focus();
+    for (const cl of ["105", "103", "all"]) {
+      await picker.selectOption(cl);
+      await expect(code.locator(".bd-ln.a").first()).toBeVisible();
+      await expect(code.locator(".bd-thread")).toHaveCount(0);
+      await expect(picker).toBeFocused();
+    }
   });
 });
 

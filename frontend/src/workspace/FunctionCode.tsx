@@ -24,6 +24,7 @@ export default function FunctionCode({ node, board }: { node: BoardNode; board: 
     return all && functionView(all, lo - pad, hi + pad, more, shown, isChange(src));
   }, [src, lo, hi, pad, more, shown]);
   const lines = view?.lines ?? null;
+  const cls = useMemo(() => d.files?.find((f) => f.depot === node.path)?.cls, [d.files, node.path]);
   const box = useRef<HTMLDivElement>(null);
   const changed = !!view?.runs;
   useEffect(() => {                                 // a changed function opens on its first change
@@ -54,7 +55,7 @@ export default function FunctionCode({ node, board }: { node: BoardNode; board: 
               <span>{view.above} lines above the function</span></div>
           )}
           <CodeView reviewId={d.id} path={node.path!} lines={lines} mode="unified" anns={board.impacts} comments={d.comments}
-                    onComments={d.loadComments} runs={view.runs}
+                    onComments={d.loadComments} runs={view.runs} cls={cls}
                     onExpand={(run, how) => setShown((r) => [...r, expandRange(run, how)])} />
           {view.below > 0 && (
             <div className="bd-more-lines">

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, errorText, type Stage } from "../api";
-import Comments, { Thread } from "../components/Comments";
+import Comments from "../components/Comments";
+import ListedThreads from "../components/ListedThreads";
 import { useViewer } from "../viewer";
 import type { ReviewData } from "../workspace/useReview";
 import { clGroups, elsewhere, type FileAt, firstFile, nextFile, sharedFolder, tickKey, viewedText } from "./changes";
@@ -59,12 +60,7 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
               <h2 id="ch-whole">Comments on the whole review</h2>
               <Comments reviewId={data.id} comments={comments} kind="review" anchor={{}} onChange={data.loadComments} />
               {off.length > 0 && <h3>Comments on other things</h3>}
-              {off.map(({ root, about }) => (
-                <div key={root.id}>
-                  <p className="ch-about">{about}</p>
-                  <Thread root={root} replies={comments.filter((c) => c.parent_id === root.id)} reviewId={data.id} onChange={data.loadComments} />
-                </div>
-              ))}
+              <ListedThreads threads={off} comments={comments} reviewId={data.id} onChange={data.loadComments} />
             </section>
           </div>
         </div>

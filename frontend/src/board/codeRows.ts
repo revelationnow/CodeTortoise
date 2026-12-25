@@ -9,7 +9,8 @@ export type Item =
   | { kind: "line"; line: Line; hot: boolean; side: Side; no: number }
   | { kind: "pair"; l: Line | null; r: Line | null; hot: boolean; side: Side; no: number }
   | { kind: "ann"; ann: Annotation }
-  | { kind: "thread"; side: Side; no: number };
+  /** `beside`: the thread of a removed line drawn beside its replacement, under a row that goes by the new line. */
+  | { kind: "thread"; side: Side; no: number; beside?: true };
 
 const split = (v: string) => {
   const lines = v.split("\n");
@@ -42,7 +43,8 @@ export function sliceRange(lines: Line[], lo: number, hi: number): Line[] {
   });
 }
 
-const where = (l: Line): [Side, number] => (l.n !== null ? ["new", l.n] : ["old", l.o!]);
+/** The side and number a line goes by. */
+export const where = (l: Line): [Side, number] => (l.n !== null ? ["new", l.n] : ["old", l.o!]);
 export const lineKey = (side: Side, no: number) => `${side}:${no}`;
 
 export function codeItems(lines: Line[], mode: "unified" | "split", anns: Annotation[], threads: Set<string>): Item[] {
@@ -74,6 +76,7 @@ export function codeItems(lines: Line[], mode: "unified" | "split", anns: Annota
     for (const [l, r] of pairs) {
       const [side, no] = where((r ?? l)!);
       out.push({ kind: "pair", l, r, hot: isHot(r), side, no });
+      if (r && l?.t === "-" && threads.has(lineKey("old", l.o!))) out.push({ kind: "thread", side: "old", no: l.o!, beside: true });
       tail(side, no);
     }
   }
