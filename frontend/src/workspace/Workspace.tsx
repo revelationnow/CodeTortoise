@@ -6,6 +6,9 @@ import { keys, load, save } from "../board/prefs";
 import Resizer from "../board/Resizer";
 import ChangesPage from "../changes/ChangesPage";
 import AiPill, { Usage } from "../components/AiPill";
+import GuidedHome from "../guided/GuidedHome";
+import { homeOf } from "../guided/state";
+import { useGuided } from "../guided/useGuided";
 import HeadlinePill from "../components/HeadlinePill";
 import SignInForm from "../components/SignInForm";
 import { useSources } from "../board/useSources";
@@ -57,14 +60,21 @@ export default function Workspace() {
   const screen = useScreen();
   const sources = useSources(id, data.files);
   const [drawer, setDrawer] = useState(false);
-  const root = base(id);
-  const addr = useMemo(() => readAddress(`/${params["*"] ?? ""}`, q), [params, q]);
+  const root = base(id), home = homeOf(data.detail);        // what the review's own address opens (spec 2026-12-24-guided-read §3)
+  const hash = location.hash.slice(1);
+  const addr = useMemo(() => readAddress(`/${params["*"] ?? ""}`, q, home, hash), [params, q, home, hash]);
   const [memory, setMemory] = useState(() => loadMemory(id));
-  useEffect(() => setMemory((m) => remember(m, addr)), [addr]);
+  const known = !!data.detail;                             // until then `home`, and so the place, is a guess
+  useEffect(() => { if (known) setMemory((m) => remember(m, addr)); }, [known, addr]);
   useEffect(() => saveMemory(id, memory), [id, memory]);
 
-  const link = useCallback((a: Address) => href(root, a), [root]);
-  const go = useCallback((a: Address, replace = false) => navigate(href(root, a), { replace }), [navigate, root]);
+  const link = useCallback((a: Address) => href(root, a, home), [root, home]);
+  const go = useCallback((a: Address, replace = false) => navigate(link(a), { replace }), [navigate, link]);
+  const whole = link(at({ kind: "whole" }));
+  const onGuided = known && data.detail!.mode === "full" && addr.place.kind === "guided", { openExplore } = data;
+  const guided = useGuided(data, onGuided);
+  const exploring = data.detail?.mode === "full" && !onGuided;
+  useEffect(() => { if (exploring) openExplore(); }, [exploring, openExplore]);
   const item = useCallback((p: Place) => recall(memory, p), [memory]);
   const opened = useCallback((open: Open, tab: Tab = "diff") => ({ ...addr, open, tab }), [addr]);
   const [hover, setHover] = useState<string | null>(null);
@@ -90,10 +100,10 @@ export default function Workspace() {
   const setHidden = useCallback((h: ReadonlySet<CheckKind>) => { setHiddenState(h); saveHidden(h); }, []);
   const shown = useMemo(() => (focus ? { rail: true } : folds), [focus, folds]);   // Focus folds the outline only
   const [clsOpen, setClsOpen] = useState<ReadonlySet<number>>(() => new Set());
-  const ws: Ws = useMemo(() => ({ base: root, data, addr, screen, sources, link, go, item, opened, hover, setHover,
+  const ws: Ws = useMemo(() => ({ base: root, whole, home, data, addr, screen, sources, link, go, item, opened, hover, setHover,
                                   tabs, closeTab, folds: shown, setFold, focus, toggleFocus,
                                   outline, setOutline, hidden, setHidden, clsOpen, setClsOpen }),
-                         [root, data, addr, screen, sources, link, go, item, opened, hover, tabs, closeTab, shown, setFold, focus,
+                         [root, whole, home, data, addr, screen, sources, link, go, item, opened, hover, tabs, closeTab, shown, setFold, focus,
                           toggleFocus, outline, setOutline, hidden, setHidden, clsOpen]);
 
   const d = data.detail;
@@ -103,29 +113,28 @@ export default function Workspace() {
   const walks = useMemo(() => r?.design?.walks.map((w) => ({ id: w.id, title: w.title, scope: walkScope(w, r.threads) })), [r]);
   const waiting = r === undefined || !loadedFor(addr.place, data);   // the trail waits, as the centre does
   const trail = useMemo(() => waiting && addr.place.kind !== "whole"
-    ? [{ label: d?.review.title ?? `Review ${id}`, to: root }, { label: "Loading…", to: null }]
+    ? [{ label: d?.review.title ?? `Review ${id}`, to: whole }, { label: "Loading…", to: null }]
     : crumbs(addr.place, {
-      base: root, title: d?.review.title ?? `Review ${id}`, stories: data.stories?.stories ?? [], findings: data.findings,
+      base: root, whole, title: d?.review.title ?? `Review ${id}`, stories: data.stories?.stories ?? [], findings: data.findings,
       cls: d?.cls ?? [], clusters: data.overview?.clusters ?? [], threadOf, walks,
-    }), [waiting, addr.place, root, d, id, data.stories, data.findings, data.overview, threadOf, walks]);
-  const hash = location.hash.slice(1) || null;
+    }), [waiting, addr.place, root, whole, d, id, data.stories, data.findings, data.overview, threadOf, walks]);
 
   // an address from before the workspace goes to where that thing lives now (§2.3)
   const changes = d?.mode === "changes";                   // without AI every address of the review opens its one page
-  const settled = !changes && data.ready && data.stories !== undefined && data.board !== undefined;
+  const settled = !changes && addr.place.kind !== "guided" && data.ready && data.stories !== undefined && data.board !== undefined;
   const old = useMemo(() => settled ? legacy(`/${params["*"] ?? ""}`, q, {
-    base: root, nodeStory: data.stories?.node_story ?? {}, oneBoard: !!data.board,
-  }) : null, [settled, params, q, root, data.stories, data.board]);
+    base: root, nodeStory: data.stories?.node_story ?? {}, oneBoard: !!data.board, home,
+  }) : null, [settled, params, q, root, home, data.stories, data.board]);
   useEffect(() => {
     if (!old) return;
     if ("to" in old) { if (old.outline) setOutline(old.outline); navigate(old.to, { replace: true }); return; }
     let live = true;                                       // a reader who leaves first stays where they went
     const to = (path: string) => { if (live) navigate(path, { replace: true }); };
     api.locate(id, { node: old.locate }).then(
-      (r) => to(r.cluster ? href(root, at({ kind: "cluster", cid: r.cluster }, { open: { node: old.locate } })) : root),
-      () => to(root));
+      (r) => to(r.cluster ? href(root, at({ kind: "cluster", cid: r.cluster }, { open: { node: old.locate } })) : whole),
+      () => to(whole));
     return () => { live = false; };
-  }, [old, id, root, navigate, setOutline]);
+  }, [old, id, root, whole, navigate, setOutline]);
   // an old `?check=` (a check key, or a finding id from an old finding address) opens the stepper there (§5.2)
   useEffect(() => {
     if (changes || !addr.check || !r?.causes) return;
@@ -151,10 +160,14 @@ export default function Workspace() {
     );
   if (data.error) return <main className="page error"><div role="alert">{data.error}</div></main>;
   if (!d || old) return <main className="page muted">Loading…</main>;
-  if (changes)
+  if (changes || onGuided)
     return (
       <AiProvider value={data.ai}>
-        <ViewerContext.Provider value={viewer}><ChangesPage data={data} /></ViewerContext.Provider>
+        <ViewerContext.Provider value={viewer}>
+          <WsContext.Provider value={ws}>
+            {changes ? <ChangesPage data={data} /> : <GuidedHome guided={guided} />}
+          </WsContext.Provider>
+        </ViewerContext.Provider>
       </AiProvider>
     );
   if (anchored) return <Navigate replace to={href(root, at(anchored))} />;
@@ -166,7 +179,7 @@ export default function Workspace() {
             <Head onMenu={() => setDrawer(!drawer)} drawer={drawer} />
             <div className={`ws-body${addr.open ? " with-detail" : ""}`}>
               {(screen !== "phone" || level === "rail") && (r === null      // the old rail only for a review run before the reading
-                ? <Rail show={hash} onPick={() => setDrawer(false)} hidden={screen === "tablet" && !drawer} />
+                ? <Rail show={hash || null} onPick={() => setDrawer(false)} hidden={screen === "tablet" && !drawer} />
                 : <Outline onPick={() => setDrawer(false)} hidden={screen === "tablet" && !drawer} />)}
               {drawer && <div className="ws-scrim" onClick={() => setDrawer(false)} aria-hidden />}
               {(screen !== "phone" || level === "item") && (
@@ -218,13 +231,14 @@ function Head({ onMenu, drawer }: { onMenu: () => void; drawer: boolean }) {
       <header className="ws-head">
         <button className="ws-menu" aria-label="Review contents" aria-expanded={drawer} title="Show the review's contents"
                 onClick={onMenu}>☰</button>
-        <h1><Link to={ws.base} state={{ page: true }} title="Go to the whole change">{r.title}</Link></h1>
+        <h1><Link to={ws.whole} state={{ page: true }} title="Go to the whole change">{r.title}</Link></h1>
         <span className="ws-where" title={`Workspace ${where.name} on ${where.server}`}>{where.name}</span>
         {d.reading ? <HeadlinePill h={d.reading.headline} />
           : d.reading === null && r.risk && <span className={`bd-pill ${r.risk}`}>{r.risk.toUpperCase()} RISK</span>}
         {rd && d.ticks && <span className="ws-progress">{line}</span>}
         {next && <Link className="ws-next" to={ws.link(ws.opened({ cause: next.cause, at: next.at }))} aria-label="Next open check"
                        title={`Next open check: ${nextLine}`}>Next open check ›</Link>}
+        {ws.home === "guided" && <Link className="ws-guided" to={ws.base}>{d.detail!.guided.read ? "Guided read" : "Changes"}</Link>}
         {!d.ready && <span className="bd-pill ghost">{r.status}</span>}
         {d.ready && <AiPill />}
         <ReviewMenu under={under} />

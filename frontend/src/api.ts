@@ -44,6 +44,11 @@ export interface ReviewRow {
 export interface Stage { name: string; status: StageStatus; message: string; started_at: string | null; finished_at: string | null }
 export interface SwarmInfo { id: number; state: string; state_label?: string; url: string; votes: Record<string, number>; author?: string }
 export interface ClRow { review_id: number; cl: number; status: string; user: string | null; description: string | null; swarm: SwarmInfo | null }
+/** How far a review's guided read is (backend/codetortoise/guided/making.py). `read`: there is one to show, whatever `state`
+ * says; it goes first. `why`: why the last try failed, on a ready one too, where the read of before stays. */
+export interface GuidedState {
+  state: "off" | "old" | "waiting" | "making" | "ready" | "failed"; why: string; scenes: "none" | "making" | "ready"; read: boolean;
+}
 /** A review, its CLs and stages, its workspace, and who the session is inside it: its sign-in on the review's server
  * (spec 2026-10-31 §8). `mode` "changes": it read its changelists only, and has no analysis (spec 2026-12-24-guided-read). */
 export interface ReviewDetail {
@@ -51,6 +56,7 @@ export interface ReviewDetail {
   /** `ai`: a run would analyse the review now; `model`: with a model. */
   workspace: WorkspaceRef & { ai: boolean; model: boolean };
   viewer: { user: string; is_owner: boolean };
+  guided: GuidedState;
 }
 
 export interface Evidence { text: string; file: string | null; line: number | null; severity: Severity }
@@ -125,6 +131,7 @@ export interface Health { checks: HealthCheck[]; ready: boolean; index_generatio
 export type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board/types";
 import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board/types";
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
+import type { ReadView } from "./guided/types";
 import type { ReadTicks } from "./reading/plan";
 import type { FileLines, Headline, Mark, Reading } from "./reading/types";
 export type { Headline, Mark, Reading } from "./reading/types";
@@ -183,6 +190,10 @@ export const api = {
     call<ReviewRow>("POST", "/api/reviews", { workspace_id, cls, title, design_context }),
   review: (id: number) => call<ReviewDetail>("GET", `/api/reviews/${id}`),
   rerun: (id: number, fresh = false) => call("POST", `/api/reviews/${id}/rerun${fresh ? "?fresh=true" : ""}`),
+  /** The review's guided read; a 404 when there is none to show. */
+  guided: (id: number) => call<ReadView>("GET", `/api/reviews/${id}/guided`),
+  /** Make it again (the owner): refused while the review runs, while one is being made, and where the review's own run failed. */
+  makeGuided: (id: number) => call<GuidedState>("POST", `/api/reviews/${id}/guided`),
   designContext: (id: number) => call<DesignContextView>("GET", `/api/reviews/${id}/design-context`),
   saveDesignContext: (id: number, c: DesignContext) =>
     call<{ queued: boolean; chars: number; context: DesignContext }>("PUT", `/api/reviews/${id}/design-context`, c),

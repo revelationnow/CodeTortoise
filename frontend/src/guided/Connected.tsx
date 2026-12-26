@@ -1,0 +1,124 @@
+import { useRef } from "react";
+import AiText from "../components/AiText";
+import Code, { Num } from "./Code";
+import Fold from "./Fold";
+import { BatchLinks } from "./links";
+import Prose from "./Prose";
+import { colorOf, spell } from "./text";
+import type { ChangedCode, ChapterView, Effect, Group, PlaceRow, PlaceSet, Verdict } from "./types";
+import { useJoins } from "./useJoins";
+
+const VERDICT: Record<Verdict, string> = { copes: "Copes", ignores: "Ignores it", side_effect: "Side effect", unclear: "Unclear" };
+export const LOST = "Something was left out here because it couldn't be confirmed.";
+
+/** The changed code, and beside it the code it reaches (§5.3 item 3): joined by lines on a wide screen, by equal numbers on a phone.
+ * The places like those shown, and those unlike them, fold below. */
+export default function Connected({ ch }: { ch: ChapterView }) {
+  const open = ch.groups.filter((g) => !g.title), folded = ch.groups.filter((g) => g.title);
+  if (!ch.groups.length) return null;
+  return (
+    <section aria-labelledby={`gd-code-${ch.n}`}>
+      <h3 id={`gd-code-${ch.n}`}>Follow the change to the code it reaches</h3>
+      {ch.numbers > 0 && <p className="gd-hint">The same number marks a change and the code that meets it.</p>}
+      {open.map((g, i) => <Pair key={i} group={g} many={ch.changelists.length > 1} />)}
+      {folded.map((g, i) => (
+        <Fold key={i} summary={<span><Prose text={g.title} /></span>}><Pair group={g} many={ch.changelists.length > 1} /></Fold>
+      ))}
+    </section>
+  );
+}
+
+function Pair({ group: { code, sets }, many }: { group: Group; many: boolean }) {
+  const box = useRef<HTMLDivElement>(null), joins = useJoins(box);
+  const here = new Set(code.flatMap((c) => [...c.rows.flatMap((r) => r.marks.map((m) => m.n)), ...c.missing.map((e) => e.n)]));
+  return (
+    <div className={`gd-pair${code.length ? "" : " alone"}`} ref={box}>
+      {joins.length > 0 && (
+        <svg aria-hidden>
+          {joins.map((j) => <g key={j.path} className={colorOf(j.n)}><path className="to" d={j.path} /><path className="head" d={j.head} /></g>)}
+        </svg>
+      )}
+      {code.length > 0 && <div className="gd-left">{code.map((c, i) => <Changed key={i} code={c} many={many} />)}</div>}
+      <div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={here} />)}</div>
+    </div>
+  );
+}
+
+/** The batch's own code. `many`: the batch has several changelists, so each piece of code names its own. */
+function Changed({ code: c, many }: { code: ChangedCode; many: boolean }) {
+  if (!c.rows.length)
+    return (
+      <div className="gd-snip">
+        <header><h4>What changed</h4></header>
+        <div className="gd-say">{c.missing.map((e, i) => <p key={i}><Num n={e.n} /><Prose text={e.text} /></p>)}</div>
+      </div>
+    );
+  const about = [c.label && spell(c.path), many && c.cls.length && `CL ${c.cls.join(", ")}`, c.side === "before" && "before the change"];
+  return (
+    <div className="gd-snip">
+      <header><h4>{spell(c.label || c.path)}</h4><span>{about.filter(Boolean).join(", ")}</span><Others ns={c.others} /></header>
+      <Code rows={c.rows} side={c.side} folds={c.folds} label={`Code of ${c.label || c.path}`} />
+    </div>
+  );
+}
+
+const Others = ({ ns }: { ns: number[] }) => (ns.length ? <span>lines with ~ are changed in <BatchLinks ns={ns} /></span> : null);
+
+function Places({ set: s, here }: { set: PlaceSet; here: ReadonlySet<number> }) {
+  const rest = s.places.slice(s.shown);
+  return (
+    <>
+      {(s.meets.length > 0 || s.ruled_out.length > 0) && (
+        <div className={`gd-meets${!s.ruled_out.length && !s.meets_more && s.meets.every((e) => e.n && here.has(e.n)) ? " beside" : ""}`}>
+          <Effects some={s.meets} more={s.meets_more} what="From" />
+          <Effects some={s.ruled_out} more={s.ruled_out_more} what="What it passes rules out" />
+        </div>
+      )}
+      {s.places.slice(0, s.shown).map((p, i) => <Place key={i} place={p} here={here} />)}
+      {rest.length > 0 && (
+        <Fold summary={`${rest.length} more like this`}><div className="gd-right">{rest.map((p, i) => <Place key={i} place={p} here={here} />)}</div></Fold>
+      )}
+    </>
+  );
+}
+
+function Effects({ some, more, what }: { some: Effect[]; more: number; what: string }) {
+  return (
+    <>
+      {some.map((e, i) => <p key={i}>{what} <Num n={e.n} /><Prose text={e.text} /></p>)}
+      {more > 0 && <p>and {more} more</p>}
+    </>
+  );
+}
+
+/** Code a change reaches, with what a model says happens there. `here`: the numbers that stand in the code beside it; what comes
+ * from anywhere else is told, and on a phone, where that code may be far above, all of it. */
+function Place({ place: p, here }: { place: PlaceRow; here: ReadonlySet<number> }) {
+  const known = !!p.path;
+  return (
+    <article className="gd-snip">
+      <header>
+        <h4>{spell(p.label)}</h4>
+        {known && <span>{[p.label !== p.path && spell(p.path), p.changed ? "also changed" : "unchanged", spell(p.how)].filter(Boolean).join(", ")}</span>}
+        {p.via && <span>gets it through <code>{spell(p.via)}</code></span>}
+        <Others ns={p.others} />
+      </header>
+      {p.effect && (
+        <p className={`gd-from${p.effect.n && here.has(p.effect.n) ? " beside" : ""}`}>From <Num n={p.effect.n} /><Prose text={p.effect.text} /></p>
+      )}
+      {p.rows.length > 0 && <Code rows={p.rows} label={`Code of ${p.label}`} />}
+      {p.missing && <p className="gd-from">{p.numbers.map((n) => <Num key={n} n={n} />)}<Prose text={p.missing} /></p>}
+      {p.verdict && (
+        <div className="gd-say">
+          <AiText><b className={p.verdict}>{VERDICT[p.verdict]}.</b> <Prose text={p.text} /></AiText>
+          {p.cut && <p className="muted">{LOST}</p>}
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** Places that belong to no snippet above. */
+export function LoosePlaces({ sets }: { sets: PlaceSet[] }) {
+  return <div className="gd-pair alone"><div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={new Set()} />)}</div></div>;
+}

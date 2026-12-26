@@ -731,7 +731,7 @@ a.ws-chip { text-decoration: none; }
 .cs-done { margin: 0; color: var(--ok); font-weight: 600; }
 
 /* the top bar's Next open check (spec 2026-10-16-outline-and-causes §1.1) */
-.ws-next { white-space: nowrap; font-weight: 600; }
+.ws-next, .ws-guided { white-space: nowrap; font-weight: 600; }
 /* the help panel is an .rm-panel (below); only the spacing of its list is its own */
 .ws-help-pop li + li { margin-top: 6px; }
 /* the header's ⋯ menu and its panels (spec 2026-10-25-review-ui-redesign §2.2) */

@@ -10,6 +10,8 @@ import { bare } from "./names";
 export interface Crumb { label: string; to: string | null; handle?: string; title?: string }
 export interface CrumbContext {
   base: string;
+  /** The whole change's address, where it isn't `base` (a review with a guided read). */
+  whole?: string;
   title: string;
   stories: Pick<Story, "id" | "title">[];
   findings: Pick<Finding, "id" | "title">[];
@@ -40,18 +42,19 @@ function named(text: string): { label: string; title?: string } {
 const missing = (): Crumb => ({ label: "Not found", to: null });
 
 export function crumbs(place: Place, c: CrumbContext): Crumb[] {
-  const home = { label: c.title, to: c.base };
+  const whole = c.whole ?? c.base, home = { label: c.title, to: whole };
+  if (place.kind === "guided") return [{ label: c.title, to: null }];
   if (place.kind === "whole") return place.view === "graph" ? [home, { label: "Graph", to: null }] : [{ label: c.title, to: null }];
   const reading = !!c.threadOf;
   const tab = (t: keyof typeof INDEX_LABEL): Crumb => ({ label: INDEX_LABEL[t], to: `${c.base}/i/${t}` });
   const section = (label: string, anchor: string): Crumb => (
     reading && anchor === "findings" ? tab("findings") : reading && anchor === "changeset" ? tab("cls")
-      : reading && anchor === "map" ? tab("map") : { label, to: `${c.base}#${anchor}` });
+      : reading && anchor === "map" ? tab("map") : { label, to: `${whole}#${anchor}` });
   switch (place.kind) {
     case "story": {
       const st = c.stories.find((s) => s.id === place.sid);
       const up = c.threadOf?.(place.sid);
-      const parent = up ? { label: up, to: c.base } : section("Stories", "stories");
+      const parent = up ? { label: up, to: whole } : section("Stories", "stories");
       if (!st) return [home, parent, missing()];
       const graph = place.view === "graph";
       const me: Crumb = { ...named(st.title), handle: st.id,
@@ -75,7 +78,7 @@ export function crumbs(place: Place, c: CrumbContext): Crumb[] {
     case "walk": {
       const w = c.walks?.find((x) => x.id === place.wid);
       if (!w) return [home, missing()];
-      return [home, ...(w.scope ? [{ label: w.scope, to: c.base }] : []), { ...named(`Walk through: ${w.title}`), to: null }];
+      return [home, ...(w.scope ? [{ label: w.scope, to: whole }] : []), { ...named(`Walk through: ${w.title}`), to: null }];
     }
     case "index":
       return [home, { label: INDEX_LABEL[place.tab], to: null }];

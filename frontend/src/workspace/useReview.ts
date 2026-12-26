@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Names, type Overview,
   type Reading, type ReviewDetail, type StoryDetail, type StorySet } from "../api";
+import { homeOf } from "../guided/state";
 import { useAiState } from "../lib/ai";
+import { pollLoop } from "../lib/poll";
 import type { ReadTicks } from "../reading/plan";
 
 const TERMINAL = new Set(["done", "degraded", "failed"]);
@@ -52,23 +54,27 @@ export function useReview(id: number) {
   const loadBoard = useCallback(() => api.board(id).then(setBoard, (e) => setBoard(missing(null)(e))), [id]);
   // asked in this order: what the layout and a page wait on first (the reading, the stories), then the list of changed
   // files a panel waits on; the names, the slowest, last. The old list is dropped at once, and a finished run's texts with it.
-  // A review without AI has files, comments and ticks alone; its old list stays up until the new one is in.
-  const changes = detail?.mode === "changes";
-  const loadResults = useCallback(() => changes ? Promise.all([
+  // A review without AI has files, comments and ticks alone; its old list stays up until the new one is in. So does that of a
+  // review with a guided read (`apart`), which shows the same page until the read is there; the rest is for Explore, once opened.
+  const changes = detail?.mode === "changes", apart = changes || homeOf(detail) === "guided";
+  const [explored, setExplored] = useState(false);
+  const openExplore = useCallback(() => setExplored(true), []);
+  const loadChanges = useCallback(() => Promise.all([
     api.files(id).then(setFiles), loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
-  ]).catch(fail) : (setReload((k) => k + 1), setFiles(undefined), Promise.all([
-    loadReading(), loadStories(), api.files(id).then(setFiles),
+  ]).catch(fail), [id, loadComments, loadTicks, fail]);
+  const loadResults = useCallback(() => (setReload((k) => k + 1), apart || setFiles(undefined), Promise.all([
+    loadReading(), loadStories(), apart || api.files(id).then(setFiles),
     loadTicks().catch(() => { /* no reading plan until the ticks load */ }),
     api.overview(id).then((ov) => { setOverview(ov); setBoard(null); },
                           (e) => { setOverview(missing(null)(e)); return loadBoard(); }),
     loadFindings(), loadComments(), loadNames(),
-  ]).catch(fail)), [id, changes, loadBoard, loadStories, loadFindings, loadComments, loadNames, loadReading, loadTicks, fail]);
+  ]).catch(fail)), [id, apart, loadBoard, loadStories, loadFindings, loadComments, loadNames, loadReading, loadTicks, fail]);
 
   useEffect(() => { loadDetail(); }, [loadDetail]);
   const status = detail?.review.status;
   useEffect(() => {
     if (!status) return;
-    if (TERMINAL.has(status)) { if (!changes) loadResults(); return; }
+    if (TERMINAL.has(status)) return;
     const es = new EventSource(`/api/reviews/${id}/events`);
     let later: ReturnType<typeof setTimeout> | undefined;
     es.onmessage = (ev) => {
@@ -83,16 +89,30 @@ export function useReview(id: number) {
       later = setTimeout(() => loadDetail().then((d) => { if (d?.review.status === status) setStream((k) => k + 1); }), 1000);
     };
     return () => { es.close(); clearTimeout(later); };
-  }, [id, status, stream, changes, loadResults, loadDetail]);
-  // a review without AI is ready to read once its ingest is over, before the run's end: the files are listed then, and the
+  }, [id, status, stream, loadDetail]);
+  useEffect(() => {
+    if (status && TERMINAL.has(status) && !changes && (!apart || explored)) loadResults();
+  }, [status, changes, apart, explored, loadResults]);
+  // the Changes page is ready to read once the ingest is over, before the run's end: the files are listed then, and the
   // CLs have their descriptions. Once per ingest, so that the run's end takes no draft away.
-  const ingest = changes ? detail?.stages.find((s) => s.name === "ingest") : undefined;
+  const ingest = apart ? detail?.stages.find((s) => s.name === "ingest") : undefined;
   const listed = ingest && (INGESTED.has(ingest.status) || TERMINAL.has(status ?? "")) ? ingest.finished_at ?? "unknown" : null;
   useEffect(() => {
-    if (listed !== null) loadResults();
-  }, [listed, loadResults]);
+    if (listed !== null) loadChanges();
+  }, [listed, loadChanges]);
   const early = !!ingest && INGESTED.has(ingest.status) && !TERMINAL.has(status ?? "");
   useEffect(() => { if (early) loadDetail(); }, [early, loadDetail]);
+
+  // the guided read is made after the run, which no stream tells of: the review is asked for until it is there or has failed.
+  // A look that fails is skipped until the next, so that it takes no draft away; one refused for good is the last.
+  const [refused, setRefused] = useState(false);
+  const writing = !!status && TERMINAL.has(status) && !refused && (detail?.guided?.state === "waiting" || detail?.guided?.state === "making");
+  useEffect(() => {
+    if (!writing) return;
+    return pollLoop(() => api.review(id).then(setDetail, (e) => {
+      if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setRefused(true);
+    }), 2000);
+  }, [writing, id]);
 
   // a design context saved re-runs the design stage alone (spec 2026-11-02 §8): the review stays done, so no stream
   // tells of it. The stage is polled while it waits or runs — from the save on (`awaitDesign`), as it may be done before
@@ -150,9 +170,9 @@ export function useReview(id: number) {
   // the findings so far ([] until they come), and whether they came: a finding's page waits for them
   return useMemo(() => ({ id, detail, board, overview, stories, findings: findings ?? NONE, findingsLoaded: findings !== undefined,
                          files, comments, names, reading, ticks, about, reload, error, signIn,
-                         ready, designing, awaitDesign, ai, story, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick }),
+                         ready, designing, awaitDesign, ai, story, openExplore, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick }),
                  [id, detail, board, overview, stories, findings, files, comments, names, reading, ticks, about, reload, error, signIn, ready,
-                  designing, awaitDesign, ai, story, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick]);
+                  designing, awaitDesign, ai, story, openExplore, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick]);
 }
 
 export type ReviewData = ReturnType<typeof useReview>;

@@ -29,6 +29,16 @@ describe("old addresses", () => {
     expect(legacy("/s/S1", q("x=N4:callers&flow=2"), ctx)).toEqual({ to: "/r/7/s/S1?flow=2" });
   });
 
+  it("lead to Explore, where the review opens on its guided read", () => {
+    const c = { ...ctx, home: "guided" as const };
+    expect(legacy("/i/checks", q(""), c)).toEqual({ to: "/r/7/explore", outline: "checks" });
+    expect(legacy("/board", q(""), c)).toEqual({ to: "/r/7/explore?view=graph" });
+    expect(legacy("/overview", q(""), c)).toEqual({ to: "/r/7/explore#map" });
+    expect(legacy("", q("node=N4"), c)).toEqual({ to: "/r/7/explore?view=graph&open=N4" });
+    expect(legacy("", q("file=//d/a.c"), c)).toEqual({ to: "/r/7/explore?open=file%3A%2F%2Fd%2Fa.c" });
+    expect(legacy("", q("node=N9"), c)).toEqual({ to: "/r/7/s/S1?open=N9" });
+  });
+
   it("leave current addresses alone", () => {
     expect(legacy("/s/S1", q("view=graph&open=N9&tab=neighbours"), ctx)).toBeNull();
     expect(legacy("", q(""), ctx)).toBeNull();

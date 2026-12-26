@@ -11,21 +11,22 @@ export interface MenuState {
   owner: boolean;
   ready: boolean;
   strong: boolean;                                // a strong model is configured
+  explore: boolean;                               // Explore's menu; false: the guided read's, which has nothing of Explore's
 }
 
 /** The items, each only when it applies, in the spec's order. */
 export function menuItems(m: MenuState): MenuItem[] {
   const out: MenuItem[] = [], notes = m.notes.failed + m.notes.degraded;
-  if (m.drift > 0) out.push({ id: "drift", label: `Workspace drift · ${m.drift}` });
+  if (m.explore && m.drift > 0) out.push({ id: "drift", label: `Workspace drift · ${m.drift}` });
   if (notes > 0) out.push({ id: "notes", label: `Stage notes · ${notes}` });
   if (m.ai) out.push({ id: "ai", label: `AI calls used · ${m.ai.used} of ${m.ai.budget}` });
-  if (m.reading) {
+  if (m.explore && m.reading) {
     out.push({ id: "help", label: "How to read this page" });
     out.push({ id: "keys", label: "Single-key shortcuts", checked: m.keys });
     out.push({ id: "context", label: "Design context…" });       // the owner edits it, anyone else reads it (spec 2026-11-02 §8)
   }
   if (m.owner && m.ready) out.push({ id: "rerun", label: "Re-run" });
-  if (m.owner && m.ready && m.strong) out.push({ id: "fresh", label: "Re-run stories, fresh" });
+  if (m.explore && m.owner && m.ready && m.strong) out.push({ id: "fresh", label: "Re-run stories, fresh" });
   return out;
 }
 
@@ -33,7 +34,7 @@ export function menuItems(m: MenuState): MenuItem[] {
  * alone does not light it). */
 export function menuAttention(m: MenuState): string | null {
   const why: string[] = [];
-  if (m.drift > 0) why.push("workspace drift");
+  if (m.explore && m.drift > 0) why.push("workspace drift");
   if (m.notes.failed > 0) why.push("a stage failed");
   return why.length ? why.join(", ") : null;
 }

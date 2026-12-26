@@ -149,7 +149,7 @@ function StoriesView({ r, onPick }: { r: Reading; onPick: () => void }) {
     );
   };
   return <>
-    <Link to={ws.base} state={{ page: true }} className="ws-row ws-home" aria-current={ws.addr.place.kind === "whole" ? "page" : undefined}
+    <Link to={ws.whole} state={{ page: true }} className="ws-row ws-home" aria-current={ws.addr.place.kind === "whole" ? "page" : undefined}
           title="Go to the overview" aria-label="Go to the overview" onClick={onPick}>
       <span aria-hidden>⌂</span> Overview
     </Link>

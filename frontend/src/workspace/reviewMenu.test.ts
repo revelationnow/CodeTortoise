@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { menuAttention, menuItems, type MenuState } from "./reviewMenu";
 
 const state = (over: Partial<MenuState> = {}): MenuState => ({
-  drift: 0, notes: { failed: 0, degraded: 0 }, ai: null, reading: true, keys: true, owner: true, ready: true, strong: false, ...over });
+  drift: 0, notes: { failed: 0, degraded: 0 }, ai: null, reading: true, keys: true, owner: true, ready: true, strong: false, explore: true, ...over });
 
 describe("the review menu", () => {
   it("lists what moved out of the header, each only when it applies, in order", () => {
@@ -14,6 +14,12 @@ describe("the review menu", () => {
   it("leaves out the AI line without an AI and the help without a reading", () => {
     expect(menuItems(state({ reading: false })).map((i) => i.id)).toEqual(["rerun"]);
   });
+  it("holds on the guided read only what is about the review, not about Explore", () => {
+    const m = state({ explore: false, drift: 3, notes: { failed: 1, degraded: 0 }, ai: { used: 6, budget: 200 }, strong: true });
+    expect(menuItems(m).map((i) => i.id)).toEqual(["notes", "ai", "rerun"]);
+    expect(menuAttention(m)).toBe("a stage failed");
+  });
+
   it("offers Re-run to the owner of a finished review only, and fresh stories only with a strong model", () => {
     expect(menuItems(state({ owner: false, strong: true })).map((i) => i.id)).toEqual(["help", "keys", "context"]);
     expect(menuItems(state({ ready: false, strong: true })).map((i) => i.id)).toEqual(["help", "keys", "context"]);

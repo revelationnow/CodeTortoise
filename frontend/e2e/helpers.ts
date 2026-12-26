@@ -27,6 +27,8 @@ export const SINKS = "http://127.0.0.1:8794";
 export const MULTI = "http://127.0.0.1:8793";
 /** The fixture with no model (e2e/serve-plain.sh): a review is its changes and comments. */
 export const PLAIN = "http://127.0.0.1:8792";
+/** The fixture whose reviews open as a guided read, by the fake model (e2e/serve-guided.sh). */
+export const GUIDED = "http://127.0.0.1:8791";
 
 export async function login(page: Page, user = "demo") {
   await page.goto("/login");
@@ -167,11 +169,11 @@ export async function flowStripHolds(page: Page) {
  * layout spec pins that each is there once on a story page with a panel open, so a renamed scroller cannot drop out of it unseen. */
 export const SCROLLERS = [".ws-page", ".ws-rail-scroll", ".ws-detail-body"];
 
-/** The Changes page's: the page itself, and its file list on a wide screen. */
-const CHANGES_SCROLLERS = [".ch-page", ".ch-files"];
+/** The Changes page's: the page itself, and its file list on a wide screen; and the guided read's. */
+const CHANGES_SCROLLERS = [".ch-page", ".ch-files", ".gd-page"];
 
 /** How far the page scrolls sideways at most: the largest `scrollWidth - clientWidth` over the document and over each of the workspace's
- * `SCROLLERS` and the Changes page's on the page. In the workspace the document never scrolls (`main` and the centre clip), so the document alone measures
+ * `SCROLLERS`, the Changes page's and the guided read's on the page. In the workspace the document never scrolls (`main` and the centre clip), so the document alone measures
  * nothing there; the overflow is on these. A scroller that clips (`overflow-x: hidden`) counts too: what it hides is still too wide.
  * Above zero is a real overflow: fix the CSS, never the check. */
 export async function sideways(page: Page): Promise<number> {

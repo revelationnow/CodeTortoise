@@ -156,3 +156,38 @@ describe("a walk-through", () => {
     expect(placeKey({ kind: "walk", wid: "W1" })).toBe("w:W1");
   });
 });
+
+describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)", () => {
+  const G = "guided" as const;
+  const read = (path: string, s = "", hash = "") => readAddress(path, q(s), G, hash).place;
+
+  it("opens on the read, at a batch where the address names one", () => {
+    expect(read("")).toEqual({ kind: "guided" });
+    expect(read("/b/3")).toEqual({ kind: "guided", batch: 3 });
+    expect(read("", "file=%2F%2Fd%2Fa.c&cl=7")).toEqual({ kind: "guided" });       // the Changes page's own, shown until the read is there
+    for (const bad of ["/b/0", "/b/x", "/b/1.5", "/b/2/3", "/b"]) expect(read(bad)).toEqual({ kind: "unknown", path: bad });
+    expect(href("/r/7", at({ kind: "guided" }), G)).toBe("/r/7");
+    expect(href("/r/7", at({ kind: "guided", batch: 3 }), G)).toBe("/r/7/b/3");
+    expect(placeKey({ kind: "guided", batch: 3 })).toBe("guided");
+  });
+
+  it("has the whole change at /explore", () => {
+    expect(read("/explore")).toEqual({ kind: "whole" });
+    expect(read("/explore", "view=graph")).toEqual({ kind: "whole", view: "graph" });
+    expect(href("/r/7", at({ kind: "whole" }), G)).toBe("/r/7/explore");
+    expect(href("/r/7", at({ kind: "whole", view: "graph" }, { flow: 2 }), G)).toBe("/r/7/explore?view=graph&flow=2");
+    expect(href("/r/7", at({ kind: "whole" }))).toBe("/r/7");                       // a review without one: as before
+    expect(readAddress("/explore", q("")).place).toEqual({ kind: "whole" });
+    expect(readAddress("/b/3", q("")).place).toEqual({ kind: "whole" });            // a batch of a read that is gone
+  });
+
+  it("opens Explore for an address from before", () => {
+    expect(read("", "view=graph")).toEqual({ kind: "whole", view: "graph" });
+    for (const old of ["open=file://d/a.c:4", "open=cause:c01&at=2", "node=N3", "flow=2", "check=F2", "story=S1", "tab=graph", "x=1", "file=//d/a.c"])
+      expect(read("", old), old).toEqual({ kind: "whole" });
+    for (const old of ["map", "checks", "findings", "changeset", "files", "stories"]) expect(read("", "", old), old).toEqual({ kind: "whole" });
+    expect(read("", "", "elsewhere")).toEqual({ kind: "guided" });
+    for (const path of ["/s/S1", "/f/F2", "/cl/101", "/c/C1", "/walk/W1", "/i/cls", "/board"])
+      expect(read(path)).toEqual(readAddress(path, q("")).place);
+  });
+});

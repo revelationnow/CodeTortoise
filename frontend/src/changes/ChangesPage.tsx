@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, errorText, type Stage } from "../api";
 import Comments from "../components/Comments";
 import ListedThreads from "../components/ListedThreads";
@@ -13,8 +13,17 @@ import "./changes.css";
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** A review read without AI (spec 2026-12-24-guided-read §4): its changelists and their files, the diff of the file the
- * address names (else the first), and the comments. Nothing on it comes from an analysis, also when an earlier run made one. */
-export default function ChangesPage({ data }: { data: ReviewData }) {
+ * address names (else the first), and the comments. Nothing on it comes from an analysis, also when an earlier run made one. A
+ * review with AI shows it too, until its guided read is there. */
+export default function ChangesPage({ data, above, explore, rerun = true }: {
+  data: ReviewData;
+  /** What stands above the page: how far the guided read is (spec §3). */
+  above?: ReactNode;
+  /** The address of Explore, for a review whose analysis it shows. */
+  explore?: string;
+  /** Whether Re-run stands in its head; `above` can hold it instead. */
+  rerun?: boolean;
+}) {
   const { files, comments } = data, d = data.detail!, me = useViewer();
   const [q] = useSearchParams(), path = `/${useParams()["*"] ?? ""}`, location = useLocation(), navigate = useNavigate();
   const groups = useMemo(() => clGroups(d.cls, files ?? []), [d.cls, files]);
@@ -24,6 +33,8 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
   const talks = useMemo(() => talkAt(comments, files ?? []), [comments, files]), said = useMemo(() => talk(comments), [comments]);
   const to = (at: FileAt) => `/r/${data.id}?${new URLSearchParams({ file: at.depot, cl: String(at.cl) })}`;
 
+  // an analysis goes on long after the changelists are read
+  const reading = !data.ready && (d.mode === "changes" || files === undefined);
   const named = namedFile(groups, path, q);
   const at = named ?? firstFile(groups);
   const next = at && nextFile(groups, at);
@@ -38,15 +49,17 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
 
   return (
     <main className="ch-page">
+      {above}
       <div className="ch-in">
         <header className="ch-head">
           <h1>{d.review.title}</h1>
           <span className="ch-where" title={`Workspace ${d.workspace.name} on ${d.workspace.server}`}>{d.workspace.name}</span>
           {said.n > 0 && <span className="ch-talk">{count(said.n, "comment")}, {said.open} open</span>}
           <span className="ch-viewed">{data.ticks && viewedText(groups, data.ticks)}</span>
-          {me?.is_owner && <Rerun data={data} />}
+          {explore && <Link to={explore}>Explore all code</Link>}
+          {me?.is_owner && rerun && <Rerun data={data} />}
         </header>
-        {!data.ready && <div className="banner" role="status">Reading the changelists…</div>}
+        {reading && <div className="banner" role="status">Reading the changelists…</div>}
         {d.review.status !== "queued" && d.stages.map((s) => <StageNote key={s.name} stage={s} />)}
         {files && files.length > 0 && (
           <p className="ch-lead muted">{count(d.cls.length, "changelist")}, {count(files.length, "file")}
@@ -56,8 +69,8 @@ export default function ChangesPage({ data }: { data: ReviewData }) {
           <FileList data={data} groups={groups} folder={folder} at={at} viewed={viewed} talks={talks} to={to} />
           <div className="ch-main" ref={diff}>
             {at ? <ChangesFile data={data} at={at} onNext={next ? () => navigate(to(next)) : null} />
-              : files === undefined ? data.ready && <p className="muted">Loading…</p>
-              : data.ready && !failed(d.stages) && <p className="muted">No files changed.</p>}
+              : files === undefined ? !reading && <p className="muted">Loading…</p>
+              : !reading && !failed(d.stages) && <p className="muted">No files changed.</p>}
             <section className="ch-whole" aria-labelledby="ch-whole">
               <h2 id="ch-whole">Comments on the whole review</h2>
               <Comments reviewId={data.id} comments={comments} kind="review" anchor={{}} onChange={data.loadComments} />
@@ -98,7 +111,7 @@ function Rerun({ data }: { data: ReviewData }) {
   return (
     <>
       <button title="Read the changelists again" disabled={!data.ready} onClick={run}>Re-run</button>
-      {data.ready && ai && (
+      {data.ready && ai && data.detail!.mode === "changes" && (
         <p className="ch-again">{model ? "A model is configured. Re-run to analyse this review."
           : "This workspace analyses its reviews. Re-run to analyse this one."}</p>
       )}

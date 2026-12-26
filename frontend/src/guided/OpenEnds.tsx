@@ -1,0 +1,75 @@
+import type { ReactNode } from "react";
+import AiText from "../components/AiText";
+import Fold from "./Fold";
+import Prose from "./Prose";
+import { spell } from "./text";
+import type { AlsoRows, ChapterView } from "./types";
+
+/** What nothing above speaks of, what a person has to settle, and what isn't known (§5.3 items 5 to 7). */
+export default function OpenEnds({ ch }: { ch: ChapterView }) {
+  return (
+    <>
+      {ch.also.length > 0 && <Titled ch={ch} id="also" title="Also affected">{ch.also.map((a) => <Also key={a.label} rows={a} />)}</Titled>}
+      {ch.questions.length > 0 && (
+        <section className="gd-ask" aria-labelledby={`gd-settle-${ch.n}`}>
+          <h3 id={`gd-settle-${ch.n}`}>To settle</h3>
+          <ul className="gd-rows">
+            {ch.questions.map((q, i) => (
+              <li key={i}>
+                <AiText className="gd-question"><Prose text={q.text} /></AiText>
+                {q.about.length > 0 && <p className="muted">About {q.about.map((a, k) => (
+                  <span key={k}>{k > 0 && "; "}<code>{spell(a.name)}</code> in {spell(a.path)}</span>))}</p>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {ch.to_check.length > 0 && (
+        <Titled ch={ch} id="check" title="Worth checking">
+          <ul className="gd-rows">{ch.to_check.map((t, i) => <li key={i}><AiText><Prose text={t} /></AiText></li>)}</ul>
+        </Titled>
+      )}
+      {(ch.unknown.length > 0 || ch.untested) && (
+        <Titled ch={ch} id="unknown" title="Not known">
+          <ul className="gd-rows">
+            {ch.unknown.map((u, i) => <li key={i}><AiText ai={!u.checks.length}><Prose text={u.text} /></AiText></li>)}
+            {ch.untested && <Untested rows={ch.untested} />}
+          </ul>
+        </Titled>
+      )}
+    </>
+  );
+}
+
+function Titled({ ch, id, title, children }: { ch: ChapterView; id: string; title: string; children: ReactNode }) {
+  return <section aria-labelledby={`gd-${id}-${ch.n}`}><h3 id={`gd-${id}-${ch.n}`}>{title}</h3>{children}</section>;
+}
+
+/** The open checks of one kind; those past the first few, which are alike, fold. */
+function Also({ rows: a }: { rows: AlsoRows }) {
+  const list = (rows: AlsoRows["rows"]) => (
+    <ul className="gd-rows">
+      {rows.map((r) => (
+        <li key={r.check}><Prose text={r.text} />{r.path && <span className="gd-at">{spell(r.path)}{r.line ? `, line ${r.line}` : ""}</span>}</li>
+      ))}
+    </ul>
+  );
+  const rest = a.rows.slice(a.shown);
+  return (
+    <>
+      <h4>{a.label}</h4>
+      {list(a.rows.slice(0, a.shown))}
+      {rest.length > 0 && <Fold summary={`${rest.length} more like this`}>{list(rest)}</Fold>}
+    </>
+  );
+}
+
+function Untested({ rows: u }: { rows: NonNullable<ChapterView["untested"]> }) {
+  const rest = u.rows.slice(u.shown);
+  return (
+    <li>
+      <Prose text={u.text} />
+      {rest.length > 0 && <Fold summary={`The other ${rest.length}`}><p><Prose text={rest.map((r) => r.text).join(", ")} /></p></Fold>}
+    </li>
+  );
+}

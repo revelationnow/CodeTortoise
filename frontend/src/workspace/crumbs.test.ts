@@ -97,3 +97,11 @@ describe("short", () => {
     expect(short("one two three four", 10)).toBe("one two…");
   });
 });
+
+describe("a review with a guided read", () => {
+  it("leads up to the whole change at /explore", () => {
+    const c = { ...ctx, whole: "/r/7/explore" };
+    expect(crumbs({ kind: "story", sid: "S1", view: "steps" }, c).map((x) => x.to)).toEqual(["/r/7/explore", "/r/7/explore#stories", null]);
+    expect(crumbs({ kind: "index", tab: "cls" }, c)[0].to).toBe("/r/7/explore");
+  });
+});

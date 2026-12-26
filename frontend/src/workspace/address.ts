@@ -3,7 +3,13 @@
 import type { Severity } from "../api";
 import { FINDING_STATES, type FindingState, SEVERITIES } from "./findings";
 
+/** What a review's own address, /r/:id, opens (spec 2026-12-24-guided-read §5.5): its guided read, which moves the whole change
+ * to /r/:id/explore, or the whole change, for a review without one. */
+export type Home = "whole" | "guided";
+
 export type Place =
+  /** The guided read, or the Changes page until there is one; `batch`: the one to go to, from 1. */
+  | { kind: "guided"; batch?: number }
   | { kind: "whole"; view?: "graph" }
   | { kind: "story"; sid: string; view: "steps" | "graph" }
   | { kind: "finding"; fid: string }
@@ -50,10 +56,17 @@ export interface Address {
   step?: number;
 }
 
-function readPlace(path: string, q: URLSearchParams): Place {
+/** What only an address from before the guided read carries at a review's root: it opened, and opens, the whole change. */
+const EXPLORE_QUERY = ["view", "open", "node", "flow", "story", "check", "tab", "x"];
+const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files", "stories"]);
+
+function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);
-  if (!parts.length) return q.get("view") === "graph" ? { kind: "whole", view: "graph" } : { kind: "whole" };
   const [kind, id, ...rest] = parts;
+  if (!kind && home === "guided" && !EXPLORE_HASH.has(hash) && !EXPLORE_QUERY.some((k) => q.has(k)) && (!q.has("file") || q.has("cl")))
+    return { kind: "guided" };
+  if (!kind || (kind === "explore" && !id)) return q.get("view") === "graph" ? { kind: "whole", view: "graph" } : { kind: "whole" };
+  if (kind === "b" && !rest.length && /^[1-9]\d*$/.test(id ?? "")) return home === "guided" ? { kind: "guided", batch: Number(id) } : { kind: "whole" };
   if (!id || rest.length) return { kind: "unknown", path };
   if (kind === "s") return { kind: "story", sid: id, view: q.get("view") === "graph" || q.get("sec") === "graph" ? "graph" : "steps" };
   if (kind === "f") return { kind: "finding", fid: id };
@@ -79,11 +92,11 @@ function withCl(open: Open, cl: string | null): Open {
   return cl && /^[1-9]\d*$/.test(cl) ? { ...open, cl: Number(cl) } : open;
 }
 
-/** The address of `path` (what follows `/r/:id`) and its query. */
-export function readAddress(path: string, q: URLSearchParams): Address {
+/** The address of `path` (what follows `/r/:id`), its query and its hash (without the #). */
+export function readAddress(path: string, q: URLSearchParams, home: Home = "whole", hash = ""): Address {
   const flow = Number(q.get("flow"));
   const step = Number(q.get("step"));
-  const place = readPlace(path, q), findings = place.kind === "index" && place.tab === "findings";
+  const place = readPlace(path, q, home, hash), findings = place.kind === "index" && place.tab === "findings";
   return {
     place,
     flow: Number.isInteger(flow) && flow > 0 ? flow : null,
@@ -99,9 +112,10 @@ export function readAddress(path: string, q: URLSearchParams): Address {
   };
 }
 
-function placePath(p: Place): string {
+function placePath(p: Place, home: Home): string {
   switch (p.kind) {
-    case "whole": return "";
+    case "guided": return p.batch ? `/b/${p.batch}` : "";
+    case "whole": return home === "guided" ? "/explore" : "";
     case "story": return `/s/${p.sid}`;
     case "finding": return `/f/${p.fid}`;
     case "cl": return `/cl/${p.cl}`;
@@ -113,7 +127,7 @@ function placePath(p: Place): string {
 }
 
 /** The link to `a` under `base` ("/r/7"), defaults left out. */
-export function href(base: string, a: Address): string {
+export function href(base: string, a: Address, home: Home = "whole"): string {
   const q = new URLSearchParams();
   if ((a.place.kind === "story" || a.place.kind === "whole") && a.place.view === "graph") q.set("view", "graph");
   if (a.story && (a.place.kind === "whole" || a.place.kind === "cluster")) q.set("story", a.story);
@@ -131,12 +145,13 @@ export function href(base: string, a: Address): string {
     if (a.sev) q.set("sev", a.sev);
     if (a.status) q.set("status", a.status);
   }
-  return `${base}${placePath(a.place)}${q.size ? `?${q}` : ""}`;
+  return `${base}${placePath(a.place, home)}${q.size ? `?${q}` : ""}`;
 }
 
 /** One key per item, whatever its view: "s:S1", "f:F2", "whole". */
 export function placeKey(p: Place): string {
   switch (p.kind) {
+    case "guided": return "guided";
     case "whole": return "whole";
     case "story": return `s:${p.sid}`;
     case "finding": return `f:${p.fid}`;

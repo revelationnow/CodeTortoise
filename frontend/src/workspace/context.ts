@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Address, Item, Open, Place, Tab } from "./address";
+import type { Address, Home, Item, Open, Place, Tab } from "./address";
 import type { useSources } from "../board/useSources";
 import type { OutlineView } from "../reading/causes";
 import type { CheckKind } from "../reading/types";
@@ -12,6 +12,10 @@ export interface Folds { rail: boolean }
 /** The workspace as every page and panel sees it: the review's data, the current address and ways to move. */
 export interface Ws {
   base: string;
+  /** The whole change's address in Explore: `base`, or beside a guided read "/r/7/explore". */
+  whole: string;
+  /** What `base` opens. */
+  home: Home;
   data: ReviewData;
   addr: Address;
   screen: Screen;

@@ -3,6 +3,10 @@ import json
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "tests"))
+from scripted_llm import READ_TITLES, read_answer, read_step  # noqa: E402  (the demo's guided read, as the backend's tests have it)
 
 CITES = [f"N{i}" for i in range(1, 80)] + [f"F{i}" for i in range(1, 20)]
 
@@ -187,7 +191,13 @@ def rewrite(user: str) -> dict:
     return out
 
 
+GUIDED = ("Find out why", "Check each claim", "Group the changes", "Explain the batch", "Write the opening of a review")
+UNEXPLAINED = "Leave the engine unexplained."             # in a review's design context: its batch gets no explanation
+
+
 def answer(system: str, user: str) -> dict:
+    if user.startswith(GUIDED):                            # the guided read (spec 2026-12-24-guided-read §7)
+        return {} if UNEXPLAINED in user and read_step(user) == READ_TITLES[-1] else read_answer(system, user)
     if "REWRITE: write " in user:
         return rewrite(user)
     if "CHECKS BY CAUSE (id" in user:
