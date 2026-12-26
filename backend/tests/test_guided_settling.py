@@ -394,6 +394,20 @@ def test_a_post_without_an_answer_says_that_it_may_have_arrived(server, error, w
     assert _shown(server)["posted"] is False
 
 
+@pytest.mark.parametrize("error, warns", [
+    (SwarmNoAnswer("swarm POST: timed out"), True), (SwarmError("swarm POST: HTTP 403"), False)])
+def test_a_swarm_review_made_without_an_answer_may_be_there_too(server, error, warns):
+    server.store._exec("UPDATE review_cls SET status='pending' WHERE cl=105")
+    server.store.set_cl_swarm(1, 105, None)
+
+    def fails(cl, description):
+        raise error
+    server.fake.create_review = fails
+    r = server.owner.post("/api/reviews/1/cls/105/swarm/create")
+    assert r.status_code == 502 and str(error) in r.json()["detail"]
+    assert ("may have been created all the same. Press Refresh before you create another" in r.json()["detail"]) == warns
+
+
 def test_a_long_list_of_what_is_open_is_cut_and_hidden_characters_are_spelled_out(server):
     read = built(server)
     read.headline = "It\u202e turns\nround"

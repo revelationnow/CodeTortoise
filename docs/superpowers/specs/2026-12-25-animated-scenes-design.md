@@ -122,10 +122,10 @@ for people who would rather read. It works on a phone, in the dark theme, and by
 Code turns slots into positions, and checks limits and §5. A scene that fails goes back once. A model that can't read images gets call 2
 without the stills; then only code checks the look, and the build says so.
 
-Scenes have their own allowance, so they never take calls from the chapters: by default 12 calls a review for the ideas (three chapters at
-up to four calls), spent only after a chapter is written, and 20 for the creator's wishes (five to ten). When it is used up the creator is told, and can
-still use, correct a "to confirm" sentence, remove or skip. All calls use the strong model and kept replies, like the guided read. With no
-strong model there are no scenes.
+Scenes have their own allowance, so they never take calls from the chapters: `budget.scenes_per_review` calls a review for the ideas (0 by
+default, which makes none, until a page shows scenes; 12 is enough for three chapters at up to four calls), spent only after a chapter is
+written, and 20 for the creator's wishes (five to ten). When it is used up the creator is told, and can still use, correct a "to confirm"
+sentence, remove or skip. All calls use the strong model and kept replies, like the guided read. With no strong model there are no scenes.
 
 ## 8. Test first
 

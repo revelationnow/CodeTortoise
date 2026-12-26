@@ -69,7 +69,7 @@ it (a rewrite, or the words left showing when a part is unpinned).
 
 A review's owner can give it a **design context**: what the code can't say, such as what the change is for, the
 documents behind it (pasted, from a file, or a link), the conditions that matter (added or left out by hand) and a
-choice of components. It is entered in the review's ⋯ menu ("Design context…") or when starting the review, and saving
+choice of components. It is entered in Explore's ⋯ menu ("Design context…") or when starting the review, and saving
 it runs the design stage again on its own. The AI's opening and the design's parts read it, and so does the next guided
 read; stories, flows and checks never do, so it can't change what is flagged. It holds at most 12 000 characters. The
 server reads a link only from the sites its host lists under `server.design_links` in tortoise.yaml (none by default),
@@ -582,13 +582,15 @@ the AI judges up to `upfront_side_effects` of them and marks one red only when t
 an assumption other code makes, with its reason; **Explain** in a side effect's `Explain ▾` menu judges it too. With
 `without_ai: full` and no AI, they stay neutral, marked "not yet assessed".
 
-When a review runs, the AI writes the change summary and the first `upfront_flows` flow narratives, and after the run
-the [guided read](#guided-read). Most else is written when someone asks, once, and shown to everyone: **Explain** in a
-flow's or a finding's `Explain ▾` menu, **Summarise** in a changed file's `Summarise ▾` menu. Type `@tortoise` in any
-comment (the `@` menu offers it), or pick **Ask a question…** in one of those menus, to ask the AI about that thread or
-item; it reads the functions, callers, declarations and files it needs from this review and the workspace, in up to
-`per_mention` rounds, and answers in the thread with what it read. The whole answer counts as one AI call; the owner can
-change the rounds per review in the AI usage panel.
+When a review runs, `llm` also writes the change summary, up to `upfront_flows` flow narratives, up to `upfront_stories`
+story titles with their summaries, up to `upfront_findings` explanations of high findings, and an account of each story
+about behaviour. With `llm.strong`, that model forms the stories, judges their findings, and writes the thread text, the
+introduction and the design text. The [guided read](#guided-read) comes after the run. The rest is written when someone
+asks, once, and shown to everyone: **Explain** in a flow's or a finding's `Explain ▾` menu, **Summarise** in a changed
+file's `Summarise ▾` menu. Type `@tortoise` in any comment (the `@` menu offers it), or pick **Ask a question…** in one
+of those menus, to ask the AI about that thread or item; it reads the functions, callers, declarations and files it
+needs from this review and the workspace, in up to `per_mention` rounds, and answers in the thread with what it read.
+The whole answer counts as one AI call; the owner can change the rounds per review in the AI usage panel.
 
 Every call is recorded and checked against `llm.budget` before it is made. On the review page, **AI calls used · 57 of
 200** in the `⋯` menu opens the review's usage (by person, by purpose, every call); the owner raises the review's budget
@@ -605,7 +607,7 @@ or who noticed) the chapter says too, with what the change's creator would be as
 The server makes one in the background after each run of a review with AI. `analysis.guided_read: false` turns that off:
 nothing more is sent for it, and from their next run reviews open on Explore. When it fails, or a batch gets no
 explanation, the page says so and the owner can **Try again**. Without a model there is none, and a review opens on its
-Changes page.
+Changes page, or on Explore with `analysis.without_ai: full`.
 
 **Animated scenes** are off by default, and no page shows them yet, so leave them off. A number in
 `llm.budget.scenes_per_review` has `llm.strong` draw some after each guided read, until three chapters have one, at up
@@ -651,9 +653,9 @@ llm:
 
 Set `swarm.url`. When the owner signs in, CodeTortoise can read the Swarm review attached to each CL, create a Swarm
 review for a shelved CL, and post a summary comment with a link back to the review. The owner reads the text before it
-is sent, and is asked again when a summary already went to that Swarm review. When Swarm doesn't answer in time the
-comment may have arrived all the same: look there before you post again. Swarm is never required: if it is down or the
-owner hasn't signed in, reviews still run.
+is sent, and is asked again when this review's summary already went to that Swarm review. When Swarm doesn't answer in
+time the comment may have arrived, or the review may have been made, all the same: look there before you try again.
+Swarm is never required: if it is down or the owner hasn't signed in, reviews still run.
 
 ## Running it as a service
 

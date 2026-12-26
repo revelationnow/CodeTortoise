@@ -4,9 +4,10 @@ import { spell } from "../guided/text";
 
 /** "Post summary link" (R27): shows the text the server would send and where to, both from its answer, and sends that text there or nothing.
  * When either changed in the meantime the owner reads the new one; when a summary went there before, it asks in the same place. `swarm`: the review
- * as the page knows it, which may be out of date; `children`: beside the button. */
+ * as the page knows it, which may be out of date, or null where the changelist has none, or none any more: then only what a press was answered
+ * is left. `children`: beside the button. */
 export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
-  { reviewId: number; cl: number; swarm: SwarmInfo; onPosted: () => void; children?: ReactNode }) {
+  { reviewId: number; cl: number; swarm: SwarmInfo | null; onPosted: () => void; children?: ReactNode }) {
   const [shown, setShown] = useState<{ now: SwarmSummary; was?: SwarmSummary } | null>(null), [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; failed?: boolean } | null>(null);
   const start = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null), open = shown !== null;
@@ -22,7 +23,7 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
   };
   const show = async () => setShown({ now: await api.swarmSummary(reviewId, cl) });
   const close = () => {
-    if (shown && shown.now.swarm !== swarm.id) onPosted();                    // the page's own is out of date
+    if (shown && shown.now.swarm !== swarm?.id) onPosted();                    // the page's own is out of date
     setShown(null);
     setSaid(null);
     start.current?.focus();
@@ -40,6 +41,8 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
     setSaid({ text: "Summary link posted to Swarm" });
     onPosted();
   };
+  const answer = said && <p className={said.failed ? "error" : "ok"} role={said.failed ? "alert" : "status"}>{said.text}</p>;
+  if (!swarm) return answer && <div className="sw-post">{answer}</div>;
   return (
     <div className="sw-post">
       <div className="sw-row"><button type="button" ref={start} aria-disabled={busy || undefined} onClick={() => run(show, "The summary could not be loaded.")}>Post summary link</button>{!shown && children}</div>
@@ -56,7 +59,7 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
           </div>
         </div>
       )}
-      {said && <p className={said.failed ? "error" : "ok"} role={said.failed ? "alert" : "status"}>{said.text}</p>}
+      {answer}
     </div>
   );
 }
@@ -87,7 +90,7 @@ export default function SwarmPanel({ reviewId, row, isOwner, onChange }:
                                                                              "The Swarm review could not be created.")}>Create review</button>}
         </p>
       )}
-      {isOwner && row.swarm && <PostSummary reviewId={reviewId} cl={cl} swarm={row.swarm} onPosted={onChange} />}
+      {isOwner && <PostSummary reviewId={reviewId} cl={cl} swarm={row.swarm} onPosted={onChange} />}
     </section>
   );
 }

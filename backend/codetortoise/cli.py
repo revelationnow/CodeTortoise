@@ -303,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--runs", type=int, default=3)
     s.set_defaults(fn=cmd_stories_check)
     s = sub.add_parser("guided-read", help="explain a finished review: its changes in batches, a chapter for each, and an "
-                                           "opening (a trial: --out writes it as a page to read and judge)")
+                                           "opening (--out writes it as a page to read and judge)")
     s.add_argument("--config", required=True)
     s.add_argument("--workspace", help="the workspace's name (default: the review's)")
     s.add_argument("review", type=int)

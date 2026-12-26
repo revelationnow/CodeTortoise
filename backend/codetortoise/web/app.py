@@ -1175,6 +1175,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             raise HTTPException(409, "CL already has a Swarm review")
         try:
             data = swarm_client(a).create_review(cl, row.get("description") or f"CL {cl}")
+        except SwarmNoAnswer as e:
+            raise HTTPException(502, "No answer came from Swarm, so the review may have been created all the same. "
+                                     f"Press Refresh before you create another. ({e})") from e
         except SwarmError as e:
             raise HTTPException(502, str(e)) from e
         store.set_cl_swarm(rid, cl, data)

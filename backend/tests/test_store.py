@@ -102,10 +102,12 @@ def test_sign_ins_from_before_per_server_sign_in_end(tmp_path):
 
 def test_swarm_posts_and_kv(store):
     store.record_swarm_post(1, 7, "summary", "99", 42)
-    assert [(p["swarm_id"], p["swarm_review"]) for p in store.swarm_posts(1, 7)] == [("99", "42")]
+    assert [(p["kind"], p["swarm_id"]) for p in store.swarm_posts(1, 7)] == [("summary", "99")]
     assert store.summary_posted(1, 42) and not store.summary_posted(1, 43) and not store.summary_posted(2, 42)
     store.record_swarm_post(1, 7, "create", "43", 43)
     assert not store.summary_posted(1, 43)                          # a review that was made has no summary yet
+    store.record_swarm_post(1, 7, "summary", "100", "42")           # a second one there
+    assert store.summary_posted(1, 42) and len(store.swarm_posts(1, 7)) == 3
     store.kv_put("x", {"a": 1})
     assert store.kv_get("x") == {"a": 1} and store.kv_get("y") is None
 
@@ -127,26 +129,64 @@ def test_an_existing_database_gains_ai_meta(tmp_path):
     assert s.set_ai_reply(c["id"], "x", {"pending": False})["ai_meta"] == {"pending": False}
 
 
-def test_an_older_summary_counts_for_the_swarm_review_its_changelist_had_at_the_upgrade(tmp_path):
-    db = tmp_path / "old.db"
+OLD_POST = "INSERT INTO swarm_posts VALUES(?,?,?,?,'2026-12-01')"       # word for word what the version before sends
+
+
+def _from_before(db, extra=""):
+    """A database as versions before the Swarm review's number was kept left it, with `extra` columns; its review."""
     s = Store(db)
     rid = s.create_review("old", "owner", [101, 102, 103])
     s.set_cl_swarm(rid, 101, {"id": 42})
     s.set_cl_swarm(rid, 103, {"id": 44})
     s._db.close()
-    with sqlite3.connect(db) as raw:                          # the table as databases made before had it
+    with sqlite3.connect(db) as raw:
         raw.execute("DROP TABLE swarm_posts")
-        raw.execute("CREATE TABLE swarm_posts(review_id INTEGER, cl INTEGER, kind TEXT, swarm_id TEXT, posted_at TEXT)")
-        raw.executemany("INSERT INTO swarm_posts VALUES(?,?,?,?,'2026-12-01')",
-                        [(rid, 101, "summary", "c1"), (rid, 102, "summary", "c2"), (rid, 103, "create", "43")])
+        raw.execute("DROP TABLE IF EXISTS swarm_summaries")
+        raw.execute(f"CREATE TABLE swarm_posts(review_id INTEGER, cl INTEGER, kind TEXT, swarm_id TEXT, posted_at TEXT{extra})")
+    return rid
+
+
+def test_an_older_summary_counts_for_the_swarm_review_its_changelist_had_at_the_upgrade(tmp_path):
+    db = tmp_path / "old.db"
+    rid = _from_before(db)
+    with sqlite3.connect(db) as raw:
+        raw.executemany(OLD_POST, [(rid, 101, "summary", "c1"), (rid, 101, "summary", "c3"), (rid, 102, "summary", "c2"),
+                                   (rid, 103, "create", "44")])
     s = Store(db)
-    assert [s.swarm_posts(rid, cl)[0]["swarm_review"] for cl in (101, 102, 103)] == ["42", None, "43"]
-    assert s.summary_posted(rid, 42) and not s.summary_posted(rid, 43)
+    assert s.summary_posted(rid, 42) and not s.summary_posted(rid, 44)
+    assert [len(s.swarm_posts(rid, cl)) for cl in (101, 102, 103)] == [2, 1, 1]
     s.set_cl_swarm(rid, 101, {"id": 99})
     s.set_cl_swarm(rid, 102, {"id": 99})
     s._db.close()
     s = Store(db)                                             # a later start guesses nothing anew
     assert s.summary_posted(rid, 42) and not s.summary_posted(rid, 99)
+
+
+def test_the_version_before_can_still_record_a_post(tmp_path):
+    """D1: it does so after the comment went to Swarm, so an insert that fails makes each retry post another copy."""
+    for name, upgraded in (("new.db", False), ("old.db", True)):
+        db = tmp_path / name
+        if upgraded:
+            _from_before(db)
+        s = Store(db)
+        s.record_swarm_post(1, 101, "summary", "c1", 42)
+        s._db.close()
+        with sqlite3.connect(db) as raw:
+            raw.execute(OLD_POST, (1, 101, "summary", "c2"))
+        assert [p["swarm_id"] for p in Store(db).swarm_posts(1, 101)] == ["c1", "c2"]
+
+
+def test_a_database_with_the_sixth_column_opens_and_posts(tmp_path):
+    """As one version, never released, left it: it knows where each summary went."""
+    db = tmp_path / "six.db"
+    rid = _from_before(db, ", swarm_review TEXT")
+    with sqlite3.connect(db) as raw:
+        raw.executemany("INSERT INTO swarm_posts VALUES(?,?,?,?,'2026-12-20',?)",
+                        [(rid, 101, "summary", "c1", "41"), (rid, 102, "summary", "c2", None), (rid, 103, "create", "44", "44")])
+    s = Store(db)
+    assert s.summary_posted(rid, 41) and not s.summary_posted(rid, 42) and not s.summary_posted(rid, 44)
+    s.record_swarm_post(rid, 101, "summary", "c4", 42)
+    assert s.summary_posted(rid, 42) and [p["swarm_id"] for p in s.swarm_posts(rid, 101)] == ["c1", "c4"]
 
 
 def test_check_marks_are_per_review_shared_and_pruned_to_the_keys_found_again(store):

@@ -70,16 +70,17 @@ const SHORT = 120;
 /** The start of a comment, on one line. */
 const short = (body: string) => { const t = spell(body.replace(/\s+/g, " ").trim()); return t.length > SHORT ? `${t.slice(0, SHORT - 1)}…` : t; };
 
-/** The owner's "Post summary link", one for each Swarm review the changelists have. */
+/** The owner's "Post summary link", one for each Swarm review the changelists have; for a changelist without one, nothing but why its
+ * button went, if it was there. */
 function Post() {
   const { data } = useWs(), me = useViewer();
-  const { cls } = data.detail!, reviews = cls.filter((c, i) => c.swarm && cls.findIndex((x) => x.swarm?.id === c.swarm!.id) === i);
-  if (!me?.is_owner || !reviews.length) return null;
+  const { cls } = data.detail!, reviews = cls.filter((c, i) => !c.swarm || cls.findIndex((x) => x.swarm?.id === c.swarm!.id) === i);
+  if (!me?.is_owner) return null;
   return (
     <div className="gd-post">
       {reviews.map((c) => (
-        <PostSummary key={c.cl} reviewId={data.id} cl={c.cl} swarm={c.swarm!} onPosted={() => void data.loadDetail()}>
-          <span className="muted">Shows you the headline and what is still open, to post to Swarm review #{c.swarm!.id}.</span>
+        <PostSummary key={c.cl} reviewId={data.id} cl={c.cl} swarm={c.swarm ?? null} onPosted={() => void data.loadDetail()}>
+          <span className="muted">Shows you the headline and what is still open, to post to Swarm review #{c.swarm?.id}.</span>
         </PostSummary>
       ))}
     </div>

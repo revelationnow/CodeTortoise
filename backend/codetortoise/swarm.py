@@ -9,7 +9,7 @@ class SwarmError(RuntimeError):
 
 
 class SwarmNoAnswer(SwarmError):
-    """The request went out and no answer to it came back: Swarm may have done what it asked."""
+    """The request went out and no answer to it came back, or none that can be read: Swarm may have done what it asked."""
 
 
 # what breaks once a request is on its way; one that never connected can't have arrived
@@ -42,7 +42,13 @@ class SwarmClient:
         if r.status_code >= 400:
             said = f"swarm {method} {path}: HTTP {r.status_code} {r.text[:300]}"
             raise (SwarmNoAnswer if r.status_code == 504 else SwarmError)(said)       # 504: a proxy waited for it in vain
-        return r.json()
+        try:
+            answer = r.json()
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict):                   # a sign-in page, or nothing: what was asked may be done all the same
+            raise SwarmNoAnswer(f"swarm {method} {path}: HTTP {r.status_code} with an answer that can't be read")
+        return answer
 
     def get_review_for_change(self, cl: int) -> dict | None:
         data = self._req("GET", "/api/v9/reviews", params={"change[]": cl, "max": 1})

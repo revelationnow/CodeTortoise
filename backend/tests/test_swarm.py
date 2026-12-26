@@ -62,3 +62,11 @@ def test_a_request_that_may_have_arrived_is_told_from_one_that_did_not(broke, ma
     with pytest.raises(SwarmError) as e:
         client(handler).post_comment(42, "hello")
     assert isinstance(e.value, SwarmNoAnswer) == may_have_arrived
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(200, text="<html>Please sign in</html>"), httpx.Response(201, text=""), httpx.Response(200, json=["ok"])])
+def test_an_answer_that_cannot_be_read_leaves_open_what_swarm_did(answer):
+    for ask in (lambda c: c.post_comment(42, "hello"), lambda c: c.create_review(1, "x")):
+        with pytest.raises(SwarmNoAnswer, match="/api/v9/"):
+            ask(client(lambda r: answer))

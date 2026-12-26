@@ -1018,7 +1018,15 @@ for (const at of ["opened", "posted"])
     await (at === "posted" ? summary(page).getByRole("button", { name: "Post", exact: true }) : start).click();
     await expect(start).toHaveCount(0);
     await expect(summary(page)).toHaveCount(0);
+    await expect(page.locator(".gd-post").getByRole("alert")).toHaveText("CL has no Swarm review");        // why, where the button was
     await expect(headline(page)).toBeVisible();
+    lost = false;
+    await page.goto(`${base}/cl/101`);
+    await expect(start).toBeVisible();
+    lost = true;
+    await start.click();
+    await expect(start).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Swarm", exact: true }).getByRole("alert")).toHaveText("CL has no Swarm review");
   });
 
 test("the end lists what Explore counts by default, and the two findings no model has judged", async ({ page }) => {
