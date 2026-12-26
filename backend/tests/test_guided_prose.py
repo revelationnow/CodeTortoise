@@ -151,10 +151,10 @@ def facts(split, demo):  # noqa: F811
 
 
 def _say(facts, batch, slot, text, join=None, cites=None):
-    """What is wrong with one sentence, citing every fact or only `cites`: whether it is refused, given its limit, or a slip
-    of style."""
+    """What is wrong with one sentence, citing every fact but people's words, or only `cites`: whether it is refused, given its
+    limit, or a slip of style."""
     f, asked = facts[batch]
-    said = {"text": text, "cites": sorted(cites or asked.ids)}
+    said = {"text": text, "cites": sorted(cites or (i for i in asked.ids if i[0] != "D"))}
     if slot == "connection":
         cause, place, verdict = join
         out = {"connections": [{**said, "cause": cause, "place": next(p.id for p in f.places if p.label == place),

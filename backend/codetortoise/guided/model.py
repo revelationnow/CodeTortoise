@@ -91,7 +91,7 @@ class ClReasons(BaseModel):
 class Said(BaseModel):
     """One to four sentences, with the ids of the facts they rest on."""
     text: str
-    cites: list[str] = Field(default_factory=list)         # C, E, L, A, K or D ids of the chapter's facts
+    cites: list[str] = Field(default_factory=list)         # C, H, E, L, A, K or D ids of the chapter's facts
     checks: list[str] = Field(default_factory=list)        # under "Not known": keys of the checks this stands for
 
 
@@ -113,6 +113,19 @@ class Question(BaseModel):
     cites: list[str] = Field(default_factory=list)
 
 
+class Dispute(BaseModel):
+    """Something the author says of the code that the code shown contradicts. It is asked of the author, not judged."""
+    quote: str                        # the author's own words, on one line
+    text: str                         # what the code shows
+    cites: list[str] = Field(default_factory=list)
+
+    def asks(self) -> str:
+        return f"The change's message says “{self.quote}”. {self.text} {STILL_RIGHT}"
+
+
+STILL_RIGHT = "Is the message still right?"
+
+
 class Also(BaseModel):
     """An open check that no connection or question names. Of one in `Chapter.untested`, `text` is the function."""
     check: str                        # its key
@@ -131,7 +144,8 @@ class More(BaseModel):
 
 class Snippet(BaseModel):
     """Consecutive lines of one side of a file."""
-    id: str                           # "C1" for the batch's own code; a place's id for the lines round it
+    id: str                           # "C1" for the batch's own code; a place's id for the lines round it; "H1" for
+                                      # code behind the change, where several snippets of one function share it
     path: str
     side: Literal["before", "after"]
     first: int
@@ -146,6 +160,7 @@ class Chapter(BaseModel):
     """One batch explained. The model wrote the texts and picked the ids; everything else is cut and counted by code."""
     batch: str
     why: list[Reason] = Field(default_factory=list)        # §5.6, by code: those of its changelists' parts in the batch
+    disputes: list[Dispute] = Field(default_factory=list)  # shown near `why`
     before: Said | None = None
     now: Said | None = None
     connections: list[Connection] = Field(default_factory=list)
@@ -160,6 +175,7 @@ class Chapter(BaseModel):
     causes: list[Cause] = Field(default_factory=list)
     places: list[Place] = Field(default_factory=list)
     snippets: list[Snippet] = Field(default_factory=list)  # the batch's code, then the lines round each place
+    behind: list[Snippet] = Field(default_factory=list)    # code the batch leaves alone (H), as far as a text cites it
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
     lost: list[Literal["before", "now"]] = Field(default_factory=list)       # those that were cut short, or dropped whole
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"

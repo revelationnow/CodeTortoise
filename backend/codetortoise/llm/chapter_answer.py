@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
 from codetortoise.guided.facts import ChapterFacts, function_of
-from codetortoise.guided.model import Also, Chapter, Connection, More, Question, Said
+from codetortoise.guided.model import Also, Chapter, Connection, Dispute, More, Question, Said
 from codetortoise.guided.places import Cause, Place
 from codetortoise.llm.chapter_prompt import Asked, check_ids, flat, label_of
 from codetortoise.llm.chapter_words import (
@@ -44,18 +44,19 @@ from codetortoise.llm.style import check_style, internal_words, is_about_prompt
 from codetortoise.reading import Check
 
 MAX_CONNECTIONS = 4
+MAX_DISPUTES = 2
 MAX_QUESTIONS = 3
 MAX_TO_CHECK = 2
 MAX_UNKNOWN = 2
 NOW_WORDS = 25                        # in a sentence of "now"
-SENTENCES = {"before": 4, "now": 4, "connection": 3, "question": 2, "to_check": 2, "unknown": 2, "headline": 1, "whole": 4,
-             "system": 2, "pass": 1}
+SENTENCES = {"before": 4, "now": 4, "connection": 3, "dispute": 2, "question": 2, "to_check": 2, "unknown": 2, "headline": 1,
+             "whole": 4, "system": 2, "pass": 1}
 VERDICTS = ("copes", "ignores", "side_effect", "unclear")
 QUOTED_WORDS = 3                      # a quotation of this many words has to be one
 _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
 MAY_LOSE = ("before", "now", "connection", "whole")     # texts that may be cut short: they still tell something
-Slot = Literal["before", "now", "connection", "question", "to_check", "unknown", "headline", "whole", "system", "pass"]
+Slot = Literal["before", "now", "connection", "dispute", "question", "to_check", "unknown", "headline", "whole", "system", "pass"]
 
 
 # ------------------------------------------------------------------ the answer
@@ -96,6 +97,14 @@ class _Connection(Statement):
         return self.cause, self.place
 
 
+class _Dispute(Statement):
+    quote: Text = ""
+
+    @property
+    def key(self) -> tuple:
+        return (self.quote,)
+
+
 class _Question(Statement):
     checks: Ids = Field(default_factory=list)
 
@@ -113,6 +122,7 @@ class Answer(BaseModel):
     before: Annotated[Statement | None, BeforeValidator(statement)] = None
     now: Annotated[Statement | None, BeforeValidator(statement)] = None
     connections: Annotated[list[_Connection], BeforeValidator(statements)] = Field(default_factory=list)
+    disputes: Annotated[list[_Dispute], BeforeValidator(statements)] = Field(default_factory=list)
     questions: Annotated[list[_Question], BeforeValidator(statements)] = Field(default_factory=list)
     to_check: Annotated[list[Statement], BeforeValidator(statements)] = Field(default_factory=list)
     unknown: Annotated[list[Statement], BeforeValidator(statements)] = Field(default_factory=list)
@@ -287,8 +297,8 @@ class Checker:
             if said is None and slot == "before" and adds:
                 continue                                   # nothing old is changed: there may be nothing to tell
             found.append(Piece(slot, slot, said if said is not None and said.text else None))
-        for slot, items in (("connection", out.connections), ("question", out.questions), ("to_check", out.to_check),
-                            ("unknown", out.unknown)):
+        for slot, items in (("connection", out.connections), ("dispute", out.disputes), ("question", out.questions),
+                            ("to_check", out.to_check), ("unknown", out.unknown)):
             found += [Piece(slot, f"{slot} {i}", said) for i, said in enumerate(items, 1)]
         seen: set[tuple] = set()
         for p in found:
@@ -298,6 +308,10 @@ class Checker:
             if p.slot == "connection" and p.rank < 3:
                 if p.same in seen:
                     self.wrong(p, "joins the same effect and place as another connection")
+                seen.add(p.same)
+            if p.slot == "dispute" and p.rank < 3:
+                if p.same in seen:
+                    self.wrong(p, "quotes the same words as another dispute")
                 seen.add(p.same)
         return found
 
@@ -319,10 +333,32 @@ class Checker:
             self.wrong(p, "cites nothing")
         if p.slot in ("before", "now") and said.cites and all(i[0] in "KD" for i in said.cites):
             self.wrong(p, "cites only open checks and people's words, which prove nothing")
+        elif p.slot in ("before", "now", "connection") and any(i[0] == "D" for i in said.cites) \
+                and not _AS_THEIRS.search(mask(said.text)):
+            self.wrong(p, 'rests on what a person says (D) and tells it as a fact: write "The author says …", or, when the code '
+                          "shows it, cite the code alone")
         if slip := gap_slip(said.text) if p.slot == "unknown" else check_slip(said.text) if p.slot == "to_check" else "":
             self.wrong(p, slip)
+        if isinstance(said, _Dispute):
+            self.dispute(p, said)
         cause = self.connection(p, said) if isinstance(said, _Connection) else None
         self.prose(p, cause)
+
+    def dispute(self, p: Piece, said: _Dispute) -> None:
+        """The quoted words are the author's, and a cited line of code names something they or the sentence speak of."""
+        quote = _spaced(said.quote).strip("\"“”")
+        if not quote or not any(quote in _spaced(c.author_text) for c in self.facts.batch.cls):
+            self.wrong(p, 'has a "quote" that isn\'t in an author\'s description in those words')
+        elif len(re.findall(r"\w+", quote)) < QUOTED_WORDS:
+            self.wrong(p, 'has a "quote" too short to say anything')
+        p.said = said.model_copy(update={"quote": quote})
+        names = {w for text in (quote, said.text) for c in (*code_in(text), *_JOINED.findall(_CODE.sub(" ", text)),
+                                                            *re.findall(r"\w+(?=\()", text)) for w in re.findall(r"[^\W\d]\w*", c)}
+        cited = [row for s in (*self.facts.code, *self.facts.around, *self.facts.behind) if s.id in said.cites for row in s.rows]
+        if not cited:
+            self.wrong(p, "cites no code (C, H or L) that shows it")
+        elif not names.intersection(w for row in cited for w in re.findall(r"\w+", row)):
+            self.wrong(p, "cites code that names nothing the quote or the sentence speaks of")
 
     def prose(self, p: Piece, cause: Cause | None = None) -> None:
         """What holds for any text a reader sees: its words, its style, and what each sentence claims."""
@@ -559,6 +595,14 @@ def not_known(cause: Cause, place: Place) -> bool:
 _VOID = re.compile(r"\bvoid(?:\s+\w+)*?\s+[\w:~]+\s*\(")            # `void f(`, not `void *f(`
 
 
+# "The author says it keeps the tag", "By the description, …"
+_AS_THEIRS = re.compile(r"\b(?:authors?|owner|description)\b", re.I)
+
+
+def _spaced(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _returned(code: str) -> str:
     """What a `return` gives back."""
     return re.sub(r"^return\b\s*|\s*;$", "", " ".join(code.split()))
@@ -635,6 +679,11 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             ch.connections.append(Connection(
                 cause=s.cause, place=s.place, verdict=s.verdict, text=text, cites=cites, cut=bool(p.cut),
                 checks=[k.key for k in named if _explains(k, cause, place, facts.place(place.via))]))
+        elif p.slot == "dispute":
+            if len(ch.disputes) == MAX_DISPUTES:
+                ch.dropped.append(f"{p.name}: past the first {MAX_DISPUTES}")
+                continue
+            ch.disputes.append(Dispute(quote=s.quote, text=text, cites=cites))
         elif p.slot == "question":
             if len(ch.questions) == MAX_QUESTIONS:
                 ch.dropped.append(f"{p.name}: past the first {MAX_QUESTIONS}")
@@ -650,6 +699,9 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             ch.dropped.append(p.cut)
         said += 1
     ch.source = "model" if said else "none"
+    cited = {i for part in (ch.before, ch.now, *ch.connections, *ch.disputes, *ch.questions, *ch.to_check, *ch.unknown) if part
+             for i in part.cites}
+    ch.behind = [s for s in facts.behind if s.id in cited]
     ch.unknown += [Said(text=k.text, checks=[k.key]) for k in facts.unknown if k.kind != "untested"]
     ch.untested = [Also(check=k.key, kind=k.kind, text=function_of(k), path=k.path, line=k.line) for k in facts.unknown
                    if k.kind == "untested"]

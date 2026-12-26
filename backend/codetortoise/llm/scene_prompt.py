@@ -151,28 +151,36 @@ CODE_SAYS = ('the lines shown do this, in this order, with these values, reckone
              'may also tell what is plainly seen as their result, as in a scene about a lift: "Floor 5 called first, so the '
              'lift climbs past floors 2 and 4". A closing step that says what came of the lines shown is "code" as well')
 FIELD_SAYS = ("how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's "
-              "text says it")
+              "text says it; or what only the author says of how the code behaves")
 CHOSEN = 'inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name'
-COUNTS = 'A value that only keeps count of what the picture shows, and has no name in the code, is "illustration".'
+COUNTS = ('A value that only keeps count of what the picture shows, and has no name in the code, is "illustration". Its name says '
+          'exactly what it counts, so narrowly that nothing outside the picture belongs to it: "calls from floor 2", not "calls in '
+          'the queue". Or a step or the pitch says what is left out.')
+CLAIM = ("What an author says about how the code behaves is a claim, not a fact. Hold it against the code below, the background "
+         "code (H) too. A scene never acts out a situation that this code rules out. A step or value that rests on a claim which "
+         'the code doesn\'t settle is "field", not "code", and the claim stands under "confirm".')
 NO_LINE = "A step from the code in which no line starts to run may only say what came of lines that have run in this act."
 ASKED_FOR = ("A call that queues, sends, posts, schedules or starts something has only asked for it. Say that it was asked for or "
              "queued, never that it is done, unless a line shown waits for the result. If the order in which the other side gets "
              'to it matters, say so under "confirm".')
 
-UNSEEN = ("A function whose code isn't shown below does what its name and the author's words say, unless something below speaks "
-          "against it. That it isn't shown is no reason for doubt, but nobody can claim anything about its inner workings.")
+UNSEEN = ("A function whose code isn't shown below does what its name says, unless something below speaks against it. That it "
+          "isn't shown is no reason for doubt, but nobody can claim anything about its inner workings; what the author says of "
+          "them is a claim.")
 
 # how to read the change itself, for both
-GIVEN = """Numbered lines after a C or L heading are code: "+" marks a line that this change adds, "-" one that it removes, \
+GIVEN = """Numbered lines after a C, H or L heading are code: "+" marks a line that this change adds, "-" one that it removes, \
 and "~" one that another change of the same review adds or removes. "NEW" and "OLD" say whose numbers they are. L is code \
-round it, which shows who uses it. E lists what the change does that other code can notice, and A what is known for certain."""
+round it, which shows who uses it, and H is background code from anywhere, which it leaves alone. \
+E lists what the change does that other code can notice, and A what is known for certain."""
 
 SCENE = f"""WHAT TO DRAW
 1. Draw the thing itself, in its own field. Ask what this code is for, and what people in that field would draw on a whiteboard \
 to explain the fault to a colleague. Those are your things, with the names that field uses. Don't draw functions that call each \
 other, boxes named after files, or a diagram of its ifs and loops: the code already runs beside your picture.
 2. Find one situation in which the change matters, the smallest that shows it: 3 items, not 20. It must be able to happen: in \
-the old code, no check in a caller shown below keeps it from getting there, unless that check is what the change repairs. Go \
+the old code, no check in a caller shown below keeps it from getting there, unless that check is what the change repairs, and no \
+code below undoes the fault before it does harm. Go \
 through it in the old code, line by line, with real values, until it goes wrong; then in the new code. If nothing goes wrong in \
 the old code, take another situation. If the change repairs nothing, show what one had to do without.
 3. Both acts, Before and Now, show that same situation: the same things with the same ids in the same places, the same start, the \
@@ -191,18 +199,18 @@ a long way.
 thread, story, piece, flow or part, unless the code or the author does.
 
 WHAT IS TRUE, AND WHO SAYS SO
-Each step and value has a "source", which the reader sees. A scene that is pretty and wrong is worse than none.
+Each step and value has a "source", which the reader sees. A scene that is pretty and wrong is worse than none. {CLAIM}
 - "code": {CODE_SAYS}. A second reader will check every word of the sentence against the lines. {UNSEEN} \
 {ASKED_FOR} As a rule at least 1 line starts to run in a step from the code; one that is still lit from the step before doesn't \
 count. {NO_LINE} A value from the code names what holds it in "code".
 - "field": {FIELD_SAYS}. The code doesn't, so the change's creator is asked: write each such claim in "confirm" \
-too, as a full sentence that one can answer with yes or no. Never pass off something about the code as "field": \
-look, or leave it out.
+too, as a full sentence that one can answer with yes or no. Never pass off something that the code below settles as \
+"field": look, or leave it out.
 - "illustration": {CHOSEN}. {COUNTS} Nothing else may be made up. Don't say who is affected, how many, or how often, as if it were \
 known.
 There are no other sources, and beyond that no sentence mixes 2: tell what the picture has shown and what that means in the \
 world in 2 steps, or leave 1 out.
-In "confirm" stand {check.CONFIRM[0]} to {check.CONFIRM[1]} sentences: what the scene relies on and the code doesn't say.
+In "confirm" stands what the scene relies on and the code doesn't say.
 
 THE FORMAT
 A scene is JSON. It names places, never pixels. Leave out a field marked ? where the value given here is right. There are no \
@@ -238,6 +246,7 @@ next with the same name. "code" is its name in the code.
 Excerpt: {{"path", "old": [first, last] or null, "new": [first, last] or null}}. The lines shown, as a diff of the 2 ranges.
 
 LIMITS. A program checks each one, and a scene that breaks any goes back.
+- "confirm" has {check.CONFIRM[0]} to {check.CONFIRM[1]} sentences, and no 2 are the same.
 - Time: an act lasts at most {check.SECONDS} seconds and has {check.STEPS[0]} to {check.STEPS[1]} steps. Something moves in it. \
 No move, run or value goes past the end of its step. 2 moves of one kind on one thing neither overlap nor start together (a move \
 takes 0.6 seconds when you don't say).
@@ -335,7 +344,7 @@ def files_of(facts: ChapterFacts) -> Files:
     out = Files({}, {}, {})
     for path, (old, new) in facts.texts.items():
         shown: dict[str, set[int]] = {"before": set(), "after": set()}
-        for s in (*facts.code, *facts.around, *facts.fuller):
+        for s in (*facts.code, *facts.around, *facts.fuller, *facts.behind):
             if s.path == path:
                 shown[s.side].update(range(s.first, s.first + len(s.rows)))
         same = [(a, b) for a, b in pairs(old, new) if a in shown["before"] or b in shown["after"]]
@@ -375,7 +384,7 @@ def about_change(facts: ChapterFacts, files: Files, ask: str, rest: str, limit: 
 def prompt(facts: ChapterFacts, files: Files, chapter: Chapter, limit: int = LIMIT) -> str:
     """What is asked for a chapter's first scenes."""
     texts = [*([chapter.before.text] if chapter.before else []), *([chapter.now.text] if chapter.now else []),
-             *(c.text for c in chapter.connections)]
+             *(c.text for c in chapter.connections), *(d.asks() for d in chapter.disputes)]
     return about_change(facts, files, ASK, "\n".join(["THE PAGE ALREADY TELLS IT IN THESE WORDS. A scene has to show more:",
                                                  *([f"> {flat(t, SAID)}" for t in texts] or ["nothing yet"]), "",
                                                  f"Now reply with the JSON object: {_SCENES}"]), limit)

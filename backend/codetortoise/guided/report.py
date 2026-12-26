@@ -19,10 +19,12 @@ from codetortoise.guided.gaps import Gap, gaps
 from codetortoise.guided.model import (
     ASKED,
     KIND_TOLD,
+    STILL_RIGHT,
     Also,
     Batch,
     Chapter,
     Connection,
+    Dispute,
     GuidedRead,
     Question,
     Reason,
@@ -631,6 +633,7 @@ class _Chapter:
                 out.append(f"<li><b>{KIND_TOLD[kind]}</b>{said}</li>")
             return f'<ul class="reasons">{"".join(out)}</ul>' if out else ""
         people, code = ([r for r in self.ch.why if (r.source == "code") is c] for c in (False, True))
+        said = "".join(map(self.disputed, self.ch.disputes))
         open_, asked, seen = "", 0, set()
         for g in self.gaps:
             open_ += f"<p><b>{_e(g.text)}</b></p>" if g.text else ""
@@ -640,8 +643,15 @@ class _Chapter:
                 seen.add(q.text)
         if asked > ASKS:
             open_ += f'<p class="s muted">and {_many(asked - ASKS, "more question")}, listed near the top of this page</p>'
-        out = rows(people) + open_ + (f"<h4>Inferred from the code</h4>{rows(code)}" if code else "")
+        out = rows(people) + said + open_ + (f"<h4>Inferred from the code</h4>{rows(code)}" if code else "")
         return f'<div class="exists"><h3>Why this change exists</h3>{out}</div>' if out else ""
+
+    def disputed(self, d: Dispute) -> str:
+        """What the author says and the code contradicts, as a question to them, with the code."""
+        cited = [s for s in (*self.ch.behind, *self.ch.snippets) if s.id in d.cites]
+        code = "".join(_fold("fold", _where(s.path, s.first), _code(self.lines.rows(s))) for s in cited)
+        return (f'<div class="ask"><p class="quote">The change\'s message says “{_e(d.quote)}”.</p>'
+                f'<p class="ai">{_prose(d.text)}</p><p>{STILL_RIGHT}</p>{code}</div>')
 
     def told(self) -> str:
         """Before and now, what the later changelists rewrote, and what the text was written without."""
@@ -725,6 +735,7 @@ class _Chapter:
             ch.rewritten, ch.left_out, *([ch.lost] if ch.lost else []),
             *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
             *([[(r.kind, r.text, r.quote, r.source) for r in ch.why]] if ch.why else []),
+            *([[(d.quote, d.text) for d in ch.disputes]] if ch.disputes else []),
             [(s.path, s.side, s.rows, [n - s.first for n in s.changed]) for s in self.own]))
         for i in range(len(seen) + 1):
             key = "guided-read-" + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]

@@ -16,6 +16,7 @@ from codetortoise.guided.model import (
     Chapter,
     ClReasons,
     Connection,
+    Dispute,
     GuidedRead,
     More,
     Passes,
@@ -395,6 +396,21 @@ def test_a_reason_that_the_owner_gives_is_not_missing():
     found[1] = ClReasons(cl=8, unsure=True)
     said = _flat(_chapter(render(_explained([], found), "t")).text)
     assert "couldn't be confirmed" in said and "No reason given" not in said
+
+
+def test_words_that_the_code_contradicts_are_asked_of_the_author():
+    read = _explained([HANG], [])
+    h = _snip("H1", "far/z.c", 40, ["    b->tag = 0;"], label="reply, named by the author")
+    ch = read.chapters[0]
+    ch.disputes = [Dispute(quote=f"keeps `it` {EVIL}", text="`reply` sets it to 0.", cites=["H1"])]
+    ch.behind = [h, _snip("H2", "far/y.c", 7, ["other();"])]
+    page = render(read, "t")
+    said = _flat(_chapter(page).text)
+    at = [said.index(t) for t in ("Why this change exists", "The change's message says “keeps `it` <script>", "reply sets it to 0.",
+                                  "Is the message still right?", "far/z.c, line 40", "b->tag = 0;", "Before.")]
+    assert at == sorted(at) and EVIL not in page and "other();" not in said
+    ch.disputes = []
+    assert "Is the message still right?" not in render(read, "t")
 
 
 def test_a_look_that_missed_something_does_not_say_that_no_reason_is_given():

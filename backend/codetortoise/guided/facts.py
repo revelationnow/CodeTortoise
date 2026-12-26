@@ -58,6 +58,9 @@ class ChapterFacts(BaseModel):
     places: list[Place] = Field(default_factory=list)      # L1…, one of each shape first
     around: list[Snippet] = Field(default_factory=list)    # the lines round each place, under the place's id
     fuller: list[Snippet] = Field(default_factory=list)    # the whole function round a place, where it is small and not in `code`
+    behind: list[Snippet] = Field(default_factory=list)    # H1…: code the change leaves alone and its story runs through
+                                                           # (`background.py`); those with one id are of one function
+    behind_left: list[str] = Field(default_factory=list)   # what of it isn't there: "7 more places that read `errors`"
     names: dict[str, str] = Field(default_factory=dict)    # a cause's `node` or `field`, or a place's `about` -> its name
     rewritten: list[str] = Field(default_factory=list)     # lines of one changelist that a later one replaces
     offered: list[Check] = Field(default_factory=list)     # K1…: the open checks a connection or question may name

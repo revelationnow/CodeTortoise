@@ -15,7 +15,7 @@ from codetortoise.config import LlmBudget
 from codetortoise.guided import facts as facts_of
 from codetortoise.guided.blobs import REPLIES
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Batch, BatchCl, Chapter, Said, Snippet
+from codetortoise.guided.model import Batch, BatchCl, Chapter, Dispute, Said, Snippet
 from codetortoise.llm import chapter_prompt, scene_prompt
 from codetortoise.llm.client import LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger
@@ -432,14 +432,15 @@ def test_only_the_judge_is_told_to_count_again():
 
 
 def test_a_count_of_the_picture_and_a_step_without_a_line_have_a_rule():
-    assert scene_prompt.COUNTS == ('A value that only keeps count of what the picture shows, and has no name in the code, is '
-                                   '"illustration".')
+    assert '"illustration". Its name says exactly what it counts, so narrowly that nothing outside' in scene_prompt.COUNTS
+    assert scene_prompt.COUNTS.endswith("Or a step or the pitch says what is left out.")
     for text in (ASK, scene_prompt.AGAIN):
         assert scene_prompt.COUNTS in text and scene_prompt.NO_LINE in text and "Only a closing step" not in text
 
 
 def test_a_check_that_the_change_repairs_may_stand_in_the_way():
-    assert "keeps it from getting there, unless that check is what the change repairs." in " ".join(ASK.split())
+    assert "keeps it from getting there, unless that check is what the change repairs, and no code below undoes" in \
+        " ".join(ASK.split())
 
 
 def test_the_prompt_tells_every_limit():
@@ -448,7 +449,7 @@ def test_the_prompt_tells_every_limit():
                  "4 things in a place, 8 in a lane and 24 in all lanes", "8 in the panel", "col 0 to 7", "row 0 to 4",
                  "1 to 100 cells", "at most 8 lanes", "14 characters on a box, 4 on a dot, and 40 on a", "has at most 40.",
                  "in a cell of a grid has at most 13 letters, 10 where", "no word anywhere more than 19",
-                 "stand 1 to 4 sentences"):
+                 "1 to 4 sentences, and no 2 are the same"):
         assert said in ASK, said
 
 
@@ -539,10 +540,45 @@ def test_the_facts_know_both_versions_of_each_file(split, demo):  # noqa: F811
 
 
 def test_the_chapter_prompt_did_not_change(split, demo):  # noqa: F811
-    """Kept replies are found by the prompt they answered. The hashes were taken before scenes shared it."""
-    for ids, want in ((["P1"], "aa7d5e0dc25f0f54c6f9bf791660f76cb6720d83a2aba4d3ef38e43d3cb225c3"),
-                      ([p.id for p in split.parts], "0f9e9a780b053f3e5f6d289932d336a2ce880e89f089e43d8aedb87debee49fb")):
+    """Kept replies are found by the prompt they answered. The hashes were taken when it got the code behind
+    a claim (H) and disputes; change them only with the prompt, on purpose."""
+    for ids, want in ((["P1"], "aca488405c2627cfe954a204254fc4fea79282781c4ca1bc46681eebe48162e4"),
+                      ([p.id for p in split.parts], "10f47f3f7b3fc4992f234908e8e0632b7b19c7cef734214d2c288b07710be7f4")):
         assert hashlib.sha256(chapter_prompt.prompt(_demo(split, demo, ids)).text.encode()).hexdigest() == want
+
+
+CLAIMS = "lift: take the nearest call\n\n`forget()` leaves the call on the list."
+UNDOES = Snippet(id="H1", path="list.c", side="after", first=40, rows=["void forget(void)", "{", "    drop(calls);", "}"],
+                 cls=[None] * 4, label="forget, named by the author")
+
+
+def claimed():
+    """A change whose author says what code elsewhere rules out."""
+    f = lift(text=CLAIMS)
+    return f.model_copy(update={"behind": [UNDOES], "texts": f.texts | {"list.c": (rows := [""] * 39 + UNDOES.rows, rows)}})
+
+
+def test_code_behind_a_claim_is_in_the_prompt_and_may_be_shown():
+    llm = scripted(three(idea("One")))
+    asked(llm, claimed())
+    [text] = llm.prompts
+    assert scene_prompt.CLAIM in text and "> `forget()` leaves the call on the list." in text
+    assert "H1 | NEW | list.c lines 40 to 43 | forget, named by the author" in text and "   42   |     drop(calls);" in text
+    assert 42 in files_of(claimed()).given["list.c"][1]
+
+
+def test_the_drawer_knows_which_of_the_authors_words_are_in_dispute():
+    llm = scripted(three(idea("One")))
+    wrong = Dispute(quote="leaves the call on the list", text="`forget` drops it.", cites=["H1"])
+    suggest(Asker(llm), claimed(), CHAPTER.model_copy(update={"disputes": [wrong]}))
+    assert wrong.asks() in llm.prompts[0]
+
+
+def test_what_the_author_says_is_no_step_from_the_code():
+    said = "The author says the call stays on the list."
+    wrong = problems(Scene.model_validate(idea("One", ("now.steps.1.text", said))), files_of(claimed()))
+    assert any("it tells what the author says" in p for p in wrong)
+    assert not any("the author says" in p for p in problems(Scene.model_validate(idea("One")), files_of(claimed())))
 
 
 def test_a_drawing_is_the_same_whatever_its_sources():

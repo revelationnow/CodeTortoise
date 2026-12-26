@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -43,9 +44,12 @@ import yaml  # noqa: E402
 from codetortoise.board import is_test_path  # noqa: E402
 from codetortoise.config import ConfigError, LlmBudget, StrongLlmConfig, load_config  # noqa: E402
 from codetortoise.cparse import CallSite, FuncDef, ParsedFile, parse_source  # noqa: E402
+from codetortoise.gates import Sources  # noqa: E402
+from codetortoise.guided.background import Hit, Used, declared_type, how_used, record_of, with_background  # noqa: E402
 from codetortoise.guided.blobs import REPLIES  # noqa: E402
 from codetortoise.guided.facts import ChapterFacts  # noqa: E402
 from codetortoise.guided.model import Batch, BatchCl, Chapter, Snippet  # noqa: E402
+from codetortoise.guided.source import _call_of, _Code, _declared_by, _within  # noqa: E402
 from codetortoise.linediff import edits, lines, matched_opcodes  # noqa: E402
 from codetortoise.llm import chapter_prompt, request_log, scene_prompt  # noqa: E402
 from codetortoise.llm.chapter_words import sentences  # noqa: E402
@@ -67,6 +71,7 @@ CHOSEN, SPARES = 2, 5                 # of each project
 CODE = (".c", ".h", ".cc", ".cpp")
 TESTS = "t/"                          # where git keeps its tests, which `is_test_path` doesn't know
 CHANGED, FILES, SENTENCES, TYPO_LINES = (5, 150), 4, 2, (1, 3)
+FILES_READ = 40                       # files looked through for the declaration of a plain name
 WHOLE, AROUND, HEAD, NEAR = 120, 200, 3, 3       # lines: of a changed function; of all the functions round it; of a long one's
                                                  # start; and round a change outside functions
 CALL_NEAR = 12                        # and round a call in a long function
@@ -119,6 +124,13 @@ class Git:
         r = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, env=self.env)
         if r.returncode:
             raise Missing(f"git {args[0]}: {r.stderr.decode(errors='replace').strip()[:300]}")
+        return r.stdout
+
+    def grep(self, *args: str) -> bytes:
+        """What `git grep` finds, which ends with 1 and no word when that is nothing."""
+        r = subprocess.run(["git", "-C", str(self.repo), "grep", *args], capture_output=True, env=self.env)
+        if r.returncode > 1 or r.returncode and r.stderr:
+            raise Missing(f"git grep: {r.stderr.decode(errors='replace').strip()[:300]}")
         return r.stdout
 
     def branch(self) -> str:
@@ -379,6 +391,7 @@ class _File:
 
     def __init__(self, path: str, old: str, new: str):
         self.path = path
+        self.text = {"before": old, "after": new}
         self.rows = {"before": lines(old), "after": lines(new)}
         self.parsed: dict[str, ParsedFile] = {"before": parse_source(path, old, "auto"), "after": parse_source(path, new, "auto")}
         for parsed in self.parsed.values():
@@ -407,7 +420,8 @@ class _File:
 
 
 def facts_of(git: Git, c: Commit) -> ChapterFacts:
-    """A commit in the shape of a chapter's input. What only the analysis gives, its effects, places and checks, stays empty."""
+    """A commit in the shape of a chapter's input. What only the analysis gives, its effects, places and checks, stays empty.
+    The code behind the change is found by the rules of the product, in the commit's whole tree."""
     files = [_File(f.path, *texts(git, f)) for f in changed_files(git, c)]
     code: list[Snippet] = []
     whole: list[str] = []
@@ -427,8 +441,95 @@ def facts_of(git: Git, c: Commit) -> ChapterFacts:
                 label = ", ".join(dict.fromkeys(d.qualname for d in mine if d.start_line <= b and a <= d.end_line))
                 code.append(f.snippet(f"C{len(code) + 1}", side, a, b, label))
     batch = Batch(id="B1", title=c.subject, parts=["P1"], cls=[BatchCl(cl=1, author_text=c.message)], files=[f.path for f in files])
-    return ChapterFacts(batch=batch, code=code, whole=list(dict.fromkeys(whole)), around=_around(files, names),
-                        texts={f.path: (f.rows["before"], f.rows["after"]) for f in files})
+    facts = ChapterFacts(batch=batch, code=code, whole=list(dict.fromkeys(whole)), around=_around(files, names),
+                         texts={f.path: (f.rows["before"], f.rows["after"]) for f in files})
+    return with_background(facts, Tree(git, c, files))
+
+
+class Tree:
+    """`background.Lookup` for a commit in a clone. No compiler has read it, so a field is known by its name alone, and a
+    global, or a field that C++ code names without its object, by a declaration outside functions."""
+
+    def __init__(self, git: Git, c: Commit, files: list[_File]):
+        self.git, self.sha, self.files = git, c.sha, files
+        old_new = {f.path: SimpleNamespace(before=f.text["before"], after=f.text["after"]) for f in files}
+        self.src = Sources(SimpleNamespace(texts=old_new), self.read)
+        self.codes: dict[tuple[str, str], _Code] = {}
+
+    def read(self, path: str) -> str | None:
+        with contextlib.suppress(Missing):
+            return self.git("cat-file", "blob", f"{self.sha}:{path}").decode(errors="replace")
+        return None
+
+    def code(self, path: str, side: str = "after") -> _Code:
+        if (path, side) not in self.codes:
+            self.codes[path, side] = _Code(self.src, path, path, side)
+        return self.codes[path, side]
+
+    def grep(self, *what: str) -> list[str]:
+        """The code files outside tests with a line that matches."""
+        found = self.git.grep("-I", "-l", "-z", *what, self.sha)
+        paths = [row.split(":", 1)[1] for row in found.decode(errors="replace").split("\0") if ":" in row]
+        return [p for p in paths if PurePosixPath(p).suffix in CODE and not is_test_path(p) and not p.startswith(TESTS)]
+
+    def used(self) -> list[Used]:
+        out: dict[str, Used] = {}
+        wrote: set[str] = set()
+        for f in self.files:
+            for side in ("after", "before"):
+                code = self.code(f.path, side)
+                for n in _within(code.tree.root_node, {"field_identifier", "identifier"}):
+                    if code.point(n.start_point)[0] not in f.changed[side] or _declared_by(n) is not None \
+                            or _call_of(n) is not None:
+                        continue
+                    name = n.text.decode(errors="replace")
+                    member = n.parent.type == "field_expression" and n.parent.child_by_field_name("field").id == n.id
+                    if not member and (name in out or not self.outside(n, name, code)):
+                        continue
+                    records = frozenset({record_of(n, code.src)} - {""}) if member else frozenset()
+                    if name in out:
+                        records |= out[name].records
+                    out[name] = Used(name, kind="field" if member else "global", records=records)
+                    if how_used(n, code.src, name) == "writes":
+                        wrote.add(name)
+        return sorted(out.values(), key=lambda u: u.name not in wrote)
+
+    def outside(self, node, name: str, code: _Code) -> bool:
+        """Whether a plain name is that of a global or a member: something outside functions declares it."""
+        fn = node
+        while fn is not None and fn.type != "function_definition":
+            fn = fn.parent
+        if name.isupper() and len(name) > 1 or fn is None or declared_type(fn, name, code.src) is not None:
+            return False
+        others = sorted(self.grep("-w", "-F", "-e", name), key=lambda p: (not p.endswith(".h"), p))
+        for path in dict.fromkeys([code.path, *others[:FILES_READ]]):
+            there = self.code(path)
+            for line, row in enumerate(there.rows, 1):
+                if name in row and any(self.declares(m) for m in there.mentions(name, line)):
+                    return True
+        return False
+
+    @staticmethod
+    def declares(node) -> bool:
+        up = _declared_by(node)
+        while up is not None and up.type in ("init_declarator", "pointer_declarator", "array_declarator", "reference_declarator"):
+            up = up.parent
+        if up is None or up.type not in ("declaration", "field_declaration"):
+            return False
+        while up is not None and up.type != "function_definition":
+            up = up.parent
+        return up is None
+
+    def resolved(self, u: Used) -> tuple[list[Hit], set[tuple[str, int]]]:
+        return [], set()
+
+    def naming(self, u: Used) -> list[str]:
+        return self.grep("-w", "-F", "-e", u.name)
+
+    def defining(self, name: str) -> list[str]:
+        """Where it stands before a bracket on a line that doesn't end a statement, or behind `#define`."""
+        return self.grep("-E", "-e", rf"(^|[^A-Za-z0-9_]){name}[[:space:]]*\(([^;]*$|.*\{{)", "-e",
+                         rf"^[[:space:]]*#[[:space:]]*define[[:space:]]+{name}([^A-Za-z0-9_]|$)")
 
 
 _COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*")|//[^\n]*|/\*.*?\*/', re.S)
@@ -964,7 +1065,9 @@ ABOUT = ["Bug fixes from public projects, each explained in words and in animate
          "clearer than the text.",
          "The texts and scenes were made by AI{by} from public code. The projects have not reviewed them.",
          "The AI was given each author's message, the changed functions, and functions in the same files that call them or are "
-         f"called by them. Of a function longer than {WHOLE} lines it was given {WHOLE} at most, those round the changes. "
+         "called by them. From the whole project it was also given functions that the message names, and some of those that use "
+         "the same fields as the changed lines. "
+         f"Of a changed function longer than {WHOLE} lines it was given {WHOLE} at most, those round the changes. "
          "A second AI call checked each scene against the code. Where that could not be done, the change says so.",
          "CodeTortoise's usual analysis of effects on other files was not run, so the AI was not told of any."]
 
@@ -1046,6 +1149,7 @@ def item(out: Path, change: dict, wished: list[dict], mark: str = "") -> dict:
     chapter = Chapter.model_validate(result["chapter"]) if result.get("chapter") else None
     told = [{"name": name, "text": said.text} for name, said in
             ((("Before", chapter.before), ("Now", chapter.now)) if chapter else ()) if said]
+    told = [{"name": "A question for the author", "text": d.asks()} for d in (chapter.disputes if chapter else ())] + told
     told += [{"name": name, "text": s.text} for name, all_ in
              ((("A question", chapter.questions), ("Worth checking", chapter.to_check), ("Not known", chapter.unknown))
               if chapter else ())

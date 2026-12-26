@@ -1,5 +1,6 @@
 """lab/scene_trial.py tries animated scenes on public changes (spec 2026-12-25-animated-scenes §8): which it picks, what the model
 is given, what it may cost, and what stays on the page. No network, no key, no browser."""
+import gc
 import importlib.util
 import json
 import os
@@ -483,6 +484,7 @@ def test_chapter_texts_of_an_older_folder_are_used_again(lab, tmp_path, capsys):
 
     def there():
         return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in old.rglob("*") if p.is_file()}
+    gc.collect()                                                              # closes the first run's database, which writes to it
     before, new = there(), tmp_path / "new"
     new.mkdir()
     shutil.copy(old / "changes.json", new)
@@ -681,6 +683,16 @@ def test_the_page_says_what_was_checked_and_what_was_not(lab):
     said = " ".join(lab.data()["about"])
     assert "second AI call checked each scene against the code" in said and "usual analysis" in said
     assert "no checks" not in said
+
+
+def test_the_page_asks_the_author_about_words_the_code_contradicts(lab):
+    said = {"before": {"text": "The lift took the oldest call first.", "cites": ["C1"]},
+            "now": {"text": "It takes the nearest call.", "cites": ["C2"]},
+            "disputes": [{"quote": "took the oldest call first", "text": "`next` is the nearest call.", "cites": ["C2"]}]}
+    lab(scripted(chapter=said)[0])
+    [first, *rest] = lab.data()["items"][0]["told"]
+    assert first == {"name": "A question for the author", "text": "The change's message says “took the oldest call first”. `next` "
+                     "is the nearest call. Is the message still right?"} and [t["name"] for t in rest] == ["Before", "Now"]
 
 
 def test_a_wish_without_a_drawing_leaves_the_answer(lab):

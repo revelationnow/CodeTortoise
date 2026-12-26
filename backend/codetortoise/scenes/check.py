@@ -32,6 +32,7 @@ IN_ONE_PLACE, IN_THE_PANEL, LANES, CELLS = 4, 8, 8, 100            # more could 
 IN_ONE_LANE, IN_THE_LANES = 8, 24
 LABEL = {"box": 14, "dot": 4, "label": 40, "bar": 40}
 NAME = 40                                                       # characters of a slot's, a count's or the panel's name
+_AS_CLAIM = re.compile(r"\b(?:the |its )?authors? (?:says?|claims?)\b|\baccording to the author\b", re.I)
 _ABOUT = 1e-6                                                      # seconds: what adding decimals may be off by
 
 
@@ -399,6 +400,8 @@ class _ActCheck:
             if has_actors and not r.actor:
                 yield "a run names no actor, though others in this act do."
             yield from self._run(r)
+        if s.source == "code" and _AS_CLAIM.search(s.text):
+            yield "its source is code, but it tells what the author says. That is a claim from the field, to confirm."
         if s.source == "code" and not ran:
             yield "its source is code, but no line runs in it or before it."
         for v in s.values:

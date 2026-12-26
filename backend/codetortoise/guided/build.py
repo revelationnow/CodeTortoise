@@ -17,6 +17,7 @@ from codetortoise.cltext import prompt_text
 from codetortoise.components import build_components
 from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
+from codetortoise.guided.background import Analysed, with_background
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.gaps import gaps
@@ -25,7 +26,7 @@ from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
 from codetortoise.guided.running import alone
-from codetortoise.index.symbols import iter_source_files
+from codetortoise.index.symbols import SymbolIndex, iter_source_files
 from codetortoise.llm import batches as grouping
 from codetortoise.llm import chapter_prompt, chapters, opening, reason_check
 from codetortoise.llm import reasons as motives
@@ -80,6 +81,7 @@ class Change:
                                       # name what it declares, however many a chapter lists, up to
                                       # MOST_REACHED
     uses: set[tuple[str, str]]        # (a part, the part it depends on)
+    index: SymbolIndex | None = None  # what the workspace's files define and name
 
     def found(self, parts: list[str], checks: list[Check]) -> tuple[list[str], list[Cause], list[Place]]:
         """The changed functions of some parts, what they and the parts' declarations do, and the places that meets."""
@@ -99,7 +101,13 @@ class Change:
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
         facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
-        return facts.model_copy(update={"why": why(batch, reasons)})
+        facts = facts.model_copy(update={"why": why(batch, reasons)})
+        changed: dict[tuple[str, str], set[int]] = defaultdict(set)
+        for r in self.runs:
+            if r.part in batch.parts:
+                changed[(r.path, r.side)].update(range(r.first, r.last + 1))
+        with self.look.passing():                          # it looks through many files, and keeps lines alone
+            return with_background(facts, Analysed(self.x, self.look, self.index, self.files, changed))
 
 
 def _ready(svc: Services, rid: int) -> str:
@@ -134,7 +142,8 @@ def gathered(svc: Services, rid: int) -> Change:
                files=files,
                cls_text={m.cl: prompt_text(m.description) for m in x.c.cs.cls},
                context=context_text(load_context(store, rid)), look=Look(x, Sources(x, read_text), files),
-               includers=svc.index.transitive_includers, read_text=read_text, from_disk=from_disk, reach={}, uses=set())
+               includers=svc.index.transitive_includers, read_text=read_text, from_disk=from_disk, reach={}, uses=set(),
+               index=svc.index)
     writers: dict[str, set[str]] = defaultdict(set)         # a newly written field's key -> the parts writing it
     for p in parts:
         _, causes, places = c.found([p.id], [])

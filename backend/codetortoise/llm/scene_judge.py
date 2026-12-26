@@ -23,6 +23,7 @@ from codetortoise.llm.scene_ideas import Idea, Ideas, ask_once, drawing, drawn_a
 from codetortoise.llm.scene_prompt import (
     ASKED_FOR,
     CHOSEN,
+    CLAIM,
     CODE_SAYS,
     COUNTS,
     FAULT,
@@ -68,6 +69,8 @@ version of the code, such as one in the caller, keeps them from getting here, an
 the lines and the whole scene are false, and "why" names that line.
 
 First go through the code yourself with these inputs, the old and the new, line by line. Then compare.
+{CLAIM} So look for this before all else: does the fault that Before shows really come about by the code below, from the first \
+step on? When that code rules it out, the whole scene is false, whatever the author says.
 "verdicts": 1 entry for every id below, with that id. "why" names the line that decides it. When you say false, "why" tells what \
 the code really does instead, so that the scene can be put right.
 
@@ -77,8 +80,9 @@ value, work out what the code holds at that moment, after the lines that ran unt
 style: a true sentence that simplifies is right. One that misleads a reviewer about what the code does is false. {UNSEEN} \
 Every scene has to keep this rule: {ASKED_FOR} A sentence that breaks it is false. {NO_LINE}
 - "from the field": {FIELD_SAYS}. Check only that it is really about that. Whether it is true out there isn't yours to say: \
-the change's creator is asked. When it tells what this code does, or something that the code below settles, it has the wrong source.
-- "illustration": {CHOSEN}. {COUNTS} Count again: a wrong count is false. \
+the change's creator is asked. When it tells what the code below does or settles, it has the wrong source.
+- "illustration": {CHOSEN}. {COUNTS} Count again what the code would hold, also what the scene doesn't show: \
+a wrong count is false. \
 Check only that it hides no claim about the code or the world that a reviewer would take as \
 known. When it makes one, it has the wrong source.
 "sources": what has the wrong source is first checked as the source it should have asks. If it is false by that, say false, and no \

@@ -559,6 +559,7 @@ def test_people_can_be_cited_but_prove_nothing_alone(uart):
     gap = [{"text": "The changelist description doesn't say why.", "cites": ["D1"]}]
     assert _check(uart, _with(uart, unknown=gap))[1] == []
     _refused(uart, _now(uart, "It counts.", ["D1"]), "now", "prove nothing")
+    _refused(uart, _now(uart, "It counts.", ["D1", "C1"]), "now", "tells it as a fact")
 
 
 @pytest.mark.parametrize("text", [

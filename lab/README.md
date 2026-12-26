@@ -147,6 +147,10 @@ subject; 5 to 150 changed lines of C or C++ in at most 4 files, tests left out (
 a revert has no fix of its own to show. The first two of each project are chosen, the next five are spares, and one is a typo. To swap
 in a spare, exchange the two `state`s in `changes.json` and leave the order alone: the page then says which one took whose place.
 
+Beside the changed code, the AI gets code behind the change from the commit's whole tree: functions that the message names, and what
+writes or reads the same fields. A clone has no analysis, so fields are compared by name, and the prompt says so. `ID/dry-run/` shows
+it under "BACKGROUND CODE (H)".
+
 A call that brings nothing usable (a timeout, a refusal, a cut-off or empty reply) makes its change `failed`: the page says what
 didn't happen, and the next `run` or `wish` asks for just that again. `run --again` takes finished changes too: it uses every kept
 reply again and asks only where the prompt has changed or the kept reply has nothing usable. When the server can't be reached or

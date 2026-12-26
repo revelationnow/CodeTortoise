@@ -7,7 +7,7 @@ import re
 import httpx
 import pytest
 from scripted_llm import ScriptedLlm
-from test_scene_ideas import ACTOR, CHAPTER, EXAMPLE, SAYS, again, idea, lift, names, sent_back, three
+from test_scene_ideas import ACTOR, CHAPTER, EXAMPLE, SAYS, again, claimed, idea, lift, names, sent_back, three
 
 from codetortoise.config import LlmBudget
 from codetortoise.llm import scene_judge, scene_prompt
@@ -766,7 +766,19 @@ def test_the_judge_knows_the_rules_of_the_one_who_draws():
 
 
 def test_the_judge_counts_again():
-    assert f"{scene_prompt.COUNTS} Count again: a wrong count is false." in shown()
+    assert (f"{scene_prompt.COUNTS} Count again what the code would hold, also what the scene doesn't show: a wrong count is "
+            "false.") in shown()
+
+
+def test_the_judge_holds_the_authors_claim_against_the_code_behind_it():
+    """A scene that acts out what the author says and other code rules out is wrong as a whole, and doesn't stay."""
+    llm = scripted(three(idea("One"), idea("Two")), says(["1.W"]), again((0, redone("1st"))), says(["1.W"]))
+    out = checked_ideas(Asker(llm), claimed(), CHAPTER, blind)
+    assert names(out) == ["Two"] and '"1st" is left out' in told(out)
+    text = llm.prompts[1]
+    assert scene_prompt.CLAIM in text
+    assert "does the fault that Before shows really come about by the code below, from the first" in text
+    assert "   42   |     drop(calls);" in text and "> `forget()` leaves the call on the list." in text
 
 
 def test_the_judge_is_asked_for_the_right_source():
