@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { hold, openIndex, startReview, test } from "./helpers";
+import { railReady, hold, openIndex, startReview, test } from "./helpers";
 
 /** The side panel, folding and the Index's new views (spec 2026-10-12-story-account-and-panels §2-§5). */
 
@@ -145,6 +145,16 @@ test("Index › CLs expands a CL's files in place and opens a file's diff in the
   await expect(page.getByRole("button", { name: "Hide CL 102's files" })).toBeVisible();
   await page.getByRole("button", { name: "Collapse all" }).click();
   await expect(page.getByRole("link", { name: /'s diff in CL \d+$/ })).toHaveCount(0);
+});
+
+test("opening a review asks for each thing once", async ({ page }) => {
+  const base = await startReview(page), asked: string[] = [];
+  page.on("request", (r) => { const m = new URL(r.url()).pathname.match(/^\/api\/reviews\/\d+\/(files|stories|findings|names)$/); if (m) asked.push(m[1]); });
+  await page.goto("/");
+  await page.goto(base);
+  await railReady(page);
+  await page.waitForLoadState("networkidle");
+  expect(asked.sort()).toEqual(["files", "findings", "names", "stories"]);
 });
 
 test("a review opened again with a CL's diff in the panel asks for that file's change once and shows that CL's diff", async ({ page }) => {
