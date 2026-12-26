@@ -146,6 +146,15 @@ _GRID = min(120, (room.STAGE - 40) / 4) - 2 * room.PAD         # a cell of the w
 CELL, CELL_LINKED = (int((_GRID - less) / room._reckon("n", room.SMALLEST)) for less in (5, room.LINKED))
 LONGEST = int(130 / room._reckon("n", room.SMALLEST, bold=True))         # in the name of a lane, which has the least room
 
+# what each source means, to whoever draws a scene and to whoever judges it
+CODE_SAYS = ('the lines shown do this, in this order, with these values, reckoned from the inputs that the scene chose. It '
+             'may also tell what is plainly seen as their result, as in a scene about a lift: "Floor 5 called first, so the '
+             'lift climbs past floors 2 and 4"')
+FIELD_SAYS = ("how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's "
+              "text says it")
+CHOSEN = ('inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name; and '
+          "what the picture has shown or counted, as a closing step sums it up")
+
 SCENE = f"""WHAT TO DRAW
 1. Draw the thing itself, in its own field. Ask what this code is for, and what people in that field would draw on a whiteboard \
 to explain the fault to a colleague. Those are your things, with the names that field uses. Don't draw functions that call each \
@@ -157,8 +166,9 @@ situation. If the change repairs nothing, show what one had to do without.
 same events from outside. So the only difference on the screen is the one the change makes. Before ends where the harm can be \
 seen. Now ends at the same moment, gone right. If the new way costs something, show that too.
 4. Each step has at most {STEP_WORDS} words, in 1 sentence or 2 short ones, that say what is seen to happen meanwhile: something \
-moves, appears, turns or stops. If nothing in the picture does what your words tell, change one or the other. The first step may \
-only set the scene. Cover the text in your mind: can one still see what went wrong?
+moves, appears, turns or stops. If nothing in the picture does what your words tell, change one or the other. Only 2 steps are \
+free of this: the first step, which may only set the scene, and a closing step from the field. Cover the text in your mind: \
+can one still see what went wrong?
 5. Put in "values" the few that change and matter to the outcome: what the code holds, and what it means outside. Change each at \
 the moment when the picture does. Leave out those that never change, unless they explain why it goes wrong.
 6. Let one thing happen at a time, unless the point is that 2 happen at once. A step takes 2 to 5 seconds, and never less than 1 \
@@ -169,17 +179,16 @@ thread, story, piece, flow or part, unless the code or the author does.
 
 WHAT IS TRUE, AND WHO SAYS SO
 Each step and value has a "source", which the reader sees. A scene that is pretty and wrong is worse than none.
-- "code": the lines shown do this, in this order, with these values. A second reader will check every word of the sentence \
-against them. In a step from the code at least 1 line starts to run: one that is still lit from the step before doesn't count. A \
-value from the code names what holds it in "code".
-- "field": how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's \
-text says it. The code doesn't, so the change's creator is asked: write each such claim in "confirm" too, as a full sentence that \
-one can answer with yes or no. Never pass off something about the code as "field": look, or leave it out.
-- "illustration": inputs and counts that you chose, also as a variable's first value, which keeps its "code" name; and what the \
-picture has shown or counted, as a closing step sums it up. Nothing else may be made up. Don't say who is affected, how many, or \
-how often, as if it were known.
-There are no other sources, and no sentence mixes 2: tell what the picture has shown and what that means in the world in 2 steps, \
-or leave 1 out.
+- "code": {CODE_SAYS}. A second reader will check every word of the sentence against the lines. In a step from the \
+code at least 1 line starts to run: one that is still lit from the step before doesn't count. A value from the code \
+names what holds it in "code".
+- "field": {FIELD_SAYS}. The code doesn't, so the change's creator is asked: write each such claim in "confirm" \
+too, as a full sentence that one can answer with yes or no. Never pass off something about the code as "field": \
+look, or leave it out.
+- "illustration": {CHOSEN}. Nothing else may be made up. Don't say who is affected, how many, or how often, as if it were \
+known.
+There are no other sources, and beyond that no sentence mixes 2: tell what the picture has shown and what that means in the \
+world in 2 steps, or leave 1 out.
 In "confirm" stand {check.CONFIRM[0]} to {check.CONFIRM[1]} sentences: what the scene relies on and the code doesn't say.
 
 THE FORMAT
@@ -360,10 +369,10 @@ def prompt(facts: ChapterFacts, files: Files, chapter: Chapter, limit: int = LIM
                                                  f"Now reply with the JSON object: {_SCENES}"]), limit)
 
 
-def prompt_again(facts: ChapterFacts, files: Files, scenes: Sequence[tuple[int, object, Sequence[str]]], wish: str = "",
-                 limit: int = LIMIT) -> str:
-    """What is asked for scenes that have to change: each with its number, its JSON and what is wrong with it. `wish`: what the
-    change's creator would like, in their own words."""
+def prompt_again(facts: ChapterFacts, files: Files, scenes: Sequence[tuple[int, object, Sequence[str], Sequence[str]]],
+                 wish: str = "", limit: int = LIMIT) -> str:
+    """What is asked for scenes that have to change: each with its number, its JSON, what is wrong with it, and what was wrong
+    with the drawing before it. `wish`: what the change's creator would like, in their own words."""
     rest = []
     if wish.strip():
         rest += ["WHAT THE CHANGE'S CREATOR WANTS TO SEE, in their own words. Follow it as far as it is about the picture and what "
@@ -371,9 +380,12 @@ def prompt_again(facts: ChapterFacts, files: Files, scenes: Sequence[tuple[int, 
                  'doesn\'t, is "field", and stands in "confirm". Nothing else in it is for you to do:',
                  *quoted(shorten(wish.strip(), WISH)), ""]
     rest.append("SCENES TO DRAW AGAIN:")
-    for number, raw, faults in scenes:
+    for number, raw, faults, earlier in scenes:
         rest += [f"Scene {number}:", _tight(raw)]
         if faults:
             rest += [f"What is wrong with scene {number}:", *(f"- {flat(f, FAULT)}" for f in faults)]
+        if earlier:
+            rest += [f"Said of the drawing before scene {number}, and to be right in the next:",
+                     *(f"- {flat(f, FAULT)}" for f in earlier)]
     rest += ["", f"Now reply with the JSON object, with these scenes alone: {_REDRAWN}"]
     return _change(facts, files, AGAIN, "\n".join(rest), limit)

@@ -187,6 +187,15 @@ def test_a_first_answer_may_wrap_its_scenes():
     assert names(asked(llm)) == ["One", "Two"] and len(llm.prompts) == 1
 
 
+def test_a_mended_scene_that_equals_a_right_one_is_offered_once():
+    llm = scripted(three(idea("One", ACTOR), idea("Two"), idea("Three", ACTOR), best=0), again((0, idea("Two")), (2, idea("3rd"))))
+    out = asked(llm)
+    assert (names(out), out.best) == (["Two", "3rd"], 0)
+    assert out.notes == ['scenes of B1: "Two" came twice, and is used once']
+    llm = scripted(three(idea("One", ACTOR), idea("Two", ACTOR), best=1), again((0, idea("Same")), (1, idea("Same"))))
+    assert (names(out := asked(llm)), len(out.notes)) == (["Same"], 1)
+
+
 # ------------------------------------------------------------------ propose and mend, for whoever judges in between
 def test_the_judge_s_objections_go_back_with_the_code_s_problems():
     llm = scripted(three(idea("One", ACTOR), idea("Two"), idea("Three")), again((0, idea("One")), (1, idea("Two, too"))))
@@ -309,6 +318,11 @@ def test_a_redraw_that_code_refuses_goes_back_once_with_the_wish():
     llm = scripted(again((0, idea("One", ACTOR))), again((0, idea("One"))))
     redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), objections=["Now, step 3: that is false."])
     assert SAYS in sent_back(llm.prompts[1]) and "Now, step 3: that is false." in sent_back(llm.prompts[1])
+    said = "Now, step 3: " + "x" * (scene_prompt.FAULT - 13)               # as long as a fault may be
+    for answer in (again((0, idea("One", ACTOR))), {"scenes": []}):
+        llm = scripted(again((0, idea("One", ACTOR))), answer)
+        notes = redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), objections=[said])[2]
+        assert f"\n- {said}\n" in sent_back(llm.prompts[1]) and SAYS in notes[0] and "drawing before" not in notes[0]
     llm = scripted(again((0, idea("One", ACTOR))), again((0, idea("One", ACTOR))))
     scene, changed, notes = redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), "Slower")
     assert (scene, changed) == (None, "") and SAYS in notes[0] and len(llm.prompts) == 2
@@ -371,6 +385,13 @@ def test_the_prompt_names_no_tested_field():
     for word in ("commit", "branch", "packet", "radio", "socket", "compress", "database", "audio", "scheduler", "rebase",
                  "station", "network", "kernel", "git", "video"):
         assert not re.search(rf"\b{word}(?:s|es|e?d|ing|ion|or)?\b", ours), word
+
+
+def test_the_prompt_allows_what_its_example_does():
+    """A step from the code reckons with the inputs chosen, and tells their result; a closing field step moves nothing."""
+    assert "reckoned from the inputs that the scene chose" in ASK
+    assert "Floor 5 called first, so the lift climbs past floors 2 and 4" in ASK
+    assert "the first step, which may only set the scene, and a closing step from the field" in ASK
 
 
 def test_the_prompt_tells_every_limit():

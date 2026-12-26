@@ -41,6 +41,7 @@ class Idea:
     scene: Scene | None               # None: it is no scene
     faults: list[str]                 # what has to change: code's problems, and a judge's objections; []: it can be shown
     changed: str = ""                 # in the model's words, when it was drawn again
+    earlier: list[str] = field(default_factory=list)       # objections to the drawing before this one
 
     @property
     def name(self) -> str:
@@ -217,7 +218,7 @@ def _again(asker: Asker, facts: ChapterFacts, ideas: Sequence[Idea], wish: str, 
     for old in ideas:
         new = back.get(old.number)
         if new is None or new.faults:
-            why = "; ".join(flat(f, FAULT) for f in (new.faults if new else old.faults))
+            why = "; ".join(flat(f, FAULT) for f in (new.faults if new else [*old.faults, *old.earlier]))
             notes.append(f'scenes of {facts.batch.id}: "{old.name}" couldn\'t be put right' + (f": {why}" if why else ""))
     return [i for i in out if not i.faults], notes
 
@@ -227,7 +228,7 @@ def _drawn_again(asker: Asker, facts: ChapterFacts, files: Files, ideas: Sequenc
     """What one call makes of the ideas, right or not, each under its number."""
     call = Call(PURPOSE, f"{facts.batch.id} ({'wish' if wish else 'again'})", f"scenes of {facts.batch.id}, drawn again",
                 "drew scenes again", SYSTEM_AGAIN, _Redrawn)
-    text = prompt_again(facts, files, [(i.number, i.raw, i.faults) for i in ideas], wish, limit)
+    text = prompt_again(facts, files, [(i.number, i.raw, i.faults, i.earlier) for i in ideas], wish, limit)
     answer, notes = _ask(asker, call, text)
     numbers = [i.number for i in ideas]
     out: dict[int, Idea] = {}
@@ -240,11 +241,28 @@ def _drawn_again(asker: Asker, facts: ChapterFacts, files: Files, ideas: Sequenc
     return [out[n] for n in sorted(out)], notes
 
 
+def without_twins(first: Proposal, right: Sequence[Idea], mended: Sequence[Idea], name: str) -> tuple[list[Idea], list[str]]:
+    """The mended ideas that are neither one of the `right` ones nor another mended one, and a note on each that is. When the
+    best one goes for that, its twin is the best."""
+    out: list[Idea] = []
+    notes = []
+    for idea in mended:
+        twin = next((i for i in (*right, *out) if i.scene == idea.scene), None)
+        if twin is None:
+            out.append(idea)
+            continue
+        notes.append(f'{name}: "{twin.name}" came twice, and is used once')
+        if first.best == idea.number:
+            first.best = twin.number
+    return out, notes
+
+
 def suggest(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LIMIT) -> Ideas:
     """The scenes for a chapter that code finds nothing wrong with. Two calls at most. Never raises."""
     first = propose(asker, facts, chapter, limit)
     mended, notes = mend(asker, facts, first.faulty, limit)
-    return first.keep([*first.right, *mended], notes)
+    mended, twins = without_twins(first, first.right, mended, f"scenes of {facts.batch.id}")
+    return first.keep([*first.right, *mended], [*notes, *twins])
 
 
 def redraw(asker: Asker, facts: ChapterFacts, scene: Scene, wish: str = "",
@@ -256,7 +274,7 @@ def redraw(asker: Asker, facts: ChapterFacts, scene: Scene, wish: str = "",
     out, notes = _drawn_again(asker, facts, files, [old], wish, LIMIT)
     if out and out[0].faults:
         changed = out[0].changed
-        out[0].faults += [f"said of the drawing before this one, and to be right in the next: {o}" for o in objections]
+        out[0].earlier = list(objections)
         out, more = _again(asker, facts, out, wish, LIMIT)
         notes += more
         if out:                                            # the second only tells what it put right in the first
