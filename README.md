@@ -5,15 +5,40 @@ Code review for C/C++ Perforce changelists, one or several together. Without an 
 each file. It shows no analysis.
 
 With an AI, CodeTortoise also analyses the change, and the AI writes about what it finds. The rest of this introduction
-describes such a review; comments and the Swarm actions work without an AI too. CodeTortoise turns the CLs into a
-**review board**: a lensed map of the call graph, by architectural layer or by call depth, with numbered **flows** that
-trace *entry → change → where the side effect lands*. The board covers contract changes (new return values a caller
-ignores), state changes (fields written through local pointer/reference aliases and who reads them) and signature
-changes. Changed functions open as diffs with inline annotations and comment threads. Any other function's code is
-fetched on demand from your workspace. An LLM (your endpoint, your key) can rewrite the narratives,
-and every claim it makes must cite analysis facts.
+describes such a review; comments and the Swarm actions work without an AI too.
 
-A review opens on an overview of the change. Its stories are grouped into **threads**, Thread A, B…, each with a
+A review with an AI opens on its **guided read**. It begins with what the change does as a whole, the **batches** its
+changes fall into, each serving one purpose, and the parts of the code they land in. A chapter for each batch follows:
+
+- **Why this change exists**, each reason with the words or code it rests on, or that no reason is given.
+- **Before** and **Now**: what the code did, and what it does now.
+- **Follow the change to the code it reaches**: the changed code beside the code that meets it, joined by lines or equal
+  numbers, each place with a verdict (copes, ignores it, side effect, unclear).
+- **Also affected**, **To settle** (questions for a person), **Worth checking** and **Not known**, as far as there are any.
+- **All changes in this batch**, folded: every line it changes.
+
+**Looks right** settles the checks behind a place or a question for every reviewer, and Explore shows it too. Click any
+line of code to comment on it; **Ask the author** and **Raise a problem** start a comment with the question in it. A
+comment notifies nobody: everyone who opens the review can read it there, and nothing is sent to anyone or to Swarm.
+Only `@tortoise` in it calls the AI, which answers below it. **Mark as read** at the end of a chapter is your own
+tick, and goes on to the next batch you haven't read. The page ends with what is **Still open**, comments awaiting an
+answer included. There the owner has **Post summary link**, which shows the text first (the headline, what is still open
+and a link) and posts it to the changelist's Swarm review.
+
+The explanation is written after the analysis. Until it is there, the same address shows the Changes page, and says when
+the explanation is ready; the page never swaps while you read. **Changes** (on a phone, in the `⋯` menu) and **Explore
+all code** in the page's header lead to the Changes page and to everything the analysis found. See
+[Guided read](#guided-read) for what it sends and costs, and how to turn it off. With it off, reviews open on Explore,
+as do those last run before there were guided reads.
+
+**Explore** turns the CLs into a **review board**: a lensed map of the call graph, by architectural layer or by call
+depth, with numbered **flows** that trace *entry → change → where the side effect lands*. The board covers contract
+changes (new return values a caller ignores), state changes (fields written through local pointer/reference aliases and
+who reads them) and signature changes. Changed functions open as diffs with inline annotations and comment threads. Any
+other function's code is fetched on demand from your workspace. An LLM (your endpoint, your key) can rewrite the
+narratives, and every claim it makes must cite analysis facts.
+
+Explore opens on an overview of the change. Its stories are grouped into **threads**, Thread A, B…, each with a
 section of the overview that counts its stories, its open checks and the stories you have read; the outline beside it
 opens one thread at a time. A story's **Flows** tab groups its flows by what changed, one line each: a line opens in
 place, and its tick box marks the flow's places fine for every reviewer. A group shows eight lines, then
@@ -44,17 +69,17 @@ it (a rewrite, or the words left showing when a part is unpinned).
 
 A review's owner can give it a **design context**: what the code can't say, such as what the change is for, the
 documents behind it (pasted, from a file, or a link), the conditions that matter (added or left out by hand) and a
-choice of components. It is entered in the review's ⋯ menu ("Design context…") or when starting the review, and
-saving it runs the design stage again on its own. The AI's opening and the design's parts read it; stories, flows and
-checks never do, so it can't change what is flagged. It holds at most 12 000 characters. The server reads a link only
-from the sites its host lists under `server.design_links` in tortoise.yaml (none by default), so a workspace owner can't
-make it fetch other addresses on its network; it reads only paths under a listed one (refusing spellings such as `..;`
-or `%5C` that some web servers resolve elsewhere), follows no redirect and reads at most 1 MB of text, markdown or a web
-page (unpacked, when the site sends it gzip- or deflate-packed), within 10 seconds for the whole read. It trusts the
-certificates in certifi's bundle, not the system's: for an intranet site whose certificate your own authority signed,
-start the server with `SSL_CERT_FILE` naming a bundle that holds that authority as well as the public ones (the AI's
-endpoints are then checked against the same bundle). Everyone in the review can read the context, the text of linked
-documents included.
+choice of components. It is entered in the review's ⋯ menu ("Design context…") or when starting the review, and saving
+it runs the design stage again on its own. The AI's opening and the design's parts read it, and so does the next guided
+read; stories, flows and checks never do, so it can't change what is flagged. It holds at most 12 000 characters. The
+server reads a link only from the sites its host lists under `server.design_links` in tortoise.yaml (none by default),
+so a workspace owner can't make it fetch other addresses on its network; it reads only paths under a listed one
+(refusing spellings such as `..;` or `%5C` that some web servers resolve elsewhere), follows no redirect and reads at
+most 1 MB of text, markdown or a web page (unpacked, when the site sends it gzip- or deflate-packed), within 10 seconds
+for the whole read. It trusts the certificates in certifi's bundle, not the system's: for an intranet site whose
+certificate your own authority signed, start the server with `SSL_CERT_FILE` naming a bundle that holds that authority
+as well as the public ones (the AI's endpoints are then checked against the same bundle). Everyone in the review can
+read the context, the text of linked documents included.
 
 Each part of the opening the strong model wrote — the verdict, what the design must get right, the ownership lines, a
 walk-through's title and lead, a condition's name — carries a **Rewrite ▾** menu. *Rewrite* asks the strong model for
@@ -262,7 +287,8 @@ llm:                                # optional; without an AI a review is its ch
     per_review: 200                 # per review, everyone and the pipeline together; the owner can raise it
     per_person_daily: 100           # calls one person can trigger per day (UTC), across reviews
     per_mention: 10                 # rounds one @tortoise answer may take (the answer is 1 call); owners change it per review
-    scenes_per_review: 12           # the strong model's calls per review for animated scenes, apart from the others; 0: none
+    tier1_per_review: 40            # the strong model's calls per review, and all of the guided read's (one per batch and 4 more)
+    scenes_per_review: 0            # the strong model's calls per review for animated scenes, which no page shows yet; 0: none
 auth:
   mode: p4                          # sign in with Perforce credentials ("dev" accepts any name: demos only)
 analysis:
@@ -279,7 +305,7 @@ analysis:
   walk_depth: 2                     # unchanged calls a walk-through shows either side of a changed function
   max_walks: 6                      # walk-throughs per review
   design: true                      # false: no design overview (no walk-throughs, no condition fold)
-  guided_read: true                 # false: no guided read and no animated scenes after a review's analysis with AI
+  guided_read: true                 # false: no guided read (nor animated scenes) after a review's analysis; it opens on Explore
   without_ai: changes               # full: with no AI configured, still run the analysis (built-in text, no AI's)
 ```
 
@@ -538,11 +564,11 @@ another host.
 ### LLM and data egress
 
 With `llm` configured, snippets of changed functions and their callers, plus the analysis findings, are sent to that
-endpoint. Use an on-prem or contractually approved endpoint: any OpenAI-compatible server (vLLM, LM Studio, Azure
-OpenAI, …) with `api: chat`, the OpenAI Responses API with `api: responses`, or the Anthropic Messages API with
-`api: messages`. `llm.strong` takes the same `api` and `max_output_tokens` keys. Leave `llm` out to keep everything on
-the host. A review is then its changes and comments; with `analysis.without_ai: full` it still shows every flow and
-annotation, in built-in text.
+endpoint. `llm.strong` gets such code too, and the [guided read](#guided-read) sends more of it. Use an on-prem or
+contractually approved endpoint: any OpenAI-compatible server (vLLM, LM Studio, Azure OpenAI, …) with `api: chat`, the
+OpenAI Responses API with `api: responses`, or the Anthropic Messages API with `api: messages`. `llm.strong` takes the
+same `api` and `max_output_tokens` keys. Leave `llm` out to keep everything on the host. A review is then its changes
+and comments; with `analysis.without_ai: full` it still shows every flow and annotation, in built-in text.
 
 LLM text follows a house style: the Microsoft Writing Style Guide (you, active voice, short sentences, plain words) and
 one Diátaxis mode per output (narratives and explanations are explanation, verification steps are a how-to, flow
@@ -556,50 +582,59 @@ the AI judges up to `upfront_side_effects` of them and marks one red only when t
 an assumption other code makes, with its reason; **Explain** in a side effect's `Explain ▾` menu judges it too. With
 `without_ai: full` and no AI, they stay neutral, marked "not yet assessed".
 
-When a review runs, the AI writes only the change summary and the first `upfront_flows` flow narratives. Everything
-else is written when someone asks, once, and shown to everyone: **Explain** in a flow's or a finding's `Explain ▾`
-menu, **Summarise** in a changed file's `Summarise ▾` menu. Type `@tortoise` in any comment (the `@` menu offers it), or
-pick **Ask a question…** in one of those menus, to ask the AI about that thread or item; it reads the functions,
-callers, declarations and files it needs from this review and the workspace, in up to `per_mention` rounds, and answers
-in the thread with what it read. The whole answer counts as one AI call; the owner can change the rounds per review in
-the AI usage panel.
+When a review runs, the AI writes the change summary and the first `upfront_flows` flow narratives, and after the run
+the [guided read](#guided-read). Most else is written when someone asks, once, and shown to everyone: **Explain** in a
+flow's or a finding's `Explain ▾` menu, **Summarise** in a changed file's `Summarise ▾` menu. Type `@tortoise` in any
+comment (the `@` menu offers it), or pick **Ask a question…** in one of those menus, to ask the AI about that thread or
+item; it reads the functions, callers, declarations and files it needs from this review and the workspace, in up to
+`per_mention` rounds, and answers in the thread with what it read. The whole answer counts as one AI call; the owner can
+change the rounds per review in the AI usage panel.
 
 Every call is recorded and checked against `llm.budget` before it is made. On the review page, **AI calls used · 57 of
 200** in the `⋯` menu opens the review's usage (by person, by purpose, every call); the owner raises the review's budget
 there. Once 90% of the budget is used, an **AI 180/200** pill in the header opens it too. The Health page shows the
 limits and today's total.
 
-### Guided read (a trial)
+### Guided read
 
-`codetortoise guided-read` explains a finished review: its changes grouped into batches that each serve one purpose, a
-chapter for each batch (why the change exists, what the code did, what it does now, and what that means for the code
-around it), and an opening for the whole. Each reason stands with the exact words of the changelist's description, or of
-a comment, that it rests on. What the description leaves open (what triggered the change, or who noticed) the chapter
-says too, with what the change's creator would be asked. It is a trial: no page of the web app shows it yet.
+The guided read is the page a review with AI opens with: its changes grouped into batches that each serve one purpose, a
+chapter for each batch, and an opening for the whole. Each reason stands with the exact words of the changelist's
+description, or of a comment in the code, that it rests on. What the description leaves open (what triggered the change,
+or who noticed) the chapter says too, with what the change's creator would be asked.
 
-The server makes one in the background after each run of a review with AI, then animated scenes for up to three chapters,
-which need `llm.strong`. Scenes have calls of their own, `llm.budget.scenes_per_review` (12 by default; 0 turns them off),
-and `analysis.guided_read: false` turns off both. The command makes a read without a server, stores it with the review and
-prints a summary. `--out FILE` writes it as one HTML file, to read on any
-device, a phone too, and to judge: each chapter ends with Right, Thin or Wrong, two short questions and a note, and a
-button copies all the answers as text. The file holds the code it speaks of, so share it only with people who may see
-that code. The review must have run with its analysis, not as changes only.
+The server makes one in the background after each run of a review with AI. `analysis.guided_read: false` turns that off:
+nothing more is sent for it, and from their next run reviews open on Explore. When it fails, or a batch gets no
+explanation, the page says so and the owner can **Try again**. Without a model there is none, and a review opens on its
+Changes page.
+
+**Animated scenes** are off by default, and no page shows them yet, so leave them off. A number in
+`llm.budget.scenes_per_review` has `llm.strong` draw some after each guided read, until three chapters have one, at up
+to 4 calls a chapter (a number below 4 makes none). They are stored with the review, and their calls are counted apart
+from all others.
+
+The `guided-read` command makes a read without a server, stores it with the review and prints a summary. `--out FILE`
+writes it as one HTML file, to read on any device, a phone too, and to judge: each chapter ends with Right, Thin or
+Wrong, two short questions and a note, and a button copies all the answers as text. The file holds the code it speaks
+of, so share it only with people who may see that code. The review must have run with its analysis, not as changes only.
 
 ```bash
 uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --dry-run   # sends nothing: the parts, and an estimate
 uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --out read.html
 ```
 
-It sends the changed code and the code that uses it to the strong model, or to `llm` when that is the only one. There is
-one step for the reasons, one that checks them, one for the batches, one for each batch's chapter, and one for the
-opening. A step usually takes one call, and two when its answer has to be put right or completed. At worst it takes
+A read sends the changed code, the code that uses it or lies behind it, the changelists' descriptions, the review's
+design context and the open checks to the strong model, or to `llm` when that is the only one. With both, `llm` is asked
+when the strong model fails. Comments made in the review aren't sent.
+
+There is one step for the reasons, one that checks them, one for the batches, one for each batch's chapter, and one for
+the opening. A step usually takes one call, and two when its answer has to be put right or completed. At worst it takes
 four: the strong model, the strong model again from the start, then `llm`, and one more for the same reason (three with
 only one model). So a change in 6 batches takes 10 calls, or 40 at worst. Each call counts against
 `llm.budget.tier1_per_review`. That limit (40 by default) is shared with the review's own analysis, and the count never
-starts again, so raise it for a trial. When it is reached, or the only model can't be reached, the batches that reach
-least stay unexplained. The model's replies are kept with the review as they arrive, so running it again, also after
-Ctrl-C, asks only about what changed; `--fresh` asks for everything again. A review can have only one guided read in the
-making at a time. With the Anthropic Messages API:
+starts again, so raise it for large changes or repeated runs. When it is reached, or the only model can't be reached,
+the batches that reach least stay unexplained. The model's replies are kept with the review as they arrive, so running
+it again, also after Ctrl-C, asks only about what changed; `--fresh` asks for everything again. A review can have only
+one guided read in the making at a time. With the Anthropic Messages API:
 
 ```yaml
 llm:
@@ -615,8 +650,10 @@ llm:
 ### Swarm
 
 Set `swarm.url`. When the owner signs in, CodeTortoise can read the Swarm review attached to each CL, create a Swarm
-review for a shelved CL, and post a summary comment with a link back to the board. Posting is idempotent unless the
-owner confirms a repeat. Swarm is never required: if it is down or the owner hasn't signed in, reviews still run.
+review for a shelved CL, and post a summary comment with a link back to the review. The owner reads the text before it
+is sent, and is asked again when a summary already went to that Swarm review. When Swarm doesn't answer in time the
+comment may have arrived all the same: look there before you post again. Swarm is never required: if it is down or the
+owner hasn't signed in, reviews still run.
 
 ## Running it as a service
 

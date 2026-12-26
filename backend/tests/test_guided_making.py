@@ -20,6 +20,7 @@ from codetortoise.scenes.model import Scene
 
 READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, opening)}
 DRAWS = {scene_prompt.SYSTEM, scene_prompt.SYSTEM_AGAIN, scene_judge.SYSTEM}
+SCENES = {"scenes_per_review": 12}                       # there are none unless the owner sets a number
 NONE = {"none_because": "It changes a name.", "scenes": []}
 WAITING, MAKING = State(state="waiting"), State(state="making")
 MADE = State(state="ready", read=True)
@@ -85,6 +86,7 @@ def test_the_state_follows_a_run(fx, tmp_path):
         seen.append(state_of(svc, 1))
         return answered(system, user)
     svc = make_services(fx, tmp_path, strong=ScriptedLlm(answer))
+    svc.cfg.llm.budget.scenes_per_review = 12
     svc.store.create_review("t", "owner", [101, 102, 103, 104, 105])
     runner, stage = Inline(svc), svc.store.set_stage
 
@@ -103,7 +105,7 @@ def test_the_state_follows_a_run(fx, tmp_path):
 
 
 def test_scenes_are_ready_when_a_chapter_has_one(open_, monkeypatch):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
     assert start(Inline(svc), 1, "owner")
     assert state_of(svc, 1) == READY
@@ -210,7 +212,7 @@ def test_another_review_is_not_held_up(open_, monkeypatch):  # noqa: F811
 def test_a_run_that_ends_meanwhile_leads_to_a_second_read(open_, at):  # noqa: F811
     """The older read is never stored, nor are its scenes, whatever it was at."""
     held = Held(at=lambda s, u: s in DRAWS if at == "scenes" else s in READS and read_step(u) == at)
-    svc = open_(held)
+    svc = open_(held, **SCENES)
     runner = JobRunner(svc, AiPool(4))
     start(runner, 1, "owner")
     assert held.reached.wait(60)
@@ -242,7 +244,7 @@ def test_a_read_overtaken_by_a_run_that_is_still_going_stops(open_):  # noqa: F8
 
 
 def test_a_run_drops_the_read_its_scenes_and_its_state(open_, monkeypatch):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
     start(Inline(svc), 1, "owner")
     assert svc.store.blob_keys(1, "guided_s") == ["guided_scenes", "guided_state"]
@@ -252,7 +254,7 @@ def test_a_run_drops_the_read_its_scenes_and_its_state(open_, monkeypatch):  # n
 
 
 def test_a_restart_ends_what_was_waiting_or_being_made(open_, monkeypatch):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     lost = State(state="failed", why="interrupted by a restart")
     for state in ("making", "waiting"):
         svc.store.put_blob(1, "guided_state", {"state": state, "key": "k"})
@@ -331,7 +333,7 @@ def test_a_job_that_cannot_be_queued_is_told(open_):  # noqa: F811
 
 
 def test_a_retry_keeps_the_read_and_its_scenes_until_the_next(open_, monkeypatch):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
     start(Inline(svc), 1, "owner")
     svc.big.answer = held = Held()
@@ -350,7 +352,7 @@ def test_a_retry_keeps_the_read_and_its_scenes_until_the_next(open_, monkeypatch
 
 
 def test_a_queued_re_run_keeps_the_read_until_it_starts(open_, monkeypatch):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
     runner = Inline(svc)
     start(runner, 1, "owner")
@@ -528,7 +530,7 @@ def test_a_run_whose_last_stage_fails_does_not_stay_running(open_, monkeypatch):
 
 @pytest.mark.parametrize("breaks", ["reset_stages", "clear_ticks", "set_review_status"])
 def test_a_run_that_breaks_at_its_start_leaves_no_older_read(open_, monkeypatch, breaks):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
     runner = JobRunner(svc)
     start(runner, 1, "owner")
@@ -604,21 +606,21 @@ def test_a_run_that_breaks_leaves_nothing_waiting(open_, monkeypatch, breaks):  
 
 # ------------------------------------------------------------------ the scenes
 def test_a_scene_call_that_fails_leaves_the_read_ready(open_):  # noqa: F811
-    svc = open_(lambda s, u: LlmError("no answer") if s in DRAWS else answered(s, u))
+    svc = open_(lambda s, u: LlmError("no answer") if s in DRAWS else answered(s, u), **SCENES)
     start(Inline(svc), 1, "owner")
     assert state_of(svc, 1) == MADE
     assert all("no answer" in c["notes"][0] for c in svc.store.get_blob(1, "guided_scenes"))
 
 
 def test_scenes_that_break_leave_the_read_ready(open_, monkeypatch):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     monkeypatch.setattr(making, "make_scenes", lambda *a: 1 / 0)
     start(Inline(svc), 1, "owner")
     assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: ZeroDivisionError: division by zero"})
 
 
 def test_a_batch_that_could_not_be_explained_tells_the_owner_why(open_, monkeypatch):  # noqa: F811
-    svc = open_(lambda s, u: LlmError("no answer") if read_step(u) == READ_TITLES[3] else answered(s, u))
+    svc = open_(lambda s, u: LlmError("no answer") if read_step(u) == READ_TITLES[3] else answered(s, u), **SCENES)
     start(Inline(svc), 1, "owner")
     got = state_of(svc, 1)
     assert (got.state, got.read, got.scenes) == ("ready", True, "none")
@@ -628,23 +630,25 @@ def test_a_batch_that_could_not_be_explained_tells_the_owner_why(open_, monkeypa
     assert state_of(svc, 1) == got.model_copy(update={"scenes": "ready"})                      # nor do its scenes hide it
 
 
-@pytest.mark.parametrize("why", ["only the weak model", "no allowance", "no chapter"])
+@pytest.mark.parametrize("why", ["only the weak model", "no allowance", "the default", "no chapter"])
 def test_no_scene_is_asked_for(open_, why):  # noqa: F811
     asked = []
 
     def answer(system, user):
         asked.append(system)
         return LlmError("no answer") if why == "no chapter" and read_step(user) in READ_TITLES else answered(system, user)
-    svc = open_(answer, weak=why == "only the weak model", **({"scenes_per_review": 0} if why == "no allowance" else {}))
+    budget = {"no allowance": {"scenes_per_review": 0}, "the default": {}}.get(why, SCENES)
+    svc = open_(answer, weak=why == "only the weak model", **budget)
     start(Inline(svc), 1, "owner")
     got = state_of(svc, 1)
     assert got.model_copy(update={"why": ""}) == MADE and bool(got.why) == (why == "no chapter")
     assert not DRAWS & set(asked) and not svc.store.has_blob(1, "guided_scenes")
+    assert READS & set(asked) and svc.ledger.usage(1)["scenes"]["used"] == 0
 
 
 def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatch):  # noqa: F811
     """Another read may come from the command line, while they are drawn or after."""
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
     start(Inline(svc), 1, "owner")
     making.make_read(svc, 1, say=lambda said: None)
@@ -661,7 +665,7 @@ def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatc
 
 
 def test_scenes_that_cannot_be_stored_say_so(open_, monkeypatch):  # noqa: F811
-    svc = open_(answered)
+    svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
     real = svc.store.replace_blobs
 
@@ -675,7 +679,7 @@ def test_scenes_that_cannot_be_stored_say_so(open_, monkeypatch):  # noqa: F811
 
 
 def test_scenes_have_calls_of_their_own(open_):  # noqa: F811
-    svc = open_(answered, tier1_per_review=8)
+    svc = open_(answered, tier1_per_review=8, **SCENES)
     start(Inline(svc), 1, "owner")
     u = svc.ledger.usage(1)
     assert (u["used"], u["tier1"], u["scenes"]) == (0, {"used": 8, "budget": 8}, {"used": 4, "budget": 12})

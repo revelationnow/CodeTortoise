@@ -46,7 +46,7 @@ def asker(tmp_path):
     rid = store.create_review("t", "owner", [1])
 
     def make(llm, **budget):
-        return Asker(llm, Ledger(store, LlmBudget(**budget)), rid, store=store)
+        return Asker(llm, Ledger(store, LlmBudget(**{"scenes_per_review": 12, **budget})), rid, store=store)
     return make
 
 

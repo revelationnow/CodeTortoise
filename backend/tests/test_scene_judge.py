@@ -114,7 +114,7 @@ def test_a_missing_verdict_is_asked_for_once_then_is_wrong():
 def test_a_kept_answer_that_left_something_out_doesn_t_answer_the_second_time(tmp_path):
     store = Store(tmp_path / "s.db")
     rid = store.create_review("t", "u", [1])
-    more = {"store": store, "rid": rid, "ledger": Ledger(store, LlmBudget(per_review=20))}
+    more = {"store": store, "rid": rid, "ledger": Ledger(store, LlmBudget(per_review=20, scenes_per_review=12))}
     first = checked(scripted(three(idea("One")), says(skip=["1.N3"]), says()), **more)
     assert names(first) == ["One"]
     assert [c["target"] for c in more["ledger"].usage(rid)["calls"]] == ["B1", "B1", "B1 (again)"]

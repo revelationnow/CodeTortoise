@@ -82,7 +82,8 @@ class LlmBudget(BaseModel):
     per_person_daily: int = 100    # AI calls one person can trigger per day (UTC), across reviews
     per_mention: int = 10          # rounds one @tortoise answer may take (one AI call however many); the owner sets it per review
     tier1_per_review: int = 40     # strong-model calls per review: stories, merge and risk passes (spec 2026-10-05 §9)
-    scenes_per_review: int = 12    # strong-model calls per review for animated scenes (spec 2026-12-25-animated-scenes §7); 0: none
+    # strong-model calls per review for animated scenes (spec 2026-12-25-animated-scenes §7); 0: none, as no page shows them yet
+    scenes_per_review: int = 0
 
 
 class StrongLlmConfig(BaseModel):
