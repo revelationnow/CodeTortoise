@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from codetortoise.config import LlmBudget
-from codetortoise.llm.client import LlmClient, LlmTruncated
+from codetortoise.llm.client import LlmClient, LlmError, LlmTruncated
 from codetortoise.llm.ledger import Ledger, Refused
 from codetortoise.llm.tiers import TiersFailed, done_text, failure_text, tried_note, try_tiers
 from codetortoise.store import Store
@@ -90,6 +90,20 @@ def test_without_a_weak_model_every_failure_is_reported():
         try_tiers(None, None, "threads", "threads", _ask, strong, None)
     assert e.value.failures == ["big: HTTP 400: bad request", "fresh try: HTTP 400: bad request"]
     assert e.value.strong_unreachable is False
+
+
+def test_a_provider_s_message_is_told_whole_on_one_line_and_without_the_key():
+    said = "You have reached your specified workspace API usage limits.\\nYou will regain access on 2027-01-01 at 00:00 UTC."
+    body = '{"type": "error",\n "error": {"type": "invalid_request_error", "message": "' + said + ' Key: sk-test-0123456789"}}'
+    llm = LlmClient("http://llm/v1", "sk-test-0123456789", "big", retries=0,
+                    transport=httpx.MockTransport(lambda r: httpx.Response(400, text=body)))
+    llm.start_log()
+    with pytest.raises(LlmError) as e:
+        llm.complete_json("s", "u", Out)
+    text = failure_text(e.value)
+    assert "regain access on 2027-01-01 at 00:00 UTC." in text and "\n" not in text and "sk-test" not in text
+    assert "sk-test" not in str(e.value) and "sk-test" not in str(llm.take_log())
+    assert len(failure_text(LlmError("LLM HTTP 400: " + "x " * 900))) <= 300
 
 
 def test_each_try_is_its_own_ledger_call_with_its_model(tmp_path):

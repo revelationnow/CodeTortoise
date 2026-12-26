@@ -46,6 +46,8 @@ class Idea:
     was: list[Scene] = field(default_factory=list)         # as it came, and after each correction of its sources but the last
     # whether another source alone may put it right: code refused it, or the judge objected to nothing but a source
     by_source: bool = True
+    # the scene with its sources put right by code, when the judge objected to nothing else: for when no new drawing comes
+    fallback: Scene | None = None
 
     @property
     def name(self) -> str:

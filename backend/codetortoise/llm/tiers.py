@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from codetortoise.llm.client import LlmClient, LlmInvalid, LlmTruncated, LlmUnreachable
+from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger, Refused
 
 Tier = Literal["strong", "fresh", "weak"]
@@ -28,19 +28,23 @@ class TiersFailed(Exception):
         self.failures, self.strong_unreachable = failures, strong_unreachable
 
 
+TOLD = 300                            # characters of a provider's message: what is wrong, and what to do about it
+
+
 def failure_text(e: Exception) -> str:
+    """Why a call failed, on one line."""
     if isinstance(e, LlmUnreachable):
         return "unreachable"
     if isinstance(e, LlmTruncated):
         return str(e)
-    s = str(e)
+    s = " ".join(str(e).split())
     if s.startswith("LLM returned invalid JSON twice"):
         return "invalid JSON twice"
     if isinstance(e, LlmInvalid):
         return "invalid JSON"
     if s.startswith("LLM HTTP "):
-        return s[4:124]
-    return f"{type(e).__name__}: {s}"[:120]
+        return s[4:4 + TOLD]
+    return f"{type(e).__name__}: {s}"[:TOLD if isinstance(e, LlmError) else 120]
 
 
 def tried_note(prefix: str, failures: list[str], outcome: str) -> str:

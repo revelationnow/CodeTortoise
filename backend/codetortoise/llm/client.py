@@ -90,6 +90,7 @@ class LlmClient:
                  api: Api = "chat", max_output_tokens: int | None = None, cap: int = DEFAULT_CAP):
         self.model = model
         self.api = api
+        self._key = api_key
         self.max_output_tokens = max_output_tokens
         self._own = max_output_tokens             # the configured limit: a view falls back to it (with_start)
         self.cap = cap
@@ -222,6 +223,8 @@ class LlmClient:
                     raise LlmError("no reply in time" if isinstance(e, httpx.ReadTimeout) else "the connection was lost") from e
             else:
                 said = _no_images(r.text, coded, marks)
+                if len(self._key or "") >= 8:              # a server may repeat it; a shorter one is a stand-in, like "none"
+                    said = said.replace(self._key, "<key>")
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), status=r.status_code, response=said)
                 if (r.status_code == 400 and self.api == "chat" and limit and steps < 3
@@ -240,7 +243,7 @@ class LlmClient:
                     if r.status_code == 400 and limit and limit > (self._own or DEFAULT_BASE):
                         raise LlmLimitRejected(limit, said)
                     if r.status_code >= 400:
-                        raise LlmError(f"LLM HTTP {r.status_code}: {said[:300]}")
+                        raise LlmError(f"LLM HTTP {r.status_code}: {said[:600]}")
                     try:
                         data = r.json()
                         tokens = self._count(data)

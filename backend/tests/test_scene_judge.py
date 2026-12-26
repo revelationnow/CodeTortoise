@@ -308,8 +308,6 @@ def test_a_value_moved_to_the_field_goes_back():
     llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field")), again((0, redone("1st"))), says())
     assert names(checked(llm)) == ["1st"]
     assert '- Now, step 2, value "floors traveled": give it the source "field"' in sent_back(llm.prompts[2])
-    out = checked(scripted(three(idea("One")), sourced(("1.N2.V2", "field")), LlmUnreachable("down")))
-    assert out.scenes == [] and 'give it the source "field"' in told(out)
 
 
 def test_a_source_may_be_all_that_had_to_change_when_the_judge_objects_to_nothing_else():
@@ -320,10 +318,95 @@ def test_a_source_may_be_all_that_had_to_change_when_the_judge_objects_to_nothin
     assert (out.scenes, out.notes, len(llm.prompts)) == ([Scene.model_validate(mended)], [], 4)
     assert 'give it the source "field", and put its claim under "confirm" if no sentence there says it yet' in \
         sent_back(llm.prompts[2])
-    for back, false in ((idea("One"), []), (mended, ["1.B2"])):               # really unchanged; and another objection stands
-        llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field"), false=false), again((0, back)))
+    llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field"), false=["1.B2"]), again((0, mended)))
+    out = checked(llm)                                                        # another objection stands
+    assert (out.scenes, len(llm.prompts)) == ([], 3) and "it came back unchanged" in told(out)
+
+
+# ------------------------------------------------------------------ a sentence to confirm that the code settles
+@pytest.mark.parametrize("name", ["1.C1", "C1", "to confirm, sentence 1", "Confirm 1", "scene 1, confirm 1"])
+def test_a_sentence_that_the_code_settles_is_taken_out_without_a_redraw(name):
+    scene = idea("One", ("confirm", ["Lifts have doors.", WAIT]))
+    llm = scripted(three(scene), sourced((name, "code")))
+    out = checked(llm, None)
+    assert ([s.confirm for s in out.scenes], len(llm.prompts), out.notes) == ([[WAIT]], 2, [])
+
+
+def test_the_last_sentence_stays_though_the_code_settles_it():
+    free = ("before.steps.4.source", "illustration")                          # nothing rests on either
+    for confirm, given, want in (([WAIT], ["1.C1"], [WAIT]), (["Doors open.", "Lifts stop."], ["1.C1", "1.C2"], ["Lifts stop."]),
+                                 (FULL, ["1.C1", "1.C3"], ["Lifts stop.", "People wait."])):
+        llm = scripted(three(idea("One", free, ("confirm", confirm))), sourced(*((i, "code") for i in given)))
+        assert ([s.confirm for s in checked(llm).scenes], len(llm.prompts)) == ([want], 2)
+
+
+def test_a_sentence_that_the_field_rests_on_stays_though_the_code_settles_it():
+    own, value = ("before.steps.4.text", "Waiting is dull."), ("before.steps.1.values.1.source", "field")
+    for changes in ([], [own], [value]):                                      # its own words, other words, or a value
+        llm = scripted(three(idea("One", *changes, ("confirm", ["Doors open.", WAIT]))), sourced(("1.C2", "code")))
+        assert ([s.confirm for s in checked(llm).scenes], len(llm.prompts)) == ([["Doors open.", WAIT]], 2)
+
+
+def test_a_sentence_to_confirm_that_is_false_is_still_a_fault():
+    scene = idea("One", ("confirm", ["Doors open.", WAIT]))
+    for answer in (says(["1.C1"]), sourced(("1.C1", "code"), false=["1.C1"])):
+        llm = scripted(three(scene), answer, LlmUnreachable("down"))
         out = checked(llm)
-        assert (out.scenes, len(llm.prompts)) == ([], 3) and "it came back unchanged" in told(out)
+        assert (out.scenes, len(llm.prompts)) == ([], 3) and f"To confirm, sentence 1: {WHY}" in told(out)
+
+
+def test_only_the_code_settles_a_sentence_to_confirm():
+    scene = idea("One", ("confirm", ["Doors open.", WAIT]))
+    odd = sourced(("1.C1", "field"), ("1.C1", "creator"), ("1.C7", "code"))
+    assert checked(scripted(three(scene), odd)).scenes == [Scene.model_validate(scene)]
+
+
+def test_what_was_left_out_is_still_found_when_a_sentence_goes():
+    scene = idea("One", ("confirm", ["Doors open.", WAIT]))
+    llm = scripted(three(scene), sourced(("1.C1", "code"), skip=["1.C2"]), says())
+    assert [s.confirm for s in checked(llm).scenes] == [[WAIT]] and re.search(r"said nothing of .*: 1\.C1\n", llm.prompts[2])
+
+
+# ------------------------------------------------------------------ when no new drawing comes
+TALLY = 'The value "floors traveled" is "1" in Now, step 2.'
+NOTHING = [LlmUnreachable("down"), LlmError("LLM HTTP 400: no"), {"scenes": []}, again((0, idea("One"))),
+           again((0, idea("One", ACTOR)))]
+
+
+@pytest.mark.parametrize("back", NOTHING)
+def test_a_scene_with_only_wrong_sources_is_kept_when_no_new_drawing_comes(back):
+    llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field")), back)
+    out = checked(llm)
+    [scene] = out.scenes
+    assert (scene.now.steps[1].values[1].source, scene.confirm, len(llm.prompts)) == ("field", [WAIT, TALLY], 3)
+    assert '"One" is shown as it was first drawn, with its sources put right' in told(out)
+
+
+@pytest.mark.parametrize("back", NOTHING)
+@pytest.mark.parametrize("more", [{"false": ["1.B2"]}, {"false": ["1.B2.V1"]}, {"false": ["1.BL"]}, {"false": ["1.W"]},
+                                  {"false": ["1.C1"]}, {"skip": ["1.B2"]}, {"skip": ["1.N3.V1"]}])
+def test_nothing_false_or_unconfirmed_is_kept_with_it(back, more):
+    out = checked(scripted(three(idea("One")), sourced(("1.N2.V2", "field"), **more), back))
+    assert out.scenes == [] and '"One" is left out' in told(out)
+
+
+def test_what_the_creator_can_t_be_asked_about_is_not_kept():
+    for i in ("1.N5", "1.N2.V2"):                                             # there is no room under "confirm"
+        assert checked(scripted(three(idea("One", ("confirm", FULL))), sourced((i, "field")), LlmUnreachable("down"))).scenes == []
+
+
+def test_a_new_drawing_that_the_judge_refuses_brings_the_first_not_back():
+    ideas, look, back = three(idea("One")), sourced(("1.N2.V2", "field")), again((0, redone("1st")))
+    out = checked(scripted(ideas, look, back, says(["1.B2"])))
+    assert out.scenes == [] and '"1st" is left out' in told(out)
+    out = checked(scripted(ideas, look, back, LlmUnreachable("down")))        # nobody refused it, and the first was confirmed
+    assert names(out) == ["One"] and "with its sources put right: the new drawing couldn't be checked" in told(out)
+
+
+def test_after_the_last_look_code_puts_sources_right_itself():
+    llm = scripted(three(idea("One")), says(["1.B2"]), again((0, redone("1st"))), sourced(("1.N2.V2", "field")))
+    out = checked(llm)
+    assert (names(out), out.scenes[0].confirm, len(llm.prompts)) == (["1st"], [WAIT, TALLY], 4)
 
 
 FIELD = ("now.steps.4.source", "field")
@@ -658,6 +741,7 @@ def test_the_judge_is_asked_for_the_right_source():
     assert "A step whose claim is true but whose source is wrong: give the right source" in text
     assert '"sources": [{"id", "source"}]' in text and '"sources": [{"id", "source"}]' in scene_judge.SYSTEM
     assert "it has the wrong source: say false" not in text
+    assert 'When the code below settles one as true, say true, and give it the source "code"' in text
 
 
 def test_both_prompts_have_the_rules_on_what_can_t_happen_and_what_isn_t_shown():
