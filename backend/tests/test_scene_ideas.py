@@ -16,7 +16,7 @@ from codetortoise.guided import facts as facts_of
 from codetortoise.guided.blobs import REPLIES
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, BatchCl, Chapter, Dispute, Said, Snippet
-from codetortoise.llm import chapter_prompt, scene_prompt
+from codetortoise.llm import chapter_prompt, scene_judge, scene_prompt
 from codetortoise.llm.client import LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger
 from codetortoise.llm.replies import Asker
@@ -542,9 +542,20 @@ def test_the_facts_know_both_versions_of_each_file(split, demo):  # noqa: F811
 def test_the_chapter_prompt_did_not_change(split, demo):  # noqa: F811
     """Kept replies are found by the prompt they answered. The hashes were taken when it got the code behind
     a claim (H) and disputes; change them only with the prompt, on purpose."""
-    for ids, want in ((["P1"], "aca488405c2627cfe954a204254fc4fea79282781c4ca1bc46681eebe48162e4"),
-                      ([p.id for p in split.parts], "10f47f3f7b3fc4992f234908e8e0632b7b19c7cef734214d2c288b07710be7f4")):
+    for ids, want in ((["P1"], "1a5706f1fbf2357865c078fce5e210f0db2c776981f786fdb6be15cc8df22b21"),
+                      ([p.id for p in split.parts], "73a01885dc8836427c32d7eed20380410d9aa7f028f73fdedb638694101f8c34")):
         assert hashlib.sha256(chapter_prompt.prompt(_demo(split, demo, ids)).text.encode()).hexdigest() == want
+
+
+def test_a_comment_is_a_claim_and_a_list_is_not_said_to_be_whole():
+    for text in (ASK, scene_prompt.AGAIN, scene_judge.ASK):
+        said = " ".join(text.split())
+        assert "a comment in the code, also one that this change adds, proves nothing about what the code does" in said
+        assert "what a list or set holds names only what the picture follows, and never says or implies that this is all" in said
+    assert "If you find none, give no scenes and say why." in " ".join(ASK.split())
+    assert "a comment in the code, also one that this batch adds, proves nothing about what the code does" in \
+        " ".join(chapter_prompt.ASK.split())
+    assert "name in it the field or function that the statement is about" in " ".join(chapter_prompt.ASK.split())
 
 
 CLAIMS = "lift: take the nearest call\n\n`forget()` leaves the call on the list."

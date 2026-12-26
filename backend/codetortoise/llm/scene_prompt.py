@@ -149,14 +149,17 @@ LONGEST = int(130 / room._reckon("n", room.SMALLEST, bold=True))         # in th
 # what each source means, to whoever draws a scene and to whoever judges it
 CODE_SAYS = ('the lines shown do this, in this order, with these values, reckoned from the inputs that the scene chose. It '
              'may also tell what is plainly seen as their result, as in a scene about a lift: "Floor 5 called first, so the '
-             'lift climbs past floors 2 and 4". A closing step that says what came of the lines shown is "code" as well')
+             'lift climbs past floors 2 and 4". A closing step that says what came of the lines shown is "code" as well. '
+             'A step or value that says what a list or set holds names only what the picture follows, and never says or implies '
+             'that this is all')
 FIELD_SAYS = ("how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's "
               "text says it; or what only the author says of how the code behaves")
 CHOSEN = 'inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name'
 COUNTS = ('A value that only keeps count of what the picture shows, and has no name in the code, is "illustration". Its name says '
           'exactly what it counts, so narrowly that nothing outside the picture belongs to it: "calls from floor 2", not "calls in '
           'the queue". Or a step or the pitch says what is left out.')
-CLAIM = ("What an author says about how the code behaves is a claim, not a fact. Hold it against the code below, the background "
+CLAIM = ("What an author says about how the code behaves is a claim, not a fact, and a comment in the code, also one that this "
+         "change adds, proves nothing about what the code does. Hold it against the code below, the background "
          "code (H) too. A scene never acts out a situation that this code rules out. A step or value that rests on a claim which "
          'the code doesn\'t settle is "field", not "code", and the claim stands under "confirm".')
 NO_LINE = "A step from the code in which no line starts to run may only say what came of lines that have run in this act."
@@ -182,7 +185,8 @@ other, boxes named after files, or a diagram of its ifs and loops: the code alre
 the old code, no check in a caller shown below keeps it from getting there, unless that check is what the change repairs, and no \
 code below undoes the fault before it does harm. Go \
 through it in the old code, line by line, with real values, until it goes wrong; then in the new code. If nothing goes wrong in \
-the old code, take another situation. If the change repairs nothing, show what one had to do without.
+the old code, take another situation. If the change repairs nothing, show what one had to do without. \
+If you find none, give no scenes and say why.
 3. Both acts, Before and Now, show that same situation: the same things with the same ids in the same places, the same start, the \
 same events from outside. So the only difference on the screen is the one the change makes. Before ends where the harm can be \
 seen. Now ends at the same moment, gone right. If the new way costs something, show that too.

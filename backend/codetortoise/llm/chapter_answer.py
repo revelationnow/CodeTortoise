@@ -45,6 +45,7 @@ from codetortoise.reading import Check
 
 MAX_CONNECTIONS = 4
 MAX_DISPUTES = 2
+RESTS = "This rests partly on what the change's author says."
 MAX_QUESTIONS = 3
 MAX_TO_CHECK = 2
 MAX_UNKNOWN = 2
@@ -130,13 +131,19 @@ class Answer(BaseModel):
 
 @dataclass
 class Problem:
-    """Something wrong with one part of an answer. One of style, or an uncovered absolute word (which code can mend),
-    never costs the part."""
+    """Something wrong with one part of an answer. One of style, an uncovered absolute word or a claim told as a
+    fact (which code can mend) never costs the part."""
     part: str                         # "now", "connection 2"
     reason: str
     style: bool = False
     absolute: bool = False
+    theirs: bool = False              # it tells a person's claim as a fact, which code can mend too
     too_wide: int | None = None       # the sentence whose claim about all code the listed places or facts go against
+
+    @property
+    def costs(self) -> bool:
+        """Whether it can cost the part."""
+        return not (self.style or self.absolute or self.theirs)
 
 
 @dataclass
@@ -149,12 +156,13 @@ class Piece:
     uncovered: dict[int, str] = field(default_factory=dict)         # sentence with an absolute word nothing covers -> its limit
     limits: dict[int, list[int]] = field(default_factory=dict)      # sentence -> where "outside tests" goes in it
     proven: bool = True               # a connection's verdict follows from the listed facts alone, whatever its text says
+    theirs: bool = False              # code says at its end that it rests on a person's words (ruling R7 of task 2b)
     cut: str = ""                     # which of its sentences were taken out, and why
 
     @property
     def rank(self) -> int:
-        """0: right; 1: a slip of style; 2: an uncovered absolute word; 3: it can't be kept."""
-        return max((1 if p.style else 2 if p.absolute else 3 for p in self.problems), default=0)
+        """0: right; 1: a slip of style; 2: an uncovered absolute word, or a claim told as a fact; 3: it can't be kept."""
+        return max((1 if p.style else 2 if p.absolute or p.theirs else 3 for p in self.problems), default=0)
 
     @property
     def same(self) -> tuple:
@@ -164,20 +172,22 @@ class Piece:
     @property
     def why(self) -> str:
         """What keeps it out of the read."""
-        return f"{self.name}: " + "; ".join(q.reason for q in self.problems if not q.style and not q.absolute)
+        return f"{self.name}: " + "; ".join(q.reason for q in self.problems if q.costs)
 
     @property
     def text(self) -> str:
         """Its text as the reader sees it: the sentences with an absolute word nothing covers are limited to the code
-        that was read, and what is said of all code leaves tests out, as the facts and the listed places do (R47)."""
+        that was read, and what is said of all code leaves tests out, as the facts and the listed places do (R47). One that
+        still tells a person's claim as a fact ends on whose it is."""
+        whose = f" {RESTS}" if self.theirs else ""
         if not self.uncovered and not self.limits:
-            return self.said.text
+            return self.said.text + whose
         out = []
         for i, s in enumerate(sentences(self.said.text)):
             for at in sorted(self.limits.get(i, ()), reverse=True):
                 s = f"{s[:at]} outside tests{s[at:]}"
             out.append(in_code_read(s, self.uncovered[i]) if i in self.uncovered else s)
-        return " ".join(out)
+        return " ".join(out) + whose
 
     def answers(self, other: Piece) -> bool:
         """Whether this is another wording of a part: the same effect and place, the same checks, else the same facts."""
@@ -334,9 +344,10 @@ class Checker:
         if p.slot in ("before", "now") and said.cites and all(i[0] in "KD" for i in said.cites):
             self.wrong(p, "cites only open checks and people's words, which prove nothing")
         elif p.slot in ("before", "now", "connection") and any(i[0] == "D" for i in said.cites) \
-                and not _AS_THEIRS.search(mask(said.text)):
+                and not as_theirs(said.text):
+            p.theirs = True
             self.wrong(p, 'rests on what a person says (D) and tells it as a fact: write "The author says …", or, when the code '
-                          "shows it, cite the code alone")
+                          "shows it, cite the code alone", theirs=True)
         if slip := gap_slip(said.text) if p.slot == "unknown" else check_slip(said.text) if p.slot == "to_check" else "":
             self.wrong(p, slip)
         if isinstance(said, _Dispute):
@@ -347,17 +358,27 @@ class Checker:
     def dispute(self, p: Piece, said: _Dispute) -> None:
         """The quoted words are the author's, and a cited line of code names something they or the sentence speak of."""
         quote = _spaced(said.quote).strip("\"“”")
-        if not quote or not any(quote in _spaced(c.author_text) for c in self.facts.batch.cls):
+        bare = _spaced(quote.replace("`", ""))
+        if not bare or not any(bare in _spaced(c.author_text.replace("`", "")) for c in self.facts.batch.cls):
             self.wrong(p, 'has a "quote" that isn\'t in an author\'s description in those words')
         elif len(re.findall(r"\w+", quote)) < QUOTED_WORDS:
             self.wrong(p, 'has a "quote" too short to say anything')
         p.said = said.model_copy(update={"quote": quote})
-        names = {w for text in (quote, said.text) for c in (*code_in(text), *_JOINED.findall(_CODE.sub(" ", text)),
-                                                            *re.findall(r"\w+(?=\()", text)) for w in re.findall(r"[^\W\d]\w*", c)}
-        cited = [row for s in (*self.facts.code, *self.facts.around, *self.facts.behind) if s.id in said.cites for row in s.rows]
+        given = [(s.id, _COMMENT.sub(" ", row)) for s in (*self.facts.code, *self.facts.around, *self.facts.behind)
+                 for row in s.rows]
+        cited = {w for i, row in given if i in said.cites for w in re.findall(r"\w+", row)}
         if not cited:
             self.wrong(p, "cites no code (C, H or L) that shows it")
-        elif not names.intersection(w for row in cited for w in re.findall(r"\w+", row)):
+            return
+        # what the quote speaks of: names only code has, and plain words that are a field's name in the code given
+        fields = {w for _, row in given for w in re.findall(r"(?:->|\.)\s*([^\W\d]\w*)", row)}
+        about = _code_names(quote) | fields.intersection(re.findall(r"\w+", quote))
+        both = about.intersection(re.findall(r"\w+", said.text))
+        if about and not both:
+            self.wrong(p, f"says nothing of {_ticked(about)}, which the quote speaks of: name what both are about")
+        elif both and not both & cited:
+            self.wrong(p, f"cites code that nowhere names {_ticked(both)}")
+        elif not about and not _code_names(said.text) & cited:       # nobody can tell what the quote means
             self.wrong(p, "cites code that names nothing the quote or the sentence speaks of")
 
     def prose(self, p: Piece, cause: Cause | None = None) -> None:
@@ -595,8 +616,28 @@ def not_known(cause: Cause, place: Place) -> bool:
 _VOID = re.compile(r"\bvoid(?:\s+\w+)*?\s+[\w:~]+\s*\(")            # `void f(`, not `void *f(`
 
 
-# "The author says it keeps the tag", "By the description, …"
-_AS_THEIRS = re.compile(r"\b(?:authors?|owner|description)\b", re.I)
+# "The author says it keeps the tag", "The commit message doesn't only claim …", "By the description, …"
+_WHO = r"(?:authors?|creators?|owners?|messages?|changelists?|descriptions?|comments?|CLs?\s*#?\d+)"
+_SAYS = (r"(?:sa(?:ys?|id)|claim(?:s|ed)?|writes?|wrote|explain(?:s|ed)?|describe[sd]?|states?|stated"
+         r"|(?:g(?:ives?|ave)|call(?:s|ed)?)(?!\s+xx))(?!\s+(?:nothing|no\b))")  # not "calls `reply`": code is blanked out as "xx…"
+_AS_THEIRS = re.compile(rf"\b(?:{_WHO}(?:\s+in\s+the\s+(?:change|code))?(?:\s+(?:also|then|only|itself|even|further))?\s+{_SAYS}"
+                        rf"|according\s+to\b|by\s+(?:the|its)\s+(?:\w+\s+)?(?:description|message))\b", re.I)
+_COMMENT = re.compile(r"/\*.*?(?:\*/|$)|//.*|^\s*\*\s.*")
+
+
+def as_theirs(text: str) -> bool:
+    """Whether a text says of a claim in it that a person makes it."""
+    return _AS_THEIRS.search(mask(text)) is not None
+
+
+def _code_names(text: str) -> set[str]:
+    """The names in a text that are written as only code is."""
+    return {w for c in (*code_in(text), *_JOINED.findall(_CODE.sub(" ", text)), *re.findall(r"\w+(?=\()", text))
+            for w in re.findall(r"[^\W\d]\w*", c)}
+
+
+def _ticked(names: set[str]) -> str:
+    return " or ".join(f"`{n}`" for n in sorted(names)[:3])
 
 
 def _spaced(text: str) -> str:
@@ -617,7 +658,7 @@ def cut(p: Piece) -> Piece | None:
     """The last resort for a text that can't be kept only because its last sentence claims too much about all code: the text
     without it, and without a question then left last (R50). None when anything else is wrong, when the sentence may limit or
     lean on what stands before it, when nothing is left, and for a connection whose verdict may have rested on it."""
-    faults = [q for q in p.problems if not q.style and not q.absolute]
+    faults = [q for q in p.problems if q.costs]
     if not faults or p.slot not in MAY_LOSE or not p.proven or any(q.too_wide is None for q in faults):
         return None
     rows = sentences(p.said.text)
@@ -631,6 +672,7 @@ def cut(p: Piece) -> Piece | None:
     why = "; ".join(q.reason for q in faults)
     return Piece(p.slot, p.name, p.said.model_copy(update={"text": " ".join(rows[:n])}),
                  uncovered={i: t for i, t in p.uncovered.items() if i < n}, limits={i: t for i, t in p.limits.items() if i < n},
+                 theirs=p.theirs,
                  cut=f"{p.name}, {len(rows) - n} of {len(rows)} sentences cut: {why}")
 
 

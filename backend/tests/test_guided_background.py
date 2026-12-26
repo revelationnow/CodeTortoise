@@ -154,6 +154,84 @@ def test_other_line_ends_and_bytes_do_no_harm(tmp_path, gather, raw):
     assert line == 6 and row.startswith("    b->tag = 0; /* it is") and "\r" not in row
 
 
+@BOTH
+@pytest.mark.parametrize("line", ["    b->tag = 0;\n", "    int x = 1;\n"], ids=["the field", "another line"])
+def test_the_rest_of_a_named_function_that_changes_is_searched_too(tmp_path, gather, line):
+    """The change shows only an excerpt of it, and what answers the claim stands 400 lines further down."""
+    pad = "".join(f"    b->len += {i};\n" for i in range(400))
+    port = '#include "net/buf.h"\nint give(struct buf *b)\n{\n%s' + f"{pad}    b->tag = 7;\n{pad}    return b->len;\n}}\n"
+    f = gather(tmp_path, {**BASE, "port/port.c": port % ""}, {"port/port.c": port % line},
+               "port: x\n\n`give()` keeps the tag it was given.")
+    assert "    b->tag = 7;" in [row for path, _, row in _rows(f) if path == "port/port.c"]
+    assert "more of give, which changes, named by the author; writes `tag`" in _labels(f)["port/port.c"]
+    held = {(s.path, n) for s in f.code if s.side == "after" for n in range(s.first, s.first + len(s.rows))}
+    assert not held & {(path, n) for path, n, _ in _rows(f)}                  # nothing is given twice
+
+
+def test_the_rest_of_a_named_function_that_shows_nothing_is_told(tmp_path):
+    pad = "".join(f"    n += {i};\n" for i in range(400))
+    port = "int give(int n)\n{\n%s" + pad + "    return n;\n}\n"
+    f = _lab(tmp_path, {**BASE, "port/port.c": port % ""}, {"port/port.c": port % "    n = 1;\n"}, "port: x\n\n`give()` waits.")
+    assert "the rest of `give`, which a text names" in f.behind_left
+
+
+# ------------------------------------------------------------------ names that many things have
+def _wide(n=12, of="held()->tag"):
+    return {f"far/m{i:02}.c": f'#include "net/buf.h"\nint q{i}(void)\n{{\n    return {of};\n}}\n' for i in range(n)}
+
+
+def test_a_name_in_many_files_is_followed_only_where_it_is_likely_the_same(tmp_path):
+    near = {"port/by.c": '#include "net/buf.h"\nint by(void)\n{\n    return held()->tag;\n}\n'}
+    f = _lab(tmp_path, BASE | _wide() | near, FIX, "port: x")
+    assert [s.path for s in f.behind] == ["net/echo.c", "port/by.c"]          # a buf by its type, and the change's own folder
+    assert "12 places that use a `tag`, a name in too many files to tell whose it is" in f.behind_left
+    crowd = {p.replace("far/", "port/"): t for p, t in _wide().items()}       # a folder with all of a project's files
+    f = _lab(tmp_path / "crowd", BASE | crowd, FIX, "port: x")
+    assert [s.path for s in f.behind] == ["net/echo.c"]
+    few = _lab(tmp_path / "few", BASE | _wide(2) | near, FIX, "port: x")
+    assert {"far/m00.c", "far/m01.c"} <= set(_labels(few))
+
+
+@pytest.mark.parametrize("lines", [("tag", "odd"), ("odd", "tag")])
+def test_the_rarer_name_comes_first(tmp_path, lines):
+    head = HEAD.replace("int len;", "int len;\n    int odd;")
+    more = {"net/odd.c": '#include "buf.h"\nvoid odd(struct buf *b)\n{\n    b->odd = 1;\n}\n'}
+    f = _lab(tmp_path, BASE | {"net/buf.h": head} | _wide(9) | more,
+             {"port/port.c": PORT % "".join(f"    b->{n} = 0;\n" for n in lines)}, "port: x")
+    assert [s.path for s in f.behind][:2] == ["net/odd.c", "net/echo.c"]
+
+
+@BOTH
+def test_examples_and_documentation_come_after_real_code(tmp_path, gather):
+    shown = '#include "net/buf.h"\nint show%d(struct buf *b)\n{\n    b->tag = 1;\n    return 0;\n}\n'
+    reads = '#include "net/buf.h"\nint peek(struct buf *b)\n{\n    return b->tag;\n}\n'
+    f = gather(tmp_path, {**BASE, "doc/a.c": shown % 1, "examples/b.c": shown % 2, "zed/peek.c": reads}, FIX, "port: x")
+    paths = [s.path for s in f.behind]                                        # a review has the reader as a place already
+    assert [*paths[:1], *paths[-2:]] == ["net/echo.c", "doc/a.c", "examples/b.c"]
+    assert paths[1:-2] == ["zed/peek.c"] * (gather is _lab)
+
+
+def test_a_variable_of_that_name_is_no_field(tmp_path):
+    local = "int count(int n)\n{\n    int tag = n;\n    tag += 1;\n    return tag;\n}\n"
+    assert "net/count.c" not in _labels(_lab(tmp_path, {**BASE, "net/count.c": local}, FIX, "port: x"))
+
+
+def test_what_is_left_out_counts_right_and_tells_who_writes_first(tmp_path):
+    other = "struct page {\n    int tag;\n};\nvoid mark(struct page *p)\n{\n    p->tag = 1;\n    p->tag += 1;\n}\n"
+    f = _lab(tmp_path, {**BASE, "net/page.c": other}, FIX, CLAIM)
+    assert "1 place that uses a `tag` of another type" in f.behind_left
+    many = "".join(f"void w{i}(struct buf *b)\n{{\n    b->tag = {i};\n}}\n" for i in range(9))
+    f = _lab(tmp_path / "many", {**BASE, "net/page.c": other, "net/w.c": '#include "buf.h"\n' + many}, FIX, CLAIM)
+    assert f.behind_left[0] == "4 more places that write `tag`" and len(f.behind_left) == 2
+
+
+def test_the_prompt_says_how_many_notes_it_has_no_room_for(tag):
+    f = tag.model_copy(update={"behind_left": [f"{i} more places that read `f{i}`" for i in range(2, 13)]})
+    text = prompt(f).text
+    assert "9 more places that read `f9`; and 3 more notes of this kind" in text and "`f10`" not in text
+    assert "\nLEFT OUT: 2 more" in text and "LEFT OUT FOR LENGTH" not in text
+
+
 def test_what_the_owner_names_is_given_too(tmp_path):
     f = _server(tmp_path, {**BASE, "net/x.c": "int spare(void)\n{\n    return 0;\n}\n"}, FIX, "x", "Look at spare() too.")
     assert _labels(f)["net/x.c"] == "spare, named by the review's owner"
@@ -200,8 +278,46 @@ def _wrong(f, **parts):
 def test_a_claim_told_as_a_fact_is_refused(tag):
     said = {"text": "A buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}
     assert ["before"] == [p for p, r in _wrong(tag, before=said) if "tells it as a fact" in r]
-    said["text"] = "The author says that a buffer from `reply` kept its tag."
-    assert not _wrong(tag, before=said)
+
+
+@pytest.mark.parametrize("who", [
+    "The author says that", "The change's message says that", "The commit message says that", "The changelist says",
+    "CL 1 says that", "The creator says that", "The change's owner explains that", "The description claims that",
+    "According to the message,", "By the description,", "The author also says that", "The authors say that",
+    "A comment in the change says that", "The changelist says `reply` works so:", "The message gives a reason:",
+    "As the author wrote,"])
+def test_a_claim_told_as_someones_is_fine(tag, who):
+    assert _wrong(tag, before={"text": f"{who} a buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}) == []
+
+
+@pytest.mark.parametrize("text", [
+    "The buffer from `reply` kept its tag. The function has no description.", "The owner of the buffer kept its tag.",
+    "The message kept its tag.", "The description says nothing of it. The buffer kept its tag.",
+    "The author doesn't say why. The buffer kept its tag.", "The owner calls `reply`, which kept the tag."])
+def test_a_word_for_a_person_is_no_attribution(tag, text):
+    assert any("tells it as a fact" in r for _, r in _wrong(tag, before={"text": text, "cites": ["D1", "C1"]}))
+
+
+RESTS = "This rests partly on what the change's author says."
+
+
+def test_a_claim_still_told_as_a_fact_is_kept_and_code_says_whose_it_is(tag):
+    said = {"text": "A buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}
+    llm = ScriptedLlm(lambda *_: {"before": said, "now": NOW | {"cites": ["C1", "D1"]}})
+    ch, notes = write_chapter(Asker(llm), tag)
+    assert len(llm.prompts) == 2 and "tells it as a fact" in llm.prompts[1]
+    assert ch.before.text == f"{said['text']} {RESTS}" and ch.now.text == f"{NOW['text']} {RESTS}"
+    assert (ch.dropped, ch.lost, notes, ch.source) == ([], [], [], "model")
+    right = {"text": "The author says that a buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}
+    replies = iter([{"before": said, "now": NOW}, {"before": right}])
+    ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: next(replies))), tag)
+    assert ch.before.text == right["text"]
+
+
+def test_a_text_that_is_cut_still_says_whose_claim_it_is(tag):
+    said = {"text": "A buffer from `reply` kept its tag. Nobody calls `give`.", "cites": ["D1", "C1"]}
+    ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: {"before": said, "now": NOW})), tag)
+    assert ch.before is None or ch.before.text.endswith(RESTS)
 
 
 def test_a_dispute_is_asked_with_its_code(tag):
@@ -218,11 +334,17 @@ def test_a_dispute_is_asked_with_its_code(tag):
     ({"quote": "keeps the colour of the port"}, "isn't in an author's description"), ({"quote": ""}, "isn't in an author's"),
     ({"quote": "the port"}, "too short"), ({"cites": []}, "cites no code"), ({"cites": ["D1"]}, "cites no code"),
     ({"text": "It sets `len` to 0.", "quote": "so it is never sent", "cites": ["C1"]}, ""),
+    ({"text": "The buffer's tag is set to 0 before it is handed on."}, ""),
+    ({"text": "The tag is reset first.", "quote": "A buffer that reply() hands back keeps the tag"}, ""),
+    ({"text": "`give` returns `len`.", "cites": ["C1"]}, "says nothing of `tag`"),
+    ({"text": "`tag` is 0 by then.", "quote": "A buffer that `reply()` hands back keeps the tag", "cites": ["C1"]},
+     "nowhere names `tag`"),
+    ({"text": "`reply` clears it.", "quote": "A buffer that `reply()` hands back", "cites": ["C1"]}, "nowhere names `reply`"),
     ({"text": "That is not so.", "quote": "so it is never sent"}, "names nothing"),
     ({"text": "It then calls `nowhere`."}, "nowhere")])
 def test_a_dispute_needs_the_authors_words_and_the_code(tag, change, reason):
     found = [r for p, r in _wrong(tag, disputes=[NOT_SO | change]) if p.startswith("dispute")]
-    assert any(reason in r for r in found) if reason else not any("names nothing" in r or "cites no" in r for r in found)
+    assert any(reason in r for r in found) if reason else found == []
 
 
 def test_a_failing_dispute_costs_no_chapter(tag):

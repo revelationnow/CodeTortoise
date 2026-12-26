@@ -30,9 +30,11 @@ WRITES, READS = 5, 4                  # further functions shown for each of them
 NEAR = 6                              # lines kept each side of a use in a long function
 MOST = 60                             # lines shown of one long function
 ROWS = 320                            # and of all together: about a tenth of a prompt, so that the change stays its subject
+WIDE = 8                              # files that name it: a name in more is followed only where it is likely the same thing
 FILES = 60                            # files parsed for one name; a name in more is most often several things
 
 How = Literal["writes", "may write", "reads"]
+_ASIDE = re.compile(r"(?:^|/)(?:docs?|documentation|examples?|samples?|demos?)/", re.I)       # code that shows, not does
 _ORDER: tuple[How, ...] = ("writes", "may write", "reads")
 _PLURAL = {"writes": "write", "may write": "may write", "reads": "read"}
 
@@ -176,12 +178,21 @@ def record_of(node, src: bytes) -> str:
     return declared_type(fn, _txt(src, of), src) or "" if of.type == "identifier" else ""
 
 
+def _member(node) -> bool:
+    """Whether a name is that of a field of the object before it."""
+    up = node.parent
+    return up is not None and (up.type == "field_designator" or up.type == "field_expression"
+                               and up.child_by_field_name("field").id == node.id)
+
+
 def hits_in(code: _Code, name: str) -> Iterator[Hit]:
-    """The lines of a file that use a field or variable of this name; of several uses on a line, the one that says most."""
+    """The lines of a file that use a field, or a variable from outside the function, of this name; of several
+    uses on a line, the one that says most."""
     for line, row in enumerate(code.rows, 1):
         if name not in row:
             continue
-        found = [(how, n) for n in code.mentions(name, line) if (how := how_used(n, code.src, name)) is not None]
+        found = [(how, n) for n in code.mentions(name, line) if (how := how_used(n, code.src, name)) is not None
+                 and (_member(n) or (fn := _inside(n)) is None or declared_type(fn, name, code.src) is None)]
         if found:
             how, n = min(found, key=lambda f: _ORDER.index(f[0]))
             yield Hit(code.path, line, how, record=record_of(n, code.src))
@@ -215,6 +226,7 @@ class _Shown:
     """A function to show, and what for."""
     fn: _Fn
     named: str = ""                   # by whom
+    part: bool = False                # it changes, and the batch's own code shows only some of it
     uses: dict[tuple[str, How], list[Hit]] = field(default_factory=lambda: defaultdict(list))
 
     @property
@@ -231,7 +243,8 @@ class _Shown:
                     what.append(f"{how} {', '.join(mine)}" + " (by name)" * by)
         if cut:
             what.append(f"{cut} more line{'s' * (cut > 1)} of it that use{'s' * (cut == 1)} this")
-        return ", ".join([*([self.fn.name] if self.fn.name else []), "; ".join(what)])
+        name = f"more of {self.fn.name}, which changes" if self.part else self.fn.name
+        return ", ".join([*([name] if name else []), "; ".join(what)])
 
 
 class _Finder:
@@ -249,6 +262,7 @@ class _Finder:
         self.fns: dict[str, list[_Fn]] = {}
         self.found: dict[_Fn, _Shown] = {}                 # in the order they are shown
         self.left: list[str] = []
+        self._naming: dict[Used, list[str]] = {}
 
     def in_file(self, path: str) -> list[_Fn]:
         if path not in self.fns:
@@ -261,14 +275,28 @@ class _Finder:
         return min((f for f in self.in_file(h.path) if f.first <= h.line <= f.last), key=lambda f: f.last - f.first,
                    default=_Fn(h.path, h.line, h.line, ""))
 
+    def naming(self, u: Used) -> list[str]:
+        """The files that may use it, the nearest to the change first."""
+        if u not in self._naming:
+            self._naming[u] = sorted(self.look.naming(u), key=self.distance)
+        return self._naming[u]
+
+    def aside(self, path: str) -> bool:
+        """Whether a file only shows or tells how the code is used; one beside the change is as good as any."""
+        return self.distance(path)[0] == 2 and _ASIDE.search(self.look.code(path).rel) is not None
+
     def distance(self, path: str) -> tuple[int, str]:
         rel = self.look.code(path).rel
         return (0 if rel in self.near else 1 if rel.rpartition("/")[0] in self.dirs else 2), rel
 
     def hold(self, fn: _Fn) -> bool:
-        """Whether `code` shows a function: all of it, or as one that changes."""
+        """Whether `code` shows all of a function."""
+        return self.held[self.look.code(fn.path).rel].issuperset(range(fn.first, fn.last + 1))
+
+    def changes(self, fn: _Fn) -> bool:
+        """Whether `code` shows a function as one that changes."""
         rel = self.look.code(fn.path).rel
-        return self.held[rel].issuperset(range(fn.first, fn.last + 1)) or any(
+        return any(
             s.path == rel and s.first <= fn.last and fn.first < s.first + len(s.rows)
             and fn.name.split("::")[-1] in {n.split("::")[-1].strip() for n in s.label.split(",")} for s in self.facts.code)
 
@@ -286,7 +314,7 @@ class _Finder:
                     continue
                 for fn in fns:
                     if not self.hold(fn):
-                        out.setdefault(fn, _Shown(fn, by))
+                        out.setdefault(fn, _Shown(fn, by, part=self.changes(fn)))
         self.left = list(dict.fromkeys(self.left))
         return list(out.values())
 
@@ -296,15 +324,32 @@ class _Finder:
         last = name.split("::")[-1]
         all_ = [f for path in sorted(self.look.defining(last)) for f in self.in_file(path)
                 if f"::{f.name}".endswith(f"::{name}") and ("::" in name or not f.name.endswith(f"{last}::{last}"))]
-        return [f for f in all_ if self.look.code(f.path).rel in self.near] or all_
+        return ([f for f in all_ if self.look.code(f.path).rel in self.near]
+                or [f for f in all_ if not self.aside(f.path)] or all_)
+
+    def rest(self, s: _Shown, used: set[str]) -> None:
+        """In a named function that changes, finds the lines not shown yet that use what the change uses or the text speaks
+        of. A plain word of the text counts as the name of a field only."""
+        code = self.look.code(s.fn.path)
+        said = {n.split("::")[-1] for c in self.facts.batch.cls for n in names_in_text(c.author_text)}
+        for line in range(s.fn.first, s.fn.last + 1):
+            if line in self.held[code.rel]:
+                continue
+            for name in dict.fromkeys(w for w in re.findall(r"\w+", code.rows[line - 1]) if w in self.words or w in used):
+                nodes = code.mentions(name, line)
+                if name not in used and name not in said and not any(map(_member, nodes)):
+                    continue
+                if hows := [how for n in nodes if (how := how_used(n, code.src, name)) is not None]:
+                    s.uses[(name, min(hows, key=_ORDER.index))].append(Hit(s.fn.path, line, "reads"))
 
     # -------------------------------------------------------------- the places that use the same
     def hits(self, u: Used) -> list[Hit]:
         """Its uses that aren't shown yet, those surely or most likely of the same field first."""
         sure, known = self.look.resolved(u)
-        paths = sorted(self.look.naming(u), key=self.distance)
+        paths = self.naming(u)
         if len(paths) > FILES:
-            self.left.append(f"{len(paths) - FILES} more files that name a `{u.name}`")
+            n = len(paths) - FILES
+            self.left.append(f"{_many(n, 'more file')} that name{'s' * (n == 1)} a `{u.name}`")
         records, alias, by_name = set(u.records), [], []
         for path in paths[:FILES]:
             code = self.look.code(path)
@@ -315,11 +360,20 @@ class _Finder:
         # in C, a variable of another type has another field; in C++ the type may be a base or a derived one
         other = [h for h in by_name if h.record and records and h.record not in records and h.path.endswith(".c")]
         if other:
-            self.left.append(f"{_many(len({self.holder(h) for h in other}), 'place')} that use{'s' * (len(other) == 1)} a "
+            n = len({self.holder(h) for h in other})
+            self.left.append(f"{_many(n, 'place')} that use{'s' * (n == 1)} a "
                              f"`{u.name}` of another type")
         likely = [h for h in by_name if h not in other]
+        if len(paths) > WIDE:
+            # the change's own folder tells nothing either when it is as crowded, as where a project has but one
+            beside = sum(self.distance(p)[0] == 1 for p in paths) <= WIDE
+            far = [h for h in likely if h.record not in records and self.distance(h.path)[0] > beside]
+            likely = [h for h in likely if h not in far]
+            if n := len({self.holder(h) for h in far}):
+                self.left.append(f"{_many(n, 'place')} that use{'s' * (n == 1)} a `{u.name}`, a name in too many files to tell "
+                                 "whose it is")
         ranked = sorted({(h.path, h.line): h for h in [*likely, *sure]}.values(), key=lambda h: (
-            not h.sure, h.record not in records, self.distance(h.path), h.line))
+            self.aside(h.path), not h.sure, h.record not in records, self.distance(h.path), h.line))
         return [h for h in ranked if not self.shown(h)]
 
     def shown(self, h: Hit) -> bool:
@@ -329,7 +383,11 @@ class _Finder:
     def gather(self) -> list[_Shown]:
         named = self.named()
         by_fn = {s.fn: s for s in named}
-        uses = sorted(self.look.used(), key=lambda u: u.name not in self.words)            # what the author speaks of first
+        # what the author speaks of first, then what is named in fewer files: it is more surely the same
+        uses = sorted(self.look.used(), key=lambda u: (u.name not in self.words, len(self.naming(u))))
+        for s in named:
+            if s.part:
+                self.rest(s, {u.name for u in uses})
         if len(uses) > USED:
             self.left.append(f"what else uses {_many(len(uses) - USED, 'more field or global', 'more fields and globals')}")
         rest: dict[How, list[list[_Shown]]] = {how: [] for how in _ORDER}      # by field, its functions
@@ -338,19 +396,26 @@ class _Finder:
             for h in self.hits(u):
                 fn = self.holder(h)
                 s = by_fn.get(fn) or apart.setdefault(fn, _Shown(fn))
-                s.uses[(u.name, h.how)].append(h)
+                if not s.part:                             # `rest` has them
+                    s.uses[(u.name, h.how)].append(h)
             for how in _ORDER:
                 rest[how].append([s for s in apart.values() if min((h for _, h in s.uses), key=_ORDER.index) == how])
-        named.sort(key=lambda s: not s.uses)               # those that use the same field first of all
+        for s in [s for s in named if s.part and not s.uses]:
+            self.left.append(f"the rest of `{s.fn.name}`, which a text names")
+            named.remove(s)
+        named.sort(key=lambda s: (self.aside(s.fn.path), not s.uses))          # those that use the same field first of all
         if len(named) > NAMED:
             self.left.append(f"{_many(len(named) - NAMED, 'more function')} that a text names")
         for s in named[:NAMED]:
             self.found[s.fn] = s
-        for how, most in (("writes", WRITES), ("may write", WRITES), ("reads", READS)):
-            for k in range(most):                          # a place of each field in turn
-                for of in rest[how]:
-                    if k < len(of):
-                        self.add(of[k])
+        caps = (("writes", WRITES), ("may write", WRITES), ("reads", READS))
+        for aside in (False, True):                        # code that only shows how it is used waits for all of the rest
+            for how, most in caps:
+                for k in range(most):                      # a place of each field in turn
+                    for of in rest[how]:
+                        if k < len(of) and self.aside(of[k].fn.path) == aside:
+                            self.add(of[k])
+        for how, most in caps:
             for u, of in zip(uses, rest[how], strict=False):
                 if more := len(of[most:]):
                     self.left.append(f"{_many(more, 'more place')} that {how if more == 1 else _PLURAL[how]} `{u.name}`")
@@ -370,15 +435,20 @@ class _Finder:
         a, b, count = s.fn.first, s.fn.last, len(self.look.code(s.fn.path).rows)
         if not s.fn.name:
             return set(range(max(1, a - NEAR // 2), min(count, b + NEAR // 2) + 1)), 0
-        if b - a < SMALL:
+        if b - a < SMALL and not s.part:
             return set(range(a, b + 1)), 0
         rows = self.look.code(s.fn.path).rows
         keep = set(range(a, min(a + HEAD, b + 1)))
         about = s.lines
         others = words - {s.fn.name.split("::")[-1]} if s.named else set()
         more = [n for n in range(a + 1, b + 1) if n not in about and others.intersection(re.findall(r"\w+", rows[n - 1]))]
+        if s.part:                                         # what of it the batch's own code shows isn't shown again
+            held = self.held[self.look.code(s.fn.path).rel]
+            keep, more = keep - held, []
+        else:
+            held = set()
         for n in [*about, *more]:
-            new = keep | set(range(max(a, n - NEAR), min(b, n + NEAR) + 1))
+            new = keep | set(range(max(a, n - NEAR), min(b, n + NEAR) + 1)) - held
             if len(new) <= MOST:
                 keep = new
         if not about and not more:
@@ -409,6 +479,7 @@ class _Finder:
                                    others=[k for k in range(a, b + 1) if k in changed], label=s.label(cut)))
         if gone:
             self.left.append(f"{_many(gone, 'more function')} behind the change")
+        self.left.sort(key=lambda t: not re.match(r"\d+ more places? that (?:may )?write", t))          # it tells the most
         return out
 
 

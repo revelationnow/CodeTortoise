@@ -62,9 +62,10 @@ arguments rule it out. For a write (E "now writes") only when the arguments rule
 there is what brings the effect about, even if it ignores the result too.
   "unclear" tells them that the code shown doesn't settle it. Say what to look at to settle it.
 - "disputes": at most 2 statements in an author's description that the code below contradicts. "quote" is the author's own \
-words, copied exactly. "text" is 1 or 2 sentences on what the code does instead, and "cites" holds the code (C, H or L) that shows \
-it. The page asks the author whether the message is still right, so don't ask or judge. A statement that the code leaves open is \
-no dispute. Most changes have none.
+words, copied exactly. "text" is 1 or 2 sentences on what the code does instead; name in it the field or function that the \
+statement is about, in backticks. "cites" holds the code (C, H or L) that shows it, and has that name in it. The page asks the \
+author whether the message is still right, so don't ask or judge. A statement that the code leaves open is no dispute. Most \
+changes have none.
 - "questions": at most 3 decisions that only a person can make, the most important first. Ask about a consequence you have \
 explained: "Should a failed save stop the whole import?" Each names in "checks" the open checks (K) \
 that its answer would settle, and no others; leave "checks" empty when none is.
@@ -110,10 +111,11 @@ field, and cite it. Such a fact means that the list is whole but for tests, so s
 place. Otherwise say what the listed places do.
 13. An open check is a place to look at, not a proven bug. One marked "{NOT_JUDGED}" comes from a rule that nobody has \
 confirmed.
-14. What people say (D) of how the code behaves is a claim, not a fact. Hold it against the code, the background code (H) too. \
-A sentence that rests on a claim or follows from it says so, "The author says …", or 1 sentence plainly covers them all; cite D in \
-those, and only in those. When the code contradicts a claim, don't tell its story as what happened: put it in "disputes". If the \
-change still matters in another way that the code shows, tell that instead.
+14. What people say (D) of how the code behaves is a claim, not a fact, and a comment in the code, also one that this batch \
+adds, proves nothing about what the code does. Hold it against the code, the background code (H) too. A sentence that rests on a \
+claim or follows from it says so, "The author says …" or "A comment says …", or 1 sentence plainly covers them all; cite D in \
+those that rest on it, and only in those. When the code contradicts a claim, don't tell its story as what happened: put what a \
+description says in "disputes". If the change still matters in another way that the code shows, tell that instead.
 15. If two facts seem to disagree, or you would have to guess, leave it out or say "unclear".
 
 Lines that start with ">" were written by people. Numbered lines after a C, H or L heading are code, and "+" marks a line that \
@@ -381,6 +383,8 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
         if len(beside) < len(apart):
             left.append("the unchanged functions round them")
         left += facts.behind_left[:FEW]
+        if (more := len(facts.behind_left) - FEW) > 0:
+            left.append(f"and {more} more note{'s' * (more > 1)} of this kind")
         if back < len(groups):
             left.append(f"{len(groups) - back} more function{'s' * (len(groups) - back > 1)} behind the change")
         for k, what, after in ((gone, "changed line", ""), (len(facts.code) - len(code), "excerpt", " of the changed code"),
@@ -408,7 +412,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
             out += ["", "CODE ROUND THE CHANGE (L), which it leaves alone:"]
             out += [row for head, (rows, *_) in beside for row in (head, *rows)]
         if left:
-            out += ["", "LEFT OUT FOR LENGTH: " + "; ".join(left)]
+            out += ["", "LEFT OUT: " + "; ".join(left)]
         if rewritten:
             out += ["", "LINES REWRITTEN WITHIN THE REVIEW:", *rewritten]
         out += ["", "OPEN CHECKS (K):", *([_check(i, ids[i]) for i in checks] or

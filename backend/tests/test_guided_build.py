@@ -21,7 +21,7 @@ from codetortoise.gates import Sources, _Spans
 from codetortoise.guided import build, lookup
 from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Batch, Chapter, GuidedRead, Said
+from codetortoise.guided.model import Batch, Chapter, Dispute, GuidedRead, Said
 from codetortoise.guided.parts import Part
 from codetortoise.guided.places import MOST_REACHED, count_users, find_causes, find_places
 from codetortoise.llm.client import LlmError, LlmUnreachable
@@ -904,6 +904,14 @@ def test_the_opening_is_told_of_every_risk_and_asked_for_the_worst(open_):
     assert "to settle: Should one long log line" in text and "worth checking: Check who reads `errors` next." in text
     said = " ".join(text.split())
     assert "name the most serious risk that the explanations found" in said and "say that it isn't settled" in said
+
+
+def test_the_opening_knows_what_is_in_dispute():
+    b = Batch(id="B1", title="One", parts=["P1"], files=["a.c"])
+    wrong = Dispute(quote="keeps the tag", text="`reply` clears it.", cites=["H1"])
+    told = Chapter(batch="B1", now=Said(text="It writes."), disputes=[wrong], source="model")
+    text = prompt(OpeningFacts([b], [told], [], [], ChapterFacts(batch=b)), 40000).text
+    assert f"  in dispute: {wrong.asks()}" in text and "never repeat what the author claims there" in " ".join(text.split())
 
 
 def test_the_openings_prompt_stays_within_its_limit():
