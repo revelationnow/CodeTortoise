@@ -28,7 +28,10 @@ test.afterEach(({ page }) => expect(errors.get(page)).toEqual([]));
 /** Opens a page of one item for each drawing, or of one with all of them. */
 async function show(page: Page, info: TestInfo, drawings: Drawing[], { title = "Six samples", together = false } = {}) {
   const items = together ? [drawings] : drawings.map((d) => [d]);
-  const data = JSON.stringify({ title, items: items.map((scenes) => ({ heading: scenes[0].scene.name, paragraphs: ["What it does."], scenes })) });
+  await open(page, info, { title, items: items.map((scenes) => ({ heading: scenes[0].scene.name, paragraphs: ["What it does."], scenes })) });
+}
+async function open(page: Page, info: TestInfo, held: object) {
+  const data = JSON.stringify(held);
   const script = new URL("../dist-scenes/scenes.js", import.meta.url).href, file = info.outputPath("page.html");
   writeFileSync(file, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body>
     <script type="application/json" id="data">${data.replaceAll("<", "\\u003c")}</script><script src="${script}"></script></body></html>`);
@@ -337,6 +340,84 @@ test.describe("with reduced motion", () => {
     await press(p, "Now");
     await expect(p.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   });
+});
+
+/** What lab/scene_trial.py makes: two changes to be judged. */
+const trial = () => ({
+  title: "Fixes", key: "k1", about: ["Made by AI."], items: [
+    { id: "a-1", project: "x/lift", link: "https://example.com/1", heading: "lift: </script><b>go on</b>", paragraphs: [], message: ["It <i>stopped</i>.", "L".repeat(800), "The end."],
+      told: [{ name: "Before", text: "It called `stop()`." }], scenes: [drawing(read("radio-lanes"), false), drawing(read("rebase-graph"))],
+      left: ['"Other" is left out: it is wrong'], more: ["A note."],
+      wishes: [{ wish: "Slower", changed: "The speed.", notes: [], first: drawing(read("rebase-graph")), again: drawing(read("rebase-disk")) }] },
+    { id: "a-2", project: "x/lift", link: "https://example.com/2", heading: "lift: a word", paragraphs: [], message: [], told: [], scenes: [], none: "Only a word changed." }],
+});
+
+for (const width of WIDTHS) test(`a change to be judged shows its text, scenes, what was left out and a wish at ${width}`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await open(page, info, trial());
+  const [first, second] = [page.locator("article").first(), page.locator("article").nth(1)];
+  await expect(first.getByRole("heading", { level: 2 })).toHaveText("lift: </script><b>go on</b>");
+  await expect(first.getByRole("link")).toHaveAttribute("href", "https://example.com/1");
+  await expect(first.locator("blockquote")).toContainText("It <i>stopped</i>.");
+  await expect(first.getByText("The end.")).toBeHidden();
+  await first.getByText("The rest of the message").click();
+  await expect(first.getByText("The end.")).toBeVisible();
+  await expect(first.getByLabel("The text").locator("code")).toHaveText("stop()");
+  await expect(first.locator(".sc-open")).toHaveAttribute("aria-label", read("rebase-graph").scene.name);           // the one suggested
+  await expect(first.getByText("it is wrong")).toBeHidden();
+  await first.getByText("Left out: 1 scene").click();
+  await expect(first.getByText("it is wrong")).toBeVisible();
+  const [a, b] = await Promise.all(["The first drawing", "The new drawing"].map(async (name) => (await first.getByRole("region", { name }).boundingBox())!));
+  expect(width > 800 ? a.y === b.y && a.x < b.x : a.x === b.x && a.y < b.y).toBe(true);
+  await expect(second.getByLabel("No scene")).toContainText("Only a word changed.");
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
+test("answers are kept and copied as text, also where the clipboard can't be used", async ({ page, context }, info) => {
+  await open(page, info, trial());
+  const first = page.locator("article").first(), text = "Clearer than the text? Same\nNote: Too <fast>.";
+  await first.getByRole("radio", { name: "Same" }).check();
+  await first.getByRole("textbox", { name: "A note" }).fill("Too <fast>.");
+  await page.reload();
+  await expect(first.getByRole("radio", { name: "Same" })).toBeChecked();
+  await expect(page.locator("article").nth(1).getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(page.getByText("1 of 2 answered. They are kept in this browser.")).toBeVisible();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const copy = page.getByRole("button", { name: "Copy all answers" });
+  await copy.click();
+  await expect(page.getByRole("status").last()).toHaveText("Copied.");
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain(text);
+  expect(copied).toContain("a-2: lift: a word\nClearer than the text? not answered");
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("no")); });
+  await copy.click();
+  const box = page.getByLabel("All answers as text");
+  await expect(box).toHaveValue(copied);
+  await expect(box).toBeFocused();
+});
+
+test("answers that can't be kept are said to be lost with the page", async ({ page }, info) => {
+  await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new Error("full"); }; });
+  await open(page, info, trial());
+  await page.getByRole("radio", { name: "Yes" }).first().check();
+  await expect(page.getByText("This browser doesn’t keep them")).toBeVisible();
+});
+
+test("the lab draws a sheet of each scene for the second look, the same one each time", async ({}, info) => {
+  test.setTimeout(60_000);
+  const line = JSON.stringify({ title: "", items: [{ heading: "", paragraphs: [], scenes: samples() }] });
+  const [one, two] = [1, 2].map(() => JSON.parse(execFileSync("node", ["../lab/scene_stills.mjs", "dist-scenes/scenes.js"],
+    { input: `${line}\n{"items":[]}\n${line}\n`, maxBuffer: 1e9, encoding: "utf8" }).trim().split("\n").reduce((all: string, l: string) => `${all}${all ? "," : "["}${l}`, "") + "]"));
+  expect(one[0].sheets).toHaveLength(6);
+  expect(one[1].error).toBeTruthy();                                    // one that can't be drawn costs no other
+  expect(one[2]).toEqual(one[0]);
+  expect(two[0]).toEqual(one[0]);
+  for (const [n, sheet] of one[0].sheets.entries()) {
+    const png = atob(sheet), at = (i: number) => (png.charCodeAt(i) << 24) | (png.charCodeAt(i + 1) << 16) | (png.charCodeAt(i + 2) << 8) | png.charCodeAt(i + 3);
+    expect(Math.max(at(16), at(20)), `${info.title} ${n}`).toBeLessThanOrEqual(2576);
+    expect(Math.ceil(at(16) / 28) * Math.ceil(at(20) / 28)).toBeLessThanOrEqual(4784);
+    expect(sheet.length).toBeLessThan(10e6);
+  }
 });
 
 test("the ordinary build has no scenes page", ({}, info) => {

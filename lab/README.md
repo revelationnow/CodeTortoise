@@ -119,3 +119,30 @@ WS=$LAB/big2-ws BUILD=$LAB/big2-build lab/build.sh
 | #7278 pcre → pcre2 (big2 CL 4) | 15 | 247 changed functions with no flow, in 15 Other stories under `deps/pcre`, `deps/pcre2` and `src/util`: a vendored library swapped, which the stories don't yet tell as one |
 
 No story title or summary shows an absolute path.
+
+## Animated scenes on public changes
+
+`lab/scene_trial.py` tries animated scenes (spec 2026-12-25-animated-scenes §8) on bug fixes from five public projects, picked by
+rule, and makes one page to judge them by. It needs none of the lab's servers. Only `run` and `wish` send anything, and they cost
+money.
+
+1. Make the clones yourself, all in one folder: `git`, `lwip`, `zstd`, `rocksdb`, `FreeRTOS-Kernel`. The script never clones or
+   fetches. A commit whose parent or files a shallow clone lacks is passed over, and counted.
+2. Copy `lab/scene-trial.yaml.template` out of the repository and fill in the folder. It names the environment variable that holds
+   the key; the key itself is never written anywhere.
+3. Build the player: `cd frontend && npx vite build --config vite.scenes.config.ts`
+
+```bash
+T="backend/.venv/bin/python lab/scene_trial.py"; O="--out $LAB/scene-trial --config $LAB/scene-trial.yaml"
+$T pick $O                        # the list with links; edit states in changes.json to swap in a spare
+$T dry-run $O                     # sizes and a guess at the cost; writes the prompts to ID/dry-run/
+$T run $O --only ID               # one change; then dry-run again shows what it really cost
+$T run $O --jobs 3                # the rest: what is done isn't paid for again
+$T wish $O --only ID --text "..." # draws a scene again as asked, and checks it
+$T page $O                        # makes page.html again, which run and wish do too
+```
+
+`--limit-usd` (default 15) holds for all runs in one `--out` folder together. Before each request the script sets aside the most it
+could cost, and stops when that would pass the limit. A request that ended without a report of its tokens counts with that largest
+cost. `costs.jsonl` has every request, and `ID/calls/` each prompt and raw reply. `ID/sheets/` has the pictures as the second look
+saw them. Keep the folder out of the repository.

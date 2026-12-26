@@ -311,6 +311,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
     said = said[:fitting(said, room // 16)]
     certain = facts.covered[:fitting([f"{a.id} | {flat(a.text)}" for a in facts.covered], room // 16)]
     around = {s.id: s for s in facts.around}
+    apart = [s for s in facts.around if facts.place(s.id) is None]         # no place: nobody analyzed what meets the change
     usable = sorted((p for p in facts.places if any(facts.joins(c, p) for c in causes)), key=lambda p: p.via is not None)
     shapes: set[str] = set()
     again = {p.id for p in usable if p.shape in shapes or shapes.add(p.shape)}
@@ -344,6 +345,9 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
         if len(causes) < len(facts.causes):
             left.append(f"{len(facts.causes) - len(causes)} more effects of these changes")
         gone = changed - sum(len(s.changed) for s in code) + sum(k for *_, k in cut)
+        beside = [(_code_head(s), _snippet(s, None, None, False)) for s in apart] if near is None else []
+        if len(beside) < len(apart):
+            left.append("the unchanged functions round them")
         for k, what, after in ((gone, "changed line", ""), (len(facts.code) - len(code), "excerpt", " of the changed code"),
                                (unread, "changelist description", "")):
             if k:
@@ -363,6 +367,9 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
         out += ["", "EFFECTS OF THE CHANGE (E):", *([_cause(c, facts) for c in causes] or
                                                     ["none is known" + ", so there are no connections to write" * explains])]
         out += ["", "PLACES THAT MEET THEM (L):", *(places_shown(n, lines_at) or ["none is known"])]
+        if beside:
+            out += ["", "CODE ROUND THE CHANGE (L), which it leaves alone:"]
+            out += [row for head, (rows, *_) in beside for row in (head, *rows)]
         if left:
             out += ["", "LEFT OUT FOR LENGTH: " + "; ".join(left)]
         if rewritten:
@@ -379,11 +386,12 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
                *(flat(t) for c in causes for t in (c.at.text, c.when)), *facts.names.values()]
         for p, (_, rows, _) in zip(listed, lines_at, strict=False):
             own += [p.label, flat(p.at.text), flat(", ".join(p.args)), *rows]
+        own += [t for _, (_, rows, _) in beside for t in rows]
         shown = [*own, *(p.handling for p in listed), *(f"CL {c.cl}" for c in facts.batch.cls),
-                 *(s.path for s in code), *(s.label for s in code), *(p.at.path for p in listed),
+                 *(s.path for s in code), *(s.label for s in code), *(head for head, _ in beside), *(p.at.path for p in listed),
                  *(flat(t) for i in checks for t in (ids[i].text, ids[i].path)), *said, *(flat(a.text) for a in covered)]
         listed_ids = {*(f"D{i}" for i in range(1, len(blocks) + 1)), *(s.id for s in code), *fit, *(p.id for p in listed),
-                      *checks, *(a.id for a in covered)}
+                      *(s.id for s in apart if beside), *checks, *(a.id for a in covered)}
         body = "\n".join(out[1:])
         lines = {int(n) for n in re.findall(r"^ *(\d+) [ +~-](?: CL \d+)? \|", body, re.M)}
         return Asked("\n".join(out), left, listed_ids, "\n".join(own), "\n".join(shown), covered,

@@ -1,0 +1,966 @@
+#!/usr/bin/env python3
+"""Tries animated scenes on public bug fixes, before anything of them is built into CodeTortoise (spec
+2026-12-25-animated-scenes §8). Picks the changes by rule, asks the model as the product would, and makes one page to judge
+them by. See lab/README.md, "Animated scenes on public changes".
+
+  lab/scene_trial.py pick|dry-run|run|wish|page --out DIR [--config FILE] [--repos DIR] [--only ID] [--limit-usd 15]
+
+Only `run` and `wish` send anything. The key comes from the environment variable that the config names, and is never written
+anywhere. Everything the page is made of stays in DIR, which is no place for commits.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import fcntl
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+
+import httpx  # noqa: E402
+import yaml  # noqa: E402
+
+from codetortoise.board import is_test_path  # noqa: E402
+from codetortoise.config import ConfigError, LlmBudget, StrongLlmConfig, load_config  # noqa: E402
+from codetortoise.cparse import FuncDef, ParsedFile, parse_source  # noqa: E402
+from codetortoise.guided.facts import ChapterFacts  # noqa: E402
+from codetortoise.guided.model import Batch, BatchCl, Chapter, Snippet  # noqa: E402
+from codetortoise.linediff import edits, lines, matched_opcodes  # noqa: E402
+from codetortoise.llm import chapter_prompt, request_log, scene_prompt  # noqa: E402
+from codetortoise.llm.chapter_words import sentences  # noqa: E402
+from codetortoise.llm.chapters import write_chapter  # noqa: E402
+from codetortoise.llm.client import LlmClient  # noqa: E402
+from codetortoise.llm.ledger import Ledger, Refused  # noqa: E402
+from codetortoise.llm.replies import Asker  # noqa: E402
+from codetortoise.llm.scene_ideas import files_of, redraw  # noqa: E402
+from codetortoise.llm.scene_judge import checked_ideas, judge  # noqa: E402
+from codetortoise.scenes.check import rows  # noqa: E402
+from codetortoise.scenes.model import Scene  # noqa: E402
+from codetortoise.store import Store  # noqa: E402
+
+PROJECTS = ["git/git", "lwip-tcpip/lwip", "facebook/zstd", "facebook/rocksdb", "FreeRTOS/FreeRTOS-Kernel"]
+TYPO_IN = "git/git"
+CHOSEN, SPARES = 2, 5                 # of each project
+CODE = (".c", ".h", ".cc", ".cpp")
+CHANGED, FILES, SENTENCES, TYPO_LINES = (5, 150), 4, 2, (1, 3)
+WHOLE, AROUND, HEAD, NEAR = 120, 200, 3, 3       # lines: of a changed function; of all the functions round it; of a long one's
+                                                 # start; and round a change outside functions
+CALL_NEAR = 12                        # and round a call in a long function
+
+IN, OUT, CACHED, CACHE_WRITE = 4.0, 20.0, 0.2, 8.0         # dollars per million tokens of claude-opus-5-6; no cache is asked for
+IMAGE_TOKENS = 4784                   # the most that model sees of one image
+OVERHEAD = 2000                       # tokens a request may have beyond its text
+LIMIT_USD = 15.0
+TIMEOUT = 900.0                       # seconds: replies don't stream, and one that times out is paid for and lost
+JOBS = 3
+
+SCRIPT = ROOT / "frontend" / "dist-scenes" / "scenes.js"
+BUILD = "cd frontend && npx vite build --config vite.scenes.config.ts"
+
+
+def die(msg: str) -> None:
+    print(f"scene_trial: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def write_json(path: Path, value: object) -> None:
+    """Whole or not at all."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix(".new")
+    new.write_text(json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8", "replace").decode())
+    new.replace(path)
+
+
+def read_json(path: Path, otherwise: object = None) -> object:
+    return json.loads(path.read_text()) if path.exists() else otherwise
+
+
+# ------------------------------------------------------------------ git
+class Missing(Exception):
+    """Something isn't in the clone."""
+
+
+class Git:
+    """Reads a clone, and never fetches what isn't in it."""
+
+    def __init__(self, repo: Path):
+        self.repo = repo
+        self.env = os.environ | {"GIT_NO_LAZY_FETCH": "1", "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"}
+
+    def __call__(self, *args: str) -> bytes:
+        r = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, env=self.env)
+        if r.returncode:
+            raise Missing(f"git {args[0]}: {r.stderr.decode(errors='replace').strip()[:300]}")
+        return r.stdout
+
+    def branch(self) -> str:
+        """The default branch, as its server names it, or else what is checked out."""
+        with contextlib.suppress(Missing):
+            self("rev-parse", "--verify", "-q", "origin/HEAD^{commit}")
+            return "origin/HEAD"
+        return "HEAD"
+
+    def log(self, start: str) -> Iterator[Commit]:
+        """Newest first."""
+        with subprocess.Popen(["git", "-C", str(self.repo), "log", "-z", "--format=%H %P%n%B", start], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=self.env) as p:
+            left = b""
+            try:
+                while block := p.stdout.read(1 << 16):
+                    *done, left = (left + block).split(b"\0")
+                    yield from map(Commit.read, done)
+                if left:
+                    yield Commit.read(left)
+            finally:
+                p.stdout.close()
+                p.terminate()
+
+
+@dataclass
+class Commit:
+    sha: str
+    parents: list[str]
+    message: str
+
+    @classmethod
+    def read(cls, raw: bytes) -> Commit:
+        head, _, message = raw.decode(errors="replace").partition("\n")
+        sha, *parents = head.split()
+        return cls(sha, parents, message.strip())
+
+    @property
+    def subject(self) -> str:
+        return self.message.partition("\n")[0].strip()
+
+    @property
+    def body(self) -> str:
+        """Without the subject, and the trailers at the end."""
+        out = self.message.split("\n")[1:]
+        while out and _TRAILER.fullmatch(out[-1]):
+            out.pop()
+        return "\n".join(out).strip()
+
+
+_TRAILER = re.compile(r"\s*|\(cherry picked from .*\)|(?:[A-Z][a-z]+(?:-[A-Za-z]+)+|(?:Reviewed|Pulled|Tested|Imported) By|"
+                      r"Differential Revision|Pull Request resolved|fbshipit-source-id|Fixes|Closes|Resolves|Refs?|Bug|Link|"
+                      r"C[Cc])\s*:.*")
+_FIX = re.compile(r"\b(?:bug|hot)?fix(?:e[sd]|ing)?\b", re.I)
+
+
+@dataclass
+class Changed:
+    """One code file of a commit. Its path is the new one, or the old one if it is gone."""
+    path: str
+    old: str                          # blob ids; "": there is none
+    new: str
+    count: int                        # lines added and removed
+
+
+def changed_files(git: Git, c: Commit) -> list[Changed]:
+    """The code files, without tests. Raises Missing."""
+    args = ("diff-tree", "-r", "-M", "-z", "--no-commit-id", "--no-ext-diff", "--no-textconv")
+    count: dict[str, int] = {}
+    left = iter(git(*args, "--numstat", c.parents[0], c.sha).decode(errors="replace").split("\0"))
+    for row in left:
+        if row:
+            added, removed, path = row.split("\t", 2)
+            if not path:                                   # renamed: the old path and the new one follow
+                _, path = next(left), next(left)
+            count[path] = 0 if added == "-" else int(added) + int(removed)
+    out = []
+    left = iter(git(*args, "--raw", "--abbrev=64", c.parents[0], c.sha).decode(errors="replace").split("\0"))
+    for row in left:
+        if row:
+            *_, old, new, status = row.split()
+            path = next(left)
+            if status[0] in "RC":
+                path = next(left)
+            if PurePosixPath(path).suffix in CODE and not is_test_path(path) and count.get(path):
+                out.append(Changed(path, *("" if set(i) == {"0"} else i for i in (old, new)), count[path]))
+    return out
+
+
+def texts(git: Git, f: Changed) -> tuple[str, str]:
+    return tuple(git("cat-file", "blob", i).decode(errors="replace") if i else "" for i in (f.old, f.new))
+
+
+# ------------------------------------------------------------------ the choice (§8), by rule and not by taste
+def said(body: str) -> int:
+    """How many sentences it has. A heading, a number or an address is none."""
+    return sum(len(s.split()) > 2 for p in re.split(r"\n\s*\n", body) for s in sentences(" ".join(p.split())))
+
+
+def passed_over(git: Git, c: Commit) -> str:
+    """Why a commit isn't chosen; "" when it is."""
+    if len(c.parents) > 1:
+        return "a merge"
+    if not c.parents:
+        return "its parent isn't in the clone"
+    if re.match(r"Revert\b", c.subject) or "This reverts commit" in c.message:
+        return "a revert"
+    if not _FIX.search(c.message):
+        return 'doesn\'t say "fix"'
+    if said(c.body) < SENTENCES:
+        return f"its body has fewer than {SENTENCES} sentences"
+    try:
+        files = changed_files(git, c)
+        n = sum(f.count for f in files)
+        if not files:
+            return "changes no code outside tests"
+        if n < CHANGED[0]:
+            return f"changes fewer than {CHANGED[0]} lines of code"
+        if n > CHANGED[1]:
+            return f"changes more than {CHANGED[1]} lines of code"
+        if len(files) > FILES:
+            return f"changes more than {FILES} code files"
+        for f in files:
+            texts(git, f)
+    except Missing:
+        return "not all of it is in the clone"
+    return ""
+
+
+def is_typo(git: Git, c: Commit) -> bool:
+    if len(c.parents) != 1 or not re.search(r"\btypos?\b", c.subject, re.I) or re.match(r"Revert\b", c.subject):
+        return False
+    try:
+        files = changed_files(git, c)
+        return len(files) == 1 and TYPO_LINES[0] <= files[0].count <= TYPO_LINES[1] and any(texts(git, files[0]))
+    except Missing:
+        return False
+
+
+def change_id(project: str, sha: str) -> str:
+    return f"{project.rsplit('/', 1)[-1].lower()}-{sha[:8]}"
+
+
+def link(project: str, sha: str) -> str:
+    return f"https://github.com/{project}/commit/{sha}"
+
+
+def pick_from(git: Git, project: str) -> tuple[list[tuple[str, Commit]], Counter[str]]:
+    """The project's changes, each with its state, and how many commits before the last of them were passed over for what."""
+    out: list[tuple[str, Commit]] = []
+    why: Counter[str] = Counter()
+    for c in git.log(git.branch()):
+        if reason := passed_over(git, c):
+            why[reason] += 1
+            continue
+        out.append(("chosen" if len(out) < CHOSEN else "spare", c))
+        if len(out) == CHOSEN + SPARES:
+            break
+    return out, why
+
+
+class Clones:
+    def __init__(self, folder: Path | None):
+        self.folder = folder
+
+    def __getitem__(self, project: str) -> Git:
+        if self.folder is None:
+            die("where are the clones? Give --repos DIR, or scene_trial.repos in the config")
+        owner, name = project.split("/")
+        for at in (name, f"{name}.git", f"{owner}/{name}"):
+            if (self.folder / at).is_dir():
+                return Git(self.folder / at)
+        die(f"there is no clone of {project} in the folder of clones: it should be in {name}/. Nothing is cloned for you")
+
+
+def pick(out: Path, clones: Clones) -> None:
+    if (out / "changes.json").exists():
+        print("Already picked (delete changes.json to pick again):")
+        return show(out, clones)
+    found: list[dict] = []
+    gits = {p: clones[p] for p in PROJECTS}                # a missing clone is told before the long search
+    for project, git in gits.items():
+        picked, why = pick_from(git, project)
+        found += [{"id": change_id(project, c.sha), "project": project, "sha": c.sha, "state": state} for state, c in picked]
+        print(f"{project}: {len(picked)} of {CHOSEN + SPARES} found; passed over: "
+              + (", ".join(f"{n} {reason}" for reason, n in why.most_common()) or "none"))
+    git = gits[TYPO_IN]
+    typo = next((c for c in git.log(git.branch()) if is_typo(git, c)), None)
+    if typo:
+        found.append({"id": change_id(TYPO_IN, typo.sha), "project": TYPO_IN, "sha": typo.sha, "state": "typo"})
+    else:
+        print(f"{TYPO_IN}: no typo found")
+    write_json(out / "changes.json", found)
+    print()
+    show(out, clones)
+
+
+def show(out: Path, clones: Clones) -> None:
+    for c in changes(out):
+        print(f"{c['state']:<7} {c['id']}  {commit(clones[c['project']], c).subject}\n        {link(c['project'], c['sha'])}")
+
+
+def changes(out: Path, only: str | None = None) -> list[dict]:
+    found = read_json(out / "changes.json")
+    if found is None:
+        die("nothing is picked yet: run `pick` first")
+    if only is None:
+        return found
+    if not (one := [c for c in found if c["id"] == only]):
+        die(f"there is no change {only}: changes.json has {', '.join(c['id'] for c in found)}")
+    return one
+
+
+def commit(git: Git, change: dict) -> Commit:
+    return Commit.read(git("log", "-1", "--format=%H %P%n%B", change["sha"]))
+
+
+# ------------------------------------------------------------------ what the model is given
+def _spans(numbers: Iterable[int]) -> list[tuple[int, int]]:
+    """Runs of line numbers. One line between two of them is taken along."""
+    out: list[list[int]] = []
+    for n in sorted(numbers):
+        if out and n - out[-1][1] <= 2:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return [(a, b) for a, b in out]
+
+
+def _near(at: Iterable[int], first: int, last: int, most: int) -> set[int]:
+    """A function's lines: all, or its start and as many round `at` as `most` allows, the same number round each."""
+    if last - first < most:
+        return set(range(first, last + 1))
+    head, at = set(range(first, first + HEAD)), [n for n in at if first <= n <= last]
+    keep = head | {*at[:most - HEAD]}
+    for near in range(1, most):
+        more = head | {m for n in at for m in range(max(first, n - near), min(last, n + near) + 1)}
+        if sum(b - a + 1 for a, b in _spans(more)) > most:
+            break
+        keep = more
+    return keep
+
+
+class _File:
+    """Both versions of a file, and its functions."""
+
+    def __init__(self, path: str, old: str, new: str):
+        self.path = path
+        self.rows = {"before": lines(old), "after": lines(new)}
+        self.parsed: dict[str, ParsedFile] = {"before": parse_source(path, old, "auto"), "after": parse_source(path, new, "auto")}
+        ops = [o for o in matched_opcodes(self.rows["before"], self.rows["after"]) if o[0] != "equal"]
+        self.changed = {"before": {n + 1 for _, a, b, _, _ in ops for n in range(a, b)},
+                        "after": {n + 1 for _, _, _, a, b in ops for n in range(a, b)}}
+        self.edited = {side: sorted({n for a, b in edits(old, new, side) for n in range(a, b + 1)}) for side in ("before", "after")}
+
+    def holder(self, side: str, n: int) -> FuncDef | None:
+        """The innermost function a line is in."""
+        return min((f for f in self.parsed[side].functions if f.start_line <= n <= f.end_line),
+                   key=lambda f: f.end_line - f.start_line, default=None)
+
+    def snippet(self, sid: str, side: str, first: int, last: int, label: str) -> Snippet:
+        got = self.rows[side][first - 1:last]
+        return Snippet(id=sid, path=self.path, side=side, first=first, rows=got, cls=[None] * len(got), label=label,
+                       changed=[n for n in range(first, first + len(got)) if n in self.changed[side]])
+
+
+def facts_of(git: Git, c: Commit) -> ChapterFacts:
+    """A commit in the shape of a chapter's input. What only the analysis gives, its effects, places and checks, stays empty."""
+    files = [_File(f.path, *texts(git, f)) for f in changed_files(git, c)]
+    code: list[Snippet] = []
+    whole: list[str] = []
+    names: dict[str, set[str]] = {}                        # by path: the changed functions
+    for f in files:
+        names[f.path] = {h.qualname for side in ("before", "after") for n in f.changed[side] if (h := f.holder(side, n))}
+        for side in ("before", "after"):
+            count = len(f.rows[side])
+            mine = [d for d in f.parsed[side].functions if d.qualname in names[f.path]]
+            keep = {m for n in f.changed[side] if not f.holder(side, n) for m in range(max(1, n - NEAR), min(count, n + NEAR) + 1)}
+            for d in mine:
+                got = _near(f.edited[side], d.start_line, d.end_line, WHOLE)
+                keep |= got
+                whole += [d.qualname] * (side == "after" and len(got) == d.end_line - d.start_line + 1)
+            for a, b in _spans(keep):
+                label = ", ".join(dict.fromkeys(d.qualname for d in mine if d.start_line <= b and a <= d.end_line))
+                code.append(f.snippet(f"C{len(code) + 1}", side, a, b, label))
+    batch = Batch(id="B1", title=c.subject, parts=["P1"], cls=[BatchCl(cl=1, author_text=c.message)], files=[f.path for f in files])
+    return ChapterFacts(batch=batch, code=code, whole=list(dict.fromkeys(whole)), around=_around(files, names),
+                        texts={f.path: (f.rows["before"], f.rows["after"]) for f in files})
+
+
+def _around(files: list[_File], names: dict[str, set[str]]) -> list[Snippet]:
+    """The unchanged functions of the same files that call the changed ones, then those they call, as they are now."""
+    short = {n.split("::")[-1] for of in names.values() for n in of}
+    found: list[tuple[_File, FuncDef, str, list[int]]] = []
+    for calls in (True, False):                            # those that call first: they show what the change means to others
+        for f in files:
+            now = f.parsed["after"]
+            called = {s.callee for g in files for s in g.parsed["after"].calls if s.caller in names[g.path]}
+            for d in now.functions:
+                at = [s for s in now.calls if s.caller == d.qualname and s.callee in short]
+                if d.qualname in names[f.path] or any(d is seen for _, seen, *_ in found):
+                    continue
+                if calls and at:
+                    found.append((f, d, f"calls {', '.join(dict.fromkeys(s.callee for s in at))}", [s.line for s in at]))
+                elif not calls and d.name in called:
+                    found.append((f, d, "is called by the changed code", []))
+    out: list[Snippet] = []
+    room = AROUND
+    for f, d, how, at in found:
+        spans = [(d.start_line, d.end_line)]
+        if d.end_line - d.start_line >= min(room, AROUND // 2) and at:       # a long one: its start, and round the calls
+            near = {m for n in at for m in range(max(d.start_line, n - CALL_NEAR), min(d.end_line, n + CALL_NEAR) + 1)}
+            spans = _spans(near | {*range(d.start_line, d.start_line + HEAD)})
+        size = sum(b - a + 1 for a, b in spans)
+        if size <= room:
+            room -= size
+            out += [f.snippet(f"L{len(out) + n}", "after", a, b, f"{d.qualname}, {how}") for n, (a, b) in enumerate(spans, 1)]
+    return out
+
+
+# ------------------------------------------------------------------ money
+def _largest(body: dict) -> float:
+    """What a request may cost at most: a token is at least a byte of text, and the reply ends at its limit."""
+    text = images = 0
+    todo: list[object] = [body]
+    while todo:
+        v = todo.pop()
+        if isinstance(v, dict):
+            kind = v.get("type")
+            if kind in ("image", "image_url", "input_image"):
+                images += 1
+                continue
+            todo += v.values()
+        elif isinstance(v, list):
+            todo += v
+        elif isinstance(v, str):
+            text += len(v.encode("utf-8", "replace"))
+    most = LlmClient._sent(body)
+    if not most:
+        raise Refused("a request without an output limit has no largest cost")
+    return ((text + images * IMAGE_TOKENS + OVERHEAD) * IN + most * OUT) / 1e6
+
+
+def _reported(answer: bytes) -> tuple[float, dict] | None:
+    """The cost of a reply by the tokens it reports; None when it reports none. Tokens spent on thinking are part of the
+    output's in all three APIs. The Messages API counts what it reads from a cache or writes to one beside the input."""
+    try:
+        u = json.loads(answer)["usage"]
+        sent, got = (int(u.get(a) if u.get(a) is not None else u[b]) for a, b in
+                     (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")))
+        read, wrote = (int(u.get(k) or 0) for k in ("cache_read_input_tokens", "cache_creation_input_tokens"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return (sent * IN + read * CACHED + wrote * CACHE_WRITE + got * OUT) / 1e6, \
+        {"input": sent, "cache_read": read, "cache_written": wrote, "output": got}
+
+
+class Budget:
+    """What was spent, in a file with two rows for each request, one before it is sent and one after. A request that has only
+    the first, after a crash, counts with its largest cost. Once one is refused, no more are sent."""
+
+    def __init__(self, path: Path, limit: float = LIMIT_USD):
+        self.path, self.limit, self.refused = path, limit, ""
+        self.room = threading.Condition()
+        self.largest: dict[int, float] = {}                # of those on their way
+        self.rows: dict[int, dict] = {}
+        for row in map(json.loads, path.read_text().splitlines() if path.exists() else ()):
+            self.rows.setdefault(row["request"], {}).update(row)
+        for row in self.rows.values():
+            if "cost" not in row:
+                row |= {"cost": row["largest"], "how": "largest: the run ended before the reply"}
+
+    @property
+    def spent(self) -> float:
+        return sum(r["cost"] for r in self.rows.values() if "cost" in r)
+
+    def of(self, change: str) -> float:
+        return sum(r.get("cost", 0) for r in self.rows.values() if r["change"] == change)
+
+    def _write(self, row: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a") as f:
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        self.rows.setdefault(row["request"], {}).update(row)
+
+    def reserve(self, change: str, what: str, largest: float) -> int:
+        """Counts a request before it is sent, or raises Refused. It waits when those on their way may yet leave room."""
+        with self.room:
+            while not self.refused and self.spent + sum(self.largest.values()) + largest > self.limit:
+                if self.spent + largest > self.limit:
+                    self.refused = (f"${self.spent:.2f} is spent, and the next request may cost ${largest:.2f}, which could pass "
+                                    f"the limit of ${self.limit:.2f}")
+                    self.room.notify_all()
+                    break
+                self.room.wait()
+            if self.refused:
+                raise Refused(self.refused)
+            n = max(self.rows, default=0) + 1
+            self._write({"request": n, "at": datetime.now(UTC).isoformat(timespec="seconds"), "change": change, "what": what,
+                         "largest": round(largest, 6)})
+            self.largest[n] = largest
+            return n
+
+    def book(self, n: int, cost: float | None, how: str, **more: object) -> None:
+        """`cost` None: nobody knows, so it is the largest."""
+        with self.room:
+            largest = self.largest.pop(n)
+            self._write({"request": n, "cost": round(largest if cost is None else cost, 6), "how": how, **more})
+            self.room.notify_all()
+
+
+class Metered(httpx.BaseTransport):
+    """Sends one change's requests, each only when the budget has room for it. So a fresh try, a repair or a retry that the
+    client makes by itself is counted too."""
+
+    def __init__(self, inner: httpx.BaseTransport, budget: Budget, change: str, key: str):
+        self.inner, self.budget, self.change, self.key, self.what = inner, budget, change, key, ""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        n = self.budget.reserve(self.change, self.what, _largest(json.loads(request.content)))
+        try:
+            r = self.inner.handle_request(request)
+            answer = r.read()
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:
+            self.budget.book(n, 0, f"never sent: {type(e).__name__}")
+            raise
+        except BaseException as e:
+            self.budget.book(n, None, f"largest: no reply came ({type(e).__name__})")
+            raise
+        if got := _reported(answer):
+            self.budget.book(n, got[0], "reported", status=r.status_code, **got[1])
+        elif 400 <= r.status_code < 500:                   # turned away before any model saw it
+            self.budget.book(n, 0, "turned away", status=r.status_code)
+        else:
+            self.budget.book(n, None, "largest: the reply reports no tokens", status=r.status_code)
+        if self.key:
+            answer = answer.replace(self.key.encode(), b"<key>")
+        if r.status_code >= 400:
+            answer = re.sub(rb"\bsk-[\w*.\-]+", b"<key>", answer)               # a server may repeat the start and end of it
+        return httpx.Response(r.status_code, headers={"content-type": r.headers.get("content-type", "application/json")},
+                              content=answer, request=request)
+
+    def close(self) -> None:
+        self.inner.close()
+
+
+class _Calls(Ledger):
+    """The app's own ledger, which also tells the budget what a request is for."""
+
+    def __init__(self, store: Store, sender: Metered):
+        super().__init__(store, LlmBudget(per_review=10_000, tier1_per_review=10_000))
+        self.sender = sender
+
+    def call(self, llm, rid, user, purpose, target, fn):
+        self.sender.what = f"{purpose} {target}"
+        return super().call(llm, rid, user, purpose, target, fn)
+
+
+# ------------------------------------------------------------------ the pictures
+class Browser:
+    """One Chromium for a whole run (lab/scene_stills.mjs), which draws a sheet for each scene."""
+
+    def __init__(self, tmp: Path):
+        self.tmp, self.process, self.lock = tmp, None, threading.Lock()
+
+    def __enter__(self) -> Browser:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.process:
+            self.process.stdin.close()
+            try:
+                self.process.wait(20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+
+    def sheets(self, drawings: list[dict]) -> list[bytes]:
+        """A PNG for each drawing, as the page is given them. Raises when any can't be drawn."""
+        with self.lock:
+            if self.process is None or self.process.poll() is not None:
+                self.tmp.mkdir(parents=True, exist_ok=True)
+                self.process = subprocess.Popen(["node", str(ROOT / "lab" / "scene_stills.mjs"), str(SCRIPT)], text=True,
+                                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                env=os.environ | {"TMPDIR": str(self.tmp.resolve())})
+            self.process.stdin.write(json.dumps(page_data("Sheets", [{"heading": "", "scenes": drawings}])) + "\n")
+            self.process.stdin.flush()
+            answer = json.loads(self.process.stdout.readline() or '{"error": "the browser ended"}')
+        if "error" in answer:
+            raise RuntimeError(answer["error"])
+        return [base64.b64decode(p) for p in answer["sheets"]]
+
+
+def drawing(scene: Scene, facts: ChapterFacts, notes: Iterable[str] = (), marked: bool = True) -> dict:
+    return {"scene": scene.model_dump(mode="json"), "rows": [r.model_dump() for r in rows(scene, files_of(facts))],
+            "notes": list(notes), "marked": marked}
+
+
+# ------------------------------------------------------------------ asking
+Sender = Callable[[str], httpx.BaseTransport]
+
+
+def send(_: str) -> httpx.BaseTransport:
+    """Keeps the line open while a reply is written, which takes minutes in which nothing comes."""
+    alive = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60),
+             (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 60)]
+    return httpx.HTTPTransport(socket_options=alive)
+
+
+class Trial:
+    """What `run` and `wish` share. `sender`: for tests."""
+
+    def __init__(self, out: Path, model: StrongLlmConfig, cap: int, key: str, limit: float, browser: Browser,
+                 clones: Clones, sender: Sender = send):
+        self.out, self.model, self.cap, self.key, self.browser, self.clones, self.sender = \
+            out, model, cap, key, browser, clones, sender
+        self.budget = Budget(out / "costs.jsonl", limit)
+        self.store = Store(out / "trial.db")
+        self.rids = {r["title"]: r["id"] for r in self.store.list_reviews()}
+        self.lock = threading.Lock()
+
+    def asker(self, change: str) -> tuple[Asker, int]:
+        with self.lock:
+            if change not in self.rids:
+                self.rids[change] = self.store.create_review(change, "trial", [])
+        m, metered = self.model, Metered(self.sender(change), self.budget, change, self.key)
+        client = LlmClient(m.base_url, self.key, m.model, timeout=max(m.timeout_s, TIMEOUT), temperature=m.temperature, api=m.api,
+                           max_output_tokens=m.max_output_tokens or 16384, cap=self.cap, transport=metered)
+        return Asker(client, _Calls(self.store, metered), self.rids[change], store=self.store), self.rids[change]
+
+    def stills(self, change: str, facts: ChapterFacts, name: str) -> Callable[[list[Scene]], list[bytes]]:
+        """Draws the sheets, and keeps them as the judge sees them."""
+        looks = iter(range(1, 100))
+
+        def draw(scenes: list[Scene]) -> list[bytes]:
+            look = next(looks)
+            got = self.browser.sheets([drawing(s, facts) for s in scenes])
+            folder = self.out / change / "sheets"
+            folder.mkdir(parents=True, exist_ok=True)
+            for n, png in enumerate(got, 1):
+                (folder / f"{name}-look{look}-{n}.png").write_bytes(png)
+            return got
+        return draw
+
+    def safe(self, e: BaseException) -> str:
+        said = f"{type(e).__name__}: {e}"[:500]
+        return said.replace(self.key, "<key>") if self.key else said
+
+    def facts(self, change: dict) -> ChapterFacts:
+        """Also keeps them, and what the page tells of the change, so that the page needs no clone."""
+        git = self.clones[change["project"]]
+        c = commit(git, change)
+        facts = facts_of(git, c)
+        folder = self.out / change["id"]
+        write_json(folder / "change.json", {"subject": c.subject, "body": c.body, "message": c.message})
+        write_json(folder / "facts.json", facts.model_dump(mode="json"))
+        return facts
+
+    def ended(self, asker: Asker) -> str:
+        return "done" if not asker.stopped else "stopped" if self.budget.refused else "failed"
+
+    def keep_calls(self, change: str) -> None:
+        """Each request and its reply as files, to be read."""
+        if change in self.rids:
+            for name, data in request_log.files(request_log.rows(self.store, self.rids[change])).items():
+                path = self.out / change / "calls" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+
+    def one(self, change: dict) -> None:
+        """One change. Whatever goes wrong in it is told on the page, and costs no other."""
+        cid = change["id"]
+        result: dict = {"state": "failed", "model": self.model.model, "notes": []}
+        try:
+            facts = self.facts(change)
+            asker, _ = self.asker(cid)
+            try:
+                chapter, notes = write_chapter(asker, facts)
+                result |= {"chapter": chapter.model_dump(mode="json"), "notes": notes}
+                ideas = checked_ideas(asker, facts, chapter, self.stills(cid, facts, "ideas"))
+                result |= {"state": self.ended(asker), "best": ideas.best, "none_because": ideas.none_because,
+                           "scenes": [s.model_dump(mode="json") for s in ideas.scenes], "notes": [*notes, *ideas.notes]}
+            except Refused as e:
+                result |= {"state": "stopped", "notes": [e.reason]}
+        except Exception as e:
+            result["notes"].append(self.safe(e))
+        result["cost"] = round(self.budget.of(cid), 4)
+        self.keep_calls(cid)
+        write_json(self.out / cid / "result.json", result)
+        why = f": {'; '.join(result['notes'])}" if result["state"] != "done" else ""
+        print(f"{cid}: {result['state']}, {len(result.get('scenes', []))} scenes, ${result['cost']:.2f}{why}", flush=True)
+
+    def run(self, todo: list[dict], jobs: int) -> None:
+        def one(change: dict) -> None:
+            if not self.budget.refused:
+                self.one(change)
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            for _ in pool.map(one, todo):
+                pass
+
+    def wish(self, w: dict) -> None:
+        """One scene drawn again as somebody wishes, and checked. It is shown whatever the check says, with what it says."""
+        cid = w["id"]
+        facts = ChapterFacts.model_validate(read_json(self.out / cid / "facts.json"))
+        first = Scene.model_validate(w["scene"])
+        try:
+            asker, _ = self.asker(cid)
+            new, changed, notes = redraw(asker, facts, first, w["wish"])
+            w |= {"again": None, "changed": changed, "notes": notes}
+            if new:
+                sheets = None
+                try:
+                    sheets = self.stills(cid, facts, f"wish{w['number']}")([new])
+                except Exception as e:
+                    notes.append(f"nobody looked at the pictures ({self.safe(e)}), only at what the scenes say of the code")
+                [v], more = judge(asker, facts, [new], sheets)
+                notes += [*more, *(f"A second look found this wrong: {x}" for x in v.wrong),
+                          *(f"Hard to follow: {x}" for x in v.unclear)]
+                if v.missing:
+                    notes.append(f"A second look said nothing of: {'; '.join(v.missing.values())}")
+                w["again"] = new.model_dump(mode="json")
+            w["state"] = self.ended(asker)
+        except Exception as e:
+            w |= {"state": "failed", "notes": [*w.get("notes", []), self.safe(e)]}
+        self.keep_calls(cid)
+        print(f"{cid}: wish {w['number']} {w['state']}, {'drawn again' if w.get('again') else 'no new drawing'}"
+              + (f": {'; '.join(w['notes'])}" if w["notes"] else ""), flush=True)
+
+
+def wishes(trial: Trial, only: str | None, text: str | None, scene: int | None) -> None:
+    """Keeps a new wish, then sends each that has no answer yet."""
+    path = trial.out / "wishes.json"
+    all_ = read_json(path, [])
+    if text:
+        if not only:
+            die("which change is the wish for? Give --only ID")
+        changes(trial.out, only)
+        result = read_json(trial.out / only / "result.json", {})
+        scenes = result.get("scenes") or die(f"{only} has no scene to draw again")
+        n = result["best"] if scene is None else scene - 1
+        if not 0 <= n < len(scenes):
+            die(f"{only} has scenes 1 to {len(scenes)}")
+        if not any(w["id"] == only and w["wish"] == text and w["scene"] == scenes[n] for w in all_):
+            all_.append({"number": len(all_) + 1, "id": only, "wish": text, "scene": scenes[n], "state": "new", "notes": []})
+        write_json(path, all_)
+    for w in all_:
+        if w["state"] != "done" and only in (None, w["id"]) and not trial.budget.refused:
+            trial.wish(w)
+            write_json(path, all_)
+
+
+# ------------------------------------------------------------------ before anything is sent
+def dry_run(out: Path, clones: Clones, only: str | None) -> None:
+    """What `run` would send, and what that may cost. The replies' lengths are guesses until a change has run."""
+    def tokens(text: str) -> float:
+        return len(text) / 3
+    budget = Budget(out / "costs.jsonl")
+    ran = [budget.of(c["id"]) for c in changes(out) if (read_json(out / c["id"] / "result.json") or {}).get("state") == "done"]
+    total = 0.0
+    print(f"{'change':<28} {'chapter':>9} {'scenes':>9}   estimate   (characters of the prompts)")
+    for c in changes(out, only):
+        if c["state"] == "spare" and not only:
+            continue
+        facts = facts_of(git := clones[c["project"]], commit(git, c))
+        first = chapter_prompt.SYSTEM + chapter_prompt.prompt(facts).text
+        second = scene_prompt.SYSTEM + scene_prompt.prompt(facts, files_of(facts), Chapter(batch="B1"))
+        for name, text in (("chapter", first), ("scenes", second)):
+            path = out / c["id"] / "dry-run" / f"{name}.txt"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        # the chapter; the scenes; a look with 3 sheets; and for half of the changes a new drawing and another look
+        sent = tokens(first) + tokens(second) * (1 + 1 + 0.5 + 0.5) + 1.5 * (3 * IMAGE_TOKENS + 6000)
+        got = 5000 + 20000 + 8000 + 0.5 * (15000 + 8000)
+        cost = (sent * IN + got * OUT) / 1e6
+        total += cost
+        print(f"{c['id']:<28} {len(first):>9,} {len(second):>9,}     ${cost:.2f}")
+    print(f"Together about ${total:.2f}. This guesses 5,000 to 20,000 tokens for a reply. Nothing was sent.")
+    if ran:
+        print(f"Really spent on the {len(ran)} done so far: ${sum(ran) / len(ran):.2f} each; in all ${budget.spent:.2f}.")
+
+
+# ------------------------------------------------------------------ the page
+ABOUT = ["Bug fixes from public projects, each explained in words and in animated scenes. For each one, say whether the scenes are "
+         "clearer than the text.",
+         "The texts and scenes were made by AI{by} from public code. The projects have not reviewed them.",
+         "The AI was given each author's message, the changed functions, and functions in the same files that call them or are "
+         "called by them. It was not told of effects on other files, and no checks were run."]
+
+
+def page_data(title: str, items: list[dict], about: Iterable[str] = (), key: str = "") -> dict:
+    return {"title": title, "items": [{"paragraphs": [], **i} for i in items], "about": list(about), "key": key}
+
+
+def unwrapped(text: str) -> list[str]:
+    """Paragraphs, whose lines are joined unless they are a list, a table or code."""
+    out = []
+    for p in re.split(r"\n[ \t]*\n", text.strip("\n")):
+        own = p.split("\n")
+        listed = any(re.match(r"\s+|[-*+•>|] ?|\d+[.)] ", row) for row in own)
+        if p.strip():
+            out.append("\n".join(r.rstrip() for r in own) if listed else " ".join(r.strip() for r in own))
+    return out
+
+
+_FROM = re.compile(r"^(?:second look at )?(?:scenes|chapter)(?: of)? B1(?:, drawn again)?: ")
+_LEFT = re.compile(r'^".*" (?:is left out|couldn\'t be put right|came twice)', re.S)
+
+
+def item(out: Path, change: dict, wished: list[dict]) -> dict:
+    """What the page tells of one change, from what is kept of it."""
+    folder = out / change["id"]
+    about = read_json(folder / "change.json")
+    result = read_json(folder / "result.json")
+    base = {"id": change["id"], "link": link(change["project"], change["sha"]), "project": change["project"]}
+    if about is None or result is None:
+        return base | {"heading": (about or {}).get("subject", change["id"]), "status": "Not run yet.", "scenes": []}
+    facts = ChapterFacts.model_validate(read_json(folder / "facts.json"))
+    chapter = Chapter.model_validate(result["chapter"]) if result.get("chapter") else None
+    told = [{"name": name, "text": said.text} for name, said in
+            ((("Before", chapter.before), ("Now", chapter.now)) if chapter else ()) if said]
+    told += [{"name": name, "text": s.text} for name, all_ in
+             ((("A question", chapter.questions), ("Worth checking", chapter.to_check), ("Not known", chapter.unknown))
+              if chapter else ())
+             for s in all_]
+    notes = [_FROM.sub("", n) for n in result["notes"]]
+    left = [n for n in notes if _LEFT.match(n)]
+    scenes = [Scene.model_validate(s) for s in result.get("scenes", [])]
+    of = [[n for n in notes if n not in left and n.startswith(f'"{s.name}"')] for s in scenes]
+    status = {"done": "", "stopped": "This one was stopped by the spending limit. What was done until then is shown.",
+              "failed": "Something went wrong here. What was done until then is shown."}[result["state"]]
+    none = result.get("none_because", "")
+    if not scenes and result["state"] == "done" and not none:
+        none = "None of the scenes held up when they were checked." if left else "No scene came back."
+    return base | {
+        "heading": about["subject"], "message": unwrapped(about["body"]), "told": told, "status": status, "none": none,
+        "left": left,
+        "more": [n for n in notes if n not in left and not any(n in own for own in of)],
+        "scenes": [drawing(s, facts, own, n == result["best"]) for n, (s, own) in enumerate(zip(scenes, of, strict=True))],
+        "wishes": [{"wish": w["wish"], "changed": w.get("changed", ""), "notes": [_FROM.sub("", n) for n in w["notes"]],
+                    "first": drawing(Scene.model_validate(w["scene"]), facts),
+                    "again": drawing(Scene.model_validate(w["again"]), facts) if w.get("again") else None}
+                   for w in wished if w["state"] != "new"]}
+
+
+def html(data: dict) -> str:
+    """One file with all in it. "<" in the data is written so that no text can end the script it stands in."""
+    if not SCRIPT.exists():
+        die(f"the player isn't built yet: {BUILD}")
+    script = SCRIPT.read_text()
+    if re.search(r"</script|<!--", script, re.I):
+        die("the built player can't stand in a page: it has </script or <!-- in it")
+    held = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").encode("utf-8", "replace").decode()
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body>'
+            f'<script type="application/json" id="data">{held}</script><script>{script}</script></body></html>')
+
+
+def make_page(out: Path) -> Path:
+    """The chosen changes, the typo, and each spare that was run."""
+    all_, wished = changes(out), read_json(out / "wishes.json", [])
+    shown = [c for c in all_ if c["state"] != "spare" or (out / c["id"] / "result.json").exists()]
+    models = sorted({r["model"] for c in shown if (r := read_json(out / c["id"] / "result.json"))})
+    by = f" ({', '.join(models)})" if models else ""
+    items = [item(out, c, [w for w in wished if w["id"] == c["id"]]) for c in shown]
+    key = f"{len(all_)}-{all_[0]['sha'][:12]}" if all_ else "none"
+    path = out / "page.html"
+    path.write_text(html(page_data("Animated scenes for public bug fixes", items, [a.format(by=by) for a in ABOUT], key)))
+    return path
+
+
+# ------------------------------------------------------------------ the command
+def settings(path: Path | None) -> dict:
+    """The config's own section, `scene_trial`."""
+    if path is None:
+        return {}
+    try:
+        return (yaml.safe_load(path.read_text()) or {}).get("scene_trial") or {}
+    except (OSError, yaml.YAMLError, AttributeError) as e:
+        die(f"cannot read the config: {type(e).__name__}")
+
+
+def model_of(path: Path | None) -> tuple[StrongLlmConfig, int, str]:
+    """The strong model, the most tokens it may write, and the key, which is then taken out of the environment: neither git nor
+    the browser gets it."""
+    if path is None:
+        die("which model? Give --config FILE")
+    try:
+        cfg = load_config(path)
+    except ConfigError as e:
+        die(str(e))
+    if cfg.llm.strong is None:
+        die("the config names no strong model (llm.strong)")
+    name = cfg.llm.strong.key_env
+    key = os.environ.pop(name, "")
+    if not key:
+        die(f"the key is missing: {name} is not set")
+    if not re.fullmatch(r"[!-~]+", key):                   # else a header's error message would show it
+        die(f"{name} holds something that can't be a key: a blank, a line break or a special letter")
+    return cfg.llm.strong, cfg.llm.max_output_tokens_cap, key
+
+
+@contextlib.contextmanager
+def alone(out: Path) -> Iterator[None]:
+    """Two runs at once would each spend up to the limit."""
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / ".lock").open("w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            die("another run is using this folder")
+        yield
+
+
+def main(argv: list[str] | None = None, sender: Sender = send) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("command", choices=["pick", "dry-run", "run", "wish", "page"])
+    ap.add_argument("--out", type=Path, required=True, help="the folder that keeps everything")
+    ap.add_argument("--config", type=Path, help="a tortoise.yaml with llm.strong; lab/scene-trial.yaml.template")
+    ap.add_argument("--repos", type=Path, help="the folder with a clone of each project")
+    ap.add_argument("--only", metavar="ID", help="one change of changes.json, a spare too")
+    ap.add_argument("--limit-usd", type=float, help=f"for all runs in this folder together (default {LIMIT_USD:g})")
+    ap.add_argument("--jobs", type=int, choices=range(1, JOBS + 1), default=1, help="changes side by side")
+    ap.add_argument("--again", action="store_true", help="run: also what is done; replies to unchanged prompts are used again")
+    ap.add_argument("--text", help="wish: what to change, in plain words; without it, the wishes with no answer yet are sent")
+    ap.add_argument("--scene", type=int, help="wish: which scene, from 1 (default: the suggested one)")
+    args = ap.parse_args(argv)
+    own = settings(args.config)
+    repos = args.repos or (args.config.parent / own["repos"] if own.get("repos") else None)
+    clones = Clones(repos)
+    if args.command == "pick":
+        return pick(args.out, clones)
+    if args.command == "dry-run":
+        return dry_run(args.out, clones, args.only)
+    if args.command == "page":
+        return print(make_page(args.out))
+    if not SCRIPT.exists():
+        die(f"the player isn't built yet: {BUILD}")
+    model, cap, key = model_of(args.config)
+    limit = args.limit_usd if args.limit_usd is not None else float(own.get("limit_usd", LIMIT_USD))
+    with alone(args.out), Browser(args.out / "tmp") as browser:
+        trial = Trial(args.out, model, cap, key, limit, browser, clones, sender)
+        if args.command == "wish":
+            wishes(trial, args.only, args.text, args.scene)
+        else:
+            todo = [c for c in changes(args.out, args.only) if args.only or c["state"] != "spare"]
+            trial.run([c for c in todo if args.again
+                       or (read_json(args.out / c["id"] / "result.json") or {}).get("state") != "done"], args.jobs)
+        spent = trial.budget
+        unknown = sum(r.get("how", "").startswith("largest") for r in spent.rows.values())
+        print(f"Spent in all ${spent.spent:.2f} of ${limit:.2f}, in {len(spent.rows)} requests"
+              + (f"; {unknown} of them reported no tokens and are counted with their largest possible cost" if unknown else ""))
+        if spent.refused:
+            print(f"Stopped: {spent.refused}")
+        print(make_page(args.out))
+
+
+if __name__ == "__main__":
+    main()

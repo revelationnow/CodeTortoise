@@ -115,4 +115,26 @@
 .sc-page .sc-open ul { margin: 4px 0 0; padding-left: 20px; }
 .sc-page .sc-others { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 24px; margin-top: 28px; }
 .sc-page .sc-others h3 { margin: 9px 0 2px; font-size: 16px; } .sc-page .sc-others p { font-size: 14.5px; line-height: 1.45; margin: 0 0 8px; }
+.sc-page h2 + p { margin-top: 2px; } .sc-page h4 { font-size: 16px; margin: 0 0 8px; }
+.sc-page .sc-from, .sc-page .sc-about { color: var(--muted); }
+.sc-page .sc-status { padding: 10px 14px; border: 1px solid var(--sc-edge); border-radius: 8px; }
+.sc-page article > h3, .sc-page article > section > h3 { margin: 22px 0 6px; } .sc-page article > .sc-open > h3:first-of-type { margin: 0; } .sc-page .sc-open > .sc-from { margin: 0; }
+.sc-page blockquote { margin: 0; padding: 0 0 0 16px; border-left: 3px solid var(--sc-edge); }
+.sc-page dl { margin: 0; max-width: 66ch; } .sc-page dt { font-weight: 650; margin-top: 8px; } .sc-page dd { margin: 0; }
+.sc-page dd, .sc-page dt { overflow-wrap: anywhere; } .sc-page dd code { font: .9em var(--mono); }
+.sc-page article > details { margin-top: 14px; } .sc-page summary { cursor: pointer; font-weight: 600; font-size: 15px; padding: 8px 0; }
+.sc-page article > details ul, .sc-page .sc-wish > ul { margin: 0 0 8px; padding-left: 20px; max-width: 66ch; }
+.sc-page .sc-wish { margin-top: 32px; } .sc-page .sc-wish > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+.sc-page .sc-question { margin-top: 28px; padding: 16px; border: 1px solid var(--sc-edge); border-radius: 10px; background: var(--surface); }
+.sc-page fieldset { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; }
+.sc-page legend { font-weight: 650; font-size: 17px; margin-bottom: 8px; padding: 0; }
+.sc-page fieldset label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 0 16px; border: 1px solid var(--sc-edge);
+  border-radius: 7px; font-size: 16px; font-weight: 500; color: var(--ink); cursor: pointer; }
+.sc-page fieldset label:has(:checked) { background: var(--ink); color: var(--surface); }
+.sc-page fieldset input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.sc-page .sc-question > label { display: block; margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.sc-page textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px; font: 16px/1.45 var(--sans); }
+.sc-page .sc-copy { padding: 26px 0; border-top: 1px solid var(--line); } .sc-page .sc-copy p[role] { margin: 10px 0 0; min-height: 1.5em; }
+.sc-page :is(.sc-copy, .sc-others) button { font: 600 16px var(--sans); min-height: 44px; padding: 8px 18px; }
+@media (max-width: 800px) { .sc-page .sc-wish > div { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 800px) { .sc-page { padding: 22px 16px 60px; } .sc-page h1 { font-size: 24px; } }

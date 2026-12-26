@@ -3,15 +3,31 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { load, save } from "../board/prefs";
 import baseStyles from "../styles.css?inline";
 import { useTheme } from "../theme";
+import { type Answer, answered, type Answers, asText, CHOICES, readAnswers } from "./answers";
 import type { Row, Scene } from "./scene";
 import { ScenePlayer, SceneStill, type Side } from "./ScenePlayer";
 import sceneStyles from "./scenes.css?inline";
 
 interface Drawing { scene: Scene; rows: Row[]; notes: string[]; marked: boolean }      // marked: the one suggested
-interface Item { heading: string; paragraphs: string[]; scenes: Drawing[] }
-interface Data { title: string; items: Item[] }
+interface Wish { wish: string; changed: string; notes: string[]; first: Drawing; again: Drawing | null }
+interface Item {
+  heading: string; paragraphs: string[]; scenes: Drawing[];
+  // what lab/scene_trial.py tells of a change
+  id?: string; project?: string; link?: string;
+  message?: string[];                            // the author's words
+  told?: { name: string; text: string }[];       // the text the scenes are compared with
+  status?: string;                               // why it isn't whole
+  none?: string;                                 // why there is no scene
+  left?: string[];                               // the scenes that were left out, each with the reason
+  more?: string[];                               // what else was noted while they were made
+  wishes?: Wish[];
+}
+interface Data { title: string; items: Item[]; about?: string[]; key?: string }        // key: for the answers; without one, none are asked for
+
+const KEPT = "ct.scenes.answers.";              // the storage key for the answers of a page
 
 declare global {
   interface Window {
@@ -22,15 +38,41 @@ declare global {
 
 function Page({ data }: { data: Data }) {
   useTheme();
+  const { key } = data, [answers, setAnswers] = useState<Answers>(() => (key ? readAnswers(load<unknown>(KEPT + key, {})) : {}));
+  const answer = (id: string, a: Answer) => {
+    const all = { ...answers, [id]: { ...answers[id], ...a } };
+    setAnswers(all);
+    save(KEPT + key, all);
+  };
   return (
     <main className="sc-page">
       <h1>{data.title}</h1>
-      {data.items.map((item, n) => <Chapter key={n} item={item} />)}
+      {data.about?.map((p, n) => <p key={n} className="sc-about">{p}</p>)}
+      {data.items.map((item, n) => <Chapter key={n} item={item} answer={key && item.id ? answers[item.id] ?? {} : null} onAnswer={(a) => answer(item.id!, a)} />)}
+      {key && <Copy text={asText(data.title, data.items.map((i) => ({ id: i.id ?? "", heading: i.heading })), answers)}
+        kept={readAnswers(load<unknown>(KEPT + key, {}))} answers={answers} count={`${answered(data.items.map((i) => i.id ?? ""), answers)} of ${data.items.length} answered`} />}
     </main>
   );
 }
 
-function Chapter({ item }: { item: Item }) {
+/** Text in which code stands between backticks. */
+const Coded = ({ text }: { text: string }) => <>{text.split(/`([^`]+)`/).map((s, n) => (n % 2 ? <code key={n}>{s}</code> : s))}</>;
+
+const SHOWN = 700;                               // letters of an author's message shown at once
+
+/** The author's words. A long message is folded after a paragraph. */
+function Message({ all }: { all: string[] }) {
+  let size = 0;
+  const first = Math.max(1, all.filter((p) => (size += p.length) <= SHOWN).length), put = (p: string, n: number) => <p key={n}>{p}</p>;
+  return (
+    <blockquote>
+      {all.slice(0, first).map(put)}
+      {first < all.length && <details><summary>The rest of the message</summary>{all.slice(first).map(put)}</details>}
+    </blockquote>
+  );
+}
+
+function Chapter({ item, answer, onAnswer }: { item: Item; answer: Answer | null; onAnswer: (a: Answer) => void }) {
   const [open, setOpen] = useState(() => Math.max(0, item.scenes.findIndex((s) => s.marked)));
   const drawing = item.scenes[open], heading = useRef<HTMLHeadingElement>(null), chosen = useRef(false);
   useEffect(() => {                              // the one opened takes the place of the one above, which may be out of sight
@@ -39,15 +81,27 @@ function Chapter({ item }: { item: Item }) {
     heading.current?.focus({ preventScroll: true });
     heading.current?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
   }, [open]);
+  const { left = [], more = [] } = item;
   return (
     <article>
       <h2>{item.heading}</h2>
+      {item.link && <p className="sc-from">{item.project}, <a href={item.link} target="_blank" rel="noreferrer">the change itself</a></p>}
+      {item.status && <p className="sc-status">{item.status}</p>}
       {item.paragraphs.map((p, n) => <p key={n}>{p}</p>)}
+      {!!item.message?.length && <><h3>What it fixes, in the author’s words</h3><Message all={item.message} /></>}
+      {!!item.told?.length && (
+        <section aria-label="The text">
+          <h3>The text</h3>
+          <dl>{item.told.map((t, n) => <div key={n}><dt>{t.name}</dt><dd><Coded text={t.text} /></dd></div>)}</dl>
+        </section>
+      )}
+      {item.none && <section aria-label="No scene"><h3>No scene for this one</h3><p>{item.none}</p></section>}
       {drawing && (
         <section className="sc-open" aria-label={drawing.scene.name}>
+          {item.told && <p className="sc-from">Animated scene{drawing.marked && item.scenes.length > 1 ? ", the one the AI suggests" : ""}</p>}
           <h3 ref={heading} tabIndex={-1}>{drawing.scene.name}</h3>
           <p>{drawing.scene.pitch}</p>
-          {drawing.notes.map((note, n) => <p key={n}>{note}</p>)}
+          {drawing.notes.map((note, n) => <p key={n}><Coded text={note} /></p>)}
           <ScenePlayer key={open} scene={drawing.scene} rows={drawing.rows} />
           <h3>Is this right? The code doesn’t say</h3>
           <ul>{drawing.scene.confirm.map((said, n) => <li key={n}>{said}</li>)}</ul>
@@ -65,7 +119,64 @@ function Chapter({ item }: { item: Item }) {
           ))}
         </div>
       )}
+      {answer && <Question id={item.id!} answer={answer} onAnswer={onAnswer} />}
+      {item.wishes?.map((w, n) => <Redrawn key={n} {...w} />)}
+      {[[left, `Left out: ${left.length} ${left.length === 1 ? "scene" : "scenes"}`] as const, [more, "Notes from making these"] as const].map(([all, name]) =>
+        all.length > 0 && <details key={name}><summary>{name}</summary><ul>{all.map((t, n) => <li key={n}><Coded text={t} /></li>)}</ul></details>)}
     </article>
+  );
+}
+
+/** A wish for a scene, with the scene before and after it. */
+function Redrawn({ wish, changed, notes, first, again }: Wish) {
+  return (
+    <section className="sc-wish" aria-label="Drawn again">
+      <h3>Drawn again, as somebody asked</h3>
+      <p>They asked: “{wish}”</p>
+      {changed && <p>What the AI says it changed: {changed}</p>}
+      {!again && <p>No new drawing came of it.</p>}
+      {notes.length > 0 && <ul>{notes.map((t, n) => <li key={n}><Coded text={t} /></li>)}</ul>}
+      {again && (
+        <div>
+          {([["The first drawing", first], ["The new drawing", again]] as const).map(([name, d]) =>
+            <section key={name} aria-label={name}><h4>{name}: {d.scene.name}</h4><ScenePlayer scene={d.scene} rows={d.rows} /></section>)}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Question({ id, answer, onAnswer }: { id: string; answer: Answer; onAnswer: (a: Answer) => void }) {
+  return (
+    <div className="sc-question">
+      <fieldset>
+        <legend>Clearer than the text?</legend>
+        {CHOICES.map((c) => <label key={c}><input type="radio" name={`clearer ${id}`} checked={answer.clearer === c} onChange={() => onAnswer({ clearer: c })} />{c}</label>)}
+      </fieldset>
+      <label>A note<textarea rows={3} value={answer.note ?? ""} onChange={(e) => onAnswer({ note: e.target.value })} /></label>
+    </div>
+  );
+}
+
+/** Copies all answers. Where the clipboard can't be used, as in a file opened on some phones, the text is shown to be copied by hand. */
+function Copy({ text, answers, kept, count }: { text: string; answers: Answers; kept: Answers; count: string }) {
+  const [state, setState] = useState<"" | "copied" | "by hand">(""), box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => setState((s) => (s === "copied" ? "" : s)), [text]);
+  useEffect(() => { if (state === "by hand") { box.current?.focus(); box.current?.select(); } }, [state]);
+  const copy = () => {
+    const done = navigator.clipboard?.writeText(text);
+    if (done) done.then(() => setState("copied"), () => setState("by hand"));
+    else setState("by hand");
+  };
+  const forgets = JSON.stringify(kept) !== JSON.stringify(readAnswers(answers));
+  return (
+    <section className="sc-copy" aria-label="Your answers">
+      <h2>Your answers</h2>
+      <p>{count}. {forgets ? "This browser doesn’t keep them: copy them before you close the page." : "They are kept in this browser."}</p>
+      <button type="button" onClick={copy}>Copy all answers</button>
+      <p role="status">{state === "copied" ? "Copied." : state === "by hand" ? "This browser won’t copy by itself. Select the text below and copy it." : ""}</p>
+      {state === "by hand" && <textarea ref={box} readOnly rows={12} value={text} aria-label="All answers as text" />}
+    </section>
   );
 }
 
