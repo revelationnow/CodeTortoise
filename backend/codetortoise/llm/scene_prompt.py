@@ -151,7 +151,7 @@ CODE_SAYS = ('the lines shown do this, in this order, with these values, reckone
              'may also tell what is plainly seen as their result, as in a scene about a lift: "Floor 5 called first, so the '
              'lift climbs past floors 2 and 4". A closing step that says what came of the lines shown is "code" as well. '
              'A step or value that says what a list or set holds names only what the picture follows, and never says or implies '
-             'that this is all')
+             'that this is all when it may hold more than that')
 FIELD_SAYS = ("how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's "
               "text says it; or what only the author says of how the code behaves")
 CHOSEN = 'inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name'

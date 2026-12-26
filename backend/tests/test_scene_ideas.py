@@ -551,7 +551,8 @@ def test_a_comment_is_a_claim_and_a_list_is_not_said_to_be_whole():
     for text in (ASK, scene_prompt.AGAIN, scene_judge.ASK):
         said = " ".join(text.split())
         assert "a comment in the code, also one that this change adds, proves nothing about what the code does" in said
-        assert "what a list or set holds names only what the picture follows, and never says or implies that this is all" in said
+        assert ("what a list or set holds names only what the picture follows, and never says or implies that this is all when it "
+                "may hold more than that") in said
     assert "If you find none, give no scenes and say why." in " ".join(ASK.split())
     assert "a comment in the code, also one that this batch adds, proves nothing about what the code does" in \
         " ".join(chapter_prompt.ASK.split())

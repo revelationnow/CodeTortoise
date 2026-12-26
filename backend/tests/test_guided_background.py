@@ -334,12 +334,15 @@ def test_a_dispute_is_asked_with_its_code(tag):
     ({"quote": "keeps the colour of the port"}, "isn't in an author's description"), ({"quote": ""}, "isn't in an author's"),
     ({"quote": "the port"}, "too short"), ({"cites": []}, "cites no code"), ({"cites": ["D1"]}, "cites no code"),
     ({"text": "It sets `len` to 0.", "quote": "so it is never sent", "cites": ["C1"]}, ""),
-    ({"text": "The buffer's tag is set to 0 before it is handed on."}, ""),
+    ({"text": "The buffer's tag is set to 0 before it is handed on."}, "names nothing"),            # no name written as code
+    ({"text": "`reply()` clears it first."}, ""),                             # quote and sentence needn't share a name
+    ({"text": "`tag` is 0 by then.", "quote": "A buffer that `reply()` hands back"}, ""),
+    ({"text": "`give()` gets it with 0.", "quote": "A buffer that `reply()` hands back", "cites": ["H1", "C2"]}, ""),
     ({"text": "The tag is reset first.", "quote": "A buffer that reply() hands back keeps the tag"}, ""),
-    ({"text": "`give` returns `len`.", "cites": ["C1"]}, "says nothing of `tag`"),
+    ({"text": "`give` returns `len`.", "cites": ["C1"]}, ""),
     ({"text": "`tag` is 0 by then.", "quote": "A buffer that `reply()` hands back keeps the tag", "cites": ["C1"]},
-     "nowhere names `tag`"),
-    ({"text": "`reply` clears it.", "quote": "A buffer that `reply()` hands back", "cites": ["C1"]}, "nowhere names `reply`"),
+     "names nothing"),
+    ({"text": "`reply` clears it.", "quote": "A buffer that `reply()` hands back", "cites": ["C1"]}, "names nothing"),
     ({"text": "That is not so.", "quote": "so it is never sent"}, "names nothing"),
     ({"text": "It then calls `nowhere`."}, "nowhere")])
 def test_a_dispute_needs_the_authors_words_and_the_code(tag, change, reason):

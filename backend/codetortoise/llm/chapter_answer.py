@@ -364,21 +364,11 @@ class Checker:
         elif len(re.findall(r"\w+", quote)) < QUOTED_WORDS:
             self.wrong(p, 'has a "quote" too short to say anything')
         p.said = said.model_copy(update={"quote": quote})
-        given = [(s.id, _COMMENT.sub(" ", row)) for s in (*self.facts.code, *self.facts.around, *self.facts.behind)
-                 for row in s.rows]
-        cited = {w for i, row in given if i in said.cites for w in re.findall(r"\w+", row)}
+        cited = {w for s in (*self.facts.code, *self.facts.around, *self.facts.behind) if s.id in said.cites for row in s.rows
+                 for w in re.findall(r"\w+", row)}
         if not cited:
             self.wrong(p, "cites no code (C, H or L) that shows it")
-            return
-        # what the quote speaks of: names only code has, and plain words that are a field's name in the code given
-        fields = {w for _, row in given for w in re.findall(r"(?:->|\.)\s*([^\W\d]\w*)", row)}
-        about = _code_names(quote) | fields.intersection(re.findall(r"\w+", quote))
-        both = about.intersection(re.findall(r"\w+", said.text))
-        if about and not both:
-            self.wrong(p, f"says nothing of {_ticked(about)}, which the quote speaks of: name what both are about")
-        elif both and not both & cited:
-            self.wrong(p, f"cites code that nowhere names {_ticked(both)}")
-        elif not about and not _code_names(said.text) & cited:       # nobody can tell what the quote means
+        elif not cited & (_code_names(quote) | _code_names(said.text)):
             self.wrong(p, "cites code that names nothing the quote or the sentence speaks of")
 
     def prose(self, p: Piece, cause: Cause | None = None) -> None:
@@ -622,7 +612,6 @@ _SAYS = (r"(?:sa(?:ys?|id)|claim(?:s|ed)?|writes?|wrote|explain(?:s|ed)?|describ
          r"|(?:g(?:ives?|ave)|call(?:s|ed)?)(?!\s+xx))(?!\s+(?:nothing|no\b))")  # not "calls `reply`": code is blanked out as "xx…"
 _AS_THEIRS = re.compile(rf"\b(?:{_WHO}(?:\s+in\s+the\s+(?:change|code))?(?:\s+(?:also|then|only|itself|even|further))?\s+{_SAYS}"
                         rf"|according\s+to\b|by\s+(?:the|its)\s+(?:\w+\s+)?(?:description|message))\b", re.I)
-_COMMENT = re.compile(r"/\*.*?(?:\*/|$)|//.*|^\s*\*\s.*")
 
 
 def as_theirs(text: str) -> bool:
@@ -634,10 +623,6 @@ def _code_names(text: str) -> set[str]:
     """The names in a text that are written as only code is."""
     return {w for c in (*code_in(text), *_JOINED.findall(_CODE.sub(" ", text)), *re.findall(r"\w+(?=\()", text))
             for w in re.findall(r"[^\W\d]\w*", c)}
-
-
-def _ticked(names: set[str]) -> str:
-    return " or ".join(f"`{n}`" for n in sorted(names)[:3])
 
 
 def _spaced(text: str) -> str:
