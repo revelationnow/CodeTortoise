@@ -617,6 +617,17 @@ def test_scenes_that_break_leave_the_read_ready(open_, monkeypatch):  # noqa: F8
     assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: ZeroDivisionError: division by zero"})
 
 
+def test_a_batch_that_could_not_be_explained_tells_the_owner_why(open_, monkeypatch):  # noqa: F811
+    svc = open_(lambda s, u: LlmError("no answer") if read_step(u) == READ_TITLES[3] else answered(s, u))
+    start(Inline(svc), 1, "owner")
+    got = state_of(svc, 1)
+    assert (got.state, got.read, got.scenes) == ("ready", True, "none")
+    assert got.why.startswith("some of it couldn't be written: batch 4: ") and "no answer" in got.why
+    _drawn(monkeypatch, "B1")
+    start(Inline(svc), 1, "owner")
+    assert state_of(svc, 1) == got.model_copy(update={"scenes": "ready"})                      # nor do its scenes hide it
+
+
 @pytest.mark.parametrize("why", ["only the weak model", "no allowance", "no chapter"])
 def test_no_scene_is_asked_for(open_, why):  # noqa: F811
     asked = []
@@ -626,7 +637,9 @@ def test_no_scene_is_asked_for(open_, why):  # noqa: F811
         return LlmError("no answer") if why == "no chapter" and read_step(user) in READ_TITLES else answered(system, user)
     svc = open_(answer, weak=why == "only the weak model", **({"scenes_per_review": 0} if why == "no allowance" else {}))
     start(Inline(svc), 1, "owner")
-    assert state_of(svc, 1) == MADE and not DRAWS & set(asked) and not svc.store.has_blob(1, "guided_scenes")
+    got = state_of(svc, 1)
+    assert got.model_copy(update={"why": ""}) == MADE and bool(got.why) == (why == "no chapter")
+    assert not DRAWS & set(asked) and not svc.store.has_blob(1, "guided_scenes")
 
 
 def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatch):  # noqa: F811

@@ -446,7 +446,7 @@ def _hash(text: str) -> str:
 
 def render(read: GuidedRead, title: str) -> str:
     """The page. `title` names the review; judgements are kept in the browser under it and what their chapter says."""
-    v = view(read, [], title)
+    v = view(read, [], title, report=True)
     chapters = "".join(_chapter(c, after) for c, after in zip(v.chapters, [*v.chapters[1:], None], strict=False))
     noted = f'<p><a class="tap s" href="#made">{many(len(read.notes), "note")} on how this was made</a></p>' if read.notes else ""
     policy = f"default-src 'none'; style-src {_hash(STYLE)}; script-src {_hash(SCRIPT)}; base-uri 'none'; form-action 'none'"

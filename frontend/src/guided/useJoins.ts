@@ -3,11 +3,16 @@ import { type RefObject, useLayoutEffect, useState } from "react";
 /** A line from a changed expression to a place it reaches: its path, its arrowhead and its effect's number. */
 export interface Join { path: string; head: string; n: number }
 
+/** Kept free above and below changed code that stays in sight, in pixels: an offer may stand there. */
+const ROOM = 90;
+
 /** The lines that join the marked expressions on the left to those with the same number on the right, in pixels of `box`. None where
  * the two stand above each other (a phone): there the numbers alone join them. Drawn again when anything in the box changes its
- * size (a fold, another font, a turned screen) and when code is scrolled sideways; their colours follow the theme by themselves. */
-export function useJoins(box: RefObject<HTMLElement | null>): Join[] {
+ * size (a fold, another font, a turned screen) and when code is scrolled sideways; their colours follow the theme by themselves.
+ * `still`: the changed code fits the window, so it stays in sight while its places scroll by; its lines then follow the scrolling. */
+export function useJoins(box: RefObject<HTMLElement | null>): { joins: Join[]; still: boolean } {
   const [joins, setJoins] = useState<Join[]>([]);
+  const [still, setStill] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -15,14 +20,20 @@ export function useJoins(box: RefObject<HTMLElement | null>): Join[] {
       const now = measure(el);
       return JSON.stringify(was) === JSON.stringify(now) ? was : now;
     });
-    draw();
-    const seen = new ResizeObserver(draw);
+    const page = el.closest<HTMLElement>(".gd-page"), left = el.querySelector<HTMLElement>(".gd-left");
+    const fit = () => { setStill(!!page && !!left && left.offsetHeight + ROOM <= page.clientHeight); draw(); };
+    fit();
+    const seen = new ResizeObserver(fit);
     seen.observe(el);
     el.querySelectorAll(".gd-snip").forEach((s) => seen.observe(s));
+    if (page) seen.observe(page);
     el.addEventListener("scroll", draw, true);             // code's own scrolling doesn't bubble
-    return () => { seen.disconnect(); el.removeEventListener("scroll", draw, true); };
+    const follow = () => { if (left && getComputedStyle(left).position === "sticky") draw(); };
+    page?.addEventListener("scroll", follow, { passive: true });
+    return () => { seen.disconnect(); el.removeEventListener("scroll", draw, true); page?.removeEventListener("scroll", follow); };
   }, [box]);
-  return joins;
+  useLayoutEffect(() => { box.current?.dispatchEvent(new Event("scroll")); }, [box, still]);        // where it stands changes with it
+  return { joins, still };
 }
 
 const marked = (el: Element) => [...el.querySelectorAll<HTMLElement>("mark[data-ns]")]

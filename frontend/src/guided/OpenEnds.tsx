@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import AiText from "../components/AiText";
 import Fold from "./Fold";
+import { spotId } from "./links";
 import Prose from "./Prose";
 import { spell } from "./text";
 import type { AlsoRows, ChapterView } from "./types";
@@ -15,7 +16,7 @@ export default function OpenEnds({ ch }: { ch: ChapterView }) {
           <h3 id={`gd-settle-${ch.n}`}>To settle</h3>
           <ul className="gd-rows">
             {ch.questions.map((q, i) => (
-              <li key={i}>
+              <li key={i} id={spotId(ch.n, q.at)} tabIndex={-1}>
                 <AiText className="gd-question"><Prose text={q.text} /></AiText>
                 {q.about.length > 0 && <p className="muted">About {q.about.map((a, k) => (
                   <span key={k}>{k > 0 && "; "}<code>{spell(a.name)}</code> in {spell(a.path)}</span>))}</p>}

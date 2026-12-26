@@ -52,6 +52,7 @@ from codetortoise.guided.shapes import (
     QuestionRow,
     ReadView,
     ReasonRow,
+    Risk,
     SceneView,
     SystemRow,
     UnknownRow,
@@ -73,6 +74,7 @@ ALIKE = 3                             # checks of one kind shown before the rest
 TOLD = 3                              # functions without a test named before the rest fold
 INLINE = 90                           # characters of an expression named in a sentence
 NO_REASON = "No reason given."
+NO_REASONS = "No changelist says why it was made."
 COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
 
 
@@ -139,21 +141,56 @@ _DETAILS = {": left out of the answer: ": ": some of the answer was left out",
 _CHAPTER = re.compile(r"chapter (B\d+)(?=:)")           # the start of a note on a chapter's answer
 _UNASKED = re.compile(r"(?<=; no explanation for )(?:B\d+|the opening)(?:, (?:B\d+|the opening))*$")
 _JUDGED = re.compile(r'(reasons: CL \d+, \w+, (?:only its passage is shown|left out): ".*?"): .*', re.S)
+_ABOUT = {"opening": "the opening", "reasons": "the reasons", "batches": "the batches"}
+# how a note ends whose middle holds a server's or a model's own words -> what a reader is told; {} is what it is about. The
+# first five say that something is missing
+_ENDS = {"it has no explanation": "{} could not be explained.",
+         "the first batch's title stands for the headline":
+             "{} could not be written; the first batch's title stands for the headline.",
+         "nobody looked why the changes were made": "Nobody looked why the changes were made.",
+         "what was found couldn't be checked, so none of it is shown":
+             "The reasons that were found couldn't be checked, so none of them is shown.",
+         "no explanation for ": "Nothing more could be asked, so there is no explanation for {}.",
+         "the first answer's valid parts stand": "{} {} not written anew; what was right in the first answer stands.",
+         "the first answer stands": "{} {} not made anew; the first answer stands."}
+_MISSING = tuple(_ENDS)[:5]
+_DONE = {"explained the batch": "explained", "wrote the opening": "written", "grouped the changes": "made",
+         "checked the reasons": "checked", "looked for the reasons": "looked for"}
+_BY_ANOTHER = re.compile(rf"; [^;]* ({'|'.join(_DONE)})(?: on a fresh try)?$")
+
+
+def troubles(read: GuidedRead) -> list[str]:
+    """What is missing from a read, with what the servers and models said of it: for the review's owner."""
+    number = {b.id: n for n, b in enumerate(read.batches, 1)}
+    return [_numbered(t, number) for t in read.notes if any(f"; {end}" in t for end in _MISSING)]
+
+
+def _numbered(text: str, number: dict[str, int]) -> str:
+    """A note with the numbers of batches for their ids, which stand in known positions alone."""
+    def batch(m: re.Match) -> str:
+        return f"batch {number[m[1]]}" if m[1] in number else "a batch that isn't listed"
+    text = _CHAPTER.sub(batch, text, count=1) if text.startswith("chapter ") else text
+    return _UNASKED.sub(lambda m: re.sub(r"(B\d+)", batch, m[0]), text)
 
 
 def _note(text: str, number: dict[str, int]) -> str:
-    """A note on how the read was made, for a reader. Ids stand in known positions alone: a batch's becomes its number, and
-    what a model or a check says in ids is left out. All else, such as a quoted text or why a call failed, stays."""
-    def batch(m: re.Match) -> str:
-        return f"batch {number[m[1]]}" if m[1] in number else "a batch that isn't listed"
+    """A note on how the read was made, for a reader: without ids, what a model or a check says in ids, or why a call failed
+    (`troubles` has that). All else, such as a quoted text, stays."""
+    told = _numbered(text, number)
+    about = told.partition(":")[0]
+    about, were = _ABOUT.get(about, about), "were" if about in ("reasons", "batches") else "was"
+    about = about[0].upper() + about[1:]
+    if m := _BY_ANOTHER.search(told):
+        return f"{about} {were} {_DONE[m[1]]} by another model than the first."
+    for end, plain in _ENDS.items():
+        if f"; {end}" in told and (told.endswith(end) or end.endswith(" ")):
+            return plain.format(told.rpartition(end)[2] if end.endswith(" ") else about, were)
     for details, told in _DETAILS.items():
         if details in text:
             text = text.partition(details)[0] + told
     if m := _JUDGED.match(text):
         text = m[1]
-    text = _CHAPTER.sub(batch, text, count=1) if text.startswith("chapter ") else text
-    text = _UNASKED.sub(lambda m: re.sub(r"(B\d+)", batch, m[0]), text)
-    return text.replace("the first answer's valid parts stand", "what was right in the first answer stands")
+    return _numbered(text, number)
 
 
 # ------------------------------------------------------------------ highlights
@@ -330,10 +367,10 @@ class _Met:
 
 
 class _Chapter:
-    """One chapter being turned into data."""
+    """One chapter being turned into data. `report`: for the report, which groups and words folded places its own way."""
 
-    def __init__(self, n: int, b: Batch, ch: Chapter, lines: _Lines, left_open: list[Gap]):
-        self.n, self.b, self.ch, self.lines, self.gaps = n, b, ch, lines, left_open
+    def __init__(self, n: int, b: Batch, ch: Chapter, lines: _Lines, left_open: list[Gap], report: bool):
+        self.n, self.b, self.ch, self.lines, self.gaps, self.report = n, b, ch, lines, left_open, report
         self.causes = {c.id: c for c in ch.causes}
         self.places = {p.id: p for p in ch.places}
         self.around = {s.id: s for s in ch.snippets if s.id in self.places}
@@ -341,7 +378,8 @@ class _Chapter:
         self.number = {c: k for k, c in enumerate(dict.fromkeys(c.cause for c in ch.connections), 1)}
         self.alike = [self.grouped(differs) for differs in (True, False)]
         if not ch.connections:                             # nothing is connected: the effects its places meet are numbered
-            self.alike = [sorted(self.alike[0] + self.alike[1], key=lambda g: not g.met)]
+            every = self.alike[0] + self.alike[1]          # those unlike the others first
+            self.alike = [sorted(every if report else self.merged(every), key=lambda g: not g.met)]
             met = dict.fromkeys(c.id for g in self.alike[0] for c in g.met[:NAMED])
             self.number = {c: k for k, c in enumerate(met, 1)}
 
@@ -353,6 +391,16 @@ class _Chapter:
             if (p := self.places.get(i)) is not None:
                 g = self.meets(p)
                 by.setdefault((tuple(c.id for c in g.met), tuple(c.id for c in g.ruled_out)), g).places.append(p)
+        return list(by.values())
+
+    @staticmethod
+    def merged(some: list[_Met]) -> list[_Met]:
+        """One group for each set of effects."""
+        by: dict[tuple, _Met] = {}
+        for g in some:
+            had = by.setdefault((tuple(c.id for c in g.met), tuple(c.id for c in g.ruled_out)), g)
+            if had is not g:
+                had.places += g.places
         return list(by.values())
 
     def meets(self, p: Place) -> _Met:
@@ -406,7 +454,7 @@ class _Chapter:
         return row.model_copy(update={"verdict": c.verdict, "text": c.text, "cut": c.cut, "checks": c.checks,
                                       "effect": Effect(n=k, text=_effect(cause)) if cause is not None else None})
 
-    def told(self, g: _Met, places: list[Place], shown: int | None = None) -> PlaceSet:
+    def told(self, g: _Met, places: list[Place], shown: int | None = None, folded: str = "") -> PlaceSet:
         numbers = [k for c in g.met[:NAMED] if (k := self.number.get(c.id))]
         rows = [self.place(p, numbers, _result(p, g.met)) for p in places]
         return PlaceSet(
@@ -414,7 +462,7 @@ class _Chapter:
             meets_more=max(0, len(g.met) - NAMED),
             ruled_out=[Effect(n=0, text=_effect(c)) for c in g.ruled_out[:NAMED]],
             ruled_out_more=max(0, len(g.ruled_out) - NAMED),
-            places=rows, shown=len(rows) if shown is None else min(shown, len(rows)))
+            places=rows, shown=len(rows) if shown is None else min(shown, len(rows)), folded=folded)
 
     def groups(self) -> list[Group]:
         """Each changed code with the places a model connected to it; then, folded, the places it left: those unlike the open
@@ -426,27 +474,50 @@ class _Chapter:
             by[self.home(self.causes.get(c.cause))].append(c)
         out = [Group(code=[self.code(i, dict.fromkeys(c.cause for c in cs))],
                      sets=[PlaceSet(places=[self.connected(c) for c in cs], shown=len(cs))]) for i, cs in by.items()]
-        for some, title in zip(self.alike, ("more, used differently", "more like this"), strict=True):
+        n = 0                                              # an address finds the open ones by their place on the page
+        for p in (p for g in out for s in g.sets for p in s.places):
+            p.at = f"place-{(n := n + 1)}"
+        for some, differs in zip(self.alike, (True, False), strict=True):
             if some:
-                out.append(Group(title=f"{sum(len(g.places) for g in some)} {title}", sets=[self.told(g, g.places) for g in some]))
+                out.append(Group(title=self.left(sum(len(g.places) for g in some), differs),
+                                 sets=[self.told(g, g.places) for g in some]))
         return out
 
+    def left(self, n: int, differs: bool) -> str:
+        """What the fold of the places that a model left says."""
+        if differs and not self.report:
+            return f"{n} more place{'s' * (n > 1)}, which use{'s' * (n == 1)} it differently"
+        return f"{n} more, used differently" if differs else f"{n} more like this"
+
     def unconnected(self) -> list[Group]:
-        """The places of a chapter where no connection is open, beside the changed code: the first few to be seen at once."""
+        """The places of a chapter where no connection is open, beside the changed code. Nothing was said about them, so the
+        page folds them all under the code (R20); the report shows the first few."""
         out = []
         for i, g in enumerate(self.alike[0]):
             by: dict[int | None, list[str]] = defaultdict(list)
             for c in g.met[:NAMED]:
                 by[self.home(c)].append(c.id)
-            out.append(Group(title=self.title(g) if i else "", code=[self.code(at, causes) for at, causes in by.items()],
-                             sets=[self.told(g, g.places, None if i else OPEN)]))
+            code = [self.code(at, causes) for at, causes in by.items()]
+            if i or self.report:
+                out.append(Group(title=self.title(g) if i else "", code=code, sets=[self.told(g, g.places, None if i else OPEN)]))
+            else:
+                out.append(Group(code=code or [self.code(k, []) for k in range(len(self.own[:OPEN]))],
+                                 sets=[self.told(g, g.places, 0, self.unsaid(g))]))
         return out
+
+    @staticmethod
+    def unsaid(g: _Met) -> str:
+        """What the fold of the places right under the changed code says."""
+        n = len(g.places)
+        verb = f"use{'s' * (n == 1)} {'it' if len(g.met) == 1 else 'them'}" if g.met else \
+            f"can't meet the change: {'its' if n == 1 else 'their'} arguments rule it out" if g.ruled_out else "may use the change"
+        return f"{many(n, 'place')} {verb}; nothing was said about {'it' if n == 1 else 'them'}"
 
     def title(self, g: _Met) -> str:
         """What a fold of places that meet the same effects says."""
         n = len(g.places)
         what = " and ".join(map(_change, g.met[:2])) + (f" and {len(g.met) - 2} more" if len(g.met) > 2 else "")
-        verb = f"that meet{'s' * (n == 1)} {what}" if g.met else \
+        verb = f"that {'meet' if self.report else 'use'}{'s' * (n == 1)} {what}" if g.met else \
             "whose arguments rule the change out" if g.ruled_out else "that may use the change"
         return f"{many(n, 'place')} {verb}"
 
@@ -533,7 +604,8 @@ class _Chapter:
             n=self.n, key=self.key(title, seen), title=self.b.title, ai=not self.b.other, changelists=cls, files=self.b.files,
             source=ch.source, why=self.why(), before=ch.before and ch.before.text, now=ch.now and ch.now.text, lost=ch.lost,
             left_out=ch.left_out, rewritten=ch.rewritten, numbers=len(self.number), groups=self.groups(), also=self.also(),
-            questions=[QuestionRow(text=q.text, checks=q.checks, about=_about(q)) for q in ch.questions],
+            questions=[QuestionRow(at=f"question-{i}", text=q.text, checks=q.checks, about=_about(q))
+                       for i, q in enumerate(ch.questions, 1)],
             to_check=[s.text for s in ch.to_check], unknown=[UnknownRow(text=s.text, checks=s.checks) for s in ch.unknown],
             untested=self.untested(), changes=changes, added=marks.count("add"), removed=marks.count("del"),
             loose=self.loose(), gone=len({i for m in ch.more for i in m.places if i not in self.places}),
@@ -563,6 +635,16 @@ def _changelists(read: GuidedRead, b: Batch) -> list[ClRow]:
         n for n, o in enumerate(read.batches, 1) if o is not b and any(d.cl == c.cl for d in o.cls)]) for c in b.cls]
 
 
+def _risk(ch: ChapterView) -> Risk | None:
+    """The first side effect in the order of the page, else the questions."""
+    bad = [p for g in ch.groups for s in g.sets for p in s.places if p.verdict == "side_effect"]
+    if bad:
+        return Risk(kind="side_effect", text=bad[0].text, at=bad[0].at, more=len(bad) - 1)
+    if ch.questions:
+        return Risk(kind="question", text=f"{many(len(ch.questions), 'question')} to settle", at=ch.questions[0].at)
+    return None
+
+
 def _why_line(ch: Chapter, left_open: list[Gap]) -> str:
     """Why a batch's change was made, in a line, or what is known of that: that no reason is given, or couldn't be confirmed.
     "" when nobody looked, or only the review's owner told it: then nobody can say that none is given."""
@@ -575,9 +657,10 @@ def _count(read: GuidedRead) -> str:
     return f"{spelled(len(known), 'changelist')}, in {batches[0].lower() + batches[1:]}" if known else batches
 
 
-def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "") -> ReadView:
+def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: bool = False) -> ReadView:
     """The read as data. `scenes`: those made for it so far. `title` goes into the chapters' keys, for the report, whose
-    readers keep the marks of all reviews in one browser."""
+    readers keep the marks of all reviews in one browser. `report`: folded places and missing reasons as the report has them;
+    the rulings R18, R20 and R21 are for the page alone."""
     by = {c.batch: c for c in reversed(read.chapters)}
     drawn = {s.batch: s for s in scenes}
     number = {b.id: n for n, b in enumerate(read.batches, 1)}
@@ -586,14 +669,18 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "") -> ReadV
     for n, b in enumerate(read.batches, 1):
         ch, left_open = by.get(b.id) or Chapter(batch=b.id, source="none"), gaps(b, read.reasons)
         cls = _changelists(read, b)
-        chapters.append(_Chapter(n, b, ch, lines, left_open).view(title, seen, cls, drawn.get(b.id)))
+        chapters.append(_Chapter(n, b, ch, lines, left_open, report).view(title, seen, cls, drawn.get(b.id)))
         batches.append(BatchRow(n=n, key=chapters[-1].key, title=b.title, ai=not b.other, changelists=cls, files=b.files,
-                                reach=_reach(b), why=_why_line(ch, left_open)))
+                                reach=_reach(b), why=_why_line(ch, left_open), risk=_risk(chapters[-1])))
+    none = not report and bool(batches) and all(b.why == NO_REASON for b in batches)
+    for b in batches:
+        b.why = "" if none else b.why
     used = {id(by[b.id]) for b in read.batches if b.id in by}
-    unlisted = [_Chapter(0, Batch(id="", title="", parts=[]), ch, lines, []).view(title, seen, [], None)
+    unlisted = [_Chapter(0, Batch(id="", title="", parts=[]), ch, lines, [], report).view(title, seen, [], None)
                 for ch in read.chapters if id(ch) not in used]
     return ReadView(
-        headline=read.headline, whole=read.whole, whole_cut=read.whole_cut, count=_count(read), passes=read.passes,
+        headline=read.headline, whole=read.whole, whole_cut=read.whole_cut, count=_count(read),
+        why=NO_REASONS if none else "", passes=read.passes,
         systems=[SystemRow(name=s.name, does=s.does, batches=[number[b] for b in s.batches if b in number]) for s in read.systems],
         batches=batches, chapters=chapters, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
         unlisted=unlisted, notes=[_note(t, number) for t in read.notes])

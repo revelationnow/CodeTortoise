@@ -4,10 +4,9 @@ import { api } from "../api";
 import { useRefreshMe } from "../App";
 import { keys, load, save } from "../board/prefs";
 import Resizer from "../board/Resizer";
-import ChangesPage from "../changes/ChangesPage";
 import AiPill, { Usage } from "../components/AiPill";
 import GuidedHome from "../guided/GuidedHome";
-import { homeOf } from "../guided/state";
+import { homeOf, type Visit, visitOf } from "../guided/state";
 import { useGuided } from "../guided/useGuided";
 import HeadlinePill from "../components/HeadlinePill";
 import SignInForm from "../components/SignInForm";
@@ -60,19 +59,24 @@ export default function Workspace() {
   const screen = useScreen();
   const sources = useSources(id, data.files);
   const [drawer, setDrawer] = useState(false);
-  const root = base(id), home = homeOf(data.detail);        // what the review's own address opens (spec 2026-12-24-guided-read §3)
-  const hash = location.hash.slice(1);
+  const root = base(id), hash = location.hash.slice(1), latest = homeOf(data.detail);
+  const known = !!data.detail;                             // until then `home`, and so the place, is a guess
+  // what the review's own address opens (spec 2026-12-24-guided-read §3): the same as long as the reader stays, whatever the review turns to
+  const visit = useRef<Visit | null>(null);
+  if (known)
+    visit.current = visitOf(visit.current, { key: location.key, latest, changes: data.detail!.mode === "changes",
+      guidedAddress: readAddress(`/${params["*"] ?? ""}`, q, "guided", hash).place.kind === "guided" });
+  const home = visit.current?.home ?? latest;
   const addr = useMemo(() => readAddress(`/${params["*"] ?? ""}`, q, home, hash), [params, q, home, hash]);
   const [memory, setMemory] = useState(() => loadMemory(id));
-  const known = !!data.detail;                             // until then `home`, and so the place, is a guess
   useEffect(() => { if (known) setMemory((m) => remember(m, addr)); }, [known, addr]);
   useEffect(() => saveMemory(id, memory), [id, memory]);
 
   const link = useCallback((a: Address) => href(root, a, home), [root, home]);
   const go = useCallback((a: Address, replace = false) => navigate(link(a), { replace }), [navigate, link]);
   const whole = link(at({ kind: "whole" }));
-  const onGuided = known && data.detail!.mode === "full" && addr.place.kind === "guided", { openExplore } = data;
-  const guided = useGuided(data, onGuided);
+  const onGuided = known && addr.place.kind === "guided", { openExplore } = data;
+  const guided = useGuided(data, onGuided, addr.place.kind === "guided" && !!addr.place.changes, location.key);
   const exploring = data.detail?.mode === "full" && !onGuided;
   useEffect(() => { if (exploring) openExplore(); }, [exploring, openExplore]);
   const item = useCallback((p: Place) => recall(memory, p), [memory]);
@@ -165,7 +169,7 @@ export default function Workspace() {
       <AiProvider value={data.ai}>
         <ViewerContext.Provider value={viewer}>
           <WsContext.Provider value={ws}>
-            {changes ? <ChangesPage data={data} /> : <GuidedHome guided={guided} />}
+            <GuidedHome guided={guided} />
           </WsContext.Provider>
         </ViewerContext.Provider>
       </AiProvider>
@@ -238,7 +242,7 @@ function Head({ onMenu, drawer }: { onMenu: () => void; drawer: boolean }) {
         {rd && d.ticks && <span className="ws-progress">{line}</span>}
         {next && <Link className="ws-next" to={ws.link(ws.opened({ cause: next.cause, at: next.at }))} aria-label="Next open check"
                        title={`Next open check: ${nextLine}`}>Next open check ›</Link>}
-        {ws.home === "guided" && <Link className="ws-guided" to={ws.base}>{d.detail!.guided.read ? "Guided read" : "Changes"}</Link>}
+        {homeOf(d.detail) === "guided" && <Link className="ws-guided" to={ws.base}>{d.detail!.guided.read ? "Guided read" : "Changes"}</Link>}
         {!d.ready && <span className="bd-pill ghost">{r.status}</span>}
         {d.ready && <AiPill />}
         <ReviewMenu under={under} />

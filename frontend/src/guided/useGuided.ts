@@ -1,13 +1,13 @@
 /** The guided read a reader has on the screen, and the one made since (spec 2026-12-24-guided-read §3): the page never swaps under
  * its reader, so a new one is an offer. */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, errorText } from "../api";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
+import { api, errorText } from "../api";
 import type { ReviewData } from "../workspace/useReview";
-import { type Offer, offerOf } from "./state";
+import { type Offer, offerOf, retryFailed } from "./state";
 import type { ReadView } from "./types";
 
 export interface Guided {
-  /** The read on the screen; null: none was there when the page opened, or it is on its way (`opening`). */
+  /** The read on the screen; null: the changes are, or it is on its way (`opening`). */
   view: ReadView | null;
   opening: boolean;
   /** Why the read there is could not be loaded. */
@@ -18,52 +18,85 @@ export interface Guided {
   accept: () => void;
   /** Counts the presses: another read is another page. */
   shown: number;
+  /** A new read was made since the reader came to this address, and says what the one on the screen says. */
+  same: boolean;
+  /** Another read was asked for, and the server took it on. */
+  asked: () => void;
 }
 
-/** `on`: the reader is on the review's guided page, which also is the Changes page while there is no read. */
-export function useGuided(data: ReviewData, on: boolean): Guided {
-  const { id } = data, g = data.detail?.guided;
+/** `asked` of the page, for the buttons in its chapters. */
+export const Asked = createContext<() => void>(() => { /* outside the page nobody waits for a read */ });
+
+/** `on`: the reader is on the review's guided page, which also is the Changes page while there is no read, or at an address of its
+ * own (`changes`). `at` changes with every step the reader takes. */
+export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: string): Guided {
+  const { id, look } = data, g = data.detail?.guided;
   const [view, setView] = useState<ReadView | null>(null);
-  const [next, setNext] = useState<{ view: ReadView; offer: Offer } | null>(null);
+  const [latest, setLatest] = useState<ReadView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(0);
   const [tries, setTries] = useState(0);
+  const [same, setSame] = useState(false);
   /** How this visit opened: on the read, or on the changes, which stay until the reader asks for the read. */
   const [opened, setOpened] = useState<"read" | "changes" | null>(null);
+  const without = data.detail?.mode === "changes";         // a review without AI, on its Changes page
+  const bare = useRef(false);                              // it was one until now: a read there is at once is an offer too
+  if (!on) bare.current = without;
   const known = !!g, read = !!g?.read, state = g?.state;
   const lost = opened === "read" && !view && !read;        // run again before it was here
-  const asReader = !on || !known ? null : lost ? "changes" : opened ?? (read ? "read" : "changes");
-  useEffect(() => { if (asReader !== opened) setOpened(asReader); }, [asReader, opened]);
-  const now = useRef({ view, asReader });
-  now.current = { view, asReader };
+  const own = !on || !known ? null : lost ? "changes" : opened ?? (read && !bare.current ? "read" : "changes");
+  const asReader = own && changes ? "changes" : own;
+  useEffect(() => { if (!changes && own !== opened) setOpened(own); }, [changes, own, opened]);
+  useEffect(() => { setSame(false); }, [at]);
 
+  const tried = useRef(false);                             // another read is being made, or was asked for
+  useEffect(() => { if (state === "waiting" || state === "making") tried.current = true; }, [state]);
+  const now = useRef({ view, latest, asReader, g });
+  now.current = { view, latest, asReader, g };
   useEffect(() => {                                        // `state`: a try that ended may have brought another read
     if (!on || !read) return;
     let live = true;
-    setError(null);
     api.guided(id).then((v) => {
       if (!live) return;
-      const { view: mine, asReader: as } = now.current;
-      if (!mine && as === "read") { setView(v); return; }
-      const offer = offerOf(mine, v);
-      setNext(offer && { view: v, offer });
+      const { view: mine, asReader: as, g: how } = now.current;
+      setError(null);
+      setLatest(v);
+      if (!mine && as === "read") setView(v);
+      if (how!.state === "waiting" || how!.state === "making") return;
+      if (tried.current && mine && !retryFailed(how!) && !offerOf(mine, v)) setSame(true);
+      tried.current = false;
     }, (e) => {
-      if (live && !(e instanceof ApiError && e.status === 404 && now.current.view)) setError(errorText(e, "The explanation could not be loaded."));
+      if (!live || now.current.view || now.current.latest) return;
+      setError(errorText(e, "the server did not answer."));
+      setOpened("changes");                                // there is something to work with, and it stays when the read comes
     });
     return () => { live = false; };
   }, [id, on, read, state, tries]);
+  const load = useCallback(() => setTries((n) => n + 1), []);
+  useEffect(() => {                                        // a read made for another window: no stream tells of it
+    if (!on && !without) return;
+    const back = () => { look().then(load); };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [on, without, look, load]);
+
+  useEffect(() => {                                        // what is on the screen stays when a newer one is loaded
+    if (asReader === "read" && !view && latest) setView(latest);
+  }, [asReader, view, latest]);
 
   const accept = useCallback(() => {
-    if (!next) return;
-    setView(next.view);
-    setNext(null);
+    setView(latest ?? view);
     setOpened("read");
+    setSame(false);
     setShown((n) => n + 1);
-  }, [next]);
-  useEffect(() => {                                        // back from Explore, the page opens anew: on the latest read
-    if (!on && next) { setView(next.view); setNext(null); }
-  }, [on, next]);
-  const load = useCallback(() => setTries((n) => n + 1), []);
-  return { view, opening: asReader === "read" && !view, error, load,
-           offer: next?.offer ?? null, accept, shown };
+  }, [latest, view]);
+  useEffect(() => {                                        // back from Explore the page opens anew, on the latest read
+    if (!on && latest && view !== latest) setView(latest);
+  }, [on, latest, view]);
+  const asked = useCallback(() => { tried.current = true; load(); }, [load]);
+  const mine = view ?? latest;
+  const reading = asReader === "read";
+  return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
+           offer: reading ? view && latest && offerOf(view, latest) : mine && "read",
+           load, accept, shown, same, asked };
 }

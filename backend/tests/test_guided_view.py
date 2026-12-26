@@ -15,11 +15,11 @@ from test_scene_ideas import idea
 from codetortoise import linediff
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.making import after_restart, state_of
-from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, GuidedRead
+from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, GuidedRead, More
 from codetortoise.guided.parts import Run
 from codetortoise.guided.scenes import ChapterScene
 from codetortoise.guided.shapes import ReadView
-from codetortoise.guided.view import NO_REASON, view
+from codetortoise.guided.view import NO_REASON, troubles, view
 from codetortoise.llm.client import LlmError
 from codetortoise.scenes.model import Scene
 
@@ -77,7 +77,7 @@ def test_the_batches_stand_in_order_with_their_rows(demo):
     assert [(c.cl, c.part, c.elsewhere) for c in last.changelists] == [(104, True, [2])]
     assert first.changelists[0].author_text == "uart: count tx stats and report overflow"
     assert first.files == ["driver/uart.c"] and second.files == ["service/logger.c", "service/logger.h"]
-    assert first.reach == "Reaches 4 functions that it leaves unchanged" and {b.why for b in v.batches} == {NO_REASON}
+    assert first.reach == "Reaches 4 functions that it leaves unchanged"
     assert [(c.n, c.key, c.title) for c in v.chapters] == [(b.n, b.key, b.title) for b in v.batches]
     assert [(s.name, s.batches) for s in v.systems] == [("app", []), ("service", [2]), ("driver", [1, 3]), ("hal", [3])]
 
@@ -94,7 +94,7 @@ def test_the_first_batch_marks_an_effect_and_where_it_arrives_with_one_number(de
         ("main", "side_effect", 2, [("uart_errors(&g_uart)", 2)])]
     assert open_places.places[0].effect.text == "`return -2` when `len > 64`" and open_places.places[2].via == "uart_errors"
     assert open_places.places[1].others == [2] and {r.mark for r in open_places.places[1].rows} == {"", "other"}
-    assert (unlike.title, unlike.code) == ("1 more, used differently", [])
+    assert (unlike.title, unlike.code) == ("1 more place, which uses it differently", [])
     assert [(p.label, p.how, p.verdict) for p in unlike.sets[0].places] == [("uart_errors", "reads it", None)]
 
 
@@ -195,7 +195,7 @@ def test_a_deleted_file_is_shown_as_it_was():
 def test_a_batch_whose_reason_nobody_gives_says_so():
     none = [ClReasons(cl=7, questions=[ASK_7]), ClReasons(cl=8, reasons=[LOST_IT])]
     v = _of(_explained([], none))
-    assert v.batches[0].why == NO_REASON == "No reason given."
+    assert v.batches[0].why == "" and v.why == "No changelist says why it was made."       # said once, for all
     assert [g.text for g in v.chapters[0].why.open] == [NO_REASON]
     assert _of(_explained([HANG], none)).batches[0].why == "Why: A customer reported a hang."
 
@@ -249,9 +249,73 @@ def test_a_long_function_says_what_can_be_folded():
 
 def test_places_without_a_connection_stand_beside_the_effects_they_meet():
     first, other = _of(_unconnected_read(5)).chapters[0].groups
-    assert (first.title, first.sets[0].shown, len(first.sets[0].places)) == ("", 3, 5)
-    assert [(e.n, e.text) for e in first.sets[0].meets] == [(1, "`return -2;`")]
-    assert other.title == "1 place that meets `errors += 1`" and _marked(other.code[0].rows) == [("errors += 1", 2)]
+    [five] = first.sets
+    assert (first.title, five.shown, len(five.places)) == ("", 0, 5)      # nobody said a word about them: none is open
+    assert five.folded == "5 places use it; nothing was said about them" and _marked(first.code[0].rows) == [("return -2;", 1)]
+    assert [(e.n, e.text) for e in five.meets] == [(1, "`return -2;`")]
+    assert other.title == "1 place that uses `errors += 1`" and _marked(other.code[0].rows) == [("errors += 1", 2)]
+
+
+def test_places_nothing_was_said_about_fold_by_what_they_use_with_an_unlike_one_first():
+    read = _unconnected_read(5)
+    ch = read.chapters[0]
+    ch.more = [More(differs=False, places=["L1", "L2", "L4", "L5"]), More(differs=True, places=["L3"])]
+    first, *rest = _of(read).chapters[0].groups
+    assert [p.label for p in first.sets[0].places] == ["user3", "user1", "user2", "user4", "user5"] and len(first.sets) == 1
+    assert all(p.verdict is None for g in (first, *rest) for s in g.sets for p in s.places)
+    ch.more = [More(differs=False, places=["L1"])]
+    assert _of(read).chapters[0].groups[0].sets[0].folded == "1 place uses it; nothing was said about it"
+    ch.causes = []                                         # what they use isn't known: the changed code is shown all the same
+    [only] = _of(read).chapters[0].groups
+    assert only.sets[0].folded == "1 place may use the change; nothing was said about it"
+    assert [c.label for c in only.code] == ["send"] and _marked(only.code[0].rows) == []
+
+
+def test_places_left_by_a_model_are_told_in_plain_words():
+    titles = [g.title for g in _of(_read()).chapters[0].groups]
+    assert titles == ["", "1 more place, which uses it differently", "2 more like this"]
+    titles = [g.title for g in view(_read(), [], report=True).chapters[0].groups]
+    assert titles == ["", "1 more, used differently", "2 more like this"]
+
+
+# ------------------------------------------------------------------ the opening's rows
+def test_a_batchs_row_says_its_first_side_effect(demo):
+    first, *others = demo.view.batches
+    assert (first.risk.kind, first.risk.text, first.risk.more) == (
+        "side_effect", "A refused write now makes the program exit with an error.", 0)
+    [there] = [p for p in _places(demo.view.chapters[0]) if p.at == first.risk.at]
+    assert there.label == "main" and [b.risk for b in others] == [None, None, None]
+    read = _read()
+    for c in read.chapters[0].connections:
+        c.verdict = "side_effect"
+    risk = _of(read).batches[0].risk
+    assert (risk.text, risk.more) == ("It drops the line.", 2)
+
+
+def test_a_batch_without_a_side_effect_says_how_many_questions_there_are():
+    read = _read()
+    ch = read.chapters[0]
+    ch.connections = [c for c in ch.connections if c.verdict != "side_effect"]
+    v = _of(read)
+    risk, [q] = v.batches[0].risk, v.chapters[0].questions
+    assert (risk.kind, risk.text, risk.more, risk.at) == ("question", "1 question to settle", 0, q.at)
+    ch.questions.append(ch.questions[0].model_copy(update={"text": "And two?"}))
+    v = _of(read)
+    assert v.batches[0].risk.text == "2 questions to settle"
+    assert [q.at for q in v.chapters[0].questions] == ["question-1", "question-2"]
+    ch.questions = []
+    assert _of(read).batches[0].risk is None
+
+
+def test_only_a_batch_without_a_reason_says_so_where_another_has_one():
+    none = ClReasons(cl=7, questions=[ASK_7]), ClReasons(cl=8)
+    read = _explained([HANG], list(none))
+    read.chapters[1].why = []
+    v = _of(read)
+    assert (v.why, [b.why for b in v.batches]) == ("", ["Why: A customer reported a hang.", NO_REASON])
+    v = _of(_unsure())                                     # it may give one: nobody can say that none does
+    assert v.why == "" and "couldn't be confirmed" in v.batches[0].why
+    assert _of(_explained([], [])).why == ""               # nobody looked
 
 
 def test_nothing_of_the_read_goes_missing():
@@ -277,21 +341,37 @@ def _plain(v):
 
 
 @pytest.mark.parametrize("note, told", [
-    ("chapter B2: big: no answer; it has no explanation", "batch 2: big: no answer; it has no explanation"),
+    ("chapter B2: big: no answer; it has no explanation", "Batch 2 could not be explained."),
+    ("chapter B9: unreachable; it has no explanation", "A batch that isn't listed could not be explained."),
+    ("chapter B1: H100 driver timeout on B2; it has no explanation", "Batch 1 could not be explained."),
+    ("opening: fake: unreachable; small: bad JSON; the first batch's title stands for the headline",
+     "The opening could not be written; the first batch's title stands for the headline."),
+    ("reasons: big can't be reached; nobody looked why the changes were made", "Nobody looked why the changes were made."),
+    ("reasons: big: x; what was found couldn't be checked, so none of it is shown",
+     "The reasons that were found couldn't be checked, so none of them is shown."),
+    ("chapter B1: asked again: unreachable; the first answer's valid parts stand",
+     "Batch 1 was not written anew; what was right in the first answer stands."),
+    ("batches: AI budget: none left; the first answer stands", "The batches were not made anew; the first answer stands."),
+    ("opening: big: unreachable; small wrote the opening", "The opening was written by another model than the first."),
+    ("chapter B1: big: unreachable; small explained the batch on a fresh try",
+     "Batch 1 was explained by another model than the first."),
+    ("AI budget: 3 of 3 used; no explanation for B1, B2, the opening",
+     "Nothing more could be asked, so there is no explanation for batch 1, batch 2, the opening."),
     ("chapter B1: left out of the answer: connection 4: it cites L9, which isn't listed",
      "batch 1: some of the answer was left out"),
     ("batches: problems in the answer used: P3 is in no batch", "batches: some of the answer had problems"),
-    ("chapter B1: asked again: unreachable; the first answer's valid parts stand",
-     "batch 1: asked again: unreachable; what was right in the first answer stands"),
-    ("no calls left; no explanation for B1, B2, the opening", "no calls left; no explanation for batch 1, batch 2, the opening"),
     ('reasons: CL 7, trigger, left out: "fixes B2 stepping": R4 says nothing of it',
      'reasons: CL 7, trigger, left out: "fixes B2 stepping"'),
-    ("chapter B1: H100 driver timeout on B2; it has no explanation", "batch 1: H100 driver timeout on B2; it has no explanation"),
-    ("chapter B9: unreachable; it has no explanation", "a batch that isn't listed: unreachable; it has no explanation"),
     ("these files may have changed: src/B1.c, B2.h", "these files may have changed: src/B1.c, B2.h")])
-def test_a_note_is_told_without_ids(note, told):
+def test_a_note_is_told_without_ids_or_the_servers_words(note, told):
     v = _of(_read(notes=[note]))
     assert v.notes == [told]
+
+
+def test_what_a_server_said_is_for_the_owner():
+    read = _read(notes=["chapter B2: big: no answer; it has no explanation", "opening: big: unreachable; small wrote the opening",
+                        "reasons: CL 7: 2 of 9 reasons are left out, to keep the list short"])
+    assert troubles(read) == ["batch 2: big: no answer; it has no explanation"]
 
 
 def test_text_stays_text():

@@ -56,11 +56,14 @@ export function useReview(id: number) {
   // files a panel waits on; the names, the slowest, last. The old list is dropped at once, and a finished run's texts with it.
   // A review without AI has files, comments and ticks alone; its old list stays up until the new one is in. So does that of a
   // review with a guided read (`apart`), which shows the same page until the read is there; the rest is for Explore, once opened.
-  const changes = detail?.mode === "changes", apart = changes || homeOf(detail) === "guided";
+  const changes = detail?.mode === "changes", guided = useRef(false);
+  if (homeOf(detail) === "guided") guided.current = true;   // and stays so: its page may still be open when it gets no read any more
+  const apart = changes || guided.current;
   const [explored, setExplored] = useState(false);
   const openExplore = useCallback(() => setExplored(true), []);
   const loadChanges = useCallback(() => Promise.all([
-    api.files(id).then(setFiles), loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
+    api.files(id).then((now) => setFiles((was) => (JSON.stringify(was) === JSON.stringify(now) ? was : now))),   // the same list draws nothing anew
+    loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
   ]).catch(fail), [id, loadComments, loadTicks, fail]);
   const loadResults = useCallback(() => (setReload((k) => k + 1), apart || setFiles(undefined), Promise.all([
     loadReading(), loadStories(), apart || api.files(id).then(setFiles),
@@ -106,13 +109,14 @@ export function useReview(id: number) {
   // the guided read is made after the run, which no stream tells of: the review is asked for until it is there or has failed.
   // A look that fails is skipped until the next, so that it takes no draft away; one refused for good is the last.
   const [refused, setRefused] = useState(false);
+  const look = useCallback(() => api.review(id).then(setDetail, (e) => {
+    if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setRefused(true);
+  }), [id]);
   const writing = !!status && TERMINAL.has(status) && !refused && (detail?.guided?.state === "waiting" || detail?.guided?.state === "making");
   useEffect(() => {
     if (!writing) return;
-    return pollLoop(() => api.review(id).then(setDetail, (e) => {
-      if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setRefused(true);
-    }), 2000);
-  }, [writing, id]);
+    return pollLoop(look, 2000);
+  }, [writing, look]);
 
   // a design context saved re-runs the design stage alone (spec 2026-11-02 §8): the review stays done, so no stream
   // tells of it. The stage is polled while it waits or runs — from the save on (`awaitDesign`), as it may be done before
@@ -170,9 +174,9 @@ export function useReview(id: number) {
   // the findings so far ([] until they come), and whether they came: a finding's page waits for them
   return useMemo(() => ({ id, detail, board, overview, stories, findings: findings ?? NONE, findingsLoaded: findings !== undefined,
                          files, comments, names, reading, ticks, about, reload, error, signIn,
-                         ready, designing, awaitDesign, ai, story, openExplore, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick }),
+                         ready, designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick }),
                  [id, detail, board, overview, stories, findings, files, comments, names, reading, ticks, about, reload, error, signIn, ready,
-                  designing, awaitDesign, ai, story, openExplore, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick]);
+                  designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick]);
 }
 
 export type ReviewData = ReturnType<typeof useReview>;

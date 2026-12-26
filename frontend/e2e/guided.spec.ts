@@ -14,6 +14,18 @@ const chapter = (page: Page, n: number) => page.getByRole("region", { name: new 
 const fold = (at: Locator, name: string | RegExp) => at.locator("summary", { hasText: name }).first();
 const files = (page: Page) => page.getByRole("region", { name: "Changed files" });
 const line = (page: Page) => page.locator(".gd-state");
+const FILE = `?${new URLSearchParams({ file: "//fixture/service/logger.c", cl: "104" })}`;
+const logger = (page: Page) => page.getByRole("region", { name: "service/logger.c in CL 104" });
+/** The reader comes back to the window from another. */
+const refocus = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+/** Starts a comment on the changed line of uart.c; its box. */
+async function draft(page: Page): Promise<Locator> {
+  await page.locator(".bd-ln.a", { hasText: "return -2;" }).first().click();
+  const box = page.locator(".bd-thread").getByPlaceholder("Leave a comment…");
+  await box.fill("Why two?");
+  return box;
+}
 
 /** The demo's changelists reviewed, with the read made; its address. `design_context` can ask the fake model for less. */
 async function readReview(page: Page, design_context = ""): Promise<string> {
@@ -102,15 +114,86 @@ test("a changed result is followed to the code that gets it", async ({ page }) =
 test("places alike fold, and the one that is used differently comes first", async ({ page }) => {
   await readReview(page).then((base) => page.goto(base));
   const one = chapter(page, 1);
-  await expect(fold(one, "1 more, used differently")).toBeVisible();
+  await expect(fold(one, "1 more place, which uses it differently")).toBeVisible();
   await expect(one.locator(".gd-snip h4", { hasText: "logger_status" })).toHaveCount(0);
-  const two = chapter(page, 2).locator(".gd-pair").first(), more = fold(two, "2 more like this");
-  const lines = two.locator("svg .to");
+});
+
+test("lines are drawn again for what a fold holds, and none into a shut one", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => {
+    const s = v.chapters[0].groups[0].sets[0];
+    s.places.push(s.places[0], s.places[1]);
+  });
+  await page.goto(base);
+  const pair = chapter(page, 1).locator(".gd-pair").first(), more = fold(pair, "2 more like this"), lines = pair.locator("svg .to");
   await expect(lines).toHaveCount(3);
   await more.click();
-  await expect(lines).toHaveCount(5);                      // drawn again for what the fold holds
+  await expect(lines).toHaveCount(5);
   await more.click();
   await expect(lines).toHaveCount(3);
+});
+
+test("places nothing was said about fold under the changed code", async ({ page }) => {
+  await page.goto(await readReview(page));
+  const two = chapter(page, 2), code = two.locator(".gd-pair").first();
+  await expect(code.locator(".gd-snip")).toHaveCount(1);                                 // the changed code alone
+  await expect(code.locator("mark", { hasText: "int level" })).toBeVisible();
+  const places = fold(code, "5 places use it; nothing was said about them");
+  expect((await places.boundingBox())!.y).toBeGreaterThan((await code.locator(".gd-snip").boundingBox())!.y);
+  await places.click();
+  await expect(code.locator(".gd-snip")).toHaveCount(6);
+  await expect(fold(two, "2 places that use lg->level = 2")).toBeVisible();
+});
+
+test("a chapter without a reason says so once, after what changed; one with a reason starts with it", async ({ page }) => {
+  const base = await readReview(page), list = page.getByRole("region", { name: "Five changelists, in four batches" });
+  await page.goto(base);
+  await expect(list).toContainText("No changelist says why it was made.");
+  await expect(list).not.toContainText("No reason given");
+  const one = page.locator("#batch-1");
+  await expect(one.getByRole("heading", { name: "Why this change exists" })).toHaveCount(0);
+  const text = await one.innerText();
+  expect(text.indexOf("No reason given. Worth asking the author: ")).toBeGreaterThan(text.indexOf("Now."));
+  expect(text.indexOf("No reason given.")).toBeLessThan(text.indexOf("Follow the change"));
+
+  await readWith(page, (v) => {
+    v.why = "";
+    v.batches.forEach((b: any, i: number) => { b.why = i ? "No reason given." : "Why: A customer reported a hang."; });
+    v.chapters[0].why.reasons = [{ kind: "trigger", told: "What triggered it", text: "A customer reported a hang.", quote: "a hang", cl: 101, source: "description" }];
+  });
+  await page.goto("/");
+  await page.goto(base);
+  await expect(list.getByText("No reason given.")).toHaveCount(3);
+  const why = one.getByRole("heading", { name: "Why this change exists" });
+  await expect(why).toBeVisible();
+  expect((await why.boundingBox())!.y).toBeLessThan((await one.getByText("Before.", { exact: true }).boundingBox())!.y);
+});
+
+test("a batch's row says its side effect and leads to the place, or to its questions", async ({ page }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  const rows = page.locator(".gd-batches > li"), risk = rows.first().getByRole("link", { name: /^Side effect/ });
+  await expect(risk).toHaveText("Side effect. A refused write now makes the program exit with an error.");
+  await expect(rows.nth(1).locator(".risk")).toHaveCount(0);
+  await expect(rows.first()).not.toContainText("more");
+  await risk.click();
+  await expect(page).toHaveURL(new RegExp(`${base}/b/1#place-3$`));
+  const place = page.locator("#batch-1-place-3");
+  await expect(place).toContainText("main");
+  await expect(place.getByRole("heading")).toBeFocused();
+  await expect(place).toBeInViewport({ ratio: 1 });
+
+  await readWith(page, (v) => {
+    v.batches[0].risk.more = 2;
+    v.batches[1].risk = { kind: "question", text: "1 question to settle", at: "question-1", more: 0 };
+    v.chapters[1].questions = [{ ...v.chapters[0].questions[0], text: "And this?" }];
+  });
+  await page.goto("/");
+  await page.goto(base);
+  await expect(rows.first()).toContainText("with an error. and 2 more");
+  await rows.nth(1).getByRole("link", { name: "1 question to settle" }).click();
+  await expect(page.locator("#batch-2-question-1")).toBeFocused();
+  await expect(page.locator("#batch-2-question-1")).toBeInViewport();
 });
 
 test("the places alike fold below the unlike one, however many there are", async ({ page }) => {
@@ -146,9 +229,7 @@ test("while the explanation is written the page is the changes, and never swaps 
   await page.goto(base);
   await expect(line(page)).toHaveText("The explanation is being written.");
   await expect(files(page).getByRole("link").first()).toBeVisible();
-  await page.locator(".bd-ln.a", { hasText: "return -2;" }).first().click();
-  const box = page.locator(".bd-thread").getByPlaceholder("Leave a comment…");
-  await box.fill("Why two?");
+  const box = await draft(page);
 
   Object.assign(now, { state: "ready", read: true });
   await expect(line(page)).toContainText("The explanation is ready.");
@@ -190,7 +271,7 @@ test("an explanation that failed says why, and only the owner can try again", as
   await login(other, "guest");
   await says(other, base, { state: "failed", why: "the model didn't answer", read: false });
   await other.goto(base);
-  await expect(line(other)).toContainText("The explanation failed");
+  await expect(line(other)).toHaveText("The explanation failed.");                       // the server's words are the owner's
   await expect(other.getByRole("button", { name: /Try again|Re-run/ })).toHaveCount(0);
   await other.unrouteAll({ behavior: "ignoreErrors" });
   await other.context().close();
@@ -223,11 +304,232 @@ test("the explanation and Explore link to each other, and old links open what th
   await expect(headline(page)).toBeVisible();
   await page.goBack();
   await expect(page.locator(".ws-rail")).toBeVisible();
-  for (const old of ["?view=graph", "#map", "#checks", "/i/files"]) {
+  const rid = base.slice(3), get = async (what: string) => (await page.request.get(`/api/reviews/${rid}/${what}`)).json();
+  const sid = (await get("stories")).stories[0].id, fid = (await get("findings"))[0].id;
+  for (const old of ["?view=graph", "#map", "#checks", "/i/files", `/s/${sid}`, `/f/${fid}`, "/cl/101", "/walk/W1",
+                     "?file=//fixture/driver/uart.c"]) {
     await page.goto("/");                                  // a change of the hash alone would load nothing
     await page.goto(base + old);
     await expect(page.locator(".ws-rail"), old).toBeVisible();
-    await expect(page.locator(".gd-page"), old).toHaveCount(0);
+    await expect(page.locator(".gd-page, .ch-page"), old).toHaveCount(0);
+  }
+});
+
+for (const state of ["off", "old"]) {
+  test(`the read stays on the screen when the review turns "${state}"`, async ({ page }) => {
+    const base = await readReview(page), now = await says(page, base, { state: "making", read: true });
+    await page.goto(base);
+    await expect(headline(page)).toBeVisible();
+    Object.assign(now, { state, read: false });
+    await expect(line(page)).toContainText("No new explanation is being written. This is the one from before.");
+    await expect(headline(page)).toBeVisible();
+    await page.getByRole("link", { name: `Batch 2: Written by AI: ${TITLES[1]}` }).click();
+    await expect(page.locator("#batch-2-title")).toBeFocused();
+    await page.getByRole("link", { name: "Explore all code" }).click();
+    await expect(page.locator(".ws-rail")).toBeVisible();
+    await expect(page.locator(".ws-guided")).toHaveCount(0);                             // there is nothing to go back to
+  });
+
+  test(`the changes and a draft stay when the review turns "${state}"`, async ({ page }) => {
+    const base = await readReview(page), now = await says(page, base, { state: "making", read: false });
+    await page.goto(base);
+    const box = await draft(page);
+    Object.assign(now, { state, read: false });
+    await expect(line(page)).toContainText("No explanation is being written any more.");
+    await expect(box).toHaveValue("Why two?");
+    await expect(page.locator(".ws-rail")).toHaveCount(0);
+    await files(page).getByRole("link", { name: "service/logger.c" }).first().click();
+    await expect(page.getByRole("region", { name: "service/logger.c in CL 103" })).toBeVisible();
+  });
+}
+
+test("a run without AI meanwhile takes neither the read nor a draft", async ({ page }) => {
+  const base = await readReview(page), now = await says(page, base, { state: "making", read: false });
+  let mode = "full";
+  await page.route(`**/api${base.replace("/r/", "/reviews/")}`, async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    await route.fulfill({ response: res, json: { ...j, mode, guided: { ...now } } });
+  });
+  await page.goto(base);
+  const box = await draft(page);
+  mode = "changes";
+  Object.assign(now, { state: "off" });
+  await expect(line(page)).toContainText("No explanation is being written any more.");
+  await expect(box).toHaveValue("Why two?");
+});
+
+test("an address of a file opens the changes at it, with the read above: shared, reloaded or gone back to", async ({ page }) => {
+  const base = await readReview(page);
+  await page.goto(base + FILE);
+  const here = async () => {
+    await expect(logger(page)).toBeVisible();
+    await expect(line(page)).toContainText("The explanation is ready.");
+    await expect(page.locator(".gd-page")).toHaveCount(0);
+  };
+  await here();
+  await page.reload();
+  await here();
+  await page.getByRole("link", { name: "Explore all code" }).click();
+  await expect(page.locator(".ws-rail")).toBeVisible();
+  await page.goBack();
+  await here();
+  await line(page).getByRole("button", { name: "Show it" }).click();
+  await expect(headline(page)).toBeFocused();
+  await expect(page).toHaveURL(new RegExp(`${base}$`));
+});
+
+test("the read leads to the changes and back", async ({ page }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  await page.locator(".gd-bar").getByRole("link", { name: "Changes" }).click();
+  await expect(page).toHaveURL(new RegExp(`${base}/changes$`));
+  await expect(files(page)).toBeVisible();
+  await page.goBack();
+  await expect(headline(page)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".gd-bar").getByRole("link", { name: "Changes" })).toBeHidden();
+  await (await reviewMenu(page)).getByRole("menuitem", { name: "Changes" }).click();
+  await expect(files(page)).toBeVisible();
+  await line(page).getByRole("button", { name: "Show it" }).click();
+  await expect(headline(page)).toBeFocused();
+});
+
+test("a read that can't be loaded leaves the changes to work with", async ({ page }) => {
+  const base = await readReview(page);
+  let down = true;
+  await page.route("**/api/reviews/*/guided", (r) => (down ? r.fulfill({ status: 500, json: { detail: "the disk is full" } }) : r.fallback()));
+  await page.goto(base);
+  await expect(line(page)).toContainText("The explanation could not be loaded: the disk is full");
+  await expect(files(page).getByRole("link").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Explore all code" })).toBeVisible();
+  const box = await draft(page);
+  down = false;
+  await line(page).getByRole("button", { name: "Retry" }).click();
+  await expect(line(page)).toContainText("The explanation is ready.");
+  await expect(box).toHaveValue("Why two?");
+  await line(page).getByRole("button", { name: "Show it" }).click();
+  await expect(headline(page)).toBeFocused();
+});
+
+test("a try that ends before the next look is noticed", async ({ page }) => {
+  const base = await readReview(page), now = await says(page, base, { state: "ready", why: "no answer", read: true });
+  let title = HEADLINE;
+  await readWith(page, (v) => { v.headline = title; });
+  await page.route("**/api/reviews/*/guided", async (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    title = "Another headline";
+    now.why = "";
+    await r.fulfill({ status: 202, json: { ...now, state: "making" } });
+  });
+  await page.goto(base);
+  await line(page).getByRole("button", { name: "Try again" }).click();
+  await expect(line(page)).toContainText("A new explanation is ready.");
+  await expect(headline(page)).toBeVisible();
+});
+
+test("a new read that says the same is told, until the reader goes on", async ({ page }) => {
+  const base = await readReview(page), now = await says(page, base, { state: "making", read: true });
+  await page.goto(base);
+  await expect(line(page)).toContainText("A new explanation is being written.");
+  now.state = "ready";
+  await expect(line(page)).toHaveText("A new explanation was made. It says the same as this one.");
+  await page.getByRole("link", { name: `Batch 2: Written by AI: ${TITLES[1]}` }).click();
+  await expect(line(page)).toHaveText("");
+});
+
+test("a window that is come back to offers a read made meanwhile, and keeps a draft", async ({ page }) => {
+  const base = await readReview(page), now = await says(page, base, { state: "ready", read: true });
+  let title = HEADLINE;
+  await readWith(page, (v) => { v.headline = title; });
+  await page.goto(base);
+  await expect(headline(page)).toBeVisible();
+  title = "Another headline";
+  await refocus(page);
+  await expect(line(page)).toContainText("A new explanation is ready.");
+  await expect(headline(page)).toBeVisible();
+
+  Object.assign(now, { state: "failed", read: false });
+  await page.goto("/");
+  await page.goto(base);
+  const box = await draft(page);
+  Object.assign(now, { state: "ready", read: true });
+  await refocus(page);
+  await expect(line(page)).toContainText("The explanation is ready.");
+  await expect(box).toHaveValue("Why two?");
+});
+
+test("the read come back to from the changes isn't replaced by a newer one", async ({ page }) => {
+  const base = await readReview(page);
+  let title = HEADLINE;
+  await readWith(page, (v) => { v.headline = title; });
+  await page.goto(base);
+  await page.locator(".gd-bar").getByRole("link", { name: "Changes" }).click();
+  await page.reload();
+  await expect(line(page)).toContainText("The explanation is ready.");
+  await page.goBack();
+  await expect(headline(page)).toContainText(HEADLINE);
+  title = "Another headline";
+  await refocus(page);
+  await expect(line(page)).toContainText("A new explanation is ready.");
+  await expect(headline(page)).toContainText(HEADLINE);
+});
+
+test("the changes of a review without AI stay when a read is there at the next look", async ({ page }) => {
+  const base = await readReview(page);
+  let mode = "changes";
+  await page.route(`**/api${base.replace("/r/", "/reviews/")}`, async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    await route.fulfill({ response: res, json: mode === "full" ? j : { ...j, mode, guided: { state: "off", why: "", scenes: "none", read: false } } });
+  });
+  await page.goto(base);
+  const box = await draft(page);
+  mode = "full";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(line(page)).toContainText("The explanation is ready.");
+  await expect(box).toHaveValue("Why two?");
+});
+
+test("the changed code stays beside the places it reaches while they scroll by", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => { const s = v.chapters[0].groups[0].sets[0]; s.places = [...s.places, ...s.places]; s.shown = 6; });
+  await page.goto(base);
+  const pair = chapter(page, 1).locator(".gd-pair").first(), last = pair.locator(".gd-right .gd-snip").last(), code = pair.locator(".gd-left mark").first();
+  await last.scrollIntoViewIfNeeded();
+  await expect(code).toBeInViewport();
+  await expect.poll(() => pair.evaluate((el) => {          // the line still starts at the code, wherever that is now
+    const o = el.getBoundingClientRect(), mark = [...el.querySelectorAll(".gd-left mark")].at(-1)!.getBoundingClientRect();
+    return [...el.querySelectorAll<SVGPathElement>("svg .to")].some((p) => Math.abs(p.getPointAtLength(0).y - (mark.top + mark.height / 2 - o.top)) <= 1);
+  })).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 400 });                              // it doesn't fit: it scrolls with the page
+  await expect.poll(() => pair.locator(".gd-left").evaluate((e) => getComputedStyle(e).position)).toBe("static");
+});
+
+test("a batch that isn't there is said not to be", async ({ page }) => {
+  const base = await readReview(page);
+  for (const n of [99, 0]) {
+    await page.goto(`${base}/b/${n}`);
+    await expect(headline(page)).toBeVisible();
+    await expect(page.getByText(`There is no batch ${n} here.`)).toBeVisible();
+  }
+});
+
+test("a place says it is unchanged only where its lines are, and reach isn't told as harm", async ({ page }) => {
+  await page.goto(await readReview(page));
+  const flush = chapter(page, 1).locator(".gd-snip", { has: page.getByRole("heading", { name: "logger_flush" }) });
+  await expect(flush).toContainText("lines with ~ are changed in batch 2");
+  await expect(flush).not.toContainText("unchanged");
+  const color = (sel: string) => page.locator(sel).first().evaluate((e) => getComputedStyle(e).color);
+  expect(await color(".gd-batches .reach b")).toBe(await color(".gd h1"));
+});
+
+test("on a phone the links to batches can be hit", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(await readReview(page));
+  const links = page.locator(".gd-systems .lands a");
+  await expect(links).not.toHaveCount(0);
+  for (const b of await links.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()))) {
+    expect(b.width).toBeGreaterThanOrEqual(40);
+    expect(b.height).toBeGreaterThanOrEqual(40);
   }
 });
 

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api, errorText } from "../api";
 import { useViewer } from "../viewer";
 import { driftSummary } from "../board/drift";
 import { useAi } from "../lib/ai";
 import { holdsFocus } from "../lib/focus";
 import { useMenu } from "../lib/useMenu";
+import { at } from "./address";
 import { useWs } from "./context";
 import DesignContextPanel from "./DesignContextPanel";
 import HowToRead from "./HowToRead";
@@ -22,10 +24,10 @@ const said = (message: string) => (message.trim() ? `: ${message}` : "");
  * checkbox item kept in this browser (`shortcuts.ts`): a pick flips it, closes the menu and gives focus back to ⋯. The menu
  * and its panels are fixed under the header's right end (`under()`), since the header itself scrolls; a re-run the server
  * refuses is told in a panel of its own, whose message is an alert and which takes focus only from ⋯ or the page (the answer
- * may come when the reader is writing a comment). On the guided read (`explore` false) it holds only what is about the review.
+ * may come when the reader is writing a comment). On the guided read (`explore` false) it holds only what is about the review, and its changes.
  * Escape gives focus back to ⋯ only while the panel holds it. */
 export default function ReviewMenu({ under, explore = true }: { under: () => number; explore?: boolean }) {
-  const ws = useWs(), d = ws.data, me = useViewer(), ai = useAi();
+  const ws = useWs(), navigate = useNavigate(), d = ws.data, me = useViewer(), ai = useAi();
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<"drift" | "notes" | "help" | "rerun" | "context" | null>(null);
   const [failed, setFailed] = useState("");                  // why the last re-run did not start
@@ -42,7 +44,7 @@ export default function ReviewMenu({ under, explore = true }: { under: () => num
     ai: v?.llm ? { used: v.used, budget: v.budget } : null, reading: !!d.reading, keys: keysOn,
     owner: !!me?.is_owner, ready: d.ready, strong: !!v?.strong, explore };
   const items = menuItems(state), why = menuAttention(state);
-  const at = { top, maxHeight: `calc(100dvh - ${top + 16}px)` };   // the menu or a panel scrolls inside itself rather than run past 16px above the window's bottom; dvh is the window a phone's browser bars leave
+  const fits = { top, maxHeight: `calc(100dvh - ${top + 16}px)` };   // the menu or a panel scrolls inside itself rather than run past 16px above the window's bottom; dvh is the window a phone's browser bars leave
   useEffect(() => {                           // an open panel takes focus, follows the header when the window resizes, and closes on Escape or a press outside
     if (!panel) return;
     const focused = document.activeElement;  // one that opens late (a failed re-run) leaves focus where the reader has gone on to
@@ -68,6 +70,7 @@ export default function ReviewMenu({ under, explore = true }: { under: () => num
   const pick = (id: MenuId) => {
     setOpen(false);
     if (id === "drift" || id === "notes" || id === "help" || id === "context") { setPanel(id); return; }
+    if (id === "changes") { navigate(ws.link(at({ kind: "guided", changes: true }))); return; }
     button.current?.focus();
     if (id === "keys") { setShortcutsOn(!keysOn); setKeysOn(shortcutsOn()); }   // shows what the keys will do, which blocked storage keeps on
     else if (id === "ai") ai?.setUsageOpen(true);
@@ -84,7 +87,7 @@ export default function ReviewMenu({ under, explore = true }: { under: () => num
         ⋯{why && <span className="rm-dot" aria-hidden />}
       </button>
       {open && (
-        <ul className="rm-menu" role="menu" aria-label="Review menu" ref={menu} style={at}>
+        <ul className="rm-menu" role="menu" aria-label="Review menu" ref={menu} style={fits}>
           {items.map((it) => (
             <li key={it.id} role="none">
               <button role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked}
@@ -99,26 +102,26 @@ export default function ReviewMenu({ under, explore = true }: { under: () => num
       )}
       <div ref={box}>
         {panel === "drift" && (
-          <div className="rm-panel" role="dialog" aria-label="Workspace drift" tabIndex={-1} style={at}>
+          <div className="rm-panel" role="dialog" aria-label="Workspace drift" tabIndex={-1} style={fits}>
             <h2>Workspace drift</h2>
             <p className="muted small">The workspace differs from the change in these files; what the review says about them may be off.</p>
             <ul className="mono small">{drift.map((t) => <li key={t}>{t}</li>)}</ul>
           </div>
         )}
         {panel === "notes" && (
-          <div className="rm-panel" role="dialog" aria-label="Stage notes" tabIndex={-1} style={at}>
+          <div className="rm-panel" role="dialog" aria-label="Stage notes" tabIndex={-1} style={fits}>
             <h2>Stage notes</h2>
             {notes.map((s) => <div key={s.name} className={`banner ${s.status === "failed" ? "error" : "warn"}`}><strong>{s.name}</strong>{said(s.message)}</div>)}
           </div>
         )}
         {panel === "rerun" && (
-          <div className="rm-panel" role="dialog" aria-label="Re-run failed" tabIndex={-1} style={at}>
+          <div className="rm-panel" role="dialog" aria-label="Re-run failed" tabIndex={-1} style={fits}>
             <h2>Re-run failed</h2>
             <div className="banner error" role="alert">{failed}</div>
           </div>
         )}
         {panel === "help" && <HowToRead top={top} />}
-        {panel === "context" && <DesignContextPanel style={at} />}
+        {panel === "context" && <DesignContextPanel style={fits} />}
       </div>
     </div>
   );

@@ -7,7 +7,7 @@ import type { Guided } from "./useGuided";
 /** How far the explanation is, above the page (§3): an offer once there is a new one, since the page never swaps under its reader. */
 export default function Line({ guided, onShow }: { guided: Guided; onShow: () => void }) {
   const { data } = useWs(), me = useViewer(), { guided: g, review } = data.detail!;
-  const shown = !!guided.view, line = stateLine(g, { owner: !!me?.is_owner, failed: review.status === "failed", shown });
+  const shown = !!guided.view, line = stateLine(g, { owner: !!me?.is_owner, failed: review.status === "failed", shown, same: guided.same });
   const offered = guided.offer && OFFERED[guided.offer][shown ? "again" : "first"];
   const text = offered || (guided.error ? `The explanation could not be loaded: ${guided.error}` : line?.text);
   return (

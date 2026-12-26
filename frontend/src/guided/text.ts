@@ -31,9 +31,10 @@ export function reachParts(reach: string): [string, string] {
   return m ? [m[1], m[2]] : ["", reach];
 }
 
-/** How many characters of indentation all lines of a snippet share: the page leaves them out. */
+/** How many spaces and tabs all lines of a snippet start with: the page leaves them out. Nothing else is indentation: what nobody
+ * could see has to be spelled out. */
 export function lead(rows: CodeRow[]): number {
-  const full = rows.filter((r) => r.text.trim()).map((r) => r.text.slice(0, r.text.length - r.text.trimStart().length));
+  const full = rows.filter((r) => /[^ \t\r\n]/.test(r.text)).map((r) => /^[ \t]*/.exec(r.text)![0]);
   let n = 0;
   while (full.length && full.every((t) => n < t.length && t[n] === full[0][n])) n++;
   return n;

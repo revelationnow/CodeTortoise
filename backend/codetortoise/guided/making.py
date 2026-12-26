@@ -22,6 +22,7 @@ from codetortoise.guided.build import VERSION, ReadFailed, make_read
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import GuidedRead
 from codetortoise.guided.scenes import CALLS, make_scenes, stored_scenes
+from codetortoise.guided.view import troubles
 from codetortoise.llm.ledger import PIPELINE
 from codetortoise.llm.replies import Asker
 from codetortoise.pipeline import JobRunner, read_follows
@@ -32,13 +33,15 @@ log = logging.getLogger(__name__)
 RESTARTED = "interrupted by a restart"
 LOST = f"the review's run was {RESTARTED}; run the review again"
 
+MOST_SAID = 600                       # characters of what is missing
+PARTLY = "some of it couldn't be written"         # of a ready read, before what is missing and why
 KNOWN = 256                           # reads remembered as fit to show, or not
 RUN_FAILED = "the review's run failed; run the review again"
 
 
 class _Told(BaseModel):
     state: Literal["off", "old", "waiting", "making", "ready", "failed"]
-    why: str = ""                     # why it failed; of a ready one, what couldn't be made after it
+    why: str = ""                     # why it failed; of a ready one, what is missing (PARTLY) or couldn't be made after it
     scenes: Literal["none", "making", "ready"] = "none"    # "ready": at least one chapter has a scene
 
 
@@ -215,7 +218,7 @@ def after_restart(store: Store, lost: Collection[int] = ()) -> int:
         if s.state in ("waiting", "making"):
             store.put_blob(rid, STATE, _ended(store, rid, "", RESTARTED))
         elif s.scenes == "making":
-            store.put_blob(rid, STATE, _Stored(state="ready", why=f"the animated scenes: {RESTARTED}"))
+            store.put_blob(rid, STATE, _Stored(state="ready", why=s.why or f"the animated scenes: {RESTARTED}"))
         else:
             continue
         n += 1
@@ -267,12 +270,16 @@ def _make(svc: Services, rid: int, key: str) -> None:
         return
     draws = svc.strong is not None and svc.cfg.llm.budget.scenes_per_review >= CALLS and any(
         c.source == "model" for c in read.chapters)
-    if _put(store, rid, _Stored(state="ready", scenes="making" if draws else "none", key=key)) and draws:
-        _draw(svc, rid, key, read, facts, step)
+    lacks = "; ".join(troubles(read))
+    why = f"{PARTLY}: {lacks}"[:MOST_SAID] if lacks else ""
+    if _put(store, rid, _Stored(state="ready", why=why, scenes="making" if draws else "none", key=key)) and draws:
+        _draw(svc, rid, key, read, facts, step, why)
 
 
-def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, ChapterFacts], step: Callable[[], None]) -> None:
-    """The scenes of the read just stored; whatever goes wrong, it stays ready."""
+def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, ChapterFacts], step: Callable[[], None],
+          lacks: str) -> None:
+    """The scenes of the read just stored; whatever goes wrong, it stays ready. `lacks`: what is missing from the read, which goes
+    before what became of its scenes."""
     store, asker = svc.store, Asker(svc.strong, svc.ledger, rid, store=svc.store)
 
     lost = "the animated scenes couldn't be stored; the server's log says why"
@@ -288,10 +295,10 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
         return
     except Exception as e:
         log.exception("the scenes of review %s failed", rid)
-        _put(store, rid, _Stored(state="ready", why=f"the animated scenes: {type(e).__name__}: {e}"[:300], key=key))
+        _put(store, rid, _Stored(state="ready", why=lacks or f"the animated scenes: {type(e).__name__}: {e}"[:300], key=key))
         return
     some = any(c.scenes for c in drawn)
-    why = f"the animated scenes: {asker.stopped}" if asker.stopped and not some else ""
+    why = lacks or (f"the animated scenes: {asker.stopped}" if asker.stopped and not some else "")
     done = _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)
     if not _put(store, rid, done, {SCENES: drawn}, same_read):
-        _put(store, rid, _Stored(state="ready", why=lost, key=key))
+        _put(store, rid, _Stored(state="ready", why=lacks or lost, key=key))

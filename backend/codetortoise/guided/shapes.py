@@ -85,7 +85,8 @@ class PlaceRow(BaseModel):
     numbers: list[int] = Field(default_factory=list)       # of the effects it meets
     rows: list[CodeRow] = Field(default_factory=list)
     missing: str = ""                 # its expression in words, where that isn't found in `rows`
-    # of a connection, which a model explained:
+    # of a connection, which a model explained; one of a place without a verdict isn't drawn open (R20):
+    at: str = ""                      # what an address calls it: "place-1"
     verdict: Verdict | None = None
     text: str = ""
     cut: bool = False                 # the end of the text was left out: it couldn't be confirmed
@@ -101,6 +102,7 @@ class PlaceSet(BaseModel):
     ruled_out_more: int = 0
     places: list[PlaceRow]
     shown: int                        # how many are seen at once; the rest fold
+    folded: str = ""                  # what that fold says; "": "3 more like this"
 
 
 class Group(BaseModel):
@@ -166,6 +168,7 @@ class About(BaseModel):
 
 
 class QuestionRow(BaseModel):
+    at: str                           # what an address calls it: "question-1"
     text: str
     checks: list[str]                 # none: it rests on no check, and can't be settled
     about: list[About]                # the functions its checks are at
@@ -203,6 +206,14 @@ class ClRow(BaseModel):
     author_text: str                  # the author's own words
 
 
+class Risk(BaseModel):
+    """What is most worth knowing of a batch (R19): its first side effect, else how many questions it leaves."""
+    kind: Literal["side_effect", "question"]
+    text: str                         # a side effect's by a model
+    at: str                           # where that stands in the chapter: a place's or a question's `at`
+    more: int = 0                     # side effects past the first
+
+
 class BatchRow(BaseModel):
     n: int
     key: str                          # its chapter's
@@ -211,7 +222,8 @@ class BatchRow(BaseModel):
     changelists: list[ClRow]
     files: list[str]
     reach: str
-    why: str                          # "": nobody looked, or the review's owner told it
+    why: str                          # "": nobody looked, the review's owner told it, or ReadView.why says it for all
+    risk: Risk | None = None
 
 
 class SystemRow(BaseModel):
@@ -260,10 +272,11 @@ class ReadView(BaseModel):
     whole: str
     whole_cut: bool                   # something was left out there: it couldn't be confirmed
     count: str                        # "Five changelists, in four batches"
+    why: str = ""                     # under it: that no batch has a reason; "" when one has, or that isn't known
     systems: list[SystemRow]
     passes: list[Passes]
     batches: list[BatchRow]
     chapters: list[ChapterView]       # one for each batch, in their order
     stray: list[FileRow]              # changed lines of no batch
     unlisted: list[ChapterView]       # chapters of batches that aren't listed
-    notes: list[str]                  # what went wrong on the way
+    notes: list[str]                  # what went wrong on the way, without a server's or a model's own words

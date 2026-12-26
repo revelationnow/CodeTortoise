@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GuidedState, ReviewDetail } from "../api";
-import { homeOf, offerOf, type Offer, stateLine } from "./state";
+import { homeOf, offerOf, type Offer, stateLine, type Visit, visitOf } from "./state";
 import { clName, colorOf, firstLines, lead, lineSegments, prose, reachParts, spell, SPELLED } from "./text";
 import type { CodeRow, Mark, ReadView } from "./types";
 
@@ -22,6 +22,26 @@ describe("which page a review opens on", () => {
   });
 });
 
+describe("a visit", () => {
+  const now = (key: string, latest: "guided" | "whole", guidedAddress = true, changes = false) => ({ key, latest, guidedAddress, changes });
+  const guided: Visit = { key: "a", home: "guided", changes: false }, whole: Visit = { key: "a", home: "whole", changes: false };
+  it("opens with what the review has", () => {
+    expect(visitOf(null, now("a", "guided"))).toEqual(guided);
+    expect(visitOf(null, now("a", "whole"))).toEqual(whole);
+  });
+  it("keeps its page whatever becomes of the review, until the reader leaves for another", () => {
+    expect(visitOf(guided, now("a", "whole"))).toEqual(guided);
+    expect(visitOf(guided, now("a", "whole", true, true))).toEqual(guided);
+    expect(visitOf(guided, now("b", "whole"))).toEqual({ ...guided, key: "b" });          // another file, or a batch
+    expect(visitOf(guided, now("b", "whole", false))).toEqual({ ...whole, key: "b" });
+    expect(visitOf(whole, now("a", "guided"))).toEqual(whole);                            // Explore, of a review from before
+    expect(visitOf(whole, now("b", "guided"))).toEqual({ ...guided, key: "b" });
+  });
+  it("on the changes of a review without AI goes on there when a run with AI follows", () => {
+    expect(visitOf({ ...whole, changes: true }, now("a", "guided"))).toEqual(guided);
+  });
+});
+
 describe("the line on how far the explanation is", () => {
   const owner = { owner: true, failed: false, shown: false }, reader = { ...owner, owner: false };
   it("says it is being written, waiting or not", () => {
@@ -29,7 +49,7 @@ describe("the line on how far the explanation is", () => {
   });
   it("says why it failed, and lets the owner try again", () => {
     const failed = g("failed", { why: "the model gave no batches" });
-    expect(stateLine(failed, reader)).toEqual({ text: "The explanation failed: the model gave no batches.", act: null });
+    expect(stateLine(failed, reader)).toEqual({ text: "The explanation failed.", act: null });       // the server's words are the owner's
     expect(stateLine(failed, owner)).toEqual({ text: "The explanation failed: the model gave no batches.", act: "retry" });
     expect(stateLine(g("failed"), owner)!.text).toBe("The explanation failed.");
     expect(stateLine(g("failed", { why: "Why?" }), owner)!.text).toBe("The explanation failed: Why?");
@@ -47,6 +67,25 @@ describe("the line on how far the explanation is", () => {
     expect(stateLine(again, { ...owner, ...shown })).toEqual({ text: "A new explanation couldn't be written: the model did not answer. This is the one from before.", act: "retry" });
     expect(stateLine(again, { ...reader, ...shown })).toEqual({ text: "A new explanation couldn't be written. This is the one from before.", act: null });
     expect(stateLine(g("failed", { why: "x" }), { ...owner, ...shown, failed: true })!.act).toBe("rerun");   // run again while this one was open
+  });
+  it("says that none is being written any more, where one was or was to come", () => {
+    for (const s of ["off", "old"] as const) {
+      expect(stateLine(g(s), reader)).toEqual({ text: "No explanation is being written any more.", act: null });
+      expect(stateLine(g(s), { ...reader, shown: true })!.text).toBe("No new explanation is being written. This is the one from before.");
+    }
+    expect(stateLine(g("off"), owner)!.act).toBeNull();                                   // its runs get none
+    expect(stateLine(g("old"), owner)!.act).toBe("retry");
+  });
+  it("tells the owner what is missing from a read, and nobody that it failed", () => {
+    const some = g("ready", { read: true, why: "some of it couldn't be written: batch 4: big: unreachable; it has no explanation" });
+    expect(stateLine(some, { ...owner, shown: true })).toEqual({
+      text: "Some of it couldn't be written: batch 4: big: unreachable; it has no explanation.", act: "retry" });
+    expect(stateLine(some, { ...reader, shown: true })).toBeNull();
+  });
+  it("says so when a new one is the same", () => {
+    const same = { ...reader, shown: true, same: true }, text = "A new explanation was made. It says the same as this one.";
+    expect(stateLine(g("ready", { read: true }), same)).toEqual({ text, act: null });
+    expect(stateLine(g("making", { read: true }), same)!.text).not.toBe(text);
   });
   it("says nothing of animated scenes, whatever became of them", () => {
     const why = "the animated scenes: interrupted by a restart";
@@ -127,6 +166,13 @@ describe("a line of code", () => {
     expect(lineSegments(rows[0], 3)).toEqual([{ text: "a(", n: 1, starts: [1] }, { text: ");", n: null, starts: [] }]);
     expect(lead([row("\ta"), row("    b")])).toBe(0);
     expect(lead([row("")])).toBe(0);
+  });
+  it("loses only spaces and tabs: what nobody could see is spelled out at its start too", () => {
+    const shown = (...texts: string[]) => { const rows = texts.map((t) => row(t)); return rows.map((r) => lineSegments(r, lead(rows)).map((s) => s.text).join("")); };
+    expect(shown("\ufeffif (a)")).toEqual(["‹U+FEFF›if (a)"]);
+    expect(shown("\x0c\ufeff")).toEqual(["‹U+000C›‹U+FEFF›"]);
+    expect(shown("  \x0ba", "  \x0bb")).toEqual(["‹U+000B›a", "‹U+000B›b"]);
+    expect(shown("\x0c", "    a")).toEqual(["‹U+000C›", "    a"]);
   });
   it("has one of four colours, or a neutral one", () => {
     expect([0, 1, 2, 4, 5].map(colorOf)).toEqual(["k0", "k1", "k2", "k4", "k1"]);

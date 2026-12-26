@@ -9,7 +9,7 @@ import OpenEnds from "./OpenEnds";
 import Prose from "./Prose";
 import { clName, count, firstLines, spell } from "./text";
 import type { ChapterView, ClRow } from "./types";
-import Why from "./Why";
+import Why, { NoReason } from "./Why";
 
 /** One batch explained (§5.3). Its address is /r/{id}/b/{n}. */
 export default function Chapter({ ch }: { ch: ChapterView }) {
@@ -25,7 +25,8 @@ export default function Chapter({ ch }: { ch: ChapterView }) {
 
 /** What a chapter says, in its order. */
 export function Body({ ch }: { ch: ChapterView }) {
-  return <><Why ch={ch} /><Told ch={ch} /><Connected ch={ch} /><OpenEnds ch={ch} /></>;
+  const given = ch.why.reasons.length > 0;                 // else that there is none comes after what changed (R18)
+  return <>{given && <Why ch={ch} />}<Told ch={ch} />{!given && <NoReason ch={ch} />}<Connected ch={ch} /><OpenEnds ch={ch} /></>;
 }
 
 /** The changelists and files, with the author's own words. */

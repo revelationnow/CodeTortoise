@@ -8,8 +8,9 @@ import { FINDING_STATES, type FindingState, SEVERITIES } from "./findings";
 export type Home = "whole" | "guided";
 
 export type Place =
-  /** The guided read, or the Changes page until there is one; `batch`: the one to go to, from 1. */
-  | { kind: "guided"; batch?: number }
+  /** The guided read, or the Changes page until there is one; `batch`: the one to go to, from 1, and `spot` a place or a question
+   * in it ("place-2"). `changes`: the Changes page, whether there is a read or not. */
+  | { kind: "guided"; batch?: number; spot?: string; changes?: true }
   | { kind: "whole"; view?: "graph" }
   | { kind: "story"; sid: string; view: "steps" | "graph" }
   | { kind: "finding"; fid: string }
@@ -60,13 +61,18 @@ export interface Address {
 const EXPLORE_QUERY = ["view", "open", "node", "flow", "story", "check", "tab", "x"];
 const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files", "stories"]);
 
+/** A place or a question of a chapter, as `at` of the read names it. */
+const SPOT = /^(place|question)-\d+$/;
+
 function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);
   const [kind, id, ...rest] = parts;
   if (!kind && home === "guided" && !EXPLORE_HASH.has(hash) && !EXPLORE_QUERY.some((k) => q.has(k)) && (!q.has("file") || q.has("cl")))
-    return { kind: "guided" };
+    return q.has("file") ? { kind: "guided", changes: true } : { kind: "guided" };          // the Changes page's address of a file
+  if (kind === "changes" && !id) return home === "guided" ? { kind: "guided", changes: true } : { kind: "whole" };
   if (!kind || (kind === "explore" && !id)) return q.get("view") === "graph" ? { kind: "whole", view: "graph" } : { kind: "whole" };
-  if (kind === "b" && !rest.length && /^[1-9]\d*$/.test(id ?? "")) return home === "guided" ? { kind: "guided", batch: Number(id) } : { kind: "whole" };
+  if (kind === "b" && !rest.length && /^\d+$/.test(id ?? ""))
+    return home === "guided" ? { kind: "guided", batch: Number(id), ...(SPOT.test(hash) ? { spot: hash } : {}) } : { kind: "whole" };
   if (!id || rest.length) return { kind: "unknown", path };
   if (kind === "s") return { kind: "story", sid: id, view: q.get("view") === "graph" || q.get("sec") === "graph" ? "graph" : "steps" };
   if (kind === "f") return { kind: "finding", fid: id };
@@ -114,7 +120,7 @@ export function readAddress(path: string, q: URLSearchParams, home: Home = "whol
 
 function placePath(p: Place, home: Home): string {
   switch (p.kind) {
-    case "guided": return p.batch ? `/b/${p.batch}` : "";
+    case "guided": return p.changes ? "/changes" : p.batch === undefined ? "" : `/b/${p.batch}`;
     case "whole": return home === "guided" ? "/explore" : "";
     case "story": return `/s/${p.sid}`;
     case "finding": return `/f/${p.fid}`;
@@ -145,7 +151,7 @@ export function href(base: string, a: Address, home: Home = "whole"): string {
     if (a.sev) q.set("sev", a.sev);
     if (a.status) q.set("status", a.status);
   }
-  return `${base}${placePath(a.place, home)}${q.size ? `?${q}` : ""}`;
+  return `${base}${placePath(a.place, home)}${q.size ? `?${q}` : ""}${a.place.kind === "guided" && a.place.spot ? `#${a.place.spot}` : ""}`;
 }
 
 /** One key per item, whatever its view: "s:S1", "f:F2", "whole". */

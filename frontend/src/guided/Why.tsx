@@ -1,15 +1,35 @@
 import { Fragment } from "react";
 import AiText from "../components/AiText";
 import Code from "./Code";
+import Fold from "./Fold";
 import Prose from "./Prose";
 import { count, spell } from "./text";
 import type { ChapterView, DisputeRow, ReasonRow } from "./types";
+
+/** What a chapter without any reason says of that: what isn't given and what the author would be asked, in a line. */
+export function NoReason({ ch }: { ch: ChapterView }) {
+  const { disputes, open, asked_more } = ch.why, [first, ...rest] = open.flatMap((g) => g.asked);
+  const told = open.map((g) => g.text).filter(Boolean).join(" ");
+  return (
+    <>
+      {(told || first) && (
+        <AiText ai={!!first?.ai} className="gd-noreason">{told && `${spell(told)} `}{first && <>Worth asking the author: <Prose text={first.text} /></>}</AiText>
+      )}
+      {(rest.length > 0 || asked_more > 0) && (
+        <Fold summary={`${count(rest.length + asked_more, "more question")} for the author`}>
+          <ul className="gd-rows">{rest.map((q, i) => <li key={i}><AiText ai={q.ai}><Prose text={q.text} /></AiText></li>)}
+            {asked_more > 0 && <li>{rest.length > 0 && "And "}{count(asked_more, "question")} like {rest.length > 0 ? "these" : "this"}.</li>}</ul>
+        </Fold>
+      )}
+      {disputes.map((d, i) => <Dispute key={i} dispute={d} heading="h3" />)}
+    </>
+  );
+}
 
 /** Why the change exists (§5.6): a person's words, what the descriptions leave open, then what was read from the code. */
 export default function Why({ ch }: { ch: ChapterView }) {
   const { reasons, disputes, open, asked_more } = ch.why;
   const people = reasons.filter((r) => r.source === "description"), code = reasons.filter((r) => r.source === "code");
-  if (!reasons.length && !disputes.length && !open.length && !asked_more) return null;
   return (
     <section className="gd-why" aria-labelledby={`gd-why-${ch.n}`}>
       <h3 id={`gd-why-${ch.n}`}>Why this change exists</h3>
@@ -48,10 +68,10 @@ function Reasons({ rows }: { rows: ReasonRow[] }) {
 }
 
 /** What the author says and the code contradicts: asked of the author, not judged. */
-function Dispute({ dispute: d }: { dispute: DisputeRow }) {
+function Dispute({ dispute: d, heading: H = "h4" }: { dispute: DisputeRow; heading?: "h3" | "h4" }) {
   return (
     <div className="gd-ask">
-      <h4>Is the message still right?</h4>
+      <H>Is the message still right?</H>
       <p>The change's message says <q className="gd-q">{spell(d.quote)}</q>.</p>
       <AiText><Prose text={d.text} /></AiText>
       {d.code.map((c, i) => (

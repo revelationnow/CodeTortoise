@@ -2,7 +2,7 @@ import { useRef } from "react";
 import AiText from "../components/AiText";
 import Code, { Num } from "./Code";
 import Fold from "./Fold";
-import { BatchLinks } from "./links";
+import { BatchLinks, spotId } from "./links";
 import Prose from "./Prose";
 import { colorOf, spell } from "./text";
 import type { ChangedCode, ChapterView, Effect, Group, PlaceRow, PlaceSet, Verdict } from "./types";
@@ -20,26 +20,27 @@ export default function Connected({ ch }: { ch: ChapterView }) {
     <section aria-labelledby={`gd-code-${ch.n}`}>
       <h3 id={`gd-code-${ch.n}`}>Follow the change to the code it reaches</h3>
       {ch.numbers > 0 && <p className="gd-hint">The same number marks a change and the code that meets it.</p>}
-      {open.map((g, i) => <Pair key={i} group={g} many={ch.changelists.length > 1} />)}
+      {open.map((g, i) => <Pair key={i} group={g} ch={ch} />)}
       {folded.map((g, i) => (
-        <Fold key={i} summary={<span><Prose text={g.title} /></span>}><Pair group={g} many={ch.changelists.length > 1} /></Fold>
+        <Fold key={i} summary={<span><Prose text={g.title} /></span>}><Pair group={g} ch={ch} /></Fold>
       ))}
     </section>
   );
 }
 
-function Pair({ group: { code, sets }, many }: { group: Group; many: boolean }) {
-  const box = useRef<HTMLDivElement>(null), joins = useJoins(box);
+function Pair({ group: { code, sets }, ch }: { group: Group; ch: ChapterView }) {
+  const box = useRef<HTMLDivElement>(null), { joins, still } = useJoins(box), many = ch.changelists.length > 1;
+  const under = !code.length || sets.some((s) => s.folded);          // nothing was said of the places: they fold under the code (R20)
   const here = new Set(code.flatMap((c) => [...c.rows.flatMap((r) => r.marks.map((m) => m.n)), ...c.missing.map((e) => e.n)]));
   return (
-    <div className={`gd-pair${code.length ? "" : " alone"}`} ref={box}>
+    <div className={`gd-pair${under ? " alone" : ""}${still ? " still" : ""}`} ref={box}>
       {joins.length > 0 && (
         <svg aria-hidden>
           {joins.map((j) => <g key={j.path} className={colorOf(j.n)}><path className="to" d={j.path} /><path className="head" d={j.head} /></g>)}
         </svg>
       )}
       {code.length > 0 && <div className="gd-left">{code.map((c, i) => <Changed key={i} code={c} many={many} />)}</div>}
-      <div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={here} />)}</div>
+      <div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={here} n={ch.n} />)}</div>
     </div>
   );
 }
@@ -64,8 +65,23 @@ function Changed({ code: c, many }: { code: ChangedCode; many: boolean }) {
 
 const Others = ({ ns }: { ns: number[] }) => (ns.length ? <span>lines with ~ are changed in <BatchLinks ns={ns} /></span> : null);
 
-function Places({ set: s, here }: { set: PlaceSet; here: ReadonlySet<number> }) {
-  const rest = s.places.slice(s.shown);
+/** `n`: the batch's, for the addresses of its places. */
+function Places({ set: s, here, n }: { set: PlaceSet; here: ReadonlySet<number>; n: number }) {
+  const rest = s.places.slice(s.shown), row = (p: PlaceRow, i: number) => <Place key={i} place={p} here={here} n={n} />;
+  const met = <Meets set={s} here={here} />;
+  return (
+    <>
+      {!s.folded && met}
+      {s.places.slice(0, s.shown).map(row)}
+      {rest.length > 0 && (
+        <Fold summary={s.folded || `${rest.length} more like this`}><div className="gd-right">{s.folded && met}{rest.map(row)}</div></Fold>
+      )}
+    </>
+  );
+}
+
+/** What the places of a set meet, all of them. */
+function Meets({ set: s, here }: { set: PlaceSet; here: ReadonlySet<number> }) {
   return (
     <>
       {(s.meets.length > 0 || s.ruled_out.length > 0) && (
@@ -73,10 +89,6 @@ function Places({ set: s, here }: { set: PlaceSet; here: ReadonlySet<number> }) 
           <Effects some={s.meets} more={s.meets_more} what="From" />
           <Effects some={s.ruled_out} more={s.ruled_out_more} what="What it passes rules out" />
         </div>
-      )}
-      {s.places.slice(0, s.shown).map((p, i) => <Place key={i} place={p} here={here} />)}
-      {rest.length > 0 && (
-        <Fold summary={`${rest.length} more like this`}><div className="gd-right">{rest.map((p, i) => <Place key={i} place={p} here={here} />)}</div></Fold>
       )}
     </>
   );
@@ -93,13 +105,14 @@ function Effects({ some, more, what }: { some: Effect[]; more: number; what: str
 
 /** Code a change reaches, with what a model says happens there. `here`: the numbers that stand in the code beside it; what comes
  * from anywhere else is told, and on a phone, where that code may be far above, all of it. */
-function Place({ place: p, here }: { place: PlaceRow; here: ReadonlySet<number> }) {
+function Place({ place: p, here, n }: { place: PlaceRow; here: ReadonlySet<number>; n: number }) {
   const known = !!p.path;
+  const state = p.changed ? "also changed" : p.others.length ? "" : "unchanged";         // lines round it are another batch's
   return (
-    <article className="gd-snip">
+    <article className="gd-snip" id={p.at ? spotId(n, p.at) : undefined}>
       <header>
-        <h4>{spell(p.label)}</h4>
-        {known && <span>{[p.label !== p.path && spell(p.path), p.changed ? "also changed" : "unchanged", spell(p.how)].filter(Boolean).join(", ")}</span>}
+        <h4 tabIndex={p.at ? -1 : undefined}>{spell(p.label)}</h4>
+        {known && <span>{[p.label !== p.path && spell(p.path), state, spell(p.how)].filter(Boolean).join(", ")}</span>}
         {p.via && <span>gets it through <code>{spell(p.via)}</code></span>}
         <Others ns={p.others} />
       </header>
@@ -120,5 +133,5 @@ function Place({ place: p, here }: { place: PlaceRow; here: ReadonlySet<number> 
 
 /** Places that belong to no snippet above. */
 export function LoosePlaces({ sets }: { sets: PlaceSet[] }) {
-  return <div className="gd-pair alone"><div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={new Set()} />)}</div></div>;
+  return <div className="gd-pair alone"><div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={new Set()} n={0} />)}</div></div>;
 }

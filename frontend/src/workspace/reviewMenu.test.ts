@@ -16,7 +16,7 @@ describe("the review menu", () => {
   });
   it("holds on the guided read only what is about the review, not about Explore", () => {
     const m = state({ explore: false, drift: 3, notes: { failed: 1, degraded: 0 }, ai: { used: 6, budget: 200 }, strong: true });
-    expect(menuItems(m).map((i) => i.id)).toEqual(["notes", "ai", "rerun"]);
+    expect(menuItems(m).map((i) => i.id)).toEqual(["changes", "notes", "ai", "rerun"]);
     expect(menuAttention(m)).toBe("a stage failed");
   });
 

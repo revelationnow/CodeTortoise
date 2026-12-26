@@ -81,6 +81,8 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
 2. **The batches.** "Five changelists, in four batches." Each row has a plain title, its changelists with the author's
    words, its files, and its reach in one line. Code adds one line "Why: …" from the batch's confirmed reasons (§5.6:
    its first trigger, else what went wrong, else how it came about), when it has one. The model that writes the opening is given no reasons and tells none (R58).
+   When no batch has a reason, one line above the rows says so for all of them; a row's most prominent line is its first
+   side effect, or how many questions it leaves, as a link to it (R18, R19).
 3. **How this code works, and where the batches land.** Three to six parts of the system, what each does, what passes
    between them, and which batches change them.
 
@@ -103,6 +105,7 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
    expression that causes the effect to the exact expression that receives it. On a phone they stack, and matching
    highlights replace the lines. Under each snippet, one or two sentences open with a verdict: *copes*, *ignores it*,
    *side effect* or *unclear*. *Ignores it* is only for a caller that discards a result which could tell of the effect.
+   Places about which nothing was said are never open: they fold, one row for each cause, under the changed code (R20).
 4. At most four connected snippets are open. The rest fold into "27 more like this", with any that behave differently
    shown first.
 5. **Also affected.** Every open check of this batch that no question or snippet covers, one line each with a Looks right
@@ -145,7 +148,8 @@ separate decision can remove parts of Explore.
 Added 2026-12-25, after the owner judged the first trial: "The motivation behind the change is not clear. How did the
 developer know that a change was needed, who complained and what, or what realization from the dev triggered it."
 
-Every chapter opens with it, before Before and Now. It answers four things, each only when a source does:
+Every chapter that has a reason opens with it, before Before and Now; one without any says so in one line after them,
+with what the author would be asked (R18). It answers four things, each only when a source does:
 
 - **What triggered it:** what made somebody act now: a bug, a complaint, a request, a change elsewhere that this one
   follows, a finding, or something the author says they realized. A purpose given for somebody else's change is the

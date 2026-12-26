@@ -5,7 +5,7 @@ import { BatchLinks, useBatchLink } from "./links";
 import { LOST } from "./Connected";
 import Prose from "./Prose";
 import { clName, count, firstLines, reachParts, spell } from "./text";
-import type { BatchRow, Passes, ReadView } from "./types";
+import type { BatchRow, Passes, ReadView, Risk } from "./types";
 
 /** Files named for a batch in the list; its chapter has them all. */
 const FILES = 4;
@@ -19,6 +19,7 @@ export default function Opening({ view: v }: { view: ReadView }) {
       {v.whole_cut && <p className="muted">{LOST}</p>}
       <section aria-labelledby="gd-batches">
         <h2 id="gd-batches" className="gd-h3">{v.count}</h2>
+        {v.why && <p className="muted">{v.why}</p>}
         <ol className="gd-batches">{v.batches.map((b) => <Batch key={b.n} batch={b} />)}</ol>
       </section>
       {v.systems.length > 0 && <Systems view={v} />}
@@ -33,6 +34,7 @@ function Batch({ batch: b }: { batch: BatchRow }) {
       <span className="n" aria-hidden>{b.n}</span>
       <div>
         <Link className="title" to={to(b.n)}><span className="vh">Batch {b.n}: </span><AiName ai={b.ai}><Prose text={b.title} /></AiName></Link>
+        {b.risk && <Danger n={b.n} risk={b.risk} />}
         {b.changelists.map((c) => {
           const { text } = firstLines(c.author_text);
           return <p key={c.cl} className="said">{clName(c)}{text && <> “{text}”</>}</p>;
@@ -42,6 +44,17 @@ function Batch({ batch: b }: { batch: BatchRow }) {
       <div className="files">{b.files.slice(0, FILES).map((f) => <code key={f}>{spell(f)}</code>)}{more > 0 && <span>and {count(more, "more file")}</span>}</div>
       <div className="reach">{reaches && <b>{spell(reaches)}</b>}{spell(rest)}</div>
     </li>
+  );
+}
+
+/** What is most worth knowing of a batch, and the way to it. */
+function Danger({ n, risk: r }: { n: number; risk: Risk }) {
+  const to = useBatchLink();
+  if (r.kind === "question") return <p className="risk"><Link to={to(n, r.at)}>{r.text}</Link></p>;
+  return (
+    <AiText className="risk">
+      <Link to={to(n, r.at)}><b className="side_effect">Side effect.</b> <Prose text={r.text} /></Link>{r.more > 0 && ` and ${r.more} more`}
+    </AiText>
   );
 }
 

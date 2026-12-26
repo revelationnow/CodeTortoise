@@ -26,7 +26,7 @@
 .gd h2 { font-size: 23px; line-height: 1.3; margin: 0 0 4px; text-wrap: balance; }
 .gd h3, .gd .gd-h3 { font-size: 17px; line-height: 1.4; margin: 34px 0 8px; }
 .gd h4 { font-size: 15px; margin: 16px 0 4px; }
-.gd :is(h1, h2):focus { outline: none; }                  /* focused by the page, not reached with the keyboard */
+.gd :is(h1, h2, h4, li):focus { outline: none; }                  /* focused by the page, not reached with the keyboard */
 .gd p { margin: 0 0 12px; max-width: 68ch; }
 .gd code { font: .88em var(--mono); }
 .gd .ai-text { padding-left: 14px; }
@@ -46,7 +46,10 @@
 .gd-batches .files, .gd-batches .reach { font-size: 14px; }
 .gd-batches .files > * { display: block; line-height: 1.4; padding: 2px 0; }
 .gd-batches .files > span { color: var(--muted); }
-.gd-batches .reach b { color: var(--bad); }
+.gd-batches .risk { margin: 2px 0 4px; font-size: 14.5px; }
+.gd-batches .ai-text.risk { padding-left: 10px; }
+.gd-batches .risk a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--muted); }
+.gd-batches p:not(.ai-text).risk a { color: var(--accent); font-weight: 600; }
 
 /* the parts of the code */
 .gd .gd-picture { border-left: 0; padding-left: 0; }       /* its boxes are drawn by code; the words in them have the edge */
@@ -90,6 +93,9 @@
 .gd-pair { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px 92px; margin-top: 14px; align-items: start; }
 .gd-pair + .gd-pair { margin-top: 34px; }
 .gd-pair.alone { grid-template-columns: minmax(0, 1fr); max-width: 640px; }
+.gd-pair.alone > .gd-right { gap: 0; }
+.gd-pair.alone .gd-right .gd-right { margin-top: 12px; }
+.gd-pair.still > .gd-left { position: sticky; top: 64px; }
 .gd-pair > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 1; }
 .gd-pair .to { fill: none; stroke: var(--kl); stroke-width: 2; }
 .gd-pair .head { fill: var(--kl); }
@@ -101,6 +107,7 @@
 .gd .gd-from { margin: 0; padding: 7px 13px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); max-width: none; }
 .gd .gd-from:last-child { border-bottom: 0; }
 .gd-from.beside, .gd-meets.beside { display: none; }      /* the line beside it says so */
+.gd-pair.alone :is(.gd-from, .gd-meets).beside { display: block; }
 .gd-from code, .gd-meets code { color: var(--ink); }
 .gd-meets { font-size: 14px; color: var(--muted); }
 .gd .gd-meets p { margin: 0 0 4px; }
@@ -108,7 +115,9 @@
 :is(.gd-from, header) + .gd-say { border-top: 0; }
 .gd-say p, .gd .gd-say p { margin: 0; max-width: none; }
 .gd-say .ai-text { padding-left: 10px; }
-.gd-say .copes { color: var(--ok); } .gd-say .ignores { color: var(--warn); } .gd-say .side_effect { color: var(--bad); } .gd-say .unclear { color: var(--muted); }
+.gd-noreason { margin: 14px 0 0; }
+.gd .side_effect { color: var(--bad); }
+.gd-say .copes { color: var(--ok); } .gd-say .ignores { color: var(--warn); } .gd-say .unclear { color: var(--muted); }
 
 .gd-code { position: relative; overflow-x: auto; padding: 7px 0; font: 13px/1.65 var(--mono); tab-size: 4; overflow-wrap: normal; }
 .gd-code > div { min-width: max-content; }
@@ -156,7 +165,7 @@
 
 @media (max-width: 900px) {
   .gd-bar, .gd-state:not(.none) { padding-left: 16px; padding-right: 16px; }
-  .gd-bar { gap: 8px 12px; } .gd-bar .where { display: none; } .gd-bar .name { margin-right: auto; }
+  .gd-bar { gap: 8px 12px; } .gd-bar :is(.where, .wide) { display: none; } .gd-bar .name { margin-right: auto; }
   .gd { padding: 22px 16px 56px; }
   .gd h1 { font-size: 24px; }
   .gd-batches > li { grid-template-columns: 26px minmax(0, 1fr); gap: 4px 0; }
@@ -168,6 +177,12 @@
   .gd-code { font-size: 12px; }
   .gd-line > .no { width: 4ch; }
   .gd-ask { padding: 14px 14px 16px; }
+  .gd-pair.still > .gd-left { position: static; }
+  .gd-systems .lands { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+  .gd-systems .lands a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+  .gd-systems .lands a:not(:only-child) { border: 1px solid var(--line); border-radius: 8px; margin-left: 6px; }
+  .gd-systems .lands .comma { display: none; }
+  .gd-fold > summary { flex-wrap: nowrap; }
 }
 @media (max-width: 900px) { .gd-systems .pass { flex: none; align-self: flex-start; } }
 .gd-systems.tall .pass { flex: none; align-self: flex-start; }
