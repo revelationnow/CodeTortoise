@@ -20,10 +20,20 @@ from codetortoise.llm.chapter_answer import Text, statements
 from codetortoise.llm.chapter_prompt import flat
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.scene_ideas import Idea, Ideas, ask_once, drawn_again, propose, whole_number, without_twins
-from codetortoise.llm.scene_prompt import CHOSEN, CODE_SAYS, FAULT, FIELD_SAYS, GIVEN, UNSEEN, about_change, files_of
+from codetortoise.llm.scene_prompt import (
+    ASKED_FOR,
+    CHOSEN,
+    CODE_SAYS,
+    FAULT,
+    FIELD_SAYS,
+    GIVEN,
+    UNSEEN,
+    about_change,
+    files_of,
+)
 from codetortoise.llm.tiers import failure_text
-from codetortoise.scenes.check import Files
-from codetortoise.scenes.model import Act, Layout, Move, Run, Scene
+from codetortoise.scenes.check import Files, problems
+from codetortoise.scenes.model import Act, Layout, Move, Run, Scene, Step, Value
 
 PURPOSE = "check_scenes"              # in the ledger
 LONG = 2000                           # characters shown of a sentence or label: more than any that can be read
@@ -31,17 +41,18 @@ WHOLE = "The scene"                   # the place of what is said of all of it
 NAMED = 3                             # things nothing was said of, named in a note
 
 # One PNG for each scene, with a still of the end of each step, labeled "Before 1", "Now 3"; None: there is nothing to draw
-# them with, or the model can't see
+# them with
 Stills = Callable[[list[Scene]], list[bytes] | None]
 
 # ------------------------------------------------------------------ the prompt
 _VERDICTS = '"verdicts": [{"id", "why", "right"}]'
+_SOURCES = '"sources": [{"id", "source"}]'
 _PICTURES = '"pictures": [{"scene": number, "unclear": [{"step", "why"}]}]'
 _WHO = ("You check, for a careful editor, short animated scenes that claim to show what a change in code does. You weren't there "
         "when they were made, and you trust none of them. Reply with one JSON object: ")
 _WHY = '"why" is 1 short sentence, written before you decide; "right" is true or false.'
-SYSTEM = f"{_WHO}{{{_VERDICTS}}}. {_WHY}"
-SYSTEM_SEEING = f"{_WHO}{{{_VERDICTS}, {_PICTURES}}}. {_WHY}"
+SYSTEM = f"{_WHO}{{{_VERDICTS}, {_SOURCES}}}. {_WHY}"
+SYSTEM_SEEING = f"{_WHO}{{{_VERDICTS}, {_SOURCES}, {_PICTURES}}}. {_WHY}"
 
 ASK = f"""Check each scene at the end against the change below. Whoever reviews this change will believe what a scene shows. A \
 false claim in it misleads every one of them. A true one that you refuse does little harm. So when in doubt, say false.
@@ -59,12 +70,17 @@ the code really does instead, so that the scene can be put right.
 STEPS (such as 1.B2: scene 1, Before, step 2) AND VALUES (such as 1.B2.V1). What you check depends on where they say they come from:
 - "from the code": right when {CODE_SAYS}. Check every word of the sentence, and the labels that appear or change with it. For a \
 value, work out what the code holds at that moment, after the lines that ran until then. You look for false claims, not for \
-style: a true sentence that simplifies is right. One that misleads a reviewer about what the code does is false. {UNSEEN}
-- "from the field": {FIELD_SAYS}. Check only that it is really about that. When it tells what this code does, or something that \
-the code below settles, it has the wrong source: say false. Whether it is true out there isn't yours to say: the change's creator \
-is asked.
-- "illustration": {CHOSEN}. Check only that it hides no claim about the code or the world that a reviewer would take as known.
-SENTENCES TO CONFIRM (such as 1.C1): check them like a step from the field.
+style: a true sentence that simplifies is right. One that misleads a reviewer about what the code does is false. {UNSEEN} \
+{ASKED_FOR} A sentence that breaks this is false.
+- "from the field": {FIELD_SAYS}. Check only that it is really about that. Whether it is true out there isn't yours to say: \
+the change's creator is asked. When it tells what this code does, or something that the code below settles, it has the wrong source.
+- "illustration": {CHOSEN}. Check only that it hides no claim about the code or the world that a reviewer would take as known. \
+When it makes one, it has the wrong source.
+"sources": what has the wrong source is first checked as the source it should have asks. If it is false by that, say false, and no \
+more. A step whose claim is true but whose source is wrong: give the right source, and say true in its verdict. The same goes for \
+a value. An entry has the id and "code", "field" or "illustration". When every source is right, "sources" is [].
+SENTENCES TO CONFIRM (such as 1.C1), which stand under "confirm": check them like a step from the field. They have no other \
+source: one that tells what the code settles is false.
 THE ORDER OF THE LINES (1.BL for Before, 1.NL for Now): right when the old code, or the new, runs these lines in this order with \
 these inputs, each on the thing named with it. Lines that don't matter may be left out. Look also at the lines that the scene \
 doesn't show: an early return, a check in the caller, or a loop that ends sooner may change the outcome. Before is right only \
@@ -177,7 +193,7 @@ def prompt(facts: ChapterFacts, files: Files, laid: Sequence[tuple[list[str], di
             f"Give {len(every)} verdicts, 1 for each of these ids: {', '.join(every)}"]
     if left:                          # it also makes this another prompt, which no kept reply answers
         rest.append(f"An earlier answer said nothing of some, so take care with these: {', '.join(left)}")
-    rest += ["", f"Now reply with the JSON object: {{{_VERDICTS}{f', {_PICTURES}' if seeing else ''}}}"]
+    rest += ["", f"Now reply with the JSON object: {{{_VERDICTS}, {_SOURCES}{f', {_PICTURES}' if seeing else ''}}}"]
     return about_change(facts, files, "\n\n".join([ASK, *([PICTURES] if seeing else []), BELOW]), "\n".join(rest), limit)
 
 
@@ -203,21 +219,38 @@ class _OnPicture(BaseModel):
     unclear: Annotated[list[_Unclear], BeforeValidator(statements)] = Field(default_factory=list)
 
 
-def _by_id(v: Any) -> list:
-    """The verdicts of a list, or of an object that has them under their ids."""
-    if isinstance(v, dict) and "right" not in v:
-        v = [(e if isinstance(e, dict) else {"right": e}) | {"id": i} for i, e in v.items()]
-    return statements(v)
+def _by_id(says: str) -> Callable[[Any], list]:
+    """The entries of a list, or of an object that has them, or what they say, under their ids."""
+    def read(v: Any) -> list:
+        if isinstance(v, dict) and says not in v:
+            v = [(e if isinstance(e, dict) else {says: e}) | {"id": i} for i, e in v.items()]
+        return statements(v)
+    return read
+
+
+def _a_source(v: Any) -> str | None:
+    """None for any but those a model may give: "creator" is set by code alone."""
+    said = re.sub(r"\A\s*from the\s+|\s+", "", v.lower()) if isinstance(v, str) else ""
+    return said if said in ("code", "field", "illustration") else None
+
+
+class _SourceOf(BaseModel):
+    id: Text = ""
+    source: Annotated[str | None, BeforeValidator(_a_source)] = None
 
 
 class _Answer(BaseModel):
-    verdicts: Annotated[list[_On], BeforeValidator(_by_id)] = Field(default_factory=list)
+    verdicts: Annotated[list[_On], BeforeValidator(_by_id("right"))] = Field(default_factory=list)
+    sources: Annotated[list[_SourceOf], BeforeValidator(_by_id("source"))] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
     def _without_a_name(cls, v: Any) -> Any:
-        """The verdicts may stand alone."""
-        return v if isinstance(v, dict) and v.keys() & cls.model_fields.keys() else {"verdicts": v}
+        """The verdicts may stand alone, or under their ids beside the rest."""
+        if not isinstance(v, dict) or "verdicts" in v:
+            return v if isinstance(v, dict) else {"verdicts": v}
+        named = {k: e for k, e in v.items() if k in cls.model_fields}
+        return named | {"verdicts": {k: e for k, e in v.items() if k not in named}}
 
 
 def _bare_list[A: _Answer](schema: type[A]) -> Callable[[str], A | None]:
@@ -232,12 +265,13 @@ def _bare_list[A: _Answer](schema: type[A]) -> Callable[[str], A | None]:
 
 
 _ID = re.compile(r"[\W_]*(?:scene\s*)?(?:(\d{1,3})\s*[.,:]\s*)?(W|C\d+|[BN]L|[BN]\d+(?:\.?V\d+)?)[\W_]*(?:\|.*)?", re.I | re.S)
+_IN_WORDS = re.compile(r"\b(before|now)\W*(?:step\s*)?(?=\d)", re.I)           # "now 4" is N4, as on the pictures
 
 
 def _meant(text: str, scenes: int) -> tuple[int, str] | None:
-    """The scene and the id in it that a verdict is on: "1.B2", but also "`1.B2`:" and "scene 1.B2". The scene may be left out
-    when only one was sent. None when it isn't clear."""
-    m = _ID.fullmatch(text)
+    """The scene and the id in it that a verdict is on: "1.B2", but also "`1.B2`:", "scene 1.B2" and "before 2". The scene may
+    be left out when only one was sent. None when it isn't clear."""
+    m = _ID.fullmatch(_IN_WORDS.sub(lambda w: w[1][0], text, count=1))
     if not m or not m[1] and scenes != 1:
         return None
     return int(m[1] or 1), re.sub(r"(?<=\d)(?=V)", ".", m[2].upper().replace(".", ""))
@@ -254,6 +288,7 @@ class Verdict:
     unclear: list[str] = field(default_factory=list)       # against the picture
     missing: dict[str, str] = field(default_factory=dict)  # what nothing was said of: its id, and its place in words
     judged: bool = False                                   # something was said of it
+    sources: dict[str, str] = field(default_factory=dict)  # of what was confirmed under a wrong one: its id, and the right one
 
     @property
     def confirmed(self) -> bool:
@@ -275,6 +310,13 @@ def _verdict(n: int, ids: dict[str, str], answer: _Answer, scenes: int) -> Verdi
         elif against := [v for v in mine if not v.right]:
             why = next((v.why for v in against if v.why), "the second look doesn't confirm it")
             out.wrong.append(flat(f"{place}: {why}", FAULT))
+    given: dict[str, set[str]] = {}
+    for v in answer.sources:
+        if v.source and (at := _meant(v.id, scenes)) and at[0] == n:
+            given.setdefault(at[1], set()).add(v.source)
+    for i, of in given.items():
+        if len(of) == 1 and i in ids and re.match(r"[BN]\d", i) and (n, i) in said and all(v.right for v in said[n, i]):
+            out.sources[i] = next(iter(of))
     for picture in answer.pictures if isinstance(answer, _AnswerSeeing) else ():
         if picture.scene == n or picture.scene is None and scenes == 1:
             out.unclear += [flat(f"{_step(u.step)}, its picture: {u.why or 'it is not clear'}", FAULT)
@@ -286,6 +328,24 @@ def _step(label: str) -> str:
     """The step meant by "Before 2", "Now, step 2" or "1.N2"."""
     m = re.fullmatch(r"(?:\d+\.)?\s*(B|N)[a-z]*\W*(?:step\s*)?(\d+)\W*", label, re.I)
     return f"{'Before' if m[1].upper() == 'B' else 'Now'}, step {m[2]}" if m else flat(label, 80) or "The scene"
+
+
+def with_sources(scene: Scene, sources: dict[str, str], files: Files) -> Scene:
+    """The scene with these sources (`Verdict.sources`), but for each that code refuses there: a step can't be from the code
+    before any line of it has run, nor a value without a name in it."""
+    for i, source in sources.items():
+        new = scene.model_copy(deep=True)
+        _with_id(new, i).source = source
+        if not problems(new, files):
+            scene = new
+    return scene
+
+
+def _with_id(scene: Scene, i: str) -> Step | Value:
+    """What `_laid_out` gave this id."""
+    step, _, value = i[1:].partition(".V")
+    s = (scene.before if i[0] == "B" else scene.now).steps[int(step) - 1]
+    return s.values[int(value) - 1] if value else s
 
 
 # ------------------------------------------------------------------ the calls
@@ -311,10 +371,10 @@ def judge(asker: Asker, facts: ChapterFacts, scenes: list[Scene], sheets: list[b
 
 def _drawn(stills: Stills | None, scenes: list[Scene], name: str) -> tuple[list[bytes] | None, list[str]]:
     """The scenes' sheets; None when there isn't one for each, for then nobody could say which is whose."""
-    if not scenes:
+    if not scenes or stills is None:                       # who has no pictures knows that nobody looks at them
         return None, []
     try:
-        sheets, why = stills(scenes) if stills else None, ""
+        sheets, why = stills(scenes), ""
     except Exception as e:  # the code can be judged without them
         sheets, why = None, f" ({failure_text(e)})"
     if sheets and len(sheets) == len(scenes):
@@ -332,7 +392,7 @@ class _Outcome:
 
 def _put_right(old: Idea, new: Idea | None) -> bool:
     """Whether there is a new drawing to look at. One that came back as it was isn't: asked twice, a judge may say yes once."""
-    return new is not None and not new.faults and not new.repeats and new.scene != old.scene
+    return new is not None and not new.faults and not new.repeats and new.scene not in old.forms
 
 
 def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int, Verdict]) -> None:
@@ -342,8 +402,9 @@ def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int,
         if not (look := looks.get(old.number)) or not look.wrong:
             continue
         named = {"name", "pitch"} if any(not w.startswith(f"{WHOLE}:") for w in look.wrong) else set()
+        was = [s.model_dump(exclude=named) for s in old.forms]
         for new in drawn:
-            if new.scene and new.scene.model_dump(exclude=named) == old.scene.model_dump(exclude=named):
+            if new.scene and new.scene.model_dump(exclude=named) in was:
                 new.repeats = "it came back unchanged" if new.number == old.number else \
                     f'it came back as "{old.name}", which was found wrong'
 
@@ -392,11 +453,13 @@ def _left_out(idea: Idea, last: Verdict, missing: dict[str, str]) -> _Outcome:
     return _Outcome(None, note=f'"{idea.name}" is left out: {why}')
 
 
-def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: Stills, limit: int = LIMIT) -> Ideas:
+def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: Stills | None, limit: int = LIMIT) -> Ideas:
     """The scenes for a chapter that a second look confirms. Four calls at most: the ideas; a look at those that code accepts;
     one new drawing of all that are faulty; a look at these, and at what the first look said nothing of. What is wrong or
-    unconfirmed then is left out, with a note. A picture that is hard to read costs no scene. Never raises."""
-    name = f"scenes of {facts.batch.id}"
+    unconfirmed then is left out, with a note. A picture that is hard to read costs no scene, and neither does a true claim
+    under a wrong source, which is put right here. `stills` None: there are no pictures, and nothing is said of that. Never
+    raises."""
+    name, files = f"scenes of {facts.batch.id}", files_of(facts)
     notes: list[str] = []
 
     def look_at(ideas: list[Idea], stills: Stills | None, missed: list[Collection[str]] | None = None) -> dict[int, Verdict]:
@@ -404,6 +467,10 @@ def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: S
         sheets, blind = _drawn(stills, scenes, name)
         found, more = judge(asker, facts, scenes, sheets, missed, limit)
         notes.extend([*blind, *more])
+        for i, v in zip(ideas, found, strict=True):
+            if (right := with_sources(i.scene, v.sources, files)) != i.scene:
+                i.first = i.first or i.scene
+                i.scene, i.raw = right, right.model_dump(mode="json", exclude_defaults=True)
         return {i.number: v for i, v in zip(ideas, found, strict=True)}
 
     first = propose(asker, facts, chapter, limit)
@@ -425,7 +492,8 @@ def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: S
 
     again = [i for old in left if (i := _to_look_at(old, looks.get(old.number), new.get(old.number)))]
     failed = bool(looks) and not any(v.judged for v in looks.values())     # perhaps the model can't see: the code matters more
-    last = look_at(again, None if failed else stills, [() if new.get(i.number) is i else looks[i.number].missing for i in again])
+    missed = [() if new.get(i.number) is i else looks[i.number].missing for i in again]
+    last = look_at(again, (lambda scenes: None) if failed and stills else stills, missed)
     if failed and any(v.judged for v in last.values()):                    # the last look made up for it
         asker.unanswered.remove(f"second look at {name}")
     shown = []

@@ -502,10 +502,12 @@ class Checker:
             fits = {"every": all(does), "none": not any(does), "one": sum(map(bool, does)) == 1}[c.kind]
             return "" if fits and None not in does else \
                 "about what is done with the result, but the listed places don't bear it out"
-        if c.kind != "none" or RULES["others"].search(mask(s)) or RULES["except"].search(mask(s)):
+        if c.kind != "none" or c.sets_apart:
             return ""
         reads = [q for q in self.facts.places if q.kind == "reads" and any(q.about in hits for hits in ids.values())]
-        one = {"call": called, "read": reads}.get(c.verb.lower()[:4])
+        one = {"call": called, "read": reads}.get(c.verb.lower()[:4], [])
+        if own := c.about:                                 # "nobody else reads `errors`, and nobody reads `tx`" is about each alone
+            one = [q for q in one if any(q.about in ids.get(n, ()) for n in own)]
         return f"but {one[0].id} is one" if one else ""
 
     def local(self, p: Piece, s: str) -> bool:
@@ -534,7 +536,7 @@ class Checker:
 
         def by(name: str, want: str) -> bool:
             return len(ids[name]) <= 1 and any(a.kind == want and any(is_named(name, f) for f in a.names) for a in cited)
-        if RULES["except"].search(mask(s)):
+        if c.excepts:
             return False
         fns = [n for n in ids if any(i in self.called for i in ids[n]) or by(n, "callers")]
         rest = [n for n in ids if n not in fns]

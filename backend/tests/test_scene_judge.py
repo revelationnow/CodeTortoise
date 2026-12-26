@@ -186,6 +186,106 @@ def test_a_scene_both_unclear_and_incomplete_keeps_its_note():
     assert '"One" is shown as it was first drawn' in told(out) and '"One" may be hard to follow: Before, step 2' in told(out)
 
 
+# ------------------------------------------------------------------ a true claim under the wrong source
+CLOSING = ("now.steps.4.source", "illustration")                              # it tells what came of the lines
+
+
+def sourced(*sources, false=(), skip=(), **more):
+    return says(false, skip, sources=[{"id": i, "source": s} for i, s in sources], **more)
+
+
+def closes(out):
+    return [s.now.steps[-1].source for s in out.scenes]
+
+
+@pytest.mark.parametrize("name", ["now 5", "1.N5", "Now, step 5", "scene 1, now 5", "N5"])
+def test_a_wrong_source_is_put_right_without_a_redraw(name):
+    llm = scripted(three(idea("One", CLOSING)), sourced((name, "code")))
+    out = checked(llm)
+    assert (closes(out), len(llm.prompts)) == (["code"], 2) and "left out" not in told(out)
+    assert out.scenes[0] == Scene.model_validate(idea("One"))                  # nothing else changed
+
+
+@pytest.mark.parametrize("source", ["creator", "from the creator", "a hunch", "", None, 3, ["code"]])
+def test_no_other_source_is_taken(source):
+    llm = scripted(three(idea("One", CLOSING)), sourced(("1.N5", source)))
+    assert (closes(checked(llm)), len(llm.prompts)) == (["illustration"], 2)
+
+
+def test_a_source_is_read_as_the_scene_is_told():
+    assert closes(checked(scripted(three(idea("One", CLOSING)), sourced(("1.N5", "From the code"))))) == ["code"]
+
+
+def test_a_step_before_any_line_ran_is_not_from_the_code():
+    out = checked(scripted(three(idea("One")), sourced(("1.N1", "code"), ("1.B1", "field"))))
+    assert (out.scenes[0].now.steps[0].source, out.scenes[0].before.steps[0].source) == ("illustration", "field")
+
+
+def test_a_value_has_a_source_too():
+    """One without a name in the code can't come from it."""
+    out = checked(scripted(three(idea("One")), sourced(("1.N1.V2", "code"), ("1.N1.V1", "code"), ("1.B2.V1", "illustration"))))
+    [scene] = out.scenes
+    assert [v.source for v in scene.now.steps[0].values[:2]] == ["illustration", "code"]
+    assert scene.before.steps[1].values[0].source == "illustration"
+
+
+def test_two_sources_for_one_step_change_nothing_nor_do_those_of_what_has_none():
+    odd = sourced(("1.N5", "code"), ("1.N5", "field"), ("1.W", "code"), ("1.C1", "code"), ("1.NL", "code"), ("1.N9", "code"),
+                  ("1.N2.V9", "code"), ("9.N5", "code"))
+    assert checked(scripted(three(idea("One", CLOSING)), odd)).scenes == [Scene.model_validate(idea("One", CLOSING))]
+
+
+def test_the_source_of_a_step_that_isn_t_confirmed_stays():
+    v = one(sourced(("1.N5", "code"), ("1.B5", "code"), ("1.N2", "field"), false=["1.N5"], skip=["1.B5"]))
+    assert v.sources == {"N2": "field"}
+
+
+def test_a_source_reaches_only_its_own_scene():
+    llm = scripted(three(idea("One", CLOSING), idea("Two", CLOSING)), sourced(("2.N5", "code"), ("now 5", "field")))
+    assert closes(checked(llm)) == ["illustration", "code"]
+
+
+def test_a_scene_that_goes_back_has_its_sources_right_already():
+    llm = scripted(three(idea("One", CLOSING)), sourced(("1.N5", "code"), false=["1.B2"]), again((0, redone("1st"))), says())
+    assert names(checked(llm)) == ["1st"]
+    sent = json.loads(re.search(r"\nScene 0:\n(.*)\n", sent_back(llm.prompts[2]))[1])
+    assert Scene.model_validate(sent) == Scene.model_validate(idea("One"))
+
+
+@pytest.mark.parametrize("back", [idea("One"), idea("One", CLOSING)])
+def test_a_refused_scene_that_differs_only_in_a_source_we_put_right_came_back_unchanged(back):
+    llm = scripted(three(idea("One", CLOSING)), sourced(("1.N5", "code"), false=["1.B2"]), again((0, back)))
+    out = checked(llm)
+    assert (out.scenes, len(llm.prompts)) == ([], 3) and "it came back unchanged" in told(out)
+
+
+def test_a_mended_scene_that_equals_one_whose_source_was_put_right_is_offered_once():
+    llm = scripted(three(redone("One"), idea("Two", CLOSING)), sourced(("2.N5", "code"), false=["1.B2"]),
+                   again((0, idea("Two", CLOSING))))
+    out = checked(llm)
+    assert (names(out), closes(out), len(llm.prompts)) == (["Two"], ["code"], 3)
+
+
+def test_the_last_look_puts_sources_right_too():
+    llm = scripted(three(idea("One")), says(["1.B2"]), again((0, idea("1st", CLOSING, ("now.steps.0.takes", 3.8)))),
+                   sourced(("1.N5", "code")))
+    out = checked(llm)
+    assert (names(out), closes(out), len(llm.prompts)) == (["1st"], ["code"], 4)
+
+
+@pytest.mark.parametrize("sources", [None, "none", 3, {"1.N5": "code"}, {"id": "1.N5", "source": "code"}, ["soon", {"id": 3}]])
+def test_an_answer_with_sloppy_sources_is_still_read(sources):
+    v = one(says(sources=sources))
+    assert v.confirmed and v.sources == ({"N5": "code"} if isinstance(sources, dict) else {})
+
+
+def test_verdicts_under_their_ids_are_read_beside_sources():
+    def answer(user):
+        return {v["id"]: v["right"] for v in verdicts(user)["verdicts"]} | {"sources": [{"id": "1.N5", "source": "field"}]}
+    v = one(answer)
+    assert v.confirmed and v.sources == {"N5": "field"}
+
+
 # ------------------------------------------------------------------ what becomes of one scene
 GAP, BLUR = {"B1": "Before, step 1"}, ["Before, step 2, its picture: Too small."]
 LOOKS = {f"{'wrong ' * w}{'incomplete ' * m}{'unclear' * u}".strip() or "right":
@@ -289,6 +389,17 @@ def test_without_stills_the_code_is_still_judged(stills):
     assert names(out) == ["One", "2nd"] and llm.images == [()] * 4
     assert told(out).count("nobody looked at the pictures") == 1
     assert "Image" not in llm.prompts[1] and "pictures" not in llm.prompts[1]          # and what it says of them is not read
+
+
+def test_a_server_without_pictures_makes_the_same_calls_and_says_nothing_of_them():
+    answers = [three(idea("One"), idea("Two")), says(["2.N2"]), again((1, redone("2nd"))), says()]
+    llm, other = scripted(*answers), scripted(*answers)
+    out = checked(llm, None)
+    checked(other, blind)
+    assert (names(out), out.notes, llm.images) == (["One", "2nd"], [], [()] * 4) and llm.prompts == other.prompts
+    llm = scripted(three(idea("One")), LlmError("the model declined the request"), says())
+    out = checked(llm, None)                                                  # nor when the first look fails
+    assert names(out) == ["One"] and len(llm.prompts) == 3 and "pictures" not in told(out)
 
 
 def test_what_can_t_be_read_is_named_by_its_step():
@@ -433,10 +544,17 @@ def test_the_judge_sees_the_code_and_what_the_scene_makes_of_it():
 
 def test_the_judge_knows_the_rules_of_the_one_who_draws():
     text = shown()
-    for rule in (scene_prompt.CODE_SAYS, scene_prompt.FIELD_SAYS, scene_prompt.CHOSEN):
+    for rule in (scene_prompt.CODE_SAYS, scene_prompt.FIELD_SAYS, scene_prompt.CHOSEN, scene_prompt.ASKED_FOR):
         assert rule in text and rule in scene_prompt.ASK
     for said in ("early return", "caller", "same situation", "when in doubt, say false"):
         assert said in text
+
+
+def test_the_judge_is_asked_for_the_right_source():
+    text = shown()
+    assert "A step whose claim is true but whose source is wrong: give the right source" in text
+    assert '"sources": [{"id", "source"}]' in text and '"sources": [{"id", "source"}]' in scene_judge.SYSTEM
+    assert "it has the wrong source: say false" not in text
 
 
 def test_both_prompts_have_the_rules_on_what_can_t_happen_and_what_isn_t_shown():

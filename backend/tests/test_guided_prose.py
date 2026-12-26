@@ -3,6 +3,7 @@
 import pytest
 from test_guided_chapters import _demo, split  # noqa: F401
 
+from codetortoise.llm.chapter_words import claims
 from codetortoise.llm.chapters import Answer, check_answer, prompt
 
 BATCHES = {1: ["P1"], 2: ["P2", "P3", "P4"], 3: ["P5", "P7", "P8"], 4: ["P6"]}
@@ -202,6 +203,49 @@ def test_each_claim_of_a_sentence_is_held_against_its_own_places(facts, text):
     for one, told in ((alone, prompt(alone)), (f, asked)):
         got, [why] = _say({1: (one, told)}, 1, "now", text, cites=["E2"])
         assert got == "refused" and why.lower().startswith('says "no caller" about what is done with the result'), why
+
+
+@pytest.mark.parametrize("text", [
+    "Nobody else reads `tx`, and nobody calls `uart_send`.", "Nobody calls `uart_send`, and nobody else reads `tx`.",
+    "Nobody else reads `tx`; nobody calls `uart_send`.", "Nobody else reads `tx` and nobody calls `uart_send`.",
+    "Nobody else reads `tx`, nobody calls `uart_send`.", "Nobody calls `uart_send`, but the other function is gone.",
+    "Nobody calls `uart_send`, and nobody reads `tx` except `main`.", "While no other caller stops, nobody calls `uart_send`.",
+    "Nobody calls `uart_send` because the other function replaced it."])
+def test_else_other_and_except_limit_only_the_claim_of_their_own_clause(facts, text):
+    got, why = _say(facts, 1, "now", text)
+    assert got == "refused" and why[0].lower().startswith('says "nobody", but L'.lower()), why
+
+
+@pytest.mark.parametrize("text", [
+    "Nobody else calls `uart_send`.", "Nobody calls `uart_send`, except `logger_write` and `logger_flush`.",
+    "Except for `logger_write`, nobody calls `uart_send`.",
+    "Apart from `logger_write` and `logger_flush`, nobody calls `uart_send`.",
+    "Nobody calls `uart_send` besides `logger_write`, `logger_flush`, and `main`.",
+    "Of the other functions, none calls `uart_send`.", "No caller other than `logger_write` calls `uart_send`.",
+    "Besides `logger_write`, `logger_flush`, and `main`, nobody calls `uart_send`.",
+    "Nobody else calls `uart_send`, and nobody calls `uart_errors` except `main`."])
+def test_a_limit_of_a_claim_s_own_clause_still_counts(facts, text):
+    got, why = _say(facts, 1, "now", text)
+    assert got != "refused", why
+
+
+def test_a_claim_is_held_against_what_it_names_itself(facts):
+    """`errors` is read and `uart_errors` is called, but that isn't what the second claims are about."""
+    for text, want in (
+            ("Nobody else reads `errors`, and nobody reads `tx`.", "limited"),
+            ("Nobody reads `errors`, and nobody else reads `tx`.", "refused"),
+            ("Nobody else calls `uart_errors`, and nobody calls `hal_write`.", "limited"),
+            ("Nobody else changes `uart_send`, and nobody calls it.", "refused"),
+            ("Nobody reads `tx`, `errors`, or `len`.", "refused")):
+        got, why = _say(facts, 1, "now", text)
+        assert got == want, (text, why)
+
+
+def test_a_second_claim_needs_its_own_limit(facts):
+    got, why = _say(facts, 1, "now", "No other caller retries it, and nobody frees the buffer.")
+    assert got == "limited" , why
+    apart = {c.word: c.sets_apart for c in claims("No other caller checks it, and nobody frees the buffer")}
+    assert apart == {"No other caller": True, "nobody": False}
 
 
 @pytest.mark.parametrize("text", [

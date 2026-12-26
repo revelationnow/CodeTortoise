@@ -337,8 +337,10 @@ class _ActCheck:
             yield 0, f'two things have the id "{i}".'
         for t in act.things:
             yield from ((0, p) for p in self._thing(t))
+        ran = False
         for n, s in enumerate(act.steps, 1):
-            yield from ((n, p) for p in self._step(s, bool(actors)))
+            ran = ran or any(r.line is not None for r in s.runs)
+            yield from ((n, p) for p in self._step(s, bool(actors), ran))
         yield from self._at_rest()
         yield from self._against_the_lines()
 
@@ -359,7 +361,8 @@ class _ActCheck:
         if len(label) > LABEL.get(kind, len(label)):
             yield f'the label "{label}" has {len(label)} characters. At most {LABEL[kind]} fit on a {kind}.'
 
-    def _step(self, s: Step, has_actors: bool) -> Iterator[str]:
+    def _step(self, s: Step, has_actors: bool, ran: bool) -> Iterator[str]:
+        """`ran`: a line of the code has run by its end. A step may tell what came of lines that ran before it."""
         late = s.takes + _ABOUT
         if "creator" in (s.source, *(v.source for v in s.values)):
             yield 'only the creator\'s own words have the source "creator". Use code, field or illustration.'
@@ -388,8 +391,8 @@ class _ActCheck:
             if has_actors and not r.actor:
                 yield "a run names no actor, though others in this act do."
             yield from self._run(r)
-        if s.source == "code" and all(r.line is None for r in s.runs):
-            yield "its source is code, but no line runs in it."
+        if s.source == "code" and not ran:
+            yield "its source is code, but no line runs in it or before it."
         for v in s.values:
             if v.after > late:
                 yield f'the value "{v.name}" starts {v.after:g} seconds into the step, which takes {s.takes:g}.'

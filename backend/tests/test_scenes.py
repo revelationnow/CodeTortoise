@@ -140,8 +140,9 @@ def side_by_side(n, label, layout="graph", **more):
 
 
 def run_nothing(scene):
-    for run in scene["now"]["steps"][1]["runs"]:
-        run["line"] = None
+    for step in scene["now"]["steps"][:2]:
+        for run in step.get("runs", []):
+            run["line"] = None
 
 
 SPOILS = [
@@ -286,6 +287,21 @@ def test_a_line_of_the_file_that_the_model_was_not_shown_is_refused():
 
 
 # ------------------------------------------------------------------ what is not a fault
+def test_a_step_from_the_code_may_tell_what_came_of_lines_that_ran_before_it():
+    def told(first, last):
+        scene, files = load("rebase-graph")
+        for s in scene.now.steps:
+            s.source = "illustration"
+        for s in scene.now.steps[:first]:
+            for r in s.runs:
+                r.line = None
+        step = scene.now.steps[last]
+        step.source, step.runs = "code", []
+        return [p for p in problems(scene, files) if "its source is code" in p]
+    assert told(0, -1) == []
+    assert told(1, 0) == ["Now, step 1: its source is code, but no line runs in it or before it."]
+
+
 def test_a_change_that_only_adds_needs_no_before():
     data = raw("rebase-graph")
     data["files"]["old"] = {}                                           # a new file

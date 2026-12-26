@@ -147,6 +147,15 @@ _END = re.compile(r"[.?!…]+[\"')\]”’]*(?=\s|$)")
 _SHORT = re.compile(r"(?<![\w.])(?:e\.g|i\.e|vs|approx|cf|incl|excl|max|min|resp|ca)$", re.I)
 _AND_SO_ON = re.compile(r"(?<!\w)etc$", re.I)            # "etc. Then it stops" is two sentences
 _NUMBERED = re.compile(r"(?<![\w.])(?:nos?|fig|sec)$", re.I)           # "no. 3", but "The answer is no."
+# where another clause starts, for what "else", "other" and "except" limit. ", and `main`," goes on with a list
+_CLAUSE = re.compile(r"[;:]|, (?:and|or|nor|but|so|yet|while|whereas|because|since|although|though)\b"
+                     r"(?!,| x+(?:[,.;:!?]|$))"
+                     r"| (?:because|while|whereas|although|though|since)\b| and (?=(?:(?:the|its|their) )?other\b)", re.I)
+_JOINS = re.compile(r"(?:,| (?:and|or|nor|but|so|yet)) $", re.I)         # right before a claim that starts one
+# "Except for `main`, nobody calls it", "Of the other callers, none checks it": the claim behind the comma goes on with these
+_FRONT = re.compile(r"\W*(?:(?:and|or|nor|but|so|yet) )?(?:except|apart from|besides|other than|but for"
+                    r"|of|among|in|outside)\b", re.I)
+_OBJECTS = re.compile(r" (?:(?:the|its|their|this|that) )?`[^`]*`(?:(?:,? (?:and|or)|,) `[^`]*`)*")
 _LAST = re.compile(r"([.?!…]+[\"')\]”’]*)$")
 _CALLED = re.compile(r"\s*\((?:\s*(?:…|\.\.\.)\s*)?\)$")              # `f()` and `f(…)` name f
 _NAMED = re.compile(r"[&*]*(?:\w+(?:\[\w*\])?(?:->|\.))*((?:\w+::)*~?[^\W\d]\w*)")      # `st->tx` names tx, `Tx::reset` all of it
@@ -275,6 +284,36 @@ class Claim:
     rest: str = ""                    # what follows the verb, to the end of its clause, as written
     not_tests: bool = False           # it leaves tests out: "no code outside tests"
     at: int | None = None             # where in the sentence "outside tests" can be put; None: nowhere
+    clause: str = ""                  # the clause it stands in, as written
+
+    @property
+    def excepts(self) -> bool:
+        """Whether it leaves something out: "nobody except `main`"."""
+        return RULES["except"].search(mask(self.clause)) is not None
+
+    @property
+    def sets_apart(self) -> bool:
+        """Whether it is about others than the places it names or leaves out: "nobody else"."""
+        return self.excepts or RULES["others"].search(mask(self.clause)) is not None
+
+    @property
+    def about(self) -> list[str]:
+        """The names right behind its verb, "nobody reads `tx`"; none in "nobody reads it"."""
+        at = self.clause.find(self.verb + self.rest) if self.verb else -1
+        m = _OBJECTS.match(self.clause, at + len(self.verb)) if at >= 0 else None
+        return names_in(m.group()) if m else []
+
+
+def _clauses(bare: str, starts: list[int]) -> list[int]:
+    """Where the clauses of a sentence start. `starts`: where its claims do, in order. A claim starts one of its own, but for
+    a phrase in front of it that belongs to it."""
+    cuts = {0, *(m.start() for m in _CLAUSE.finditer(bare))}
+    for k in starts:
+        begin = max(c for c in cuts if c <= k)
+        before = bare[begin:k]
+        if _JOINS.search(before) and (any(begin <= s < k for s in starts) or not _FRONT.match(before)):
+            cuts.add(k)
+    return sorted(cuts)
 
 
 def claims(sentence: str) -> list[Claim]:
@@ -286,6 +325,11 @@ def claims(sentence: str) -> list[Claim]:
     found += [("ever used", "", "", m) for m in RULES["ever used"].finditer(bare)]
     starts = sorted(m.start() for *_, m in found)
     all_out = RULES["leaves out tests"].search(bare) is not None
+    cuts = [*_clauses(bare, starts), len(sentence)]
+
+    def clause(m: re.Match) -> str:
+        n = next(n for n, end in enumerate(cuts[1:]) if m.start() < end)
+        return sentence[cuts[n]:cuts[n + 1]]
 
     def leaves_out(m: re.Match) -> bool:
         """Whether a claim leaves tests out: said in it, up to the next claim or the end of its clause."""
@@ -297,7 +341,7 @@ def claims(sentence: str) -> list[Claim]:
         if rule == "ever used":
             at = _CALLED_AT.match(after)
             out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), "", said,
-                             leaves_out(m), m.end() + at.end() if at else None))
+                             leaves_out(m), m.end() + at.end() if at else None, clause(m)))
             continue
         telling = kind == "none" and (_TELLING.match(after, _WHOSE.match(after).end()) or _TELLING_BEFORE.search(before)
                                       or _TELLS_WHERE.search(before) and re.match(f" {_WHAT}", after, re.I))
@@ -306,13 +350,13 @@ def claims(sentence: str) -> list[Claim]:
                 continue
             who = _WHOSE.match(after)
             out += [Claim(kind, m.group(), u["verb"], said[:who.end()], said[u.start("rest"):u.end("rest")],
-                          leaves_out(m), m.end() + who.end()) for u in _AND_USES.finditer(after)]
+                          leaves_out(m), m.end() + who.end(), clause(m)) for u in _AND_USES.finditer(after)]
             continue
         v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", after, re.I)
         if v and re.search(r"\boutside( the)? $", after[:v.start(1)]):         # the "tests" of "outside tests" is no verb
             v = None
         who = re.search(r"\b(call|read)ers?$", m.group(), re.I) if rule == "no one" else None
-        told = {"not_tests": leaves_out(m), "at": m.end() + _WHOSE.match(after).end()}
+        told = {"not_tests": leaves_out(m), "at": m.end() + _WHOSE.match(after).end(), "clause": clause(m)}
         if v:
             out.append(Claim(kind, m.group(), v.group(1), said[:v.start(1)], said[v.end(1):v.end()], **told))
         elif who and RULES["has none"].search(before):
@@ -320,7 +364,7 @@ def claims(sentence: str) -> list[Claim]:
         elif rule == "nobody":
             out.append(Claim(kind, m.group(), **told))
     if m := RULES["who ever"].search(bare):
-        out.append(Claim("ever", m.group(), not_tests=leaves_out(m), at=m.end("who")))
+        out.append(Claim("ever", m.group(), not_tests=leaves_out(m), at=m.end("who"), clause=clause(m)))
     return out
 
 

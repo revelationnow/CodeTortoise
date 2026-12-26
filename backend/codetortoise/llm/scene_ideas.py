@@ -43,11 +43,17 @@ class Idea:
     changed: str = ""                 # in the model's words, when it was drawn again
     earlier: list[str] = field(default_factory=list)       # objections to the drawing before this one
     repeats: str = ""                 # drawn again as a scene that was refused: how to say so
+    first: Scene | None = None        # as it came, when a source in it was put right since
 
     @property
     def name(self) -> str:
         name = self.scene.name if self.scene else self.raw.get("name") if isinstance(self.raw, dict) else None
         return flat(name, 80) if isinstance(name, str) and name.strip() else f"scene {self.number + 1}"
+
+    @property
+    def forms(self) -> list[Scene]:
+        """The scene, and the same before its sources were put right: a drawing that equals either is this one."""
+        return [s for s in (self.scene, self.first) if s]
 
 
 @dataclass
@@ -257,7 +263,7 @@ def without_twins(first: Proposal, right: Sequence[Idea], mended: Sequence[Idea]
     out: list[Idea] = []
     notes = []
     for idea in mended:
-        twin = next((i for i in (*right, *out) if i.scene == idea.scene), None)
+        twin = next((i for i in (*right, *out) if idea.scene in i.forms), None)
         if twin is None:
             out.append(idea)
             continue

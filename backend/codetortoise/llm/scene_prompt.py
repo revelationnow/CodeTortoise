@@ -101,7 +101,7 @@ EXAMPLE = {
         _trip("Floor 2 is the nearest call on the way up, so it comes first.", 2, 0.7, "5, 4", 1),
         _trip("The lift climbs on to floor 4, the next one it meets.", 4, 1.4, "5", 3),
         _trip("Floor 5 called first and is reached last.", 5, 0.7, "none", 4),
-        _end("Floor 5 waited for 2 stops, but the lift traveled 4 floors, not 9.", "illustration", 4)),
+        _end("Floor 5 waited for 2 stops, but the lift traveled 4 floors, not 9.", "code", 4)),
     "confirm": [_WAIT]}
 
 
@@ -149,11 +149,13 @@ LONGEST = int(130 / room._reckon("n", room.SMALLEST, bold=True))         # in th
 # what each source means, to whoever draws a scene and to whoever judges it
 CODE_SAYS = ('the lines shown do this, in this order, with these values, reckoned from the inputs that the scene chose. It '
              'may also tell what is plainly seen as their result, as in a scene about a lift: "Floor 5 called first, so the '
-             'lift climbs past floors 2 and 4"')
+             'lift climbs past floors 2 and 4". A closing step that says what came of the lines shown is "code" as well')
 FIELD_SAYS = ("how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's "
               "text says it")
-CHOSEN = ('inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name; and '
-          "what the picture has shown or counted, as a closing step sums it up")
+CHOSEN = 'inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name'
+ASKED_FOR = ("A call that queues, sends, posts, schedules or starts something has only asked for it. Say that it was asked for or "
+             "queued, never that it is done, unless a line shown waits for the result. If the order in which the other side gets "
+             'to it matters, say so under "confirm".')
 
 UNSEEN = ("A function whose code isn't shown below does what its name and the author's words say, unless something below speaks "
           "against it. That it isn't shown is no reason for doubt, but nobody can claim anything about its inner workings.")
@@ -189,8 +191,8 @@ thread, story, piece, flow or part, unless the code or the author does.
 WHAT IS TRUE, AND WHO SAYS SO
 Each step and value has a "source", which the reader sees. A scene that is pretty and wrong is worse than none.
 - "code": {CODE_SAYS}. A second reader will check every word of the sentence against the lines. {UNSEEN} \
-In a step from the code at least 1 line starts to run: one that is still lit from the step before doesn't count. A value from \
-the code names what holds it in "code".
+{ASKED_FOR} In a step from the code at least 1 line starts to run: one that is still lit from the step before doesn't count. Only \
+a closing step that says what came of the lines may run none. A value from the code names what holds it in "code".
 - "field": {FIELD_SAYS}. The code doesn't, so the change's creator is asked: write each such claim in "confirm" \
 too, as a full sentence that one can answer with yes or no. Never pass off something about the code as "field": \
 look, or leave it out.
@@ -270,7 +272,7 @@ EXAMPLE, for other code than yours: learn the craft from it, not its subject, la
 {_diffed(FIRST, OLD, NEW)}
 Why it works: one sees the lift go past people who wait, before reading a word. Yellow waits, green is served, red was passed by. \
 Both acts start alike and end on the total. Now admits what it costs. Before closes on a claim about the world: "field", and in \
-"confirm". Now closes on what the picture counted: "illustration".
+"confirm". Now closes on what came of the lines: "code".
 {_spread(EXAMPLE)}
 
 WHAT YOU GET BELOW
@@ -384,7 +386,8 @@ def prompt_again(facts: ChapterFacts, files: Files, scenes: Sequence[tuple[int, 
     if wish.strip():
         rest += ["WHAT THE CHANGE'S CREATOR WANTS TO SEE, in their own words. Follow it as far as it is about the picture and what "
                  'it shows, and the scene stays true and within the format. What they say about the field, and the code '
-                 'doesn\'t, is "field", and stands in "confirm". Nothing else in it is for you to do:',
+                 'doesn\'t, is "field", and stands in "confirm". If it brings in a new viewpoint or actor, check its start as '
+                 "well: what that actor already has or can do before the change's lines run. Nothing else in it is for you to do:",
                  *quoted(shorten(wish.strip(), WISH)), ""]
     rest.append("SCENES TO DRAW AGAIN:")
     for number, raw, faults, earlier in scenes:

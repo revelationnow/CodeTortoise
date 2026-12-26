@@ -303,6 +303,16 @@ def test_a_wish_reaches_the_model_as_data():
     assert '"name":"One"' in sent_back(llm.prompts[0]) and "What is wrong with scene" not in sent_back(llm.prompts[0])
 
 
+def test_a_wish_for_another_viewpoint_has_its_start_checked():
+    one = Scene.model_validate(idea("One"))
+    llm = scripted(again((0, idea("1st"))), again((0, idea("1st"))))
+    redraw(Asker(llm), lift(), one, "Show a person who waits.")
+    redraw(Asker(llm), lift(), one, objections=["Now, step 3: that is false."])
+    said = "what that actor already has or can do before the change's lines run"
+    assert said in llm.prompts[0]
+    assert said not in llm.prompts[1]                                         # no wish, no new viewpoint
+
+
 def test_objections_alone_ask_for_a_redraw():
     llm = scripted(again((0, idea("1st"))))
     scene, _, notes = redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), objections=["Now, step 3: that is\nfalse."])
@@ -359,7 +369,7 @@ def test_the_example_keeps_its_own_rules():
             if step["source"] == "field":                                  # nothing about the code or the picture in it
                 assert step["text"] in EXAMPLE["confirm"]
     closing = [act["steps"][-1]["source"] for act in (EXAMPLE["before"], EXAMPLE["now"])]
-    assert sorted(closing) == ["field", "illustration"]
+    assert closing == ["field", "code"]                                    # what came of the lines is told by the code
 
 
 def test_a_look_has_one_meaning_in_the_example():
@@ -399,6 +409,22 @@ def test_the_prompt_allows_what_its_example_does():
     assert "reckoned from the inputs that the scene chose" in ASK
     assert "Floor 5 called first, so the lift climbs past floors 2 and 4" in ASK
     assert "the first step, which may only set the scene, and a closing step from the field" in ASK
+
+
+def test_a_call_that_only_asks_is_not_told_as_done():
+    assert scene_prompt.ASKED_FOR == (
+        "A call that queues, sends, posts, schedules or starts something has only asked for it. Say that it was asked for or "
+        "queued, never that it is done, unless a line shown waits for the result. If the order in which the other side gets to "
+        'it matters, say so under "confirm".')
+    assert scene_prompt.ASKED_FOR in ASK and scene_prompt.ASKED_FOR in scene_prompt.AGAIN
+
+
+def test_what_came_of_the_lines_is_no_illustration():
+    assert scene_prompt.CHOSEN.endswith('a variable\'s first value, which keeps its "code" name')
+    assert 'A closing step that says what came of the lines shown is "code" as well' in scene_prompt.CODE_SAYS
+    for text in (ASK, scene_prompt.AGAIN):
+        assert "what the picture has shown or counted" not in text and "what the picture counted" not in text
+        assert scene_prompt.CODE_SAYS in text and scene_prompt.CHOSEN in text
 
 
 def test_a_check_that_the_change_repairs_may_stand_in_the_way():
