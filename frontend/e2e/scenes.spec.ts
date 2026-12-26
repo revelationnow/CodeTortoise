@@ -357,7 +357,7 @@ for (const width of WIDTHS) test(`a change to be judged shows its text, scenes, 
   await open(page, info, trial());
   const [first, second] = [page.locator("article").first(), page.locator("article").nth(1)];
   await expect(first.getByRole("heading", { level: 2 })).toHaveText("lift: </script><b>go on</b>");
-  await expect(first.getByRole("link")).toHaveAttribute("href", "https://example.com/1");
+  await expect(first.getByRole("link", { name: "the change itself" })).toHaveAttribute("href", "https://example.com/1");
   await expect(first.locator("blockquote")).toContainText("It <i>stopped</i>.");
   await expect(first.getByText("The end.")).toBeHidden();
   await first.getByText("The rest of the message").click();
@@ -381,19 +381,66 @@ test("answers are kept and copied as text, also where the clipboard can't be use
   await page.reload();
   await expect(first.getByRole("radio", { name: "Same" })).toBeChecked();
   await expect(page.locator("article").nth(1).getByRole("radio", { checked: true })).toHaveCount(0);
-  await expect(page.getByText("1 of 2 answered. They are kept in this browser.")).toBeVisible();
+  await expect(page.getByText("1 of 1 answered. They are kept in this browser.")).toBeVisible();
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const copy = page.getByRole("button", { name: "Copy all answers" });
   await copy.click();
   await expect(page.getByRole("status").last()).toHaveText("Copied.");
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain(text);
-  expect(copied).toContain("a-2: lift: a word\nClearer than the text? not answered");
+  expect(copied).toContain("a-2: lift: a word\nClearer than the text? no scene");
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("no")); });
   await copy.click();
   const box = page.getByLabel("All answers as text");
   await expect(box).toHaveValue(copied);
   await expect(box).toBeFocused();
+});
+
+for (const width of WIDTHS) test(`a list of the changes leads to each and back, with its answer, at ${width}`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const data = trial(), [one, none] = data.items;
+  data.items = [one, none, { ...one, id: "a-3", shown: "s3", heading: `lift: ${"doors_that_close_".repeat(8)}` }];
+  await open(page, info, data);
+  const list = page.getByRole("navigation", { name: "The changes" }), links = list.getByRole("link");
+  await expect(list).toContainText("0 of 2 answered");
+  await expect(links).toHaveText(["lift: </script><b>go on</b>", "lift: a word no scene", /^lift: doors_that_close_.*_$/]);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  // by keyboard alone: to the last change, on to what stands in it, and back
+  const third = page.locator("article").nth(2), title = third.getByRole("heading", { level: 2 });
+  await links.nth(2).focus();
+  await page.keyboard.press("Enter");
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(third.getByRole("link", { name: "the change itself" })).toBeFocused();
+  await third.getByRole("radio", { name: "No" }).check();
+  await third.getByRole("link", { name: "Back to the list" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("heading", { name: "The changes" })).toBeFocused();
+  await expect(links.first()).toBeInViewport();
+  await expect(links.nth(2)).toHaveText(/_ No$/);
+  await expect(list).toContainText("1 of 2 answered");
+  await page.keyboard.press("Tab");
+  await expect(links.first()).toBeFocused();
+  await expect(page.getByRole("link", { name: "Back to the list" })).toHaveCount(3);
+});
+
+test("a page that asks for no answers has no list", async ({ page }, info) => {
+  await show(page, info, samples());
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.getByText("Back to the list")).toHaveCount(0);
+});
+
+test("code stands at the edge, its tabs four wide, stacked and side by side", async ({ page }, info) => {
+  const d = drawing(read("rebase-graph"));
+  await show(page, info, [{ ...d, rows: d.rows.map((r) => ({ ...r, text: r.text.trim() && `\t\t${r.text}` })) }]);
+  const code = page.locator(".sc-line code");
+  for (const how of ["Stacked", "Side by side"]) {
+    await press(page.locator("article"), how);
+    const shown = (await code.allTextContents()).filter((t) => t.trim());
+    expect(shown.some((t) => /^\S/.test(t)) && shown.every((t) => !t.startsWith("\t")), how).toBe(true);
+    expect(await code.first().evaluate((e) => getComputedStyle(e).tabSize)).toBe("4");
+  }
 });
 
 test("the first real paragraph of a message is in sight, and code in it is code", async ({ page }, info) => {

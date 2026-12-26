@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { load, save } from "../board/prefs";
 import baseStyles from "../styles.css?inline";
 import { useTheme } from "../theme";
-import { type Answer, answered, type Answers, asText, CHOICES, readAnswers } from "./answers";
+import { type Answer, type Answers, type Asked, asText, CHOICES, countOf, readAnswers } from "./answers";
 import type { Row, Scene } from "./scene";
 import { ScenePlayer, SceneStill, type Side } from "./ScenePlayer";
 import sceneStyles from "./scenes.css?inline";
@@ -48,14 +48,34 @@ function Page({ data }: { data: Data }) {
     setAnswers(all);
     save(KEPT + key, all);
   };
+  const asked = data.items.map((i): Asked => ({ id: i.id ?? "", key: under(i), heading: i.heading, none: !i.scenes.length }));
   return (
     <main className="sc-page">
       <h1>{data.title}</h1>
       {data.about?.map((p, n) => <p key={n} className="sc-about">{p}</p>)}
-      {data.items.map((item, n) => <Chapter key={n} item={item} answer={key && item.id ? answers[under(item)] ?? {} : null} onAnswer={(a) => answer(under(item), a)} />)}
-      {key && <Copy text={asText(data.title, data.items.map((i) => ({ id: i.id ?? "", key: under(i), heading: i.heading })), answers)}
-        kept={readAnswers(load<unknown>(KEPT + key, {}))} answers={answers} count={`${answered(data.items.map(under), answers)} of ${data.items.length} answered`} />}
+      {key && <Contents items={asked} answers={answers} />}
+      {data.items.map((item, n) => <Chapter key={n} at={key ? placeOf(n) : undefined} item={item} answer={key && item.id ? answers[under(item)] ?? {} : null} onAnswer={(a) => answer(under(item), a)} />)}
+      {key && <Copy text={asText(data.title, asked, answers)}
+        kept={readAnswers(load<unknown>(KEPT + key, {}))} answers={answers} count={countOf(asked, answers)} />}
     </main>
+  );
+}
+
+const LIST = "changes", placeOf = (n: number) => `change-${n + 1}`;       // where the links lead
+
+/** What the page holds, with the answers given so far. A link leads to a heading, which takes the focus along. */
+function Contents({ items, answers }: { items: Asked[]; answers: Answers }) {
+  return (
+    <nav aria-labelledby={LIST}>
+      <h2 id={LIST} tabIndex={-1}>The changes</h2>
+      <p>{countOf(items, answers)}</p>
+      <ul role="list">
+        {items.map(({ key, heading, none }, n) => (
+          <li key={n}><a href={`#${placeOf(n)}`}><span>{heading}</span>
+            {none ? <>{" "}<small>no scene</small></> : answers[key]?.clearer && <>{" "}<b>{answers[key].clearer}</b></>}</a></li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -78,7 +98,7 @@ function Message({ all }: { all: Words[] }) {
   );
 }
 
-function Chapter({ item, answer, onAnswer }: { item: Item; answer: Answer | null; onAnswer: (a: Answer) => void }) {
+function Chapter({ item, at, answer, onAnswer }: { item: Item; at?: string; answer: Answer | null; onAnswer: (a: Answer) => void }) {
   const [open, setOpen] = useState(() => Math.max(0, item.scenes.findIndex((s) => s.marked)));
   const drawing = item.scenes[open], heading = useRef<HTMLHeadingElement>(null), chosen = useRef(false);
   useEffect(() => {                              // the one opened takes the place of the one above, which may be out of sight
@@ -90,7 +110,7 @@ function Chapter({ item, answer, onAnswer }: { item: Item; answer: Answer | null
   const { left = [], more = [] } = item;
   return (
     <article>
-      <h2>{item.heading}</h2>
+      <h2 id={at} tabIndex={at ? -1 : undefined}>{item.heading}</h2>
       {item.link && <p className="sc-from">{item.project}, <a href={item.link} target="_blank" rel="noreferrer">the change itself</a></p>}
       {item.mark && <p className="sc-from">{item.mark}</p>}
       {item.status && <p className="sc-status">{item.status}</p>}
@@ -130,6 +150,7 @@ function Chapter({ item, answer, onAnswer }: { item: Item; answer: Answer | null
       {item.wishes?.map((w, n) => <Redrawn key={n} {...w} />)}
       {[[left, `Left out: ${left.length} ${left.length === 1 ? "scene" : "scenes"}`] as const, [more, "Notes from making these"] as const].map(([all, name]) =>
         all.length > 0 && <details key={name}><summary>{name}</summary><ul>{all.map((t, n) => <li key={n}><Coded text={t} /></li>)}</ul></details>)}
+      {at && <p className="sc-back"><a href={`#${LIST}`}>Back to the list</a></p>}
     </article>
   );
 }

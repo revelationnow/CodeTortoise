@@ -590,6 +590,12 @@ def test_an_answer_belongs_to_the_scenes_that_were_shown(lab):
     assert now[0] != first[0] and now[1] == first[1]
 
 
+def test_the_page_says_what_was_checked_and_what_was_not():
+    said = " ".join(trial.ABOUT)
+    assert "second AI call checked each scene against the code" in said and "usual analysis" in said
+    assert "no checks" not in said
+
+
 def test_a_wish_without_a_drawing_leaves_the_answer(lab):
     lab(scripted()[0])
     first = lab.data()["items"][0]["shown"]

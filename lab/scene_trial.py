@@ -915,7 +915,8 @@ ABOUT = ["Bug fixes from public projects, each explained in words and in animate
          "The texts and scenes were made by AI{by} from public code. The projects have not reviewed them.",
          "The AI was given each author's message, the changed functions, and functions in the same files that call them or are "
          f"called by them. Of a function longer than {WHOLE} lines it was given {WHOLE} at most, those round the changes. "
-         "It was not told of effects on other files, and no checks were run."]
+         "A second AI call checked each scene against the code. Where that could not be done, the change says so.",
+         "CodeTortoise's usual analysis of effects on other files was not run, so the AI was not told of any."]
 
 
 def page_data(title: str, items: list[dict], about: Iterable[str] = (), key: str = "") -> dict:

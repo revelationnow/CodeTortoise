@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { type Act, at, length, running, type Scene, starts, upTo, values } from "./scene";
+import { type Act, at, length, outdented, running, type Scene, starts, upTo, values } from "./scene";
 import type { Sample } from "./samples";
 
 const samples = Object.entries(import.meta.glob<Sample>("./samples/*.json", { eager: true, import: "default" }))
@@ -92,4 +92,18 @@ test("a value stands, with its source, since the moment it changed", () => {
   expect(tip(1)).toEqual({ actor: "", name: "tip", value: "C", source: "illustration", since: 0 });
   expect(tip(5)).toMatchObject({ value: "X′", source: "code" });
   expect(tip(5)!.since).toBeCloseTo(3.65);
+});
+
+describe("the indentation all rows share is left out", () => {
+  const cases: [string, string[], string[]][] = [
+    ["tabs", ["\t\tif (a)", "\t\t\tb();", "\t\tc();"], ["if (a)", "    b();", "c();"]],
+    ["spaces", ["    if (a)", "      b();"], ["if (a)", "  b();"]],
+    ["blank rows don't count", ["\t\ta();", "", "  ", "\t\tb();"], ["a();", "", "", "b();"]],
+    ["tabs with a few spaces after or before", ["\ta();", "  \tb();", "\t  c();"], ["a();", "b();", "  c();"]],
+    ["four spaces beside tabs mean that a tab stands for eight", ["    while (a) {", "\tb();", "\t    c();", "\t\td();"], ["while (a) {", "    b();", "        c();", "            d();"]],
+    ["a row at the edge keeps all as it is", ["int f()", "{", "\ta();", "}"], ["int f()", "{", "    a();", "}"]],
+    ["what stands within a row stays", ["\ta;\t/* b */  "], ["a;\t/* b */  "]],
+    ["none", [], []], ["only blank rows", ["\t", ""], ["", ""]],
+  ];
+  test.each(cases)("%s", (_, rows, shown) => expect(outdented(rows)).toEqual(shown));
 });

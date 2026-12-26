@@ -18,6 +18,22 @@ export interface Scene { name: string; pitch: string; layout: Layout; code: Exce
 /** A row of the diff shown (backend scenes/check.py): a line's numbers in the two files, null where it isn't in one. */
 export interface Row { excerpt: number; old: number | null; new: number | null; text: string }
 
+/** Rows of code without the indentation they all share, so that a narrow page has room for the code. Tabs and spaces are
+ * measured alike, and blank rows have no say. Only for showing: a scene's lines and checks go by the rows as they are.
+ * A tab is four wide, as in scenes.css. Where four spaces stand beside tabs a tab was meant to be eight: at four, what is
+ * inside a loop would stand level with it. */
+export function outdented(texts: string[]): string[] {
+  const code = texts.filter((text) => text.trim()), tab = code.some((text) => /^\s* {4}/.test(text)) ? 8 : 4;
+  const all = texts.map((text) => {
+    const rest = text.trimStart();
+    let wide = 0;
+    for (const c of text.slice(0, text.length - rest.length)) wide += c === "\t" ? tab - (wide % tab) : 1;
+    return { rest, wide };
+  });
+  const shared = Math.min(...all.filter((r) => r.rest).map((r) => r.wide));
+  return all.map(({ rest, wide }) => rest && " ".repeat(wide - shared) + rest);
+}
+
 export const SOURCE: Record<Source, string> =
   { code: "From the code", field: "From the field", creator: "From the creator", illustration: "Illustration" };
 

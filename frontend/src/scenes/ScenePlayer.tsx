@@ -5,7 +5,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { load, save } from "../board/prefs";
 import { place, planOf, type Plan, type Shape } from "./layout";
 import { LINE, reckon } from "./words";
-import { type Act, at, type Layout, length, NEAR, type Row, running, runs, type Scene, SOURCE, starts, stepAt, upTo, values } from "./scene";
+import { type Act, at, type Layout, length, NEAR, outdented, type Row, running, runs, type Scene, SOURCE, starts, stepAt, upTo, values } from "./scene";
 
 export type Side = "before" | "now";
 type View = Side | "both";
@@ -283,6 +283,11 @@ function Code({ scene, rows, shown, both, toLine }: { scene: Scene; rows: Row[];
   const ever = useMemo(() => new Set((["before", "now"] as const).flatMap((side) =>
     scene[side] ? runs(scene[side]).map((r) => `${side} ${r.excerpt ?? 0} ${r.line}`) : [])), [scene]);
 
+  const excerpts = useMemo(() => scene.code.map((_, n) => {
+    const own = rows.filter((r) => r.excerpt === n), texts = outdented(own.map((r) => r.text));
+    return own.map((r, i) => ({ ...r, text: texts[i] }));
+  }), [scene, rows]);
+
   const line = (row: Row | undefined, key: string, side?: Side) => {
     if (!row) return <span className="sc-line sc-gap" key={key} />;
     const number = (s: Side) => (s === "now" ? row.new : row.old);
@@ -308,7 +313,7 @@ function Code({ scene, rows, shown, both, toLine }: { scene: Scene; rows: Row[];
         <button type="button" aria-pressed={split} onClick={() => choose(true)}>Side by side</button>
       </span>
       {scene.code.map(({ path }, n) => {
-        const own = rows.filter((r) => r.excerpt === n);
+        const own = excerpts[n];
         return (
           <div key={n}>
             {path !== scene.code[n - 1]?.path && <h3>{path}</h3>}

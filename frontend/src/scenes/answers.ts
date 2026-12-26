@@ -11,13 +11,20 @@ export function readAnswers(kept: unknown): Answers {
     ...(CHOICES.includes(a.clearer) && { clearer: a.clearer }), ...(typeof a.note === "string" && { note: a.note }) }]] : [])));
 }
 
-export const answered = (keys: string[], answers: Answers) => keys.filter((key) => answers[key]?.clearer).length;
+/** What is asked about. `key`: what its answer is kept under. `none`: it has no scene, so that there is nothing to judge. */
+export interface Asked { id: string; key: string; heading: string; none?: boolean }
 
-/** All answers as text, those not given too, so that none is missed. `key`: what an answer is kept under. */
-export function asText(title: string, items: { id: string; key: string; heading: string }[], answers: Answers): string {
-  const each = items.map(({ id, key, heading }) => {
+const counts = (items: Asked[], answers: Answers) => {
+  const asked = items.filter((i) => !i.none);
+  return `${asked.filter((i) => answers[i.key]?.clearer).length} of ${asked.length}`;
+};
+export const countOf = (items: Asked[], answers: Answers) => `${counts(items, answers)} answered`;
+
+/** All answers as text, those not given too, so that none is missed. */
+export function asText(title: string, items: Asked[], answers: Answers): string {
+  const each = items.map(({ id, key, heading, none }) => {
     const note = answers[key]?.note?.trim();
-    return `${id}: ${heading}\nClearer than the text? ${answers[key]?.clearer ?? "not answered"}${note ? `\nNote: ${note}` : ""}`;
+    return `${id}: ${heading}\nClearer than the text? ${answers[key]?.clearer ?? (none ? "no scene" : "not answered")}${note ? `\nNote: ${note}` : ""}`;
   });
-  return `${title}: answers (${answered(items.map((i) => i.key), answers)} of ${items.length})\n\n${each.join("\n\n")}\n`;
+  return `${title}: answers (${counts(items, answers)})\n\n${each.join("\n\n")}\n`;
 }
