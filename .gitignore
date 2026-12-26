@@ -11,6 +11,8 @@ frontend/node_modules
 *.tsbuildinfo
 frontend/test-results/
 frontend/playwright-report/
+# the page of animated scenes (vite.scenes.config.ts)
+frontend/dist-scenes/
 # built SPA (produced by `npm run build` in frontend/)
 backend/codetortoise/web/static/
 

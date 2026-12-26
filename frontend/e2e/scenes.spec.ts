@@ -1,0 +1,283 @@
+// @ts-expect-error: nothing here has types for node
+import { execFileSync } from "node:child_process";
+// @ts-expect-error: nothing here has types for node
+import { readFileSync, writeFileSync } from "node:fs";
+import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { rowsOf, type Sample, SAMPLES } from "../src/scenes/samples";
+import type { Row, Scene, Thing } from "../src/scenes/scene";
+import { sideways, test } from "./helpers";
+
+/** The page of animated scenes by itself (spec 2026-12-25-animated-scenes §6): no server, only a file with its data. */
+
+const WIDTHS = [390, 1280];
+const read = (name: string): Sample => JSON.parse(readFileSync(new URL(`../src/scenes/samples/${name}.json`, import.meta.url), "utf8"));
+const drawing = (sample: Sample, marked = true) => ({ scene: sample.scene, rows: rowsOf(sample), notes: [] as string[], marked });
+type Drawing = { scene: Scene; rows: Row[]; notes: string[]; marked: boolean };
+declare global { interface Window { sceneStill(item: number, scene: number, act: string, step: number): void } }
+const errors = new WeakMap<Page, string[]>();
+
+test.beforeAll(() => { execFileSync("npx", ["vite", "build", "--config", "vite.scenes.config.ts"], { stdio: "pipe" }); });
+test.beforeEach(({ page }) => {
+  const said: string[] = [];
+  errors.set(page, said);
+  page.on("pageerror", (e) => said.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") said.push(m.text()); });
+});
+test.afterEach(({ page }) => expect(errors.get(page)).toEqual([]));
+
+/** Opens a page of one item for each drawing, or of one with all of them. */
+async function show(page: Page, info: TestInfo, drawings: Drawing[], { title = "Six samples", together = false } = {}) {
+  const items = together ? [drawings] : drawings.map((d) => [d]);
+  const data = JSON.stringify({ title, items: items.map((scenes) => ({ heading: scenes[0].scene.name, paragraphs: ["What it does."], scenes })) });
+  const script = new URL("../dist-scenes/scenes.js", import.meta.url).href, file = info.outputPath("page.html");
+  writeFileSync(file, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body>
+    <script type="application/json" id="data">${data.replaceAll("<", "\\u003c")}</script><script src="${script}"></script></body></html>`);
+  await page.goto(`file://${file}`);
+}
+const samples = () => SAMPLES.map((n) => drawing(read(n)));
+const player = (page: Page, sample: string) => page.locator("article").nth(SAMPLES.indexOf(sample));
+const press = (p: Locator, name: string) => p.getByRole("button", { name, exact: true }).click();
+/** Goes to a moment as a finger on the slider does. */
+const seek = (p: Locator, t: number) => p.getByRole("slider").fill(String(t));
+const lit = (p: Locator) => p.locator(".line.on code").allTextContents();
+const hot = (p: Locator) => p.locator(".stage .hot").evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.id).sort());
+const value = async (p: Locator, name: string) => (await p.getByRole("row", { name }).getByRole("cell").first().textContent())!;
+
+/** Words that stick out of their box, their area or the stage, as this browser draws them. A line's box is a little higher
+ * than its letters, so up and down two units of the stage are let through. */
+const sticking = (page: Page) => page.locator(".stage").evaluateAll((stages) => stages.flatMap((stage) => {
+  const out: string[] = [], all = stage.getBoundingClientRect(), high = (2 * all.width) / 400;
+  for (const text of stage.querySelectorAll("text")) {
+    const box = text.parentElement!.querySelector("rect"), a = text.getBoundingClientRect(), b = box && +box.getAttribute("width")! ? box.getBoundingClientRect() : all;
+    if (a.width && (a.left < b.left - 1 || a.right > b.right + 1 || a.top < b.top - high || a.bottom > b.bottom + high)) out.push(text.textContent!);
+  }
+  return out;
+}));
+
+for (const width of WIDTHS) test.describe(`${width} px wide`, () => {
+  test.use({ viewport: { width, height: 900 } });
+
+  test("the six samples are there, still, and nothing is too wide", async ({ page }, info) => {
+    await show(page, info, samples());
+    await expect(page).toHaveTitle("Six samples");
+    await expect(page.locator(".player .stage")).toHaveCount(6);
+    await page.waitForTimeout(300);
+    for (const slider of await page.getByRole("slider").all()) await expect(slider).toHaveValue("0");
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+    for (const p of await page.locator("article").all()) { await press(p, "Side by side"); await press(p, "Both"); await press(p, "Pause"); }
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+  });
+
+  test("play, pause, steps, seek, speed and version", async ({ page }, info) => {
+    await show(page, info, samples());
+    const p = player(page, "rebase-graph"), slider = p.getByRole("slider"), at = async () => Number(await slider.inputValue());
+    await press(p, "Play");
+    await expect.poll(at).toBeGreaterThan(0.2);
+    await press(p, "Pause");
+    const stopped = await at();
+    await page.waitForTimeout(200);
+    expect(await at()).toBe(stopped);
+    await press(p, "Next step");
+    expect(await at()).toBeCloseTo(2.6);
+    await expect(p.locator(".told")).toContainText("Step 2 of 5. From the code");
+    await press(p, "Next step");
+    await press(p, "Back a step");
+    expect(await at()).toBeCloseTo(2.6);
+    await press(p, "Speed: normal");
+    await expect(p.getByRole("button", { name: "Speed: half" })).toBeVisible();
+    // Before plays on into Now
+    await seek(p, 12.9);
+    await press(p, "Play");
+    await expect(p.getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
+    await press(p, "Pause");
+    expect(await at()).toBeLessThan(5);
+    // Now stops at its end
+    await seek(p, 16.9);
+    await press(p, "Play");
+    await press(p, "Play again");
+    await expect.poll(at).toBeLessThan(5);
+    await press(p, "Both");
+    await expect(p.locator(".stage")).toHaveCount(2);
+  });
+
+  // [act, moment, lit lines, yellow things, a value and what it says with its source]
+  const MOMENTS: Record<string, [string, number, string[], string[], string, string][]> = {
+    "rebase-graph": [["Before", 3, ["    id = copy_commit(c[i], tip);"], ["X2"], "tip", "CIllustration"], ["Before", 4.3, ["    branch_set(b, id);"], ["topic"], "topic, on disk", "ZFrom the field"],
+      ["Now", 14.5, ["branch_set(b, tip);"], ["topic"], "tip", "Z′From the code"]],
+    "rebase-disk": [["Before", 4.2, ["    branch_set(b, id);"], ["write"], "id", "X′From the code"], ["Before", 9, [], [], "tip", "lostFrom the field"], ["Now", 3, ["    id = copy_commit(c[i], tip);"], ["X2"], "i", "0From the code"]],
+    "rebase-fetch": [["Before", 2, ["    id = copy_commit(c[i], tip);"], ["copy-x"], "i", "0From the code"], ["Before", 12, ["    branch_set(b, id);"], [], "id", "Z′From the code"], ["Now", 5, ["    id = copy_commit(c[i], tip);"], ["copy-y"], "tip", "X′From the code"]],
+    "radio-lanes": [["Before", 1.5, ["tx_start(p);"], ["a-data-1", "b-data-1"], "channel", "A and B at onceFrom the field"], ["Before", 2.9, ["wait_slots(FIXED_GAP);"], [], "A: tries", "1From the code"],
+      ["Now", 4.5, ["wait_slots(random_below(win));", "tx_start(p);"], ["a-data-2", "b-wait-1"], "channel", "A sendsFrom the field"]],
+    "radio-packet": [["Before", 1.8, ["tx_start(p);"], ["packet"], "packet", "on the airFrom the field"], ["Before", 4, ["wait_slots(FIXED_GAP);"], ["packet"], "tries", "1From the code"], ["Now", 4, ["win = min(win * 2, WIN_MAX);"], [], "win", "8 slotsFrom the code"]],
+    "radio-busy": [["Before", 5, ["wait_slots(FIXED_GAP);"], [], "stations", "20Illustration"], ["Now", 4, ["win = min(win * 2, WIN_MAX);"], [], "win, after 1 loss", "8 slotsFrom the code"], ["Now", 12, ["wait_slots(random_below(win));"], [], "win, after 2 losses", "16 slotsFrom the code"]],
+  };
+
+  test("the lit line, its thing and the values at three moments of each sample", async ({ page }, info) => {
+    await show(page, info, samples());
+    const said: Record<string, unknown> = {}, wanted: Record<string, unknown> = {};
+    for (const [name, moments] of Object.entries(MOMENTS)) for (const [act, t, lines, things, of, says] of moments) {
+      const p = player(page, name), key = `${name}, ${act}, ${t}`;
+      await press(p, act);
+      await seek(p, t);
+      said[key] = [await lit(p), await hot(p), await value(p, of)];
+      wanted[key] = [lines, things, says];
+    }
+    expect(said).toEqual(wanted);
+    await expect(player(page, "rebase-graph")).toContainText("Worked out from the code, not recorded from a run");
+  });
+
+  test("a lit line carries its actors, and a new value stands out for a moment", async ({ page }, info) => {
+    await show(page, info, samples());
+    const p = player(page, "radio-lanes");
+    await seek(p, 1.5);
+    await expect(p.locator(".line.on b")).toHaveText("A, B");
+    await expect(p.locator("td.fresh")).toHaveText("A and B at onceFrom the field");
+    await seek(p, 2.55);
+    await expect(p.locator("td.fresh")).toHaveCount(0);
+  });
+
+  test("a line goes to its moment, in the other act too", async ({ page }, info) => {
+    await show(page, info, samples());
+    const p = player(page, "rebase-graph"), line = (code: string) => p.locator(".line", { hasText: code });
+    await line("branch_set(b, id);").click();
+    expect(await lit(p)).toEqual(["    branch_set(b, id);"]);
+    expect(await hot(p)).toEqual(["topic"]);
+    const first = await p.getByRole("slider").inputValue();
+    await line("branch_set(b, id);").click();                          // the next time it runs
+    expect(Number(await p.getByRole("slider").inputValue())).toBeGreaterThan(Number(first));
+    await line("branch_set(b, tip);").click();                         // only Now has it
+    await expect(p.getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect(await lit(p)).toEqual(["branch_set(b, tip);"]);
+    await press(p, "Side by side");
+    await p.locator(".split > .line:nth-child(odd)", { hasText: "id = copy_commit" }).click();
+    await expect(p.getByRole("button", { name: "Before", exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect(await lit(p)).toEqual(["    id = copy_commit(c[i], tip);"]);
+  });
+
+  test("words stay inside their boxes at the end of every step", async ({ page }, info) => {
+    const things = (n: number, one: (i: number) => Omit<Thing, "id">): Thing[] => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, ...one(i) }));
+    const made = (layout: Scene["layout"], all: Thing[]): Drawing => ({ rows: [], notes: [], marked: true, scene: { name: "Made", pitch: "At the limits.", layout, code: [], before: null,
+      now: { things: all, steps: [{ text: "It stands.", takes: 1, source: "field" }] }, confirm: ["Yes."] } });
+    const slots = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, name: "configuration_of_the_receiver", col: i }));
+    const drawings = [...samples(),
+      made({ kind: "graph" }, things(40, (i) => ({ kind: i % 3 ? "box" : "dot", label: i % 3 ? "WWWWWWWWWWWWWW" : "WWWW", at: `${i % 8},${Math.floor(i / 8)}` }))),
+      made({ kind: "places", slots }, things(32, (i) => ({ kind: i < 16 ? "box" : "label", label: i < 16 ? "configuration_" : "a label that says forty characters, yes!", at: `s${i % 8}` }))),
+      made({ kind: "lanes", slots }, things(8, (i) => ({ kind: "label", label: "WWWWWWWWWW WWWWWWWWWW WWWWWWWWWW WWWWWWWW", at: `s${i}` }))),
+      made({ kind: "grid", cells: 60 }, things(60, (i) => ({ kind: "box", label: "configuration_", at: `${i}` })))];
+    await show(page, info, drawings);
+    expect(await sticking(page)).toEqual([]);
+    for (const [item, d] of drawings.entries()) for (const act of ["before", "now"] as const) for (let step = 0; step < (d.scene[act]?.steps.length ?? 0); step++) {
+      await page.evaluate(([i, a, s]) => window.sceneStill(i, 0, a, s), [item, act, step] as const);
+      expect(await sticking(page), `${d.scene.name}, ${act}, step ${step}`).toEqual([]);
+    }
+  });
+});
+
+test("Side by side is kept after a reload", async ({ page }, info) => {
+  await show(page, info, [drawing(read("rebase-graph"))]);
+  await press(page.locator("article"), "Side by side");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Side by side" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".lines.split")).toBeVisible();
+});
+
+test("a scene without Before shows no Before or Both", async ({ page }, info) => {
+  const d = drawing(read("rebase-graph"));
+  await show(page, info, [{ ...d, scene: { ...d.scene, before: null }, rows: d.rows.filter((r) => r.new).map((r) => ({ ...r, old: null })) }]);
+  await expect(page.locator(".side-name").first()).toHaveText("Now");
+  for (const name of ["Before", "Both"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  await press(page.locator("article"), "Play");
+  await expect.poll(async () => Number(await page.getByRole("slider").inputValue())).toBeGreaterThan(0.1);
+});
+
+test("markup in code, labels and sentences is shown as text", async ({ page }, info) => {
+  const bad = "</script><script>window.hacked=1</script><img src=x onerror=window.hacked=1>", d = drawing(read("rebase-graph"));
+  d.scene.now.things[0].label = "";
+  d.scene.before!.things.find((t) => t.id === "main")!.label = "<script>";
+  d.scene.before!.steps[0].text = d.scene.name = d.scene.confirm[0] = bad;
+  d.scene.before!.steps[0].values![0].value = bad;
+  d.rows[0].text = bad;
+  d.notes.push(bad);
+  await show(page, info, [d], { title: bad });
+  await expect(page.locator("h1")).toHaveText(bad);
+  await expect(page.locator(".told")).toContainText(bad);
+  await expect(page.locator(".line code").first()).toHaveText(bad);
+  await expect(page.locator('.stage [data-id="main"]')).toHaveText("<script>");
+  await expect(page.locator("img")).toHaveCount(0);
+  expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});
+
+test("small previews play by themselves, and opening one shows it in full", async ({ page }, info) => {
+  const scenes = SAMPLES.slice(0, 3).map((n, i) => drawing(read(n), i === 1));
+  await show(page, info, scenes, { together: true });
+  await expect(page.locator(".open > h3").first()).toHaveText(scenes[1].scene.name);          // the marked one
+  const preview = page.locator(".scene.small").first();
+  await preview.scrollIntoViewIfNeeded();
+  const was = await preview.locator("svg").innerHTML();
+  await expect.poll(() => preview.locator("svg").innerHTML(), { timeout: 10_000 }).not.toBe(was);
+  await page.getByRole("button", { name: `Open ${scenes[0].scene.name}` }).click();
+  await expect(page.locator(".open > h3").first()).toHaveText(scenes[0].scene.name);
+});
+
+test("it can be used by keyboard, with the focus in sight", async ({ page }, info) => {
+  await show(page, info, [drawing(read("rebase-graph"))]);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Play" })).toBeFocused();
+  expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe("solid");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".told")).toContainText("Step 2 of 5");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("slider")).toHaveValue("2.85");
+  await page.locator(".line", { hasText: "tip = id;" }).focus();
+  await page.keyboard.press("Enter");
+  expect(await lit(page.locator("article"))).toEqual(["    tip = id;"]);
+  await page.getByText("All steps as a list").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".as-list li")).toHaveCount(10);
+  await expect(page.locator(".as-list li").nth(1)).toHaveText("Rebase copies X onto main, then moves the label straight away. From the code");
+});
+
+test("a still shows the end of a step, before the next one's first moves", async ({ page }, info) => {
+  await show(page, info, [drawing(read("rebase-disk"))]);
+  await page.evaluate(() => window.sceneStill(0, 0, "before", 3));
+  await expect(page.locator("svg")).toHaveCount(1);
+  await expect(page.locator('[data-id="names"]')).toHaveText("points to Y′");
+  await expect(page.locator('[data-id="cut"]')).toHaveAttribute("opacity", "1");
+  expect((await page.locator(".still").boundingBox())!.width).toBe(800);
+  expect(await page.evaluate(() => { try { window.sceneStill(0, 0, "now", 9); return ""; } catch (e) { return String(e); } })).toContain("no step 9");
+});
+
+test.describe("with reduced motion", () => {
+  test.use({ contextOptions: { reducedMotion: "reduce" } });
+
+  test("it goes from the end of one step to that of the next, and previews stand still", async ({ page }, info) => {
+    await show(page, info, SAMPLES.slice(0, 3).map((n, i) => drawing(read(n), i === 0)), { together: true });
+    const previews = () => page.locator(".scene.small svg").evaluateAll((all) => all.map((e) => e.innerHTML)), still = await previews();
+    const p = page.locator(".open"), moved = () => p.locator('[data-id="topic"] rect').getAttribute("x");
+    const first = await moved();
+    await press(p, "Next step");
+    await expect(p.locator(".told")).toContainText("Step 2 of 5");
+    const second = await moved();
+    expect(second).not.toBe(first);                                    // it is there already
+    expect(await lit(p)).toEqual(["for (i = 0; i < n; i++) {"]);          // what runs as the step ends
+    await press(p, "Back a step");
+    expect(await moved()).toBe(first);
+    await press(p, "Next step");
+    // playing is a jump from still to still: only two places, never one between
+    const seen = new Set<string | null>();
+    await press(p, "Play");
+    for (let i = 0; i < 40; i++) { seen.add(await moved()); await page.waitForTimeout(100); }
+    expect(seen.size).toBe(2);
+    expect(await previews()).toEqual(still);
+    await press(p, "Now");
+    await expect(p.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  });
+});
+
+test("the ordinary pages know nothing of it", () => {
+  const files = ["../index.html", "../src/main.tsx", "../src/App.tsx", "../vite.config.ts"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8"));
+  expect(files.join("")).not.toMatch(/scenes/);
+});

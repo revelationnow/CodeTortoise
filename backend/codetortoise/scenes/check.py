@@ -27,8 +27,9 @@ from codetortoise.scenes.model import Act, Excerpt, Layout, Move, Run, Scene, St
 SECONDS, THINGS, VALUES, LINES, ACTORS = 30, 60, 8, 14, 4          # of an act (§3); the values and lines of a scene
 STEPS, CONFIRM = (3, 8), (1, 4)
 COLUMNS, ROWS = 8, 5
-IN_ONE_PLACE = 4
-LABEL = {"box": 14, "dot": 4, "label": 40}
+IN_ONE_PLACE, IN_THE_PANEL, LANES, CELLS = 4, 8, 8, 100            # more could be drawn, but not seen at once
+LABEL = {"box": 14, "dot": 4, "label": 40, "bar": 40}
+NAME = 40                                                          # characters of a slot's, a count's or the panel's name
 _ABOUT = 1e-6                                                      # seconds: what adding decimals may be off by
 
 
@@ -237,6 +238,10 @@ def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Ite
     kind = scene.layout.kind
     if kind == "grid" and scene.layout.cells < 1:
         yield "a grid needs cells: say how many."
+    if kind == "grid" and scene.layout.cells > CELLS:
+        yield f"the grid has {scene.layout.cells} cells. At most {CELLS} fit."
+    if kind == "lanes" and len(scene.layout.slots) > LANES:
+        yield f"it has {len(scene.layout.slots)} lanes. At most {LANES} fit."
     if kind in ("lanes", "places") and not scene.layout.slots:
         yield f"{kind} needs slots, and has none."
     if any(s.id == "panel" for s in scene.layout.slots):
@@ -247,6 +252,18 @@ def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Ite
         for s in scene.layout.slots:
             if not (0 <= s.col < COLUMNS and 0 <= s.row < ROWS):
                 yield f'the place "{s.id}" is off the board: col is 0 to {COLUMNS - 1} and row 0 to {ROWS - 1}.'
+        cells: dict[tuple[int, int], list[str]] = {}
+        for s in scene.layout.slots:
+            cells.setdefault((s.col, s.row), []).append(f'"{s.id}"')
+        for (col, row), here in cells.items():
+            if len(here) > 1:
+                all_ = "both" if len(here) == 2 else "all"
+                yield f"the places {' and '.join(here)} are {all_} at col {col}, row {row}. Give each a cell of its own."
+    names = [(f'the name of "{s.id}"', s.name) for s in scene.layout.slots]
+    names += [(f'the count of "{look}"', name) for look, name in scene.layout.counts.items()]
+    for what, name in [*names, ("the panel's title", scene.layout.panel)]:
+        if len(name) > NAME:
+            yield f"{what} has {len(name)} characters. At most {NAME} fit."
 
 
 def _twice(ids: Iterable[str]) -> list[str]:
@@ -319,6 +336,8 @@ class _ActCheck:
                 yield f'the link "{t.id}" ends at "{end}", which is no box, dot, bar or label of this act.'
         if t.kind != "link" and not _is_slot(t.at, self.scene.layout):
             yield f'"{t.id}" is at "{t.at}", which is no slot. Use {_slots(self.scene.layout)}.'
+        if t.kind == "link" and t.label:
+            yield f'the link "{t.id}" has a label, and a link shows none. Put the words in a label beside it.'
         yield from self._label(t.kind, t.label)
 
     @staticmethod
@@ -338,13 +357,15 @@ class _ActCheck:
                 yield (f'a move of "{m.thing}" ends {m.after + m.takes:g} seconds into the step, '
                        f"which takes {s.takes:g}.")
             kind = self.things[m.thing].kind if m.thing in self.things else ""
-            if m.do == "grow" and kind == "dot":
-                yield f'"{m.thing}" is a dot, which can\'t grow. Only a bar gets longer.'
+            if m.do == "grow" and kind not in ("", "bar"):
+                yield f'"{m.thing}" is a {kind}, which can\'t grow. Only a bar gets longer.'
             if m.do == "go" and kind == "link":
                 yield f'"{m.thing}" is a link, which goes nowhere itself. Move its ends.'
             elif m.do == "go" and not _is_slot(m.to, self.scene.layout):
                 yield f'"{m.thing}" goes to "{m.to}", which is no slot. Use {_slots(self.scene.layout)}.'
-            if m.do == "label":
+            if m.do == "label" and kind == "link":
+                yield f'the link "{m.thing}" gets a label, and a link shows none. Put the words in a label beside it.'
+            elif m.do == "label":
                 yield from self._label(kind, m.to)
         yield from self._overlapping(s.moves)
         for r in s.runs:
@@ -422,8 +443,11 @@ class _ActCheck:
             for end in t.ends or ():
                 if end in now and not now[end].shown:
                     yield (t.id, end), f'the link "{t.id}" is shown, but its end "{end}" isn\'t.'
-            if t.kind != "link" and t.at != "panel":
+            if t.kind != "link":
                 slots.setdefault(t.at, []).append(t)
+        panel = slots.pop("panel", [])
+        if len(panel) > IN_THE_PANEL:
+            yield ("panel",), f"{len(panel)} things rest in the panel at the end. At most {IN_THE_PANEL} fit."
         for at, here in slots.items():
             solid = [t.id for t in here if t.kind in ("box", "dot")]
             if self.scene.layout.kind in ("graph", "grid") and len(solid) > 1:
