@@ -83,7 +83,7 @@ class Proposal:
 
 
 # ------------------------------------------------------------------ the answers
-def _whole_number(v: Any) -> int | None:
+def whole_number(v: Any) -> int | None:
     """2, "2" and 2.0; None for anything else."""
     if isinstance(v, str) and re.fullmatch(r"\s*[0-9]{1,3}\s*", v) or isinstance(v, float) and v.is_integer():
         return int(v)
@@ -92,7 +92,7 @@ def _whole_number(v: Any) -> int | None:
 
 class _Answer(BaseModel):             # a wrong type in any of these costs that value, not the answer
     none_because: Text = ""
-    best: Annotated[int, BeforeValidator(lambda v: _whole_number(v) or 0)] = 0
+    best: Annotated[int, BeforeValidator(lambda v: whole_number(v) or 0)] = 0
     scenes: Annotated[list[Any], BeforeValidator(lambda v: v if isinstance(v, list) else [v] if isinstance(v, dict) else [])] = \
         Field(default_factory=list)
 
@@ -143,7 +143,7 @@ def _unwrapped(entry: Any) -> tuple[int | None, str, Any]:
         return None, "", entry
     changed = entry.get("changed")
     scene = entry["scene"] if "scene" in entry else {k: v for k, v in entry.items() if k not in ("scene_number", "changed")}
-    return _whole_number(entry.get("scene_number")), flat(changed) if isinstance(changed, str) else "", scene
+    return whole_number(entry.get("scene_number")), flat(changed) if isinstance(changed, str) else "", scene
 
 
 def _read(number: int, raw: Any, files: Files, changed: str = "") -> Idea:
@@ -168,10 +168,11 @@ def _no_scene(e: ValidationError) -> Iterator[str]:
 
 
 # ------------------------------------------------------------------ the calls
-def _ask[A: BaseModel](asker: Asker, call: Call[A], text: str) -> tuple[A | None, list[str]]:
-    """The answer to one call, None when there is none, and notes."""
+def ask_once[A: BaseModel](asker: Asker, call: Call[A], text: str,
+                          save: Callable[[str], A | None]) -> tuple[A | None, list[str]]:
+    """The answer to one call, None when there is none, and notes. `save` as in `Asker.once`."""
     try:
-        answer, cut = asker.once(call, text, _saved(call.schema))
+        answer, cut = asker.once(call, text, save)
         return answer, [f"{call.name}: {cut}; only the scenes that stand whole in it are used"] if cut else []
     except Refused as e:
         return None, [f"{call.name}: {asker.stopped or e.reason}"]
@@ -184,7 +185,7 @@ def propose(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LI
     raises."""
     files = files_of(facts)
     call = Call(PURPOSE, facts.batch.id, f"scenes of {facts.batch.id}", "drew scenes", SYSTEM, _Answer)
-    answer, notes = _ask(asker, call, prompt(facts, files, chapter, limit))
+    answer, notes = ask_once(asker, call, prompt(facts, files, chapter, limit), _saved(_Answer))
     if answer is None:
         return Proposal(notes=notes)
     ideas, best = [], answer.best
@@ -212,8 +213,7 @@ def mend(asker: Asker, facts: ChapterFacts, faulty: Sequence[Idea], limit: int =
 
 
 def _again(asker: Asker, facts: ChapterFacts, ideas: Sequence[Idea], wish: str, limit: int) -> tuple[list[Idea], list[str]]:
-    files = files_of(facts)
-    out, notes = _drawn_again(asker, facts, files, ideas, wish, limit)
+    out, notes = drawn_again(asker, facts, ideas, wish, limit)
     back = {i.number: i for i in out}
     for old in ideas:
         new = back.get(old.number)
@@ -223,13 +223,15 @@ def _again(asker: Asker, facts: ChapterFacts, ideas: Sequence[Idea], wish: str, 
     return [i for i in out if not i.faults], notes
 
 
-def _drawn_again(asker: Asker, facts: ChapterFacts, files: Files, ideas: Sequence[Idea], wish: str,
-                 limit: int) -> tuple[list[Idea], list[str]]:
-    """What one call makes of the ideas, right or not, each under its number."""
+def drawn_again(asker: Asker, facts: ChapterFacts, ideas: Sequence[Idea], wish: str = "",
+                limit: int = LIMIT) -> tuple[list[Idea], list[str]]:
+    """What one call makes of the ideas, each under its number and with what code finds wrong with it, and notes on the call.
+    Never raises."""
+    files = files_of(facts)
     call = Call(PURPOSE, f"{facts.batch.id} ({'wish' if wish else 'again'})", f"scenes of {facts.batch.id}, drawn again",
                 "drew scenes again", SYSTEM_AGAIN, _Redrawn)
     text = prompt_again(facts, files, [(i.number, i.raw, i.faults, i.earlier) for i in ideas], wish, limit)
-    answer, notes = _ask(asker, call, text)
+    answer, notes = ask_once(asker, call, text, _saved(_Redrawn))
     numbers = [i.number for i in ideas]
     out: dict[int, Idea] = {}
     for n, entry in enumerate(answer.scenes if answer else []):
@@ -269,9 +271,8 @@ def redraw(asker: Asker, facts: ChapterFacts, scene: Scene, wish: str = "",
            objections: Sequence[str] = ()) -> tuple[Scene | None, str, list[str]]:
     """The scene drawn again as its creator wishes, or without what a judge objects to; what changed, in a sentence; and notes.
     None when it can't be had. One call, and a second when code finds something wrong with what came back. Never raises."""
-    files = files_of(facts)
     old = Idea(0, scene.model_dump(mode="json", exclude_defaults=True), scene, list(objections))
-    out, notes = _drawn_again(asker, facts, files, [old], wish, LIMIT)
+    out, notes = drawn_again(asker, facts, [old], wish)
     if out and out[0].faults:
         changed = out[0].changed
         out[0].earlier = list(objections)

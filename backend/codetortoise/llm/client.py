@@ -4,13 +4,14 @@ It speaks one of three APIs: OpenAI-compatible chat completions ("chat"), the Op
 Anthropic Messages API ("messages"), each at `base_url` plus its path."""
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Literal, TypeVar
 
@@ -133,19 +134,38 @@ class LlmClient:
                     "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()}}
         return None
 
-    def _body(self, system: str, user: str, rf: dict | None, limit: int | None) -> dict:
+    def _content(self, user: str, images: Sequence[str]) -> str | list[dict]:
+        """The user's message: its text alone, or each image (a PNG in base64) with its number, and then the text. Models read
+        images best before the text that asks about them."""
+        if not images:
+            return user
+        words = "input_text" if self.api == "responses" else "text"
+        out = []
+        for n, data in enumerate(images, 1):
+            if self.api == "messages":
+                image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+            elif self.api == "responses":
+                image = {"type": "input_image", "image_url": f"data:image/png;base64,{data}"}
+            else:
+                image = {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}}
+            out += [{"type": words, "text": f"Image {n}:"}, image]
+        return [*out, {"type": words, "text": user}]
+
+    def _body(self, system: str, user: str, rf: dict | None, limit: int | None, images: Sequence[str] = ()) -> dict:
+        content = self._content(user, images)
         if self.api == "messages":
-            body = {"model": self.model, "system": system, "messages": [{"role": "user", "content": user}],
+            body = {"model": self.model, "system": system, "messages": [{"role": "user", "content": content}],
                     "max_tokens": limit or MESSAGES_MAX_TOKENS}
         elif self.api == "responses":
-            body = {"model": self.model, "instructions": system, "input": user}
+            body = {"model": self.model, "instructions": system,
+                    "input": [{"role": "user", "content": content}] if images else user}
             if rf is not None:   # the Responses API takes the json_schema fields flat
                 body["text"] = {"format": rf if rf["type"] == "json_object" else {"type": "json_schema", **rf["json_schema"]}}
             if limit:
                 body["max_output_tokens"] = limit
         else:
             body = {"model": self.model,
-                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]}
             if rf is not None:
                 body["response_format"] = rf
             if limit:
@@ -166,13 +186,15 @@ class LlmClient:
         return self._chat(system, user, schema, self.max_output_tokens)
 
     def _chat(self, system: str, user: str, schema: type[BaseModel] | None, limit: int | None,
-              repair: bool = False, once: bool = False) -> str:
+              repair: bool = False, once: bool = False, images: Sequence[bytes] = ()) -> str:
+        coded = [base64.b64encode(i).decode() for i in images]
+        marks = [f"<image, {len(i)} bytes>" for i in images]           # what the log keeps in their place
         last: Exception | None = None
         attempt = steps = 0                       # a step-down (format, limit field) costs no attempt
         while attempt <= self.retries:
             rf = self._response_format(schema)
-            body = self._body(system, user, rf, limit)
-            rec = self._record(body, repair)
+            body = self._body(system, user, rf, limit, coded)
+            rec = self._record(self._body(system, user, rf, limit, marks) if images else body, repair)
             t0 = time.monotonic()
             try:
                 r = self._http.post(_PATHS[self.api], json=body)
@@ -184,8 +206,11 @@ class LlmClient:
                     # the model may have written its reply, and is paid for it
                     raise LlmError("no reply in time" if isinstance(e, httpx.ReadTimeout) else "the connection was lost") from e
             else:
+                said = r.text                         # a server may send back what it refuses
+                for data, mark in zip(coded, marks, strict=True):
+                    said = said.replace(data, mark)
                 if rec is not None:
-                    rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), status=r.status_code, response=r.text)
+                    rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), status=r.status_code, response=said)
                 if (r.status_code == 400 and self.api == "chat" and limit and steps < 3
                         and self._learned["limit_param"] == "max_tokens"
                         and "max_tokens" in r.text and "max_completion_tokens" in r.text):
@@ -200,9 +225,9 @@ class LlmClient:
                     continue
                 if r.status_code < 500 and r.status_code != 429:
                     if r.status_code == 400 and limit and limit > (self._own or DEFAULT_BASE):
-                        raise LlmLimitRejected(limit, r.text)
+                        raise LlmLimitRejected(limit, said)
                     if r.status_code >= 400:
-                        raise LlmError(f"LLM HTTP {r.status_code}: {r.text[:300]}")
+                        raise LlmError(f"LLM HTTP {r.status_code}: {said[:300]}")
                     try:
                         data = r.json()
                         tokens = self._count(data)
@@ -210,7 +235,7 @@ class LlmClient:
                         refused = self.api == "messages" and stop == "refusal"
                         text = "" if refused else self._text(data)
                     except (KeyError, IndexError, ValueError, TypeError, AttributeError) as e:
-                        raise LlmError(f"unexpected LLM response: {r.text[:300]}") from e
+                        raise LlmError(f"unexpected LLM response: {said[:300]}") from e
                     if rec is not None:
                         rec.update(stop_reason=stop, truncated=cut, prompt_tokens=tokens[0] if tokens else None,
                                    completion_tokens=tokens[1] if tokens else None)
@@ -236,16 +261,18 @@ class LlmClient:
         self._usage.tokens = (p + got[0], c + got[1])
         return got
 
-    def complete_json(self, system: str, user: str, schema: type[T], once: bool = False) -> T:
+    def complete_json(self, system: str, user: str, schema: type[T], images: Sequence[bytes] = (),
+                      once: bool = False) -> T:
         """One JSON answer. A reply cut off by the limit is sent again at double the limit (spec
         2026-10-08-llm-robustness §4.3); a complete but invalid one gets one repair round, also at double the limit.
-        `once`: no second reply is paid for; LlmTruncated and LlmInvalid then hold the text of the first."""
+        `images`: PNGs, sent before the text as "Image 1:", "Image 2:" and so on. `once`: no second
+        reply is paid for; LlmTruncated and LlmInvalid then hold the text of the first."""
         system = system + "\n\nReply with a single JSON object matching this JSON schema:\n" + \
             json.dumps(schema.model_json_schema())
         limit, prompt, repaired, raising = self.max_output_tokens, user, False, True
         while True:
             try:
-                text = self._chat(system, prompt, schema, limit, repaired, once)
+                text = self._chat(system, prompt, schema, limit, repaired, once, images)
             except LlmLimitRejected:
                 # the model allows no more: send it again at the client's own limit, and raise no further this call
                 limit, raising = self._own, False

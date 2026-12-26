@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import itertools
 import json
 
@@ -6,6 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
+from codetortoise.llm.replies import Call, _key
 
 
 class Out(BaseModel):
@@ -491,3 +494,73 @@ def test_once_a_model_that_was_never_reached_is_tried_again():
     with pytest.raises(LlmUnreachable):
         client(handler).complete_json("s", "u", Out, once=True)
     assert len(sent) == 3
+
+
+# ------------------------------------------------------------------ images beside the text
+PNGS = (b"\x89PNG\r\n one", b"\x89PNG\r\n two")
+REPLIES = {"chat": reply, "responses": responses_reply, "messages": messages_reply}
+
+
+def _sent(api, images, answers=('{"answer": "x", "n": 1}',), **kw):
+    """The raw bodies of one call, and the client that sent them."""
+    bodies, left = [], iter(answers)
+    c = client(lambda r: bodies.append(r.content) or REPLIES[api](next(left)), api=api, max_output_tokens=500, temperature=0, **kw)
+    c.start_log()
+    c.complete_json("sys", "user", Out, images)
+    return bodies, c
+
+
+@pytest.mark.parametrize(("api", "text", "image"), [
+    ("messages", lambda t: {"type": "text", "text": t},
+     lambda b: {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b}}),
+    ("chat", lambda t: {"type": "text", "text": t},
+     lambda b: {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}}),
+    ("responses", lambda t: {"type": "input_text", "text": t},
+     lambda b: {"type": "input_image", "image_url": f"data:image/png;base64,{b}"})])
+def test_images_are_sent_as_each_api_wants_them(api, text, image):
+    """Before the text, each with its number."""
+    (raw,), _ = _sent(api, PNGS)
+    body, coded = json.loads(raw), [base64.b64encode(p).decode() for p in PNGS]
+    user = body["input"][0] if api == "responses" else body["messages"][-1]
+    assert user == {"role": "user", "content": [text("Image 1:"), image(coded[0]), text("Image 2:"), image(coded[1]), text("user")]}
+
+
+@pytest.mark.parametrize(("api", "want"), [
+    ("chat", "7a5927ddc902734adcb45cf8ad6dda0142bb3f5bf5ec6e901483aa841dc0e10f"),
+    ("responses", "5bff43737d25760ad799f65bfb3c2e693b829c6bca95eb8943734cd52674f79a"),
+    ("messages", "d65371862620315034c6065e56af602af42d6f454e04757660fd0647b3838b0b")])
+def test_a_request_without_images_is_unchanged(api, want):
+    """The hashes were taken before there were images."""
+    (raw,), _ = _sent(api, ())
+    assert hashlib.sha256(raw).hexdigest() == want
+
+
+def test_a_kept_reply_is_found_by_its_images_only_when_there_are_any():
+    def key(*images):
+        return _key("m", Call("p", "t", "n", "d", "sys", Out, images), "user")
+    assert key() == "guided_answer:29757febe6f254939403ec79244d9544a6314b8c79820a4b13781355f9ec6e9a"
+    assert len({key(), key(PNGS[0]), key(PNGS[1]), key(*PNGS), key(*reversed(PNGS))}) == 5
+
+
+@pytest.mark.parametrize("api", ["chat", "responses", "messages"])
+def test_the_log_holds_no_image(api):
+    _, c = _sent(api, PNGS)
+    (rec,), coded = c.take_log(), [base64.b64encode(p).decode() for p in PNGS]
+    logged = json.dumps(rec)
+    assert not any(b in logged for b in coded) and logged.count(f"<image, {len(PNGS[0])} bytes>") == 2 and "Image 2:" in logged
+    assert rec["max_output_tokens"] == 500
+
+
+def test_a_server_that_sends_the_image_back_in_its_refusal_leaves_none_either():
+    c = client(lambda r: httpx.Response(422, text=f"bad input: {r.content.decode()}"))
+    c.start_log()
+    with pytest.raises(LlmError) as e:
+        c.complete_json("", "", Out, PNGS)
+    kept = json.dumps(c.take_log()) + str(e.value)
+    assert not any(base64.b64encode(p).decode() in kept for p in PNGS) and "bad input" in kept
+
+
+def test_a_repair_shows_the_images_again():
+    bodies, _ = _sent("messages", PNGS, ("no", '{"answer": "x", "n": 1}'))
+    first, second = (json.loads(b)["messages"][0]["content"] for b in bodies)
+    assert first[:4] == second[:4] and "It was invalid" in second[4]["text"]

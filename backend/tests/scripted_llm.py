@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 class ScriptedLlm:
     def __init__(self, answer: Callable[[str, str], dict], model: str = "big"):
-        self.answer, self.model, self.prompts = answer, model, []
+        self.answer, self.model, self.prompts, self.images = answer, model, [], []
 
     max_output_tokens = None
     cap = 32768
@@ -22,8 +22,9 @@ class ScriptedLlm:
     def take_log(self):
         return []
 
-    def complete_json(self, system, user, schema, once=False):
+    def complete_json(self, system, user, schema, images=(), once=False):
         self.prompts.append(user)
+        self.images.append(tuple(images))
         out = self.answer(system, user)
         if isinstance(out, Exception):
             raise out

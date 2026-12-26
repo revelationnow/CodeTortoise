@@ -30,10 +30,12 @@ class Call[A: BaseModel]:
     did: str                          # what a model that answered did
     system: str
     schema: type[A]
+    images: tuple[bytes, ...] = ()    # PNGs, shown with the text
 
 
 def _key(model: str, call: Call, text: str) -> str:
-    return REPLIES + hashlib.sha256(json.dumps([VERSION, model, call.system, text]).encode()).hexdigest()
+    asked = [VERSION, model, call.system, text, *([[hashlib.sha256(i).hexdigest() for i in call.images]] if call.images else [])]
+    return REPLIES + hashlib.sha256(json.dumps(asked).encode()).hexdigest()
 
 
 class Asker:
@@ -60,7 +62,7 @@ class Asker:
             return None
 
     def _send[A: BaseModel](self, client: LlmClient, call: Call[A], text: str) -> A:
-        return self._store(client, call, text, client.complete_json(call.system, text, call.schema))
+        return self._store(client, call, text, client.complete_json(call.system, text, call.schema, call.images))
 
     def _store[A: BaseModel](self, client: LlmClient, call: Call[A], text: str, out: A, cut: str = "") -> A:
         """`cut`: why the reply isn't whole."""
@@ -146,7 +148,8 @@ class Asker:
 
         def send(client: LlmClient) -> tuple[A, str]:
             try:
-                return self._store(client, call, text, client.complete_json(call.system, text, call.schema, once=True)), ""
+                out = client.complete_json(call.system, text, call.schema, call.images, once=True)
+                return self._store(client, call, text, out), ""
             except (LlmTruncated, LlmInvalid) as e:
                 out = save(e.text)
                 if out is None:
