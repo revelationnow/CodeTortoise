@@ -1,6 +1,7 @@
 """Animated scenes as data (spec 2026-12-25-animated-scenes §3, §5): the six samples, and each fault code can name."""
 import copy
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -35,17 +36,18 @@ def spoiled(name, change):
     return made(data)
 
 
-def small(code, value, lineno=1):
-    """What is wrong with a scene in which line `lineno` of `code` (all added) runs and n is said to be `value`."""
+def small(code, value, lineno=1, path="a.c", **more):
+    """What is wrong with a scene in which line `lineno` of `code` (all added) runs and n is said to be `value`. `more`
+    replaces fields of its steps."""
     new = code.split("\n")
     step = {"text": "It runs.", "takes": 1, "source": "code", "runs": [{"line": lineno}],
             "moves": [{"thing": "a", "do": "look", "to": "good"}],
             "values": [{"name": "n", "value": value, "code": "n", "source": "code"}]}
     scene = {"name": "Small", "pitch": "Small.", "layout": {"kind": "graph"},
-             "code": [{"path": "a.c", "old": None, "new": [1, len(new)]}],
-             "before": None, "now": {"things": [{"id": "a", "kind": "dot", "at": "0,0"}], "steps": [step] * 3},
+             "code": [{"path": path, "old": None, "new": [1, len(new)]}],
+             "before": None, "now": {"things": [{"id": "a", "kind": "dot", "at": "0,0"}], "steps": [step | more] * 3},
              "confirm": ["It is so."]}
-    return problems(*made({"files": {"old": {}, "new": {"a.c": new}}, "scene": scene}))
+    return problems(*made({"files": {"old": {}, "new": {path: new}}, "scene": scene}))
 
 
 @pytest.mark.parametrize("name", SAMPLES)
@@ -222,10 +224,10 @@ def test_a_line_of_the_file_that_the_model_was_not_shown_is_refused():
 
 # ------------------------------------------------------------------ what is not a fault
 def test_a_change_that_only_adds_needs_no_before():
-    def only_adds(s):
-        s["before"] = None
-        s["code"][0]["old"] = None
-    assert problems(*spoiled("rebase-graph", only_adds)) == []
+    data = raw("rebase-graph")
+    data["files"]["old"] = {}                                           # a new file
+    data["scene"]["before"] = data["scene"]["code"][0]["old"] = None
+    assert problems(*made(data)) == []
 
 
 def test_things_may_pass_through_one_cell_while_they_move():
@@ -306,3 +308,213 @@ def test_a_value_is_held_against_the_line_its_own_actor_runs():
 def test_what_makes_no_sense_is_no_scene(path, value):
     with pytest.raises(ValidationError):
         spoiled("rebase-graph", edit(path, value))
+
+
+# ------------------------------------------------------------------ the two ranges of an excerpt belong together
+def diffed(old, new, excerpt):
+    """A radio-lanes scene over other files: only what is said of the scene as a whole counts."""
+    data = raw("radio-lanes")
+    data["files"] = {"old": {"a.c": old}, "new": {"a.c": new}}
+    data["scene"]["code"] = [{"path": "a.c", **excerpt}]
+    return made(data)
+
+
+def of_ranges(found):
+    return [p for p in found if "is unchanged" in p]
+
+
+def test_a_range_that_leaves_out_the_other_side_of_an_unchanged_line_is_refused():
+    found = problems(*spoiled("rebase-graph", edit("code.0.old", None)))
+    assert of_ranges(found) == ["The scene: new line 1 is unchanged; it is old line 1, which excerpt 0 leaves out. "
+                                "Give old lines 1 to 6."]
+    found = problems(*spoiled("rebase-graph", edit("code.0.new", [1, 4])))
+    assert of_ranges(found) == ["The scene: old line 6 is unchanged; it is new line 5, which excerpt 0 leaves out. "
+                                "Give new lines 1 to 5."]
+
+
+def test_the_ranges_it_asks_for_are_right():
+    old = [f"line {i};" for i in range(1, 21)]
+    new = ["first;", *old[:8], *old[10:]]                                 # one added at the top, old 9 and 10 removed
+    scene, files = diffed(old, new, {"old": [7, 9], "new": [11, 12]})
+    assert of_ranges(problems(scene, files)) == [
+        "The scene: old line 7 is unchanged; it is new line 8, which excerpt 0 leaves out. "
+        "Give old lines 7 to 13 and new lines 8 to 12."]
+    assert of_ranges(problems(*diffed(old, new, {"old": [7, 13], "new": [8, 12]}))) == []
+
+
+def test_ranges_it_can_not_offer_are_not_asked_for():
+    scene, files = spoiled("rebase-graph", edit("code.0.old", None))
+    files.given["rebase.c"][0].remove(2)
+    assert of_ranges(problems(scene, files))[0].endswith("Give ranges that both hold every unchanged line.")
+
+
+ONE = ["/**", " * One.", " */", "int one(void) {", "    return 1;", "}", ""]
+TWO = ["/**", " * Two.", " */", "int two(void) {", "    return 2;", "}", ""]
+
+
+@pytest.mark.parametrize("first", [1, 8])
+def test_a_function_put_in_beside_one_that_opens_alike_is_all_added(first):
+    old, new = (TWO, ONE + TWO) if first == 1 else (ONE, ONE + TWO)
+    scene, files = diffed(old, new, {"old": None, "new": [first, first + 6]})
+    assert of_ranges(problems(scene, files)) == []
+    assert [(r.old, r.new) for r in rows(scene, files)] == [(None, n) for n in range(first, first + 7)]
+
+
+def test_a_function_taken_out_beside_one_that_opens_alike_is_all_removed():
+    scene, files = diffed(ONE + TWO, TWO, {"old": [1, 7], "new": None})
+    assert of_ranges(problems(scene, files)) == []
+    assert [(r.old, r.new) for r in rows(scene, files)] == [(n, None) for n in range(1, 8)]
+
+
+# ------------------------------------------------------------------ which value a line is held against
+def said(*values):
+    return [{"after": after, "name": "n", "value": value, "code": "n", "source": "code"} | more
+            for after, value, more in values]
+
+
+def test_an_old_value_may_still_stand_when_its_line_starts():
+    assert small("n = 3;", "", values=said((0, "9", {}), (0.5, "3", {}))) == []
+    found = small("n = 3;", "", values=said((0, "3", {}), (0.5, "9", {})))
+    assert found and all('"n" is "9"' in p for p in found)
+
+
+def test_a_value_at_the_moment_of_the_next_run_belongs_to_that_run():
+    assert small("n = 3;\nn = f(n);", "", runs=[{"line": 1}, {"after": 0.5, "line": 2}],
+                 values=said((0.1, "3", {}), (0.5, "9", {}))) == []
+
+
+def test_a_value_without_an_actor_is_held_against_the_only_one():
+    runs = [{"actor": "A", "line": 1}]
+    assert small("n = 3;", "", runs=runs, values=said((0, "3", {}))) == []
+    assert any('"n" is "9"' in p for p in small("n = 3;", "", runs=runs, values=said((0, "9", {}))))
+    two = [*runs, {"actor": "B", "line": 2}]                              # whose n it is, nobody says
+    assert small("n = 3;\nn = f(n);", "", runs=two, values=said((0, "9", {}))) == []
+
+
+def test_a_code_value_of_an_actor_that_runs_nothing_is_refused():
+    values = said((0, "3", {"actor": "B"}))
+    for runs in ([{"actor": "A", "line": 1}], [{"line": 1}], [{"actor": "A", "line": 1}, {"actor": "B", "line": None}]):
+        found = small("n = 3;", "", runs=runs, values=values)
+        says = 'Now, step 1: the value "n" of B has a code name, but B runs no line'
+        assert any(p.startswith(says) for p in found), found
+
+
+# ------------------------------------------------------------------ ways to write one value
+@pytest.mark.parametrize(("literal", "value"), [
+    ("0", "NULL"), ("0", "false"), ("0", "none"), ("0", "nullptr"), ("0.5", ".5"), ("0.5", "0,5"), (".5", "0.5"),
+    ("-1", "\u22121"), ("-1", "\u20131"), ("1'000", "1'000"), ("1'000", "1000"), ("1000000", "1 000 000"),
+    ("1000000", "1\u202f000\u202f000"), ("1000000", "1_000_000"), ("5", "0b101"), ("1024", "1 KB"), ("1024", "1 KiB"),
+    ("30000", "30 s"), ("1024", "2^10"), ("1024", "1 << 10"), ("30", "was 0, now 30"), ("30", "0 \u2192 30"),
+    ("0xFFFFFFFF", "-1"), ("3.14159", "3.14"), ("2", "connected"), ("3", "three"), ("3", ""), ("0644", "0644"),
+    ('""', "empty"), ('""', ""), ('""', '""'), ('"up\\n"', "up"), ('"up\\n"', "up\\n"), ('"up\\n"', '"up\\n"'),
+    ('L"up"', "up"),
+    ('"Up"', "\u201cUp\u201d"), ('"a long message"', "a long\u2026"), ('"a long message"', "the usual greeting"),
+])
+def test_a_literal_may_be_written_in_any_right_way(literal, value):
+    assert small(f"n = {literal};", value, path="a.cpp") == []
+
+
+@pytest.mark.parametrize(("literal", "value"), [
+    ("3", "13"), ("3", "-3"), ("3", "\u22123"), ("3", "5, later"), ("0.5", "0,6"), ("3", "none"), ("3", "4 slots"),
+    ("1000", "1 001"), ("0", "1"), ("0.5", ".6"), ("3.14159", "3.15"),
+    ('"up"', "down"), ('"up"', '"going down"'), ('"up"', '""'), ('""', '"up"'),
+])
+def test_a_literal_that_is_surely_another_is_refused(literal, value):
+    found = small(f"n = {literal};", value)
+    assert any(p.startswith(f'Now, step 1: the value "n" is "{value}", but line 1') for p in found), found
+
+
+@pytest.mark.parametrize("text", [
+    "1e1000000", "-1e1000000", "1e-1000000", "9" * 400_000, "1," * 200_000, "1 000" * 80_000, "." * 400_000,
+    "-" * 400_000,
+    "0x" + "f" * 400_000, "1e" + "9" * 400_000, "\u0663", "\u00b3", "\ud800", "0x", "1e", "1.", "'" * 100_000,
+    '"', "\\" * 100_000,
+], ids=lambda t: t[:4].encode("ascii", "backslashreplace").decode())
+def test_no_value_makes_the_check_crash_or_crawl(text):
+    began = time.monotonic()
+    for line in ("n = 3;", "n = 1e999999999;", 'n = "up";', "n = 0;", "n = 0.5;"):
+        small(line, text)
+    small("n = 3;", "3", values=said((0, "3", {"code": text})))
+    small(f"n = {text[:4000]}; // \ud800", "3")
+    assert time.monotonic() - began < 5
+
+
+# ------------------------------------------------------------------ names of the code
+@pytest.mark.parametrize(("line", "code", "path"), [
+    ("s->len = f(s);", "s->len", "a.c"), ("s.len = f(s);", "s.len", "a.c"), ("q->a[0] = f(q);", "q->a[0]", "a.c"),
+    ("q->a[i] = f(q);", "q->a[i]", "a.c"), ("*p = f(p);", "*p", "a.c"), ("this->n = f();", "this->n", "a.cpp"),
+    ("n = 1'000 + left + f('x');", "left", "a.cpp"), ("c = u8'a' + left;", "left", "a.cpp"),
+    ("new = f(new);", "new", "a.c"),                                      # no keyword of C
+    ("x = a // b", "b", "a.py"), ("it's = left + 'x'", "left", "a.txt"), ("for n in 1..end", "end", "a.rs"),
+])
+def test_a_name_or_path_of_the_code_is_known(line, code, path):
+    assert small(line, "7", path=path, values=said((0, "7", {"code": code}))) == []
+
+
+@pytest.mark.parametrize(("line", "code", "says"), [
+    ("s->len = f(s);", "s->size", '"size" isn\'t a name'), ("n = 0xff + 3u;", "xff", '"xff" isn\'t a name'),
+    ("n = 0xff + 3u;", "u", '"u" isn\'t a name'), ("return n;", "return", '"return" isn\'t a name'),
+    ("int n;", "int", '"int" isn\'t a name'), ("n = f(m);", "f(m)", '"f(m)" is no name'),
+    ("n = 3;", "3", '"3" is no name'),
+    ('n = R"(left)";', "left", '"left" isn\'t a name'),
+])
+def test_what_is_no_name_of_the_code_is_refused(line, code, says):
+    found = small(line, "7", path="a.cpp", values=said((0, "7", {"code": code})))
+    assert any(p.startswith(f"Now, step 1: {says}") for p in found), found
+
+
+@pytest.mark.parametrize("line", [
+    "n = 3; reset(&n);", "reset(&n); n = 3;", "void f(int n) { n = 3; return; }", "goto out; n = 3;", "n = 3, *p = 4;",
+])
+def test_a_line_that_does_more_is_left_to_the_judge(line):
+    assert small(line, "7") == []
+
+
+# ------------------------------------------------------------------ each fault once, in words that help
+def test_a_layout_without_cells_or_slots_is_named_once():
+    assert problems(*spoiled("radio-busy", edit("layout.cells", 0))) == ["The scene: a grid needs cells: say how many."]
+    found = problems(*spoiled("rebase-fetch", edit("layout.slots", [])))
+    assert found == ["The scene: lanes needs slots, and has none."]
+
+
+def test_a_slot_can_not_be_called_panel():
+    def rename(s):
+        s["layout"]["slots"][0]["id"] = "panel"
+        for act in ("before", "now"):
+            s[act]["things"][0]["at"] = "panel"
+    found = problems(*spoiled("rebase-disk", rename))
+    assert found[0] == 'The scene: a slot can\'t have the id "panel", which means the panel of text.'
+    assert not [p for p in found if 'is at "panel"' in p]
+
+
+def test_a_scene_without_code_is_told_so_once():
+    assert problems(*spoiled("rebase-graph", edit("code", []))) == [
+        "The scene: its code is empty, but lines run or values name the code. Give at least one excerpt."]
+
+
+def test_a_bad_range_is_named_once():
+    found = problems(*spoiled("radio-lanes", edit("code.0.new", [6, 1])))
+    assert found == ["The scene: excerpt 0 has new lines 6 to 1 of mac_tx.c: the first is after the last."]
+
+
+def test_a_fault_in_several_steps_is_told_once_with_the_steps():
+    found = small("n = 3;", "3", moves=[{"thing": "q", "do": "appear"}, {"thing": "q", "do": "disappear"}])
+    assert found == ['Now, step 1: there is no thing "q" in this act. The same in steps 2 and 3.']
+
+
+# ------------------------------------------------------------------ moves that can't be drawn
+def test_a_dot_does_not_grow_and_a_link_goes_nowhere():
+    found = problems(*spoiled("rebase-graph", add("now.steps.0.moves", {"thing": "A", "do": "grow"},
+                                                  {"thing": "A-B", "do": "go", "to": "0,0"})))
+    assert found == ['Now, step 1: "A" is a dot, which can\'t grow. Only a bar gets longer.',
+                     'Now, step 1: "A-B" is a link, which goes nowhere itself. Move its ends.']
+
+
+@pytest.mark.parametrize(("after", "right"), [(0, False), (0.3, False), (0.6, True), (0.8, True)])
+def test_two_moves_of_one_kind_on_one_thing_do_not_overlap(after, right):
+    moves = [{"thing": "a", "do": "go", "to": "1,1"},
+             {"thing": "a", "after": after, "takes": 0.1, "do": "go", "to": "2,2"},
+             {"thing": "a", "after": 0.1, "takes": 0.5, "do": "look", "to": "bad"}]          # another kind may
+    found = small("n = 3;", "3", moves=moves)
+    assert (found == []) == right
+    assert right or found[0].startswith('Now, step 1: two "go" moves of "a" overlap')

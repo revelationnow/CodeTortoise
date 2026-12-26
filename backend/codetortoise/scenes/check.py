@@ -3,7 +3,8 @@ says about the lines it shows. `problems` answers in words for the model that wr
 mend it.
 
 Passing is not being true: whether the lines run in this order, and whether a computed value is right, is for a second
-model to judge. So where code can't be sure that a value contradicts its line, it says nothing.
+model to judge. So code refuses only what surely contradicts the line; a needless refusal costs an idea. And whatever a
+model writes, checking it never raises.
 """
 from __future__ import annotations
 
@@ -12,14 +13,16 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from fractions import Fraction
+from itertools import pairwise
+from pathlib import PurePath
 
 import tree_sitter as ts
 from pydantic import BaseModel
 
-from codetortoise.cparse import _parser_for, is_source
+from codetortoise.cparse import CPP_EXTS, _parser_for, is_source
 from codetortoise.linediff import matched_opcodes
-from codetortoise.scenes.model import Act, Excerpt, Layout, Run, Scene, Step, Thing
+from codetortoise.scenes.model import Act, Excerpt, Layout, Move, Run, Scene, Step, Thing, Value
 
 SECONDS, THINGS, VALUES, LINES, ACTORS = 30, 60, 8, 14, 4          # of an act (§3); the values and lines of a scene
 STEPS, CONFIRM = (3, 8), (1, 4)
@@ -46,52 +49,152 @@ class Files:
 
 
 # ------------------------------------------------------------------ the code shown
+Span = tuple[int, int] | None
+Change = tuple[int, int, int, int]                  # old lines i1 to i2 became new lines j1 to j2: from 0, ends out
+
+
 def rows(scene: Scene, files: Files) -> list[Row]:
-    """The code of a scene as one diff, excerpt after excerpt."""
-    out = []
-    for n, e in enumerate(scene.code):
-        old, a = _cut(files.old.get(e.path, []), e.old)
-        new, b = _cut(files.new.get(e.path, []), e.new)
-        for tag, i1, i2, j1, j2 in matched_opcodes(old, new):
-            if tag == "equal":
-                out += [Row(excerpt=n, old=a + i1 + k, new=b + j1 + k, text=new[j1 + k]) for k in range(i2 - i1)]
-            else:
-                out += [Row(excerpt=n, old=a + i, new=None, text=old[i]) for i in range(i1, i2)]
-                out += [Row(excerpt=n, old=None, new=b + j, text=new[j]) for j in range(j1, j2)]
+    """The code of a scene as one diff, excerpt after excerpt. Cut from the diff of the whole files, so that a line is
+    marked as changed only if it is, whatever the ranges are."""
+    return [r for n, e in enumerate(scene.code) for r in _rows(n, e, files)]
+
+
+def _rows(n: int, e: Excerpt, files: Files) -> Iterator[Row]:
+    old, new = files.old.get(e.path, []), files.new.get(e.path, [])
+    i = j = 0
+    for i1, i2, j1, j2 in [*_changes(e, old, new), (len(old), len(old), len(new), len(new))]:
+        for a, b in _near(e, i, j, i1 - i):
+            yield Row(excerpt=n, old=a if _in(a, e.old) else None, new=b if _in(b, e.new) else None, text=new[b - 1])
+        yield from (Row(excerpt=n, old=a, new=None, text=old[a - 1]) for a in _within(i1, i2, e.old))
+        yield from (Row(excerpt=n, old=None, new=b, text=new[b - 1]) for b in _within(j1, j2, e.new))
+        i, j = i2, j2
+
+
+def _in(n: int, span: Span) -> bool:
+    return span is not None and span[0] <= n <= span[1]
+
+
+def _within(first: int, last: int, span: Span) -> range:
+    """The line numbers, from 1, of the lines first to last (from 0, last out) that are in a range."""
+    return range(max(first + 1, span[0]), min(last, span[1]) + 1) if span else range(0)
+
+
+def _near(e: Excerpt, i: int, j: int, length: int) -> Iterator[tuple[int, int]]:
+    """The numbers of those pairs of unchanged lines, `length` of them after old line i and new line j, that have a
+    line in the excerpt."""
+    in_old, in_new = _within(i, i + length, e.old), _within(j, j + length, e.new)
+    for k in sorted({*(a - i for a in in_old), *(b - j for b in in_new)}):
+        yield i + k, j + k
+
+
+@functools.lru_cache(maxsize=64)
+def _diff(old: tuple[str, ...], new: tuple[str, ...]) -> tuple[Change, ...]:
+    return tuple(op[1:] for op in matched_opcodes(list(old), list(new)) if op[0] != "equal")
+
+
+def _changes(e: Excerpt, old: list[str], new: list[str]) -> list[Change]:
+    """The changes of a file, each laid where it fits the excerpt best. Lines put in before a line like their own first
+    one can as well be said to start one line later: a new function above another that opens with "/**" too."""
+    out = list(_diff(tuple(old), tuple(new)))
+    for x, (i1, i2, j1, j2) in enumerate(out):
+        if i1 < i2 and j1 < j2:
+            continue
+        text, a, b = (new, j1, j2) if i1 == i2 else (old, i1, i2)
+
+        def torn(i: int, j: int) -> int:            # of an unchanged line, from 0: the excerpt has only one of its two
+            return _in(i + 1, e.old) != _in(j + 1, e.new)
+
+        best = slide = gain = 0
+        for k in range(1, i1 - (out[x - 1][1] if x else 0) + 1):
+            if text[a - k] != text[b - k]:
+                break
+            gain += torn(i1 - k, j1 - k) - torn(i2 - k, j2 - k)
+            if gain > best:
+                best, slide = gain, -k
+        gain = 0
+        for k in range((out[x + 1][0] if x + 1 < len(out) else len(old)) - i2):
+            if text[a + k] != text[b + k]:
+                break
+            gain += torn(i2 + k, j2 + k) - torn(i1 + k, j1 + k)
+            if gain > best:
+                best, slide = gain, k + 1
+        out[x] = (i1 + slide, i2 + slide, j1 + slide, j2 + slide)
     return out
-
-
-def _cut(lines: list[str], span: tuple[int, int] | None) -> tuple[list[str], int]:
-    """The lines of a range, and the number of the first."""
-    first = max(span[0], 1) if span else 1
-    return (lines[first - 1:max(span[1], 0)] if span else []), first
 
 
 def _not_given(n: int, e: Excerpt, files: Files) -> Iterator[str]:
     if not e.old and not e.new:
         yield f"excerpt {n} has neither old nor new lines of {e.path}."
-    given_old, given_new = files.given.get(e.path, (set(), set()))
-    for version, span, given in (("old", e.old, given_old), ("new", e.new, given_new)):
+    for version, span in (("old", e.old), ("new", e.new)):
         if span and span[0] > span[1]:
             yield f"excerpt {n} has {version} lines {span[0]} to {span[1]} of {e.path}: the first is after the last."
-        elif span and (span[1] - span[0] >= len(given) or not given.issuperset(range(span[0], span[1] + 1))):
+        elif not _given(e.path, version, span, files):
             yield (f"excerpt {n} has {version} lines {span[0]} to {span[1]} of {e.path}, and not all of them are among "
                    "the lines you were given.")
 
 
-_NOT_CODE = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|/\*.*?(?:\*/|\Z)|//[^\n]*', re.S)
-_NAME = re.compile(r"[A-Za-z_]\w*")
+def _given(path: str, version: str, span: Span, files: Files) -> bool:
+    given = files.given.get(path, (set(), set()))[version == "new"]
+    return not span or span[1] - span[0] < len(given) and given.issuperset(range(span[0], span[1] + 1))
+
+
+def _torn(n: int, e: Excerpt, files: Files) -> Iterator[str]:
+    """An unchanged line that only one of the two ranges holds would be shown as added or removed."""
+    old, new = files.old.get(e.path, []), files.new.get(e.path, [])
+    pairs, i, j = [], 0, 0
+    for i1, i2, j1, j2 in [*_changes(e, old, new), (len(old), len(old), len(new), len(new))]:
+        pairs += zip(range(i + 1, i1 + 1), range(j + 1, j1 + 1), strict=True)
+        i, j = i2, j2
+    torn = next(((a, b) for a, b in pairs if _in(a, e.old) != _in(b, e.new)), None)
+    if not torn:
+        return
+    here, there = f"old line {torn[0]}", f"new line {torn[1]}"
+    if not _in(torn[0], e.old):
+        here, there = there, here
+    whole = e
+    while True:                                     # a range that takes in a line may take in others whose pair is out
+        a = [a for a, b in pairs if _in(b, whole.new)] + list(whole.old or ())
+        b = [b for a, b in pairs if _in(a, whole.old)] + list(whole.new or ())
+        wider = Excerpt(path=e.path, old=(min(a), max(a)) if a else None, new=(min(b), max(b)) if b else None)
+        if wider == whole:
+            break
+        whole = wider
+    spans = [(v, span) for v, span, had in (("old", whole.old, e.old), ("new", whole.new, e.new)) if span != had]
+    fits = len([*_rows(n, whole, files)]) <= LINES and all(_given(e.path, v, span, files) for v, span in spans)
+    give = " and ".join(f"{v} lines {span[0]} to {span[1]}" for v, span in spans if span)
+    yield (f"{here} is unchanged; it is {there}, which excerpt {n} leaves out. "
+           f"Give {give if fits else 'ranges that both hold every unchanged line'}.")
+
+
+_QUOTE = r'(?:u8|[uUL])?R"(?P<mark>[^()\\\s]{0,16})\(.*?\)(?P=mark)"|(?:u8|[uUL])?"(?:\\.|[^"\\\n])*"'
+_NOT_CODE = _QUOTE + r"|(?:u8|[uUL])?'(?:\\.|[^'\\\n])*'|/\*.*?(?:\*/|\Z)|//(?:\\\n|[^\n])*"
+_WORDS = r"\d(?:[eEpP][-+]\d|\w|'(?=\w)|\.(?=[\deEfF]))*|(?P<name>[^\W\d]\w*)"       # a number, whole, or a name
+_IN_C, _IN_ANY = re.compile(f"{_NOT_CODE}|{_WORDS}", re.S), re.compile(_WORDS)
+_KEYWORDS = frozenset("""auto break case char const continue default do double else enum extern float for goto if inline
+    int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile
+    while""".split())
+_CPP_KEYWORDS = _KEYWORDS | frozenset("""bool catch class const_cast constexpr decltype delete dynamic_cast explicit
+    false friend mutable namespace new noexcept nullptr operator private protected public reinterpret_cast static_cast
+    template throw true try typeid typename using virtual wchar_t""".split())
+_PATH = re.compile(r"[*&(\s]*[^\W\d]\w*(?:\s*(?:\)|(?:->|\.|::)\s*[^\W\d]\w*|\[[^\[\]]*\]))*\s*")
 
 
 def _names(shown: list[Row], scene: Scene, files: Files) -> set[str]:
     """The names in the code shown. The files are read whole, as a comment may begin above the lines shown."""
+    lines = {(version, scene.code[r.excerpt].path, n)
+             for r in shown for version, n in (("old", r.old), ("new", r.new)) if n}
     out: set[str] = set()
-    for version, side in (("old", files.old), ("new", files.new)):
-        code = {path: _NOT_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), "\n".join(side.get(path, []))).split("\n")
-                for path in {e.path for e in scene.code}}
-        for r in shown:
-            if n := getattr(r, version):
-                out.update(_NAME.findall(code[scene.code[r.excerpt].path][n - 1]))
+    for version, path in {(version, path) for version, path, _ in lines}:
+        text = "\n".join((files.old if version == "old" else files.new)[path])
+        skip: frozenset[str] = frozenset()
+        if is_source(path):                         # a header may be C, where "new" is a name like any other
+            skip = _CPP_KEYWORDS if PurePath(path).suffix.lower() in CPP_EXTS else _KEYWORDS
+        line, at = 1, 0
+        for m in (_IN_C if is_source(path) else _IN_ANY).finditer(text):
+            if m["name"] and m["name"] not in skip:
+                line, at = line + text.count("\n", at, m.start()), m.start()
+                if (version, path, line) in lines:
+                    out.add(m["name"])
     return out
 
 
@@ -99,17 +202,29 @@ def _names(shown: list[Row], scene: Scene, files: Files) -> set[str]:
 def problems(scene: Scene, files: Files) -> list[str]:
     """What is wrong with a scene, [] when nothing is: "Before, step 3: …", "Now: …" or "The scene: …"."""
     shown = rows(scene, files)
-    names = _names(shown, scene, files)
-    out = [f"The scene: {p}" for p in _whole(scene, files, shown)]
+    wrong = {n for n, e in enumerate(scene.code) if any(_not_given(n, e, files))}
+    names = None if wrong or not scene.code else _names(shown, scene, files)
+    out = [f"The scene: {p}" for p in dict.fromkeys(_whole(scene, files, shown, wrong))]
     for title, act in (("Before", scene.before), ("Now", scene.now)):
-        if act:
-            out += [f"{title}{f', step {n}' if n else ''}: {p}" for n, p in _ActCheck(scene, act, files, names).found()]
+        if not act:
+            continue
+        steps: dict[str, list[int]] = {}
+        for n, p in _ActCheck(scene, act, files, names, wrong).found():
+            if n not in steps.setdefault(p, []):
+                steps[p].append(n)
+        for p, (n, *more) in steps.items():         # a fault that many steps share is told once
+            also = f" The same in step{'s' * (len(more) > 1)} {' and '.join(map(str, more))}." if more else ""
+            out.append(f"{title}{f', step {n}' if n else ''}: {p}{also}")
     return out
 
 
-def _whole(scene: Scene, files: Files, shown: list[Row]) -> Iterator[str]:
+def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Iterator[str]:
+    """`wrong`: the excerpts whose ranges can't be shown."""
     for n, e in enumerate(scene.code):
-        yield from _not_given(n, e, files)
+        yield from (_not_given if n in wrong else _torn)(n, e, files)
+    steps = [s for act in (scene.before, scene.now) if act for s in act.steps]
+    if not scene.code and any(any(r.line is not None for r in s.runs) or any(v.code for v in s.values) for s in steps):
+        yield "its code is empty, but lines run or values name the code. Give at least one excerpt."
     if len(shown) > LINES:
         yield f"it shows {len(shown)} lines of code. At most {LINES} fit."
     if scene.before is None and any(r.new is None for r in shown):
@@ -119,9 +234,16 @@ def _whole(scene: Scene, files: Files, shown: list[Row]) -> Iterator[str]:
         yield f"it lists {len(listed)} values, counting each actor's and those of both acts. At most {VALUES} fit."
     if not CONFIRM[0] <= len(scene.confirm) <= CONFIRM[1]:
         yield f"it has {len(scene.confirm)} sentences to confirm. It needs {CONFIRM[0]} to {CONFIRM[1]}."
+    kind = scene.layout.kind
+    if kind == "grid" and scene.layout.cells < 1:
+        yield "a grid needs cells: say how many."
+    if kind in ("lanes", "places") and not scene.layout.slots:
+        yield f"{kind} needs slots, and has none."
+    if any(s.id == "panel" for s in scene.layout.slots):
+        yield 'a slot can\'t have the id "panel", which means the panel of text.'
     for i in _twice(s.id for s in scene.layout.slots):
         yield f'two slots have the id "{i}".'
-    if scene.layout.kind == "places":
+    if kind == "places":
         for s in scene.layout.slots:
             if not (0 <= s.col < COLUMNS and 0 <= s.row < ROWS):
                 yield f'the place "{s.id}" is off the board: col is 0 to {COLUMNS - 1} and row 0 to {ROWS - 1}.'
@@ -133,8 +255,12 @@ def _twice(ids: Iterable[str]) -> list[str]:
 
 # ------------------------------------------------------------------ one act
 def _is_slot(at: str, layout: Layout) -> bool:
+    """Whether a thing can be there. True where the layout has no slot at all or its panel isn't clear: that is told of
+    the layout, once, and not of each thing."""
     if at == "panel":
-        return bool(layout.panel)
+        return bool(layout.panel) or any(s.id == "panel" for s in layout.slots)
+    if layout.kind == "grid" and layout.cells < 1 or layout.kind in ("lanes", "places") and not layout.slots:
+        return True
     if layout.kind == "graph":
         return bool(re.fullmatch(f"[0-{COLUMNS - 1}],[0-{ROWS - 1}]", at))
     if layout.kind == "grid":                       # "7" but not "07": two things in one cell must name it alike
@@ -156,11 +282,13 @@ def _slots(layout: Layout) -> str:
 class _ActCheck:
     """One act's faults, each with the number of its step, or 0 for the act."""
 
-    def __init__(self, scene: Scene, act: Act, files: Files, names: set[str]) -> None:
-        self.scene, self.act, self.names = scene, act, names
+    def __init__(self, scene: Scene, act: Act, files: Files, names: set[str] | None, wrong: set[int]) -> None:
+        """`names`: those in the code shown, None when that can't be told; `wrong`: the excerpts that can't be shown."""
+        self.scene, self.act, self.names, self.wrong = scene, act, names, wrong
         self.version = "old" if act is scene.before else "new"
         self.lines = files.old if act is scene.before else files.new
         self.things = {t.id: t for t in act.things}
+        self.running = {r.actor for s in act.steps for r in s.runs if r.line is not None}
 
     def found(self) -> Iterator[tuple[int, str]]:
         act = self.act
@@ -183,7 +311,7 @@ class _ActCheck:
         for n, s in enumerate(act.steps, 1):
             yield from ((n, p) for p in self._step(s, bool(actors)))
         yield from self._at_rest()
-        yield from self._against_the_lines(bool(actors))
+        yield from self._against_the_lines()
 
     def _thing(self, t: Thing) -> Iterator[str]:
         for end in t.ends or ():
@@ -209,10 +337,16 @@ class _ActCheck:
             if m.after + m.takes > late:
                 yield (f'a move of "{m.thing}" ends {m.after + m.takes:g} seconds into the step, '
                        f"which takes {s.takes:g}.")
-            if m.do == "go" and not _is_slot(m.to, self.scene.layout):
+            kind = self.things[m.thing].kind if m.thing in self.things else ""
+            if m.do == "grow" and kind == "dot":
+                yield f'"{m.thing}" is a dot, which can\'t grow. Only a bar gets longer.'
+            if m.do == "go" and kind == "link":
+                yield f'"{m.thing}" is a link, which goes nowhere itself. Move its ends.'
+            elif m.do == "go" and not _is_slot(m.to, self.scene.layout):
                 yield f'"{m.thing}" goes to "{m.to}", which is no slot. Use {_slots(self.scene.layout)}.'
-            if m.do == "label" and m.thing in self.things:
-                yield from self._label(self.things[m.thing].kind, m.to)
+            if m.do == "label":
+                yield from self._label(kind, m.to)
+        yield from self._overlapping(s.moves)
         for r in s.runs:
             if r.after > late:
                 yield f"a run starts {r.after:g} seconds into the step, which takes {s.takes:g}."
@@ -224,13 +358,37 @@ class _ActCheck:
         for v in s.values:
             if v.after > late:
                 yield f'the value "{v.name}" starts {v.after:g} seconds into the step, which takes {s.takes:g}.'
-            if v.code and v.code not in self.names:
-                yield f'"{v.code}" isn\'t a name in the code shown.'
+            yield from self._code_name(v)
             if v.source == "code" and not v.code:
                 yield f'the value "{v.name}" comes from the code, but has no code name.'
 
+    @staticmethod
+    def _overlapping(moves: list[Move]) -> Iterator[str]:
+        """Two at once would leave open where the thing is, or how it looks."""
+        kinds: dict[tuple[str, str], list[Move]] = {}
+        for m in sorted(moves, key=lambda m: m.after):
+            kinds.setdefault((m.thing, m.do), []).append(m)
+        for (thing, do), same in kinds.items():
+            if any(b.after < a.after + a.takes - _ABOUT or b.after - a.after < _ABOUT for a, b in pairwise(same)):
+                yield f'two "{do}" moves of "{thing}" overlap. Start each when the one before has ended.'
+
+    def _code_name(self, v: Value) -> Iterator[str]:
+        if not v.code:
+            return
+        if v.actor and v.actor not in self.running:
+            yield (f'the value "{v.name}" of {v.actor} has a code name, but {v.actor} runs no line in this act. '
+                   "Name an actor that does, or leave the code name out.")
+        if self.names is None:
+            return
+        if not _PATH.fullmatch(v.code):
+            yield f'"{v.code}" is no name in the code: give a variable\'s name, or a path such as s->len.'
+            return
+        for name in dict.fromkeys(m["name"] for m in _IN_ANY.finditer(v.code) if m["name"]):
+            if name not in self.names:
+                yield f'"{name}" isn\'t a name in the code shown.'
+
     def _run(self, r: Run) -> Iterator[str]:
-        if r.line is None:
+        if r.line is None or r.excerpt in self.wrong or not self.scene.code:
             return
         if not 0 <= r.excerpt < len(self.scene.code):
             yield f"there is no excerpt {r.excerpt}. They are numbered from 0."
@@ -275,41 +433,57 @@ class _ActCheck:
             if self.scene.layout.kind == "places" and len(here) > IN_ONE_PLACE:
                 yield (at,), f'{len(here)} things rest at "{at}" at the end. At most {IN_ONE_PLACE} fit.'
 
-    def _against_the_lines(self, has_actors: bool) -> Iterator[tuple[int, str]]:
-        """Each value whose running line sets that name to another number or string."""
-        starts, t = [], 0.0
-        for s in self.act.steps:
-            starts.append(t)
-            t += s.takes
-        runs = [(a + r.after, r) for a, s in zip(starts, self.act.steps, strict=True) for r in s.runs]
-        runs.sort(key=lambda x: x[0])
-        for n, (a, s) in enumerate(zip(starts, self.act.steps, strict=True), 1):
-            for v in s.values:
-                own = [r for at, r in runs if at <= a + v.after + _ABOUT and r.actor == (v.actor if has_actors else "")]
-                if not v.code or not own or own[-1].line is None or not 0 <= own[-1].excerpt < len(self.scene.code):
-                    continue
-                path, line = self.scene.code[own[-1].excerpt].path, own[-1].line
-                literal = _assigned(path, "\n".join(self.lines.get(path, []))).get((line, v.code))
-                if literal and not _says(v.value, literal):
-                    of = f" of {v.actor}" if v.actor else ""
-                    yield n, (f'the value "{v.name}"{of} is "{v.value}", but line {line}, which runs then, '
-                              f"sets {v.code} to {literal}.")
+    def _against_the_lines(self) -> Iterator[tuple[int, str]]:
+        """Each value that a line sets to another number or string. An old value may still stand when its line starts,
+        so only the last one before the actor's next run counts."""
+        events, start = [], 0.0
+        for n, s in enumerate(self.act.steps, 1):
+            events += [(start + x.after, n, x) for x in (*s.runs, *s.values)]
+            start += s.takes
+        events.sort(key=lambda e: (round(e[0], 5), isinstance(e[2], Value)))      # at one moment, the run comes first
+        only = next(iter(self.running)) if len(self.running) == 1 else ""
+        run: dict[str, Run] = {}
+        last: dict[tuple[str, str], tuple[int, Value, Run]] = {}
+        for _, n, x in events:
+            if isinstance(x, Run):
+                yield from self._contradicting([v for k, v in last.items() if k[0] == x.actor])
+                last = {k: v for k, v in last.items() if k[0] != x.actor}
+                run[x.actor] = x
+            elif x.code and (actor := x.actor or only) in run:
+                last[actor, x.name] = (n, x, run[actor])
+        yield from self._contradicting(last.values())
+
+    def _contradicting(self, values: Iterable[tuple[int, Value, Run]]) -> Iterator[tuple[int, str]]:
+        for n, v, r in values:
+            if r.line is None or not 0 <= r.excerpt < len(self.scene.code):
+                continue
+            path = self.scene.code[r.excerpt].path
+            literal = _assigned(path, "\n".join(self.lines.get(path, []))).get((r.line, v.code.strip()))
+            if literal and _contradicts(v.value, literal):
+                of = f" of {v.actor}" if v.actor else ""
+                yield n, (f'the value "{v.name}"{of} is "{v.value}", but line {r.line}, which runs then, '
+                          f"sets {v.code} to {literal}.")
 
 
 # ------------------------------------------------------------------ a value against its line
 _MAY_NOT_RUN = {"if_statement", "else_clause", "case_statement", "for_statement", "for_range_loop", "while_statement",
-                "do_statement", "ERROR"}
+                "do_statement"}
 
 _TARGET = {"assignment_expression": "left", "init_declarator": "declarator", "update_expression": "argument"}
+_MORE = {"call_expression", "argument_list", "new_expression", "delete_expression", "return_statement",
+         "goto_statement", "break_statement", "continue_statement", "throw_statement", "co_return_statement",
+         "co_yield_statement", "co_await_expression", "gnu_asm_expression",
+         "ERROR"}                                   # what the parser couldn't read
 
 
 @functools.lru_cache(maxsize=64)
 def _assigned(path: str, text: str) -> dict[tuple[int, str], str]:
     """The number or string that a line surely leaves in a variable, by line and name, as written."""
     out: dict[tuple[int, str], str | None] = {}
+    more: set[int] = set()                          # lines that may change it in another way, or not get to it
     if not is_source(path):
         return {}
-    todo = [_parser_for(path).parse(text.encode()).root_node]
+    todo = [_parser_for(path).parse(text.encode(errors="replace")).root_node]
     while todo:                                     # in the order of the text: a later assignment on a line wins
         node = todo.pop()
         todo.extend(reversed(node.children))
@@ -318,14 +492,16 @@ def _assigned(path: str, text: str) -> dict[tuple[int, str], str]:
         if name:
             literal = _literal(node) if _surely_runs(node) else None
             out.update({(line + 1, name): literal for line in range(node.start_point[0], node.end_point[0] + 1)})
-    return {k: v for k, v in out.items() if v}
+        elif target or node.type in _MORE:
+            more.update(range(node.start_point[0] + 1, node.end_point[0] + 2))
+    return {k: v for k, v in out.items() if v and k[0] not in more}
 
 
 def _variable(node: ts.Node | None) -> str:
     """The variable that is set; "" for a field, an element or what a pointer points to."""
     while node and node.type in ("pointer_declarator", "array_declarator"):
         node = node.child_by_field_name("declarator")
-    return node.text.decode() if node and node.type == "identifier" else ""
+    return node.text.decode(errors="replace") if node and node.type == "identifier" else ""
 
 
 def _literal(node: ts.Node) -> str | None:
@@ -333,7 +509,7 @@ def _literal(node: ts.Node) -> str | None:
     operator = node.child_by_field_name("operator")
     if not value or operator and operator.type != "=":
         return None
-    text = value.text.decode()
+    text = value.text.decode(errors="replace")
     return text if value.type == "string_literal" or _number(text) is not None else None
 
 
@@ -349,33 +525,92 @@ def _surely_runs(node: ts.Node) -> bool:
         return False
     row, up = statement.start_point[0], statement
     while up and up.start_point[0] == row:
-        before = up.prev_sibling
-        if up.type in _MAY_NOT_RUN or before and before.type == "ERROR" and before.end_point[0] == row:
+        if up.type in _MAY_NOT_RUN:
             return False
         up = up.parent
     return True
 
 
-_SAID = re.compile(r"(?<!\w)-?(?:0[xX][0-9a-fA-F]+|\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][-+]?\d+)?)")
+_MINUS = re.compile(r"[\u2010-\u2013\u2212\ufe63\uff0d](?=[\d.])")
+_SPACED = re.compile(r"(?<![\w.])\d{1,3}(?:[\s,.'\u2019_]\d{3})+(?!\d)")                   # 1 000 000
+_SAID = re.compile(r"(?:(?<![\w.])[-+])?(?<![\w.])"
+                   r"(?:0[xX][0-9a-fA-F]+|0[bB][01]+|(?:\d+[.,]?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
+_ZERO = {"null", "nullptr", "nil", "none", "false", "zero"}
+# what makes a number stand for another one: 1 KB, 30 s, 5 %, 2^10, 1 << 10, 0-7, 1/2
+_SCALED = re.compile(r"""\d\s*(?:(?:[kmgtp](?:i?b(?:ytes?|its?|ps)?|hz)?|b|bytes?|bits?|hz|%|percent
+    |[nu\u00b5\u03bcm]?s|h|(?:nano|micro|milli)?sec(?:ond)?s?|min(?:ute)?s?|h(?:ou)?rs?|days?|weeks?|pages?
+    |dozen|hundred|thousand|[mb]illion)
+    (?!\w)|(?:[-*\u00d7^/+~\u2026]|<<|\.\.)\s*\d)""", re.X | re.I)
+_LONGEST = 200                      # characters of a number or a value: past them, and past e999, nobody reckons
+_HUGE = re.compile(r"^[^xX]*[eE][-+]?\d{4}")
 
 
-def _says(value: str, literal: str) -> bool:
-    """Whether a value as shown ("8 slots") is the literal: its first number, or the string, quoted or not."""
+def _contradicts(value: str, literal: str) -> bool:
+    """Whether a value as shown ("8 slots") surely isn't the literal. Another way of saying it is right."""
+    if len(value) > _LONGEST:
+        return False
     if literal.endswith('"'):
-        return value in (literal, literal[literal.index('"') + 1:-1])
-    said = _SAID.search(value)
-    return bool(said) and _number(said[0].replace(",", "")) == _number(literal)
+        return _another_string(value, literal[literal.index('"') + 1:-1])
+    wanted, value = _number(literal), _MINUS.sub("-", value.strip())
+    if re.search(rf"(?<![\w.-]){re.escape(literal)}(?![\w.])", value):
+        return False
+    if value.casefold() in _ZERO:
+        return wanted != 0
+    said = [m[0] for m in _SAID.finditer(value)]
+    if not said or _SCALED.search(value) or any(_HUGE.search(n) for n in said):    # 2 may stand for "connected"
+        return False
+    said += [re.sub(r"\D", "", m[0]) for m in _SPACED.finditer(value)]
+    return not any(_same(n, wanted) for text in said for n in _readings(text))
 
 
-def _number(text: str) -> Decimal | None:
-    """A C number, whichever way it is written; None for anything else."""
+def _readings(text: str) -> Iterator[Fraction | None]:
+    """What a number in a value may be: as C reads it, or as people do, to whom 010 is ten and 0,5 a half."""
+    yield _number(text)
+    yield _number(text.rstrip(".,").replace(",", "."))
+    yield _number(re.sub(r"^([-+]?)0+(?=\d)", r"\1", text))
+
+
+def _same(said: Fraction | None, wanted: Fraction | None) -> bool:
+    if said is None or wanted is None:
+        return False
+    if said == wanted:
+        return True
+    if said.denominator == wanted.denominator == 1:  # -1 in an unsigned variable
+        return (said < 0) != (wanted < 0) and any((said - wanted) % 2**bits == 0 for bits in (8, 16, 32, 64))
+    return said.denominator > 1 and any(said == round(wanted, places) for places in range(1, 10))   # 3.14 for 3.14159
+
+
+_QUOTED = re.compile(r"""(["'`\u201c\u2018\u00ab])(.*)["'`\u201d\u2019\u00bb]""", re.S)
+_ESCAPE = re.compile(r"\\(?:([\\\"'])|x[0-9a-fA-F]+|[0-7]{1,3}|u[0-9a-fA-F]{4}|.)", re.S)
+
+
+def _another_string(value: str, literal: str) -> bool:
+    """Whether a value surely isn't a string literal, given without its quotes. Part of it, or words on it, may be."""
+    quoted = _QUOTED.fullmatch(value.strip())
+    said = quoted[2] if quoted else value.strip()
+    if said == literal:
+        return False
+    said, literal = _words(said), _words(literal)
+    if not said or not literal:
+        return bool(quoted) and said != literal
+    return (bool(quoted) or " " not in said) and said not in literal and literal not in said
+
+
+def _words(text: str) -> str:
+    """A string without what its writing adds: escapes, line breaks, capitals, and the dots where it was cut."""
+    return " ".join(_ESCAPE.sub(lambda m: m[1] or " ", text).casefold().rstrip("\u2026.").split())
+
+
+def _number(text: str) -> Fraction | None:
+    """A C number, whichever way it is written; None for anything else, and for one too long to reckon with."""
     t = text.replace("'", "").replace(" ", "").lower()
-    sign, t = (-1, t[1:]) if t.startswith("-") else (1, t)
-    try:
-        if re.fullmatch(r"0(?:x[0-9a-f]+|b[01]+)[ulz]*", t):
-            return Decimal(sign * int(t.rstrip("ulz"), 0))
-        if re.fullmatch(r"0[0-7]+[ulz]*", t):
-            return Decimal(sign * int(t.rstrip("ulz"), 8))
-        return sign * Decimal(t.rstrip("ulzf")) if t[:1].isdigit() or t[:1] == "." else None
-    except InvalidOperation:
+    if len(t) > _LONGEST or _HUGE.search(t):
         return None
+    sign, t = (-1 if t.startswith("-") else 1), t.lstrip("+-")
+    if re.fullmatch(r"0(?:x[0-9a-f]+|b[01]+)[ulz]*", t):
+        return Fraction(sign * int(t.rstrip("ulz"), 0))
+    if re.fullmatch(r"0[0-7]+[ulz]*", t):
+        return Fraction(sign * int(t.rstrip("ulz"), 8))
+    if m := re.fullmatch(r"((?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)[ulzf]*", t):
+        return sign * Fraction(m[1])
+    return None
