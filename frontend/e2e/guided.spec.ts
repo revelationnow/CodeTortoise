@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import { expectNamed, GUIDED, login, reviewMenu, sideways, storyLink, test } from "./helpers";
 
 /** A review with AI opens as a guided read (spec 2026-12-24-guided-read §3, §5), here by the fake model: what each chapter says is
@@ -994,6 +994,32 @@ test("the summary's box names the Swarm review the server names, and the new one
   await expect(page.getByText("Summary link posted to Swarm")).toBeVisible();
   expect(posts.map((p) => p.swarm)).toEqual([55, 99]);
 });
+
+for (const at of ["opened", "posted"])
+  test(`the button goes when the summary is ${at} after the changelist lost its Swarm review`, async ({ page }) => {
+    const base = await readReview(page);
+    let lost = false;
+    await page.route(`**${api(base)}`, async (r) => {
+      const res = await r.fetch(), body = await res.json();
+      if (lost) body.cls = body.cls.map((c: object) => ({ ...c, swarm: null }));
+      await r.fulfill({ response: res, json: body });
+    });
+    const gone = (r: Route) => lost ? r.fulfill({ status: 409, json: { detail: "CL has no Swarm review" } }) : r.continue();
+    await page.route("**/swarm/summary", gone);
+    await page.route("**/swarm/post", gone);
+    await page.goto(base);
+    const start = page.getByRole("button", { name: "Post summary link" });
+    await expect(start).toBeVisible();
+    if (at === "posted") {
+      await start.click();
+      await expect(summary(page)).toBeVisible();
+    }
+    lost = true;
+    await (at === "posted" ? summary(page).getByRole("button", { name: "Post", exact: true }) : start).click();
+    await expect(start).toHaveCount(0);
+    await expect(summary(page)).toHaveCount(0);
+    await expect(headline(page)).toBeVisible();
+  });
 
 test("the end lists what Explore counts by default, and the two findings no model has judged", async ({ page }) => {
   const base = await readReview(page), rows = (await readOf(page, base)).checklist as any[];

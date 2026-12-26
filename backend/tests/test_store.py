@@ -101,8 +101,11 @@ def test_sign_ins_from_before_per_server_sign_in_end(tmp_path):
 
 
 def test_swarm_posts_and_kv(store):
-    store.record_swarm_post(1, 7, "summary", "99")
-    assert [p["swarm_id"] for p in store.swarm_posts(1, 7)] == ["99"]
+    store.record_swarm_post(1, 7, "summary", "99", 42)
+    assert [(p["swarm_id"], p["swarm_review"]) for p in store.swarm_posts(1, 7)] == [("99", "42")]
+    assert store.summary_posted(1, 42) and not store.summary_posted(1, 43) and not store.summary_posted(2, 42)
+    store.record_swarm_post(1, 7, "create", "43", 43)
+    assert not store.summary_posted(1, 43)                          # a review that was made has no summary yet
     store.kv_put("x", {"a": 1})
     assert store.kv_get("x") == {"a": 1} and store.kv_get("y") is None
 
@@ -122,6 +125,28 @@ def test_an_existing_database_gains_ai_meta(tmp_path):
     [c] = s.list_comments(rid)
     assert c["body"] == "a comment from before @tortoise" and c["ai_meta"] is None
     assert s.set_ai_reply(c["id"], "x", {"pending": False})["ai_meta"] == {"pending": False}
+
+
+def test_an_older_summary_counts_for_the_swarm_review_its_changelist_had_at_the_upgrade(tmp_path):
+    db = tmp_path / "old.db"
+    s = Store(db)
+    rid = s.create_review("old", "owner", [101, 102, 103])
+    s.set_cl_swarm(rid, 101, {"id": 42})
+    s.set_cl_swarm(rid, 103, {"id": 44})
+    s._db.close()
+    with sqlite3.connect(db) as raw:                          # the table as databases made before had it
+        raw.execute("DROP TABLE swarm_posts")
+        raw.execute("CREATE TABLE swarm_posts(review_id INTEGER, cl INTEGER, kind TEXT, swarm_id TEXT, posted_at TEXT)")
+        raw.executemany("INSERT INTO swarm_posts VALUES(?,?,?,?,'2026-12-01')",
+                        [(rid, 101, "summary", "c1"), (rid, 102, "summary", "c2"), (rid, 103, "create", "43")])
+    s = Store(db)
+    assert [s.swarm_posts(rid, cl)[0]["swarm_review"] for cl in (101, 102, 103)] == ["42", None, "43"]
+    assert s.summary_posted(rid, 42) and not s.summary_posted(rid, 43)
+    s.set_cl_swarm(rid, 101, {"id": 99})
+    s.set_cl_swarm(rid, 102, {"id": 99})
+    s._db.close()
+    s = Store(db)                                             # a later start guesses nothing anew
+    assert s.summary_posted(rid, 42) and not s.summary_posted(rid, 99)
 
 
 def test_check_marks_are_per_review_shared_and_pruned_to_the_keys_found_again(store):

@@ -19,6 +19,7 @@ from codetortoise.guided.model import Question
 from codetortoise.guided.settling import kept_in
 from codetortoise.pipeline import run_review
 from codetortoise.sequence import line_maps
+from codetortoise.swarm import SwarmError, SwarmNoAnswer
 from codetortoise.vcs.model import FileChange, PerClText
 
 LOGGER, MAIN = "//fixture/service/logger.c", "//fixture/app/main.c"
@@ -365,6 +366,32 @@ def test_a_second_summary_is_asked_for_by_swarm_review_not_by_changelist(server)
     assert _shown(server, 102)["posted"] is True and _post(server, text, 102).status_code == 409
     assert _shown(server, 103)["posted"] is False and _post(server, text, 103).status_code == 200
     assert _post(server, text, 102, confirm_repeat=True).status_code == 200 and [p[0] for p in server.fake.posts] == [42, 43, 42]
+
+
+def test_whether_a_summary_is_there_goes_by_the_swarm_review_it_was_posted_to(server):
+    """Also after a changelist moved to another Swarm review: that one has none yet, and the old one keeps its own."""
+    def moves(cl, n):
+        server.store.set_cl_swarm(1, cl, {**server.fake.get_review_for_change(cl), "id": n})
+    text = _shown(server)["text"]
+    assert _post(server, text).status_code == 200
+    moves(101, 99)
+    moves(102, 42)
+    assert _shown(server)["posted"] is False and _shown(server, 102)["posted"] is True
+    assert _post(server, text, 102).status_code == 409
+    assert _post(server, text).status_code == 200 and [p[0] for p in server.fake.posts] == [42, 99]
+    assert _shown(server)["posted"] is True
+
+
+@pytest.mark.parametrize("error, warns", [
+    (SwarmNoAnswer("swarm POST: timed out"), True), (SwarmError("swarm POST: HTTP 403"), False)])
+def test_a_post_without_an_answer_says_that_it_may_have_arrived(server, error, warns):
+    def fails(review, body):
+        raise error
+    server.fake.post_comment = fails
+    r = _post(server, _shown(server)["text"])
+    assert r.status_code == 502 and str(error) in r.json()["detail"]
+    assert ("may have been posted all the same. Look at Swarm review #42 before you post again" in r.json()["detail"]) == warns
+    assert _shown(server)["posted"] is False
 
 
 def test_a_long_list_of_what_is_open_is_cut_and_hidden_characters_are_spelled_out(server):

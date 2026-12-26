@@ -15,7 +15,10 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
     if (busy) return;
     setSaid(null);
     setBusy(true);
-    act().catch((e) => setSaid({ text: errorText(e, failed), failed: true })).finally(() => setBusy(false));
+    act().catch((e) => {
+      setSaid({ text: errorText(e, failed), failed: true });
+      if ((e as ApiError).status === 409) onPosted();                         // refused: the changelist may have lost its Swarm review
+    }).finally(() => setBusy(false));
   };
   const show = async () => setShown({ now: await api.swarmSummary(reviewId, cl) });
   const close = () => {

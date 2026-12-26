@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY AUTOINCREMENT, review
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user TEXT, created_at TEXT, expires_at TEXT);
 CREATE TABLE IF NOT EXISTS session_logins(token_hash TEXT, server TEXT, user TEXT, signed_in_at TEXT,
   PRIMARY KEY(token_hash, server));
-CREATE TABLE IF NOT EXISTS swarm_posts(review_id INTEGER, cl INTEGER, kind TEXT, swarm_id TEXT, posted_at TEXT);
+CREATE TABLE IF NOT EXISTS swarm_posts(review_id INTEGER, cl INTEGER, kind TEXT, swarm_id TEXT, posted_at TEXT,
+  swarm_review TEXT);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, json TEXT);
 CREATE TABLE IF NOT EXISTS llm_calls(id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER, user TEXT, purpose TEXT,
   target TEXT, started_at TEXT, finished_at TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, outcome TEXT,
@@ -106,6 +107,17 @@ class Store:
             reviews = {r[1] for r in self._db.execute("PRAGMA table_info(reviews)")}
             if "workspace_id" not in reviews:        # databases made before workspaces (spec 2026-10-31 §12)
                 self._db.execute("ALTER TABLE reviews ADD COLUMN workspace_id INTEGER")
+            posts = {r[1] for r in self._db.execute("PRAGMA table_info(swarm_posts)")}
+            if "swarm_review" not in posts:          # databases made before a post kept the Swarm review it went to
+                with self._db:
+                    self._db.execute("BEGIN")
+                    self._db.execute("ALTER TABLE swarm_posts ADD COLUMN swarm_review TEXT")
+                    # a created review is its own; a summary went, as far as anyone can tell, to the one its changelist has now.
+                    # Without one now it stays NULL and counts for none
+                    self._db.execute(
+                        "UPDATE swarm_posts SET swarm_review = CASE kind WHEN 'create' THEN swarm_id ELSE "
+                        "(SELECT json_extract(c.swarm_json, '$.id') FROM review_cls c "
+                        "WHERE c.review_id=swarm_posts.review_id AND c.cl=swarm_posts.cl) END")
             if not had_logins:                       # sign-ins from before per-server sign-in end (spec 2026-10-31 §12)
                 with self._db:
                     self._db.execute("DELETE FROM sessions")
@@ -481,11 +493,19 @@ class Store:
         self._exec("DELETE FROM sessions WHERE token_hash=?", (_hash(token),))
 
     # ---- swarm posts & kv ------------------------------------------------
-    def record_swarm_post(self, rid: int, cl: int, kind: str, swarm_id: str) -> None:
-        self._exec("INSERT INTO swarm_posts VALUES(?,?,?,?,?)", (rid, cl, kind, swarm_id, _now()))
+    def record_swarm_post(self, rid: int, cl: int, kind: str, swarm_id: str, review: int | str) -> None:
+        """`swarm_id`: of what was made there, a comment or a review; `review`: the Swarm review it was made in, or is."""
+        self._exec("INSERT INTO swarm_posts(review_id, cl, kind, swarm_id, posted_at, swarm_review) VALUES(?,?,?,?,?,?)",
+                   (rid, cl, kind, swarm_id, _now(), str(review)))
 
     def swarm_posts(self, rid: int, cl: int) -> list[dict]:
-        return self._all("SELECT kind, swarm_id, posted_at FROM swarm_posts WHERE review_id=? AND cl=?", (rid, cl))
+        return self._all("SELECT kind, swarm_id, swarm_review, posted_at FROM swarm_posts WHERE review_id=? AND cl=?",
+                         (rid, cl))
+
+    def summary_posted(self, rid: int, review: int | str) -> bool:
+        """Whether review `rid`'s summary went to that Swarm review, from whichever changelist."""
+        return bool(self._all("SELECT 1 FROM swarm_posts WHERE review_id=? AND kind='summary' AND swarm_review=? LIMIT 1",
+                              (rid, str(review))))
 
     # ---- briefs (spec 2026-10-05-two-tier-stories §7.2) ------------------------
     def put_brief(self, rid: int, key: str, brief: BaseModel) -> None:

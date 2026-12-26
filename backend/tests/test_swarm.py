@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from codetortoise.swarm import SwarmClient, SwarmError
+from codetortoise.swarm import SwarmClient, SwarmError, SwarmNoAnswer
 
 REVIEW = {"id": 42, "state": "needsReview", "stateLabel": "Needs Review", "author": "bob",
           "participants": {"bob": [], "amy": {"vote": {"value": 1, "version": 2}}}}
@@ -48,3 +48,17 @@ def test_create_and_comment_send_form_data():
 def test_http_error_raises():
     with pytest.raises(SwarmError, match="HTTP 403"):
         client(lambda r: httpx.Response(403, text="denied")).get_review_for_change(1)
+
+
+@pytest.mark.parametrize("broke, may_have_arrived", [
+    (httpx.ReadTimeout("timed out"), True), (httpx.ReadError("reset"), True), (httpx.RemoteProtocolError("disconnected"), True),
+    (httpx.Response(504, text="gateway timeout"), True), (httpx.ConnectTimeout("timed out"), False),
+    (httpx.ConnectError("refused"), False), (httpx.Response(500, text="broken"), False)])
+def test_a_request_that_may_have_arrived_is_told_from_one_that_did_not(broke, may_have_arrived):
+    def handler(req):
+        if isinstance(broke, Exception):
+            raise broke
+        return broke
+    with pytest.raises(SwarmError) as e:
+        client(handler).post_comment(42, "hello")
+    assert isinstance(e.value, SwarmNoAnswer) == may_have_arrived

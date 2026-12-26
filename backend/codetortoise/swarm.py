@@ -8,6 +8,14 @@ class SwarmError(RuntimeError):
     pass
 
 
+class SwarmNoAnswer(SwarmError):
+    """The request went out and no answer to it came back: Swarm may have done what it asked."""
+
+
+# what breaks once a request is on its way; one that never connected can't have arrived
+_SENT = (httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
+
+
 def _summary(base: str, r: dict) -> dict:
     votes = {}
     participants = r.get("participants") or {}
@@ -30,9 +38,10 @@ class SwarmClient:
         try:
             r = self._http.request(method, path, **kw)
         except httpx.HTTPError as e:
-            raise SwarmError(f"swarm {method} {path}: {e}") from e
+            raise (SwarmNoAnswer if isinstance(e, _SENT) else SwarmError)(f"swarm {method} {path}: {e}") from e
         if r.status_code >= 400:
-            raise SwarmError(f"swarm {method} {path}: HTTP {r.status_code} {r.text[:300]}")
+            said = f"swarm {method} {path}: HTTP {r.status_code} {r.text[:300]}"
+            raise (SwarmNoAnswer if r.status_code == 504 else SwarmError)(said)       # 504: a proxy waited for it in vain
         return r.json()
 
     def get_review_for_change(self, cl: int) -> dict | None:

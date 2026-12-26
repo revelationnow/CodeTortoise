@@ -38,7 +38,7 @@ from codetortoise.provenance import tag_board
 from codetortoise.reading import Check, Reading, headline_from, marks_seen, with_marks
 from codetortoise.services import Services
 from codetortoise.sinks import marks, set_mark
-from codetortoise.swarm import SwarmError
+from codetortoise.swarm import SwarmError, SwarmNoAnswer
 from codetortoise.tidy import tidy
 from codetortoise.vcs.p4runner import P4Error, P4Runner
 from codetortoise.vcs.source import SourceBinary, SourceNotAllowed, SourceTooLarge
@@ -1178,7 +1178,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         except SwarmError as e:
             raise HTTPException(502, str(e)) from e
         store.set_cl_swarm(rid, cl, data)
-        store.record_swarm_post(rid, cl, "create", str(data.get("id")))
+        store.record_swarm_post(rid, cl, "create", str(data.get("id")), str(data.get("id")))
         return data
 
     posting: dict[str, threading.Lock] = {}               # one for each Swarm review a summary was posted to
@@ -1205,11 +1205,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.get("/api/reviews/{rid}/cls/{cl}/swarm/summary")
     def swarm_summary(rid: int, cl: int, a: Access = Depends(owner_in_review)):
         """What `swarm_post` would send now and where to, for the owner to read first, and whether a summary went there already,
-        from whichever changelist that Swarm review has."""
+        from whichever changelist, also one that has another Swarm review by now."""
         swarm = swarm_of(rid, cl)
-        same = [c["cl"] for c in store.list_cls(rid) if (c["swarm"] or {}).get("id") == swarm["id"]]
         return {"text": summary_text(rid, a), "swarm": swarm["id"], "url": swarm["url"],
-                "posted": any(p["kind"] == "summary" for n in same for p in store.swarm_posts(rid, n))}
+                "posted": store.summary_posted(rid, swarm["id"])}
 
     @app.post("/api/reviews/{rid}/cls/{cl}/swarm/post")
     def swarm_post(rid: int, cl: int, body: SwarmPostIn, a: Access = Depends(owner_in_review)):
@@ -1223,9 +1222,12 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
                 return JSONResponse({"detail": why, **now}, 409)
             try:
                 cid = swarm_client(a).post_comment(now["swarm"], now["text"])
+            except SwarmNoAnswer as e:
+                raise HTTPException(502, "No answer came from Swarm, so the summary may have been posted all the same. "
+                                         f"Look at Swarm review #{now['swarm']} before you post again. ({e})") from e
             except SwarmError as e:
                 raise HTTPException(502, str(e)) from e
-            store.record_swarm_post(rid, cl, "summary", cid)
+            store.record_swarm_post(rid, cl, "summary", cid, now["swarm"])
         return {"comment_id": cid}
 
     # ---- SPA -------------------------------------------------------------------
