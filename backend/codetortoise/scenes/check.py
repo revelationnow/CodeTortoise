@@ -242,6 +242,9 @@ def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Ite
         yield f"it lists {len(listed)} values, counting each actor's and those of both acts. At most {VALUES} fit."
     if not CONFIRM[0] <= len(scene.confirm) <= CONFIRM[1]:
         yield f"it has {len(scene.confirm)} sentences to confirm. It needs {CONFIRM[0]} to {CONFIRM[1]}."
+    for n, c in enumerate(scene.confirm):
+        if plain(c) in map(plain, scene.confirm[:n]):
+            yield f'it asks twice to confirm "{c}".'
     kind = scene.layout.kind
     if kind == "grid" and scene.layout.cells < 1:
         yield "a grid needs cells: say how many."
@@ -276,6 +279,11 @@ def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Ite
         if len(name) > NAME:
             yield f"{what} has {len(name)} characters. At most {NAME} fit."
     yield from room.too_narrow(scene)
+
+
+def plain(text: str) -> str:
+    """A sentence without its capitals, spacing and full stop, to tell whether two are the same. Its signs count: -1 isn't 1."""
+    return " ".join(text.casefold().split()).rstrip(".")
 
 
 def _twice(ids: Iterable[str]) -> list[str]:

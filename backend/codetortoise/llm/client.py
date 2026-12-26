@@ -65,6 +65,12 @@ class LlmInvalid(LlmError):
         self.text = text
 
 
+def _escaped(c: str) -> str:
+    """A pattern for a character as it is, or as JSON or Python writes it in a string, or in a string in one."""
+    short = {"\n": "n", "\r": "r", "\t": "t"}.get(c)
+    return rf"\\*(?:{re.escape(c)}|u(?i:{ord(c):04x}){f'|{short}' if short else ''})"
+
+
 def _no_images(text: str, coded: Sequence[str], marks: Sequence[str]) -> str:
     """A server's answer without the images it may send back, whole, shortened or escaped. `marks`: what stands for each."""
     for data, mark in zip(coded, marks, strict=True):
@@ -90,7 +96,9 @@ class LlmClient:
                  api: Api = "chat", max_output_tokens: int | None = None, cap: int = DEFAULT_CAP):
         self.model = model
         self.api = api
-        self._key = api_key
+        key = (api_key or "").strip()             # a line end from a file or a shell isn't part of it
+        # a server or an exception may repeat it, also escaped; a shorter one is a stand-in, like "none"
+        self._key = re.compile("".join(map(_escaped, key))) if len(key) >= 8 else None
         self.max_output_tokens = max_output_tokens
         self._own = max_output_tokens             # the configured limit: a view falls back to it (with_start)
         self.cap = cap
@@ -101,12 +109,17 @@ class LlmClient:
         # what servers rejected, shared by every view (with_start): the format steps down to "json_schema" (e.g. LM
         # Studio) or "none" (the Messages API has none to ask for); the chat limit to "max_completion_tokens"
         self._learned = {"format": "none" if api == "messages" else "json_object", "limit_param": "max_tokens"}
-        headers = {"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION} if api == "messages" else \
-            {"Authorization": f"Bearer {api_key}"}
+        headers = {"anthropic-version": ANTHROPIC_VERSION} if api == "messages" else {}
+        if key:
+            headers |= {"x-api-key": key} if api == "messages" else {"Authorization": f"Bearer {key}"}
         self._http = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, transport=transport, headers=headers)
         self._usage = threading.local()          # tokens reported by the responses of this thread's current call
         self._log = threading.local()            # this thread's HTTP attempts for the current call (start_log)
         self._url = self._http.base_url.path.rstrip("/")
+
+    def _hidden(self, text: str) -> str:
+        """Text from a server or an exception, without the key: all of it goes through here before it is used at all."""
+        return self._key.sub("<key>", text) if self._key else text
 
     @property
     def base(self) -> int:
@@ -205,7 +218,7 @@ class LlmClient:
               repair: bool = False, once: bool = False, images: Sequence[bytes] = ()) -> str:
         coded = [base64.b64encode(i).decode() for i in images]
         marks = [f"<image, {len(i)} bytes>" for i in images]           # what the log keeps in their place
-        last: Exception | None = None
+        last = ""
         attempt = steps = 0                       # a step-down (format, limit field) costs no attempt
         while attempt <= self.retries:
             rf = self._response_format(schema)
@@ -215,27 +228,26 @@ class LlmClient:
             try:
                 r = self._http.post(_PATHS[self.api], json=body)
             except httpx.HTTPError as e:
+                last = self._hidden(str(e))
                 if rec is not None:
-                    rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), error=f"{type(e).__name__}: {e}")
-                last = e
+                    rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), error=f"{type(e).__name__}: {last}")
                 if once and isinstance(e, httpx.ReadTimeout | httpx.ReadError | httpx.RemoteProtocolError):
                     # the model may have written its reply, and is paid for it
-                    raise LlmError("no reply in time" if isinstance(e, httpx.ReadTimeout) else "the connection was lost") from e
+                    raise LlmError("no reply in time" if isinstance(e, httpx.ReadTimeout) else "the connection was lost") from None
             else:
-                said = _no_images(r.text, coded, marks)
-                if len(self._key or "") >= 8:              # a server may repeat it; a shorter one is a stand-in, like "none"
-                    said = said.replace(self._key, "<key>")
+                got = self._hidden(r.text)
+                said = _no_images(got, coded, marks)
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), status=r.status_code, response=said)
                 if (r.status_code == 400 and self.api == "chat" and limit and steps < 3
                         and self._learned["limit_param"] == "max_tokens"
-                        and "max_tokens" in r.text and "max_completion_tokens" in r.text):
+                        and "max_tokens" in got and "max_completion_tokens" in got):
                     self._learned["limit_param"] = "max_completion_tokens"      # OpenAI's newer models name it so
                     steps += 1
                     continue
-                if r.status_code == 400 and rf is not None and _FORMAT_PARAM[self.api] in r.text and steps < 3:
+                if r.status_code == 400 and rf is not None and _FORMAT_PARAM[self.api] in got and steps < 3:
                     # server rejects this structured-output form: prefer json_schema if it asks for it, else plain text
-                    wants_schema = self._learned["format"] == "json_object" and "json_schema" in r.text
+                    wants_schema = self._learned["format"] == "json_object" and "json_schema" in got
                     self._learned["format"] = "json_schema" if wants_schema else "none"
                     steps += 1
                     continue
@@ -245,7 +257,8 @@ class LlmClient:
                     if r.status_code >= 400:
                         raise LlmError(f"LLM HTTP {r.status_code}: {said[:600]}")
                     try:
-                        data = r.json()
+                        # JSON is UTF-8, whatever the headers say
+                        data = json.loads(self._hidden(r.content.decode("utf-8-sig", "replace")))
                         tokens = self._count(data)
                         stop, cut = self._stop(data)
                         refused = self.api == "messages" and stop == "refusal"
@@ -260,7 +273,7 @@ class LlmClient:
                     if cut:
                         raise LlmTruncated(self._sent(body), tokens[1] if tokens else None, text)
                     return text
-                last = LlmError(f"LLM HTTP {r.status_code}")
+                last = f"LLM HTTP {r.status_code}"
             if attempt < self.retries:
                 self._sleep(2 ** attempt)
             attempt += 1

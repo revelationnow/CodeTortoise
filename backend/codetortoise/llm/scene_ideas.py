@@ -44,10 +44,6 @@ class Idea:
     earlier: list[str] = field(default_factory=list)       # objections to the drawing before this one
     repeats: str = ""                 # drawn again as a scene that was refused: how to say so
     was: list[Scene] = field(default_factory=list)         # as it came, and after each correction of its sources but the last
-    # whether another source alone may put it right: code refused it, or the judge objected to nothing but a source
-    by_source: bool = True
-    # the scene with its sources put right by code, when the judge objected to nothing else: for when no new drawing comes
-    fallback: Scene | None = None
 
     @property
     def name(self) -> str:
@@ -274,12 +270,13 @@ def drawn_again(asker: Asker, facts: ChapterFacts, ideas: Sequence[Idea], wish: 
 
 
 def without_twins(first: Proposal, right: Sequence[Idea], mended: Sequence[Idea], name: str) -> tuple[list[Idea], list[str]]:
-    """The mended ideas that are neither one of the `right` ones nor another mended one, and a note on each that is. When the
-    best one goes for that, its twin is the best."""
+    """The mended ideas that are neither one of the `right` ones nor another mended one, and a note on each that is. What the
+    creator is asked makes it no other scene. When the best one goes for that, its twin is the best."""
     out: list[Idea] = []
     notes = []
     for idea in mended:
-        twin = next((i for i in (*right, *out) if drawing(idea.scene) in map(drawing, i.forms)), None)
+        twin = next((i for i in (*right, *out) if i.number != idea.number and
+                     drawing(idea.scene, "confirm") in (drawing(s, "confirm") for s in i.forms)), None)
         if twin is None:
             out.append(idea)
             continue

@@ -155,7 +155,9 @@ SPOILS = [
     ("too many steps", "rebase-graph", lambda s: s["now"]["steps"].extend(s["now"]["steps"][3:4] * 4),
      "Now: it has 9 steps"),
     ("nothing to confirm", "rebase-graph", edit("confirm", []), "The scene: it has 0 sentences to confirm"),
-    ("too much to confirm", "rebase-graph", edit("confirm", ["Yes."] * 5), "The scene: it has 5 sentences to confirm"),
+    ("a sentence to confirm twice", "rebase-graph", edit("confirm", ["It is so.", "Yes.", "it is  so"]),
+     'The scene: it asks twice to confirm "it is  so"'),
+    ("too much to confirm", "rebase-graph", edit("confirm", list("abcde")), "The scene: it has 5 sentences to confirm"),
     ("over 4 actors", "radio-lanes", many_actors, "Now: 5 actors run code"),
     # names
     ("two things with one id", "rebase-graph", add("now.things", {"id": "A", "kind": "dot", "at": "7,4"}),

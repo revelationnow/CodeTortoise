@@ -892,11 +892,12 @@ class Trial:
                 except Exception as e:
                     notes.append(f"nobody looked at the pictures ({self.safe(e)}), only at what the scenes say of the code")
                 [v], more = judge(asker, facts, [new], sheets)
-                notes += [*more, *(f"A second look found this wrong: {x}" for x in v.wrong),
+                to = with_sources(new, v, files_of(facts))
+                notes += [*more, *to.refused, *(f"A second look found this wrong: {x}" for x in v.wrong),
                           *(f"Hard to follow: {x}" for x in v.unclear)]
                 if v.missing:
                     notes.append(f"A second look said nothing of: {'; '.join(v.missing.values())}")
-                w["again"] = with_sources(new, v.sources, files_of(facts)).model_dump(mode="json")
+                w["again"] = to.scene.model_dump(mode="json")
             w |= self.ended(asker)
         except Exception as e:
             w |= {"state": "failed", "notes": [*w.get("notes", []), self.safe(e)]}

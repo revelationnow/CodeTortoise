@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Collection, Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_validator
@@ -34,13 +34,14 @@ from codetortoise.llm.scene_prompt import (
     files_of,
 )
 from codetortoise.llm.tiers import failure_text
-from codetortoise.scenes.check import CONFIRM, Files, problems
+from codetortoise.scenes.check import CONFIRM, Files, plain, problems
 from codetortoise.scenes.model import Act, Layout, Move, Run, Scene, Step, Value
 
 PURPOSE = "check_scenes"              # in the ledger
 LONG = 2000                           # characters shown of a sentence or label: more than any that can be read
 WHOLE = "The scene"                   # the place of what is said of all of it
 TO_CONFIRM = "To confirm, sentence {}"                     # and of a sentence that the creator is asked about
+_ON_CONFIRM = re.compile(TO_CONFIRM.format(r"(\d+)") + ":")           # an objection to one
 NAMED = 3                             # things nothing was said of, named in a note
 
 # One PNG for each scene, with a still of the end of each step, labeled "Before 1", "Now 3"; None: there is nothing to draw
@@ -85,8 +86,9 @@ more. A step whose claim is true but whose source is wrong: give the right sourc
 a value, and for a sentence to confirm, as told below. \
 An entry has the id and "code", "field" or "illustration". When every source is right, "sources" is [].
 SENTENCES TO CONFIRM (such as 1.C1), which stand under "confirm": check them like a step from the field. \
-When the code below settles one as true, say true, and give it the source "code": then nobody has to be asked. It is false when \
-the code contradicts it, or when it is wrong or misleads.
+When the code below settles one as true, say true, and give it the source "code": then nobody has to be asked. It is false \
+only when the code contradicts it, or when it misleads about what the code does. Whether it is true out there is the creator's \
+to say.
 THE ORDER OF THE LINES (1.BL for Before, 1.NL for Now): right when the old code, or the new, runs these lines in this order with \
 these inputs, each on the thing named with it. Lines that don't matter may be left out. Look also at the lines that the scene \
 doesn't show: an early return, a check in the caller, or a loop that ends sooner may change the outcome. Before is right only \
@@ -343,77 +345,68 @@ def _step(label: str) -> str:
 class _Corrected:
     """A scene after the corrections of its sources."""
     scene: Scene
-    faults: list[str] = field(default_factory=list)        # corrections that need another drawing
     refused: list[str] = field(default_factory=list)       # those that code finds wrong, for a note
-    settled: list[tuple[int, bool]] = field(default_factory=list)      # sentences to confirm, by number at that time, that
-    #                                                        the code answers: whether each is gone
+    gone: list[int] = field(default_factory=list)          # the sentences to confirm that the code answers, by number
 
 
-def _correct(scene: Scene, sources: dict[str, str], files: Files, by_code: bool = False) -> _Corrected:
-    """Gives a scene these sources (`Verdict.sources`). Whoever vouches for the field is asked under "confirm": a step that
-    moves there puts its sentence there, and one that moves to the code takes it away. Code may refuse a source: a step can't be
-    from the code before any line of it has run, nor a value without a name in it. A sentence that the code settles goes, unless
-    something from the field may rest on it. `by_code`: nobody draws the scene again, so code words what a value claims."""
-    out = _Corrected(scene)
-    # what comes from the code first, then the sentences that nothing rests on any more, then what needs room for its own
-    for i, source in sorted(sources.items(), key=lambda s: 1 if s[0][0] == "C" else 0 if s[1] == "code" else 2):
-        new = out.scene.model_copy(deep=True)
+def with_sources(scene: Scene, v: Verdict, files: Files) -> _Corrected:
+    """Gives a scene the sources that a verdict has for it. Whoever vouches for the field is asked under "confirm": what moves
+    there puts its claim there, and is a fault when there is no room. A sentence that the code settles goes, and so does that
+    of a step that moves to the code, unless something from the field may rest on it, or it was judged false. Code may refuse
+    a source: a step can't be from the code before any line of it has run, nor a value without a name in it. The verdict is
+    brought in step: a fault is one more thing wrong, and the sentences have their new numbers."""
+    out = _Corrected(scene.model_copy(deep=True))
+    asked = dict(enumerate(scene.confirm, 1))              # by number, for two may be alike
+    settled = {int(i[1:]) for i in v.sources if i[0] == "C"}
+    to_field = []
+    for i, source in v.sources.items():
         if i[0] == "C":
-            said = scene.confirm[int(i[1:]) - 1]           # its number may have changed since
-            k = new.confirm.index(said) + 1 if said in new.confirm else 0
-            if k and len(new.confirm) > 1 and not _rested_on(new, k):
-                del new.confirm[k - 1]
-                out.scene = new
-                out.settled.append((k, True))
             continue
+        new = out.scene.model_copy(deep=True)
         at = _with_id(new, i)
         was, at.source = at.source, source
-        place, settled = _place(new, i), None
-        if source == "field" and source != was:
-            ask = f'{place}: give it the source "field", and put its claim under "confirm" if no sentence there says it yet'
-            claim = f'The value "{flat(at.name)}" is "{flat(at.value)}" in {_place(new, i.partition(".")[0])}.' \
-                if isinstance(at, Value) else at.text
-            if isinstance(at, Value) and not by_code:
-                out.faults.append(f"{ask}.")
-                continue
-            if _plain(claim) not in map(_plain, new.confirm):
-                if len(new.confirm) >= CONFIRM[1]:
-                    out.faults.append(f"{ask}. There is no room for another: leave out or join some.")
-                    continue
-                new.confirm.append(claim)
-        elif (was, source) == ("field", "code") and isinstance(at, Step):
-            resting = {_plain(s.text) for act in (new.before, new.now) if act for s in act.steps if s.source == "field"}
-            said = _plain(at.text)
-            k = next((k for k, c in enumerate(new.confirm, 1) if _plain(c) == said and said not in resting), None)
-            if k:
-                act = new.before if i[0] == "B" else new.now     # a value has no sentence of its own, so it may rest on this one
-                settled = k, len(new.confirm) > 1 and not any(v.source == "field" for s in act.steps for v in s.values)
-                if settled[1]:
-                    del new.confirm[k - 1]
         if found := problems(new, files):
-            out.refused.append(f'{place} keeps the source "{was}", though a second look says "{source}": {found[0]}')
+            out.refused.append(f'{_place(new, i)} keeps the source "{was}", though a second look says "{source}": {found[0]}')
             continue
         out.scene = new
-        if settled:
-            out.settled.append(settled)
+        if source == "field" != was:
+            to_field.append((i, was))
+        elif (was, source) == ("field", "code"):
+            settled |= {k for k, c in asked.items() if plain(c) == plain(_claim(new, i))}
+    for i, _ in to_field:
+        if plain(claim := _claim(out.scene, i)) not in map(plain, asked.values()):
+            asked[max(asked, default=0) + 1] = claim
+    for k in sorted(settled - {int(m[1]) for w in v.wrong if (m := _ON_CONFIRM.match(w))}):
+        left = {n: c for n, c in asked.items() if n != k}
+        if left and not _rests_on_more(out.scene, left.values()):
+            asked = left
+            out.gone.append(k)
+    for i, was in reversed(to_field):
+        if len(asked) > CONFIRM[1] and (k := max(asked)) > len(scene.confirm) and asked[k] == _claim(out.scene, i):
+            del asked[k]
+            _with_id(out.scene, i).source = was
+            v.wrong.append(flat(f'{_place(scene, i)}: give it the source "field", and put its claim under "confirm". There is no '
+                                "room for another sentence there: leave out or join some.", FAULT))
+    out.scene.confirm = [*asked.values()]
+    _renumber(v, out.gone)
     return out
 
 
-def with_sources(scene: Scene, sources: dict[str, str], files: Files) -> Scene:
-    """The scene with those of these sources (`Verdict.sources`) that it can have as it is drawn."""
-    return _correct(scene, sources, files).scene
+def _claim(scene: Scene, i: str) -> str:
+    """What a step or a value says, as a sentence to confirm."""
+    at = _with_id(scene, i)
+    if isinstance(at, Step):
+        return at.text
+    of = f" of {flat(at.actor)}" if at.actor else ""
+    return f'The value "{flat(at.name)}"{of} is "{flat(at.value)}" in {_place(scene, i.partition(".")[0])}.'
 
 
-def _rested_on(scene: Scene, k: int) -> bool:
-    """Whether something from the field would be left without a sentence to confirm if number `k` went. A step whose own words
-    don't stand there may rest on any, and so may a value."""
-    left = {_plain(c) for n, c in enumerate(scene.confirm, 1) if n != k}
-    steps = [s for act in (scene.before, scene.now) if act for s in act.steps]
-    return any(s.source == "field" and _plain(s.text) not in left or any(v.source == "field" for v in s.values) for s in steps)
-
-
-def _plain(text: str) -> str:
-    return " ".join(re.findall(r"\w+", text.casefold()))
+def _rests_on_more(scene: Scene, confirm: Collection[str]) -> bool:
+    """Whether something from the field has no sentence of its own among these. It may rest on any other."""
+    own = {*map(plain, confirm)}
+    return any(_with_id(scene, i).source == "field" and plain(_claim(scene, i)) not in own
+               for a, act in (("B", scene.before), ("N", scene.now)) if act for n, s in enumerate(act.steps, 1)
+               for i in (f"{a}{n}", *(f"{a}{n}.V{k}" for k in range(1, len(s.values) + 1))))
 
 
 def _place(scene: Scene, i: str) -> str:
@@ -423,26 +416,14 @@ def _place(scene: Scene, i: str) -> str:
         (f', value "{flat(_with_id(scene, i).name, 80)}"' if value else "")
 
 
-def _settle(v: Verdict, k: int, gone: bool) -> None:
-    """The code answers sentence `k` to confirm: what was said against it falls. When it is `gone`, those behind it move up."""
+def _renumber(v: Verdict, gone: list[int]) -> None:
+    """These sentences to confirm are gone: those behind them move up, and nothing has to be said of them any more."""
     def moved(n: int) -> int:
-        return n - (gone and n > k)
-    wrong = []
-    for w in v.wrong:
-        m = re.match(TO_CONFIRM.format(r"(\d+)") + ":", w)
-        if not m:
-            wrong.append(w)
-        elif (n := int(m[1])) != k:
-            wrong.append(f"{TO_CONFIRM.format(moved(n))}:{w[m.end():]}")
-    v.wrong = wrong
-    missing = {}
-    for i, place in v.missing.items():
-        n = int(i[1:]) if i[0] == "C" else 0
-        if not n:
-            missing[i] = place
-        elif n != k or not gone:
-            missing[f"C{moved(n)}"] = TO_CONFIRM.format(moved(n))
-    v.missing = missing
+        return n - sum(g < n for g in gone)
+    v.wrong = [_ON_CONFIRM.sub(lambda m: TO_CONFIRM.format(moved(int(m[1]))) + ":", w) for w in v.wrong]
+    asked = [int(i[1:]) for i in v.missing if i[0] == "C"]
+    v.missing = {i: place for i, place in v.missing.items() if i[0] != "C"} | \
+        {f"C{moved(n)}": TO_CONFIRM.format(moved(n)) for n in asked if n not in gone}
 
 
 def _with_id(scene: Scene, i: str) -> Step | Value:
@@ -494,13 +475,13 @@ class _Outcome:
     note: str = ""
 
 
-def _put_right(old: Idea, new: Idea | None) -> bool:
-    """Whether there is a new drawing to look at. One that came back as it was isn't: asked twice, a judge may say yes once.
-    Another source makes a new drawing only where that may be all that had to change (`Idea.by_source`)."""
+def _put_right(old: Idea, look: Verdict | None, new: Idea | None) -> bool:
+    """Whether there is a new drawing to look at. One that came back as it was isn't, whatever its sources: asked twice, a judge
+    may say yes once. Only where code refused the first (`look` is None) may another source be all that had to change."""
     if new is None or new.faults or new.repeats:
         return False
     came = new.forms[0]                                    # whatever a last look put right in it since
-    return came not in old.forms if old.by_source else drawing(came) not in map(drawing, old.forms)
+    return came not in old.forms if look is None else drawing(came) not in map(drawing, old.forms)
 
 
 def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int, Verdict]) -> None:
@@ -510,12 +491,9 @@ def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int,
         if not (look := looks.get(old.number)) or not look.wrong:
             continue
         named = {"name", "pitch"} if any(not w.startswith(f"{WHOLE}:") for w in look.wrong) else set()
-
-        def shows(scene: Scene, old: Idea = old, named: set[str] = named) -> dict:
-            return scene.model_dump(exclude=named) if old.by_source else drawing(scene, *named)
-        was = [*map(shows, old.forms)]
+        was = [drawing(s, *named) for s in old.forms]
         for new in drawn:
-            if new.scene and shows(new.scene) in was:
+            if new.scene and drawing(new.scene, *named) in was:
                 new.repeats = "it came back unchanged" if new.number == old.number else \
                     f'it came back as "{old.name}", which was found wrong'
 
@@ -523,33 +501,25 @@ def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int,
 def _to_look_at(old: Idea, look: Verdict | None, new: Idea | None) -> Idea | None:
     """What the second look has to judge of one scene: its new drawing; or the first, if nothing was found wrong with it but
     something left out; or nothing. `look`: the first one, None when code refused the scene before it."""
-    if _put_right(old, new):
+    if _put_right(old, look, new):
         return new
     return old if look and not look.wrong and look.missing else None
 
 
 def _becomes(old: Idea, look: Verdict | None, new: Idea | None, last: Verdict | None) -> _Outcome:
     """What is shown of one scene in the end. `last`: the second look at what `_to_look_at` gave it. A first drawing that was
-    confirmed, and only hard to read, is shown whenever the new one can't be. So is one with only wrong sources, which code puts
-    right, unless the judge refuses the new one."""
-    def with_right_sources(why: str) -> _Outcome:
-        return _Outcome(replace(old, scene=old.fallback), look.unclear,
-                        f'"{old.name}" is shown as it was first drawn, with its sources put right: {why}')
-    if _put_right(old, new):
+    confirmed, and only hard to read, is shown whenever the new one can't be."""
+    if _put_right(old, look, new):
         if last.confirmed:
             return _Outcome(new, last.unclear)
         if look and look.confirmed:
             why = f"a second look at the code found the new drawing wrong: {'; '.join(last.wrong)}" if last.wrong else \
                 "the new drawing couldn't be checked"
             return _Outcome(old, look.unclear, f'"{old.name}" is shown as it was first drawn: {why}')
-        if old.fallback and not last.wrong:
-            return with_right_sources("the new drawing couldn't be checked")
         return _left_out(new, last, last.missing)
     came = new.faults if new and new.faults else []
     if look is None or look.wrong:
         why = "it couldn't be put right" if new is None or came else new.repeats or "it came back unchanged"
-        if old.fallback:
-            return with_right_sources(why)
         return _Outcome(None, note=f'"{old.name}" is left out: {why}: {"; ".join(flat(f, FAULT) for f in came or old.faults)}')
     unclear = look.unclear
     if look.missing:
@@ -587,18 +557,10 @@ def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: S
         found, more = judge(asker, facts, scenes, sheets, missed, limit)
         notes.extend([*blind, *more])
         for i, v in zip(ideas, found, strict=True):
-            to = _correct(i.scene, v.sources, files, by_code=missed is not None)       # nothing is drawn after the last look
+            to = with_sources(i.scene, v, files)
             notes.extend(f'{name}: "{i.name}", {r}' for r in to.refused)
-            for k, gone in to.settled:
-                _settle(v, k, gone)
-                if missed and i is sent[i.number]:         # what the first look left out is known by its number too
-                    _settle(looks[i.number], k, gone)
-            if missed is None:                             # what comes back is held against the first look alone
-                i.by_source = not v.judged or bool(to.faults) and not v.wrong
-                if to.faults and v.confirmed:
-                    alone = _correct(i.scene, v.sources, files, by_code=True)
-                    i.fallback = None if alone.faults else alone.scene
-            v.wrong += [flat(f, FAULT) for f in to.faults]
+            if missed and i is sent[i.number]:             # what the first look left out is known by its number too
+                _renumber(looks[i.number], to.gone)
             if to.scene != i.scene:
                 i.was.append(i.scene)
                 i.scene, i.raw = to.scene, to.scene.model_dump(mode="json", exclude_defaults=True)
@@ -614,7 +576,7 @@ def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: S
 
     _mark_repeats(drawn, first.ideas, looks)
     sent, best = {i.number: i for i in first.ideas}, first.best
-    fresh = [i for i in drawn if _put_right(sent[i.number], i)]
+    fresh = [i for i in drawn if _put_right(sent[i.number], looks.get(i.number), i)]
     apart, more = without_twins(first, [i for i in first.ideas if i.number in looks and not looks[i.number].wrong], fresh, name)
     notes += more
     twins = {i.number for i in fresh} - {i.number for i in apart}

@@ -3,13 +3,21 @@ import hashlib
 import itertools
 import json
 import re
+import threading
+import traceback
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 from pydantic import BaseModel
 
+from codetortoise.config import LlmBudget
 from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
+from codetortoise.llm.ledger import Ledger
 from codetortoise.llm.replies import Call, _key
+from codetortoise.llm.tiers import failure_text
+from codetortoise.store import Store
 
 
 class Out(BaseModel):
@@ -592,3 +600,78 @@ def test_words_in_an_answer_about_images_stay_in_the_log():
     c.start_log()
     c.complete_json("", "", Out, PNGS)
     assert json.loads(c.take_log()[0]["response"])["choices"][0]["message"]["content"] == said
+
+
+# ------------------------------------------------------------------ the key
+KEY = "sk-test/0123\"456789"
+
+
+@pytest.fixture
+def server():
+    """A real one, which sends back the headers it got as `answer` makes of them."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            status, body = self.server.answer(self.headers)
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body.encode())))
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=http.serve_forever, args=(0.01,), daemon=True).start()
+    yield http
+    http.shutdown()
+    http.server_close()
+
+
+def _answers():
+    def said(headers):
+        return f"bad key {headers.get('x-api-key') or headers.get('Authorization')}"
+    return {"plain": lambda h: (401, said(h)), "json": lambda h: (401, json.dumps({"error": {"message": said(h)}})),
+            "json in json": lambda h: (400, json.dumps({"error": json.dumps({"m": said(h)}).replace("/", "\\/")})),
+            "odd": lambda h: (200, json.dumps({"said": said(h)})), "down": lambda h: (503, said(h)),
+            "a reply": lambda h: (200, json.dumps({"content": [{"type": "text", "text": said(h)}], "stop_reason": said(h)})),
+            "odd count": lambda h: (200, json.dumps({"content": [], "usage": {"input_tokens": said(h)}}))}
+
+
+def _held(e):
+    """All that an exception holds and its traceback shows."""
+    return "".join(traceback.format_exception(e)) + repr(e) + repr(vars(e))
+
+
+@pytest.mark.parametrize("answer", _answers())
+@pytest.mark.parametrize("key", [KEY + "\n", "  " + KEY + "\r\n", KEY[:9] + "\n" + KEY[9:]])
+def test_nothing_holds_the_key(server, answer, key, tmp_path, caplog):
+    """The last key can't be sent at all, and the HTTP library's error quotes it (as does its own log, when that is turned on)."""
+    caplog.set_level("DEBUG", "codetortoise")
+    server.answer, seen = _answers()[answer], []
+
+    def handler(headers, answer=server.answer):
+        seen.append(headers.get("x-api-key"))
+        return answer(headers)
+
+    server.answer = handler
+    store = Store(tmp_path / "t.db")
+    rid = store.create_review("t", "u", [1])
+    c = LlmClient(f"http://127.0.0.1:{server.server_port}", key, "m", api="messages", retries=0)
+    ledger = Ledger(store, LlmBudget())
+    with pytest.raises(LlmError) as e:
+        ledger.call(c, rid, None, "p", "t", lambda llm: llm.complete_json("s", "u", Out, once=True))
+    assert seen == ([] if "\n" in key.strip() else [KEY])
+    rows = "".join(str([zlib.decompress(c).decode() if isinstance(c, bytes) else c for c in r.values()])
+                   for t in ("llm_calls", "llm_requests") for r in store._all(f"SELECT * FROM {t}"))
+    assert "/messages" in rows
+    for held in (_held(e.value), rows, failure_text(e.value), caplog.text):
+        assert "0123" not in held and "456789" not in held, held
+
+
+def test_an_empty_key_is_no_key(server):
+    seen = []
+    server.answer = lambda h: seen.append((h.get("Authorization"), h.get("x-api-key"))) or (400, "no")
+    for api in ("chat", "messages"):
+        with pytest.raises(LlmError):
+            LlmClient(f"http://127.0.0.1:{server.server_port}", " \n", "m", api=api, retries=0).chat("s", "u")
+    assert seen == [(None, None)] * 2
