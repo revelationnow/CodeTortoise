@@ -169,11 +169,13 @@ def _no_scene(e: ValidationError) -> Iterator[str]:
 
 # ------------------------------------------------------------------ the calls
 def ask_once[A: BaseModel](asker: Asker, call: Call[A], text: str,
-                          save: Callable[[str], A | None]) -> tuple[A | None, list[str]]:
-    """The answer to one call, None when there is none, and notes. `save` as in `Asker.once`."""
+                          save: Callable[[str], A | None],
+                          used: str = "only the scenes that stand whole in it are used") -> tuple[A | None, list[str]]:
+    """The answer to one call, None when there is none, and notes. `save` as in `Asker.once`; `used` tells
+    what that means."""
     try:
         answer, cut = asker.once(call, text, save)
-        return answer, [f"{call.name}: {cut}; only the scenes that stand whole in it are used"] if cut else []
+        return answer, [f"{call.name}: {cut}; {used}"] if cut else []
     except Refused as e:
         return None, [f"{call.name}: {asker.stopped or e.reason}"]
     except Exception as e:  # a chapter is whole without a scene

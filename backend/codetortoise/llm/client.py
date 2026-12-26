@@ -24,6 +24,9 @@ _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 Api = Literal["chat", "responses", "messages"]
 _PATHS = {"chat": "/chat/completions", "responses": "/responses", "messages": "/messages"}
 _FORMAT_PARAM = {"chat": "response_format", "responses": "format"}   # the word a server's rejection names
+# what base64 may look like when a server sends it back: broken into lines, and "/", "+" and "=" escaped
+_CODED = r"(?:[A-Za-z0-9+/=\r\n]|\\{1,4}(?:[/rn]|u00(?:2[bBfF]|3[dD])))"
+_ECHO = re.compile(rf"iVBORw0KGgo{_CODED}*|{_CODED}{{64,}}")          # a PNG's first letters, or any long run
 ANTHROPIC_VERSION = "2023-06-01"
 MESSAGES_MAX_TOKENS = 8192            # the Messages API requires a limit; used when none is configured
 DEFAULT_BASE = 8192                   # the doubling base when no limit is configured (spec 2026-10-08-llm-robustness §4.3)
@@ -60,6 +63,18 @@ class LlmInvalid(LlmError):
     def __init__(self, text: str):
         super().__init__("LLM returned invalid JSON")
         self.text = text
+
+
+def _no_images(text: str, coded: Sequence[str], marks: Sequence[str]) -> str:
+    """A server's answer without the images it may send back, whole, shortened or escaped. `marks`: what stands for each."""
+    for data, mark in zip(coded, marks, strict=True):
+        text = text.replace(data, mark)
+
+    def cut(m: re.Match) -> str:
+        run = m[0]
+        image = run.startswith("iVBOR") or all(re.search(kind, run) for kind in ("[a-z]", "[A-Z]", "[0-9]"))
+        return "<image data>" if image else run            # a long word or path isn't one
+    return _ECHO.sub(cut, text) if coded else text
 
 
 def _extract_json(text: str) -> str:
@@ -206,9 +221,7 @@ class LlmClient:
                     # the model may have written its reply, and is paid for it
                     raise LlmError("no reply in time" if isinstance(e, httpx.ReadTimeout) else "the connection was lost") from e
             else:
-                said = r.text                         # a server may send back what it refuses
-                for data, mark in zip(coded, marks, strict=True):
-                    said = said.replace(data, mark)
+                said = _no_images(r.text, coded, marks)
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), status=r.status_code, response=said)
                 if (r.status_code == 400 and self.api == "chat" and limit and steps < 3

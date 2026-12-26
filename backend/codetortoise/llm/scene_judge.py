@@ -5,12 +5,13 @@ Code can't tell whether the lines run in this order or a value is right, so what
 chapter costs four calls at most: the ideas, a look, one new drawing of all that is faulty, and a last look."""
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_validator
 
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Chapter
@@ -18,11 +19,11 @@ from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.chapter_answer import Text, statements
 from codetortoise.llm.chapter_prompt import flat
 from codetortoise.llm.replies import Asker, Call
-from codetortoise.llm.scene_ideas import Ideas, ask_once, drawn_again, propose, whole_number, without_twins
-from codetortoise.llm.scene_prompt import CHOSEN, CODE_SAYS, FAULT, FIELD_SAYS, GIVEN, about_change, files_of
+from codetortoise.llm.scene_ideas import Idea, Ideas, ask_once, drawn_again, propose, whole_number, without_twins
+from codetortoise.llm.scene_prompt import CHOSEN, CODE_SAYS, FAULT, FIELD_SAYS, GIVEN, UNSEEN, about_change, files_of
 from codetortoise.llm.tiers import failure_text
 from codetortoise.scenes.check import Files
-from codetortoise.scenes.model import Act, Move, Run, Scene
+from codetortoise.scenes.model import Act, Layout, Move, Run, Scene
 
 PURPOSE = "check_scenes"              # in the ledger
 LONG = 2000                           # characters shown of a sentence or label: more than any that can be read
@@ -46,7 +47,9 @@ false claim in it misleads every one of them. A true one that you refuse does li
 
 A scene goes through 1 situation, step by step: in the old code (Before) and in the new code (Now). Each step has a sentence, and \
 below it what happens meanwhile: which lines run, what moves in the picture, and what the list of values shows. The inputs of the \
-situation were chosen for the scene. Take them as given.
+situation were chosen for the scene. Take them as given, unless a check in the same \
+version of the code, such as one in the caller, keeps them from getting here, and the scene doesn't show it: then the order of \
+the lines and the whole scene are false, and "why" names that line.
 
 First go through the code yourself with these inputs, the old and the new, line by line. Then compare.
 "verdicts": 1 entry for every id below, with that id. "why" names the line that decides it. When you say false, "why" tells what \
@@ -55,7 +58,7 @@ the code really does instead, so that the scene can be put right.
 STEPS (such as 1.B2: scene 1, Before, step 2) AND VALUES (such as 1.B2.V1). What you check depends on where they say they come from:
 - "from the code": right when {CODE_SAYS}. Check every word of the sentence, and the labels that appear or change with it. For a \
 value, work out what the code holds at that moment, after the lines that ran until then. You look for false claims, not for \
-style: a true sentence that simplifies is right. One that misleads a reviewer about what the code does is false.
+style: a true sentence that simplifies is right. One that misleads a reviewer about what the code does is false. {UNSEEN}
 - "from the field": {FIELD_SAYS}. Check only that it is really about that. When it tells what this code does, or something that \
 the code below settles, it has the wrong source: say false. Whether it is true out there isn't yours to say: the change's creator \
 is asked.
@@ -101,16 +104,34 @@ def _moved(m: Move) -> str:
     return f"{f'{m.after:g} to {m.after + m.takes:g}' if m.takes else f'{m.after:g}'} s: {flat(m.thing)} {what}"
 
 
+def _board(layout: Layout) -> str:
+    out = [f"grid of {layout.cells} cells, counted from 0" if layout.kind == "grid" else layout.kind]
+    if layout.kind in ("graph", "places"):
+        out.append('"at 2,0" is column 2, row 0, and row 0 is at the top')
+    for s in layout.slots:
+        out.append(f"{flat(s.id)} is {_said(s.name)}" + (f" at {s.col},{s.row}" if layout.kind == "places" else ""))
+    out += [f"{look} counts as {_said(name)}" for look, name in layout.counts.items()]
+    return "; ".join([*out, *([f"panel {_said(layout.panel)}"] if layout.panel else [])])
+
+
+def _path(r: Run, scene: Scene) -> str:
+    return scene.code[r.excerpt].path if 0 <= r.excerpt < len(scene.code) else ""
+
+
+def _of(r: Run, scene: Scene) -> str:
+    """The file of its line, when the scene shows several."""
+    return f" of {flat(_path(r, scene))}" if len({e.path for e in scene.code}) > 1 else ""
+
+
 def _ran(r: Run, scene: Scene, lines: dict[str, list[str]]) -> str:
     """`lines`: those of each file, in this act's version."""
     who = f"{flat(r.actor)}: " if r.actor else ""
     if r.line is None:
         return f"{r.after:g} s: {who}no line shown runs"
-    path = scene.code[r.excerpt].path if 0 <= r.excerpt < len(scene.code) else ""
+    path = _path(r, scene)
     rows = lines.get(path, [])
     text = flat(rows[r.line - 1]) if 0 < r.line <= len(rows) else ""
-    where = f" of {flat(path)}" if len(scene.code) > 1 else ""
-    return f"{r.after:g} s: {who}line {r.line}{where} runs{f', on {flat(r.thing)}' if r.thing else ''}: {text}"
+    return f"{r.after:g} s: {who}line {r.line}{_of(r, scene)} runs{f', on {flat(r.thing)}' if r.thing else ''}: {text}"
 
 
 def _laid_out(n: int, scene: Scene, files: Files) -> tuple[list[str], dict[str, str]]:
@@ -121,11 +142,7 @@ def _laid_out(n: int, scene: Scene, files: Files) -> tuple[list[str], dict[str, 
     def row(key: str, place: str, text: str) -> str:
         ids[key] = place
         return f"{n}.{key} | {text}"
-    board = scene.layout
-    out = [f"SCENE {n}", f"name: {_said(scene.name)}", f"pitch: {_said(scene.pitch)}",
-           "layout: " + "; ".join([board.kind, *(f"{flat(s.id)} is {_said(s.name)}" for s in board.slots),
-                                   *(f"{look} counts as {_said(name)}" for look, name in board.counts.items()),
-                                   *([f"panel {_said(board.panel)}"] if board.panel else [])]),
+    out = [f"SCENE {n}", f"name: {_said(scene.name)}", f"pitch: {_said(scene.pitch)}", f"layout: {_board(scene.layout)}",
            row("W", "The scene", "the whole scene" + ("" if scene.before else ", which has no Before"))]
     out += [row(f"C{k}", f"To confirm, sentence {k}", f"to confirm | {_said(text)}") for k, text in enumerate(scene.confirm, 1)]
     for mark, title, act, lines in (("B", "Before", scene.before, files.old), ("N", "Now", scene.now, files.new)):
@@ -142,8 +159,8 @@ def _laid_out(n: int, scene: Scene, files: Files) -> tuple[list[str], dict[str, 
                 called = f" (in the code: {flat(v.code)})" if v.code else ""
                 out.append("  " + row(f"{mark}{k}.V{i}", f'{place}, value "{flat(v.name, 80)}"',
                                       f"{_SOURCE[v.source]} | {v.after:g} s: {whose}{flat(v.name)} = {_said(v.value)}{called}"))
-        order = [f"{flat(r.actor)} {r.line}".strip() for s in act.steps for r in sorted(s.runs, key=lambda r: r.after)
-                 if r.line is not None]
+        order = [f"{flat(r.actor)} {r.line}{_of(r, scene)}".strip() for s in act.steps
+                 for r in sorted(s.runs, key=lambda r: r.after) if r.line is not None]
         if order:
             out.append(row(f"{mark}L", f"{title}, the order of its lines", f"the order of its lines: {', '.join(order)}"))
     return out, ids
@@ -181,12 +198,48 @@ class _Unclear(BaseModel):
 
 
 class _OnPicture(BaseModel):
-    scene: Annotated[int | None, BeforeValidator(whole_number)] = None
+    scene: Annotated[int | None, BeforeValidator(whole_number)] = None         # None: it isn't said
     unclear: Annotated[list[_Unclear], BeforeValidator(statements)] = Field(default_factory=list)
 
 
+def _by_id(v: Any) -> list:
+    """The verdicts of a list, or of an object that has them under their ids."""
+    if isinstance(v, dict) and "right" not in v:
+        v = [(e if isinstance(e, dict) else {"right": e}) | {"id": i} for i, e in v.items()]
+    return statements(v)
+
+
 class _Answer(BaseModel):
-    verdicts: Annotated[list[_On], BeforeValidator(statements)] = Field(default_factory=list)
+    verdicts: Annotated[list[_On], BeforeValidator(_by_id)] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_a_name(cls, v: Any) -> Any:
+        """The verdicts may stand alone."""
+        return v if isinstance(v, dict) and v.keys() & cls.model_fields.keys() else {"verdicts": v}
+
+
+def _bare_list[A: _Answer](schema: type[A]) -> Callable[[str], A | None]:
+    """Reads a reply that is a whole list of verdicts and nothing else. Of one that was cut off, nothing counts."""
+    def save(text: str) -> A | None:
+        try:
+            found = json.loads(re.sub(r"\A\s*```(?:json)?|```\s*\Z", "", text))
+            return schema.model_validate(found) if isinstance(found, list) else None
+        except (ValueError, RecursionError, ValidationError):
+            return None
+    return save
+
+
+_ID = re.compile(r"[\W_]*(?:scene\s*)?(?:(\d+)\s*[.,:]\s*)?(W|C\d+|[BN]L|[BN]\d+(?:\.?V\d+)?)[\W_]*(?:\|.*)?", re.I | re.S)
+
+
+def _meant(text: str, scenes: int) -> tuple[int, str] | None:
+    """The scene and the id in it that a verdict is on: "1.B2", but also "`1.B2`:" and "scene 1.B2". The scene may be left out
+    when only one was sent. None when it isn't clear."""
+    m = _ID.fullmatch(text)
+    if not m or not m[1] and scenes != 1:
+        return None
+    return int(m[1] or 1), re.sub(r"(?<=\d)(?=V)", ".", m[2].upper().replace(".", ""))
 
 
 class _AnswerSeeing(_Answer):
@@ -206,14 +259,15 @@ class Verdict:
         return self.judged and not self.wrong and not self.missing
 
 
-def _verdict(n: int, ids: dict[str, str], answer: _Answer) -> Verdict:
+def _verdict(n: int, ids: dict[str, str], answer: _Answer, scenes: int) -> Verdict:
+    """What the answer says of scene `n` of so many."""
     out = Verdict()
-    said: dict[str, list[_On]] = {}
+    said: dict[tuple[int, str] | None, list[_On]] = {}
     for v in answer.verdicts:
         if v.right is not None:
-            said.setdefault("".join(v.id.split()).upper(), []).append(v)
+            said.setdefault(_meant(v.id, scenes), []).append(v)
     for i, place in ids.items():
-        mine = said.get(f"{n}.{i}", [])
+        mine = said.get((n, i), [])
         out.judged |= bool(mine)
         if not mine:
             out.missing[i] = place
@@ -221,7 +275,7 @@ def _verdict(n: int, ids: dict[str, str], answer: _Answer) -> Verdict:
             why = next((v.why for v in against if v.why), "the second look doesn't confirm it")
             out.wrong.append(flat(f"{place}: {why}", FAULT))
     for picture in answer.pictures if isinstance(answer, _AnswerSeeing) else ():
-        if picture.scene == n:
+        if picture.scene == n or picture.scene is None and scenes == 1:
             out.unclear += [flat(f"{_step(u.step)}, its picture: {u.why or 'it is not clear'}", FAULT)
                             for u in picture.unclear if u.step or u.why]
     return out
@@ -245,8 +299,9 @@ def judge(asker: Asker, facts: ChapterFacts, scenes: list[Scene], sheets: list[b
     laid = [_laid_out(n, s, files) for n, s in enumerate(scenes, 1)]
     call = Call(PURPOSE, facts.batch.id + (" (again)" if missed is not None else ""), f"second look at scenes of {facts.batch.id}",
                 "checked scenes", SYSTEM_SEEING if sheets else SYSTEM, _AnswerSeeing if sheets else _Answer, tuple(sheets or ()))
-    answer, notes = ask_once(asker, call, prompt(facts, files, laid, bool(sheets), missed or (), limit), lambda text: None)
-    return [_verdict(n, ids, answer or _Answer()) for n, (_, ids) in enumerate(laid, 1)], notes
+    answer, notes = ask_once(asker, call, prompt(facts, files, laid, bool(sheets), missed or (), limit), _bare_list(call.schema),
+                             "its verdicts are read all the same")
+    return [_verdict(n, ids, answer or _Answer(), len(laid)) for n, (_, ids) in enumerate(laid, 1)], notes
 
 
 def _drawn(stills: Stills | None, scenes: list[Scene], name: str) -> tuple[list[bytes] | None, list[str]]:
@@ -262,66 +317,103 @@ def _drawn(stills: Stills | None, scenes: list[Scene], name: str) -> tuple[list[
     return None, [f"{name}: nobody looked at the pictures{why}, only at what the scenes say of the code"]
 
 
+# ------------------------------------------------------------------ what becomes of a scene
+@dataclass
+class _Outcome:
+    shown: Idea | None                                     # None: it is left out
+    unclear: list[str] = field(default_factory=list)       # of its picture
+    note: str = ""
+
+
+def _put_right(old: Idea, new: Idea | None) -> bool:
+    """Whether there is a new drawing to look at. One that came back as it was isn't: asked twice, a judge may say yes once."""
+    return new is not None and not new.faults and new.scene != old.scene
+
+
+def _to_look_at(old: Idea, look: Verdict | None, new: Idea | None) -> Idea | None:
+    """What the second look has to judge of one scene: its new drawing; or the first, if nothing was found wrong with it but
+    something left out; or nothing. `look`: the first one, None when code refused the scene before it."""
+    if _put_right(old, new):
+        return new
+    return old if look and not look.wrong and look.missing else None
+
+
+def _becomes(old: Idea, look: Verdict | None, new: Idea | None, last: Verdict | None) -> _Outcome:
+    """What is shown of one scene in the end. `last`: the second look at what `_to_look_at` gave it. A first drawing that was
+    confirmed, and only hard to read, is shown whenever the new one can't be."""
+    if _put_right(old, new):
+        if last.confirmed:
+            return _Outcome(new, last.unclear)
+        if look and look.confirmed:
+            why = f"a second look at the code found the new drawing wrong: {'; '.join(last.wrong)}" if last.wrong else \
+                "the new drawing couldn't be checked"
+            return _Outcome(old, look.unclear, f'"{old.name}" is shown as it was first drawn: {why}')
+        return _left_out(new, last, last.missing)
+    came = new.faults if new and new.faults else []
+    if look is None or look.wrong:
+        why = "it came back unchanged" if new and not came else "it couldn't be put right"
+        return _Outcome(None, note=f'"{old.name}" is left out: {why}: {"; ".join(flat(f, FAULT) for f in came or old.faults)}')
+    unclear = look.unclear
+    if look.missing:
+        missing = {k: v for k, v in last.missing.items() if k in look.missing}
+        if last.wrong or missing:
+            return _left_out(old, last, missing)
+        unclear = [*dict.fromkeys([*unclear, *last.unclear])]
+    why = f": {'; '.join(flat(f, FAULT) for f in came)}" if came else ""
+    return _Outcome(old, unclear, f'"{old.name}" is shown as it was first drawn, for want of a better drawing{why}'
+                    if old.faults else "")
+
+
+def _left_out(idea: Idea, last: Verdict, missing: dict[str, str]) -> _Outcome:
+    if last.wrong:
+        why = f"a second look at the code found it wrong: {'; '.join(last.wrong)}"
+    else:
+        named = [*missing.values()]
+        of = "; ".join(named[:NAMED]) + (f" and {len(named) - NAMED} more" if len(named) > NAMED else "")
+        why = "it couldn't be checked against the code" + (f": nothing was said of {of}" if last.judged else "")
+    return _Outcome(None, note=f'"{idea.name}" is left out: {why}')
+
+
 def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: Stills, limit: int = LIMIT) -> Ideas:
     """The scenes for a chapter that a second look confirms. Four calls at most: the ideas; a look at those that code accepts;
     one new drawing of all that are faulty; a look at these, and at what the first look said nothing of. What is wrong or
     unconfirmed then is left out, with a note. A picture that is hard to read costs no scene. Never raises."""
     name = f"scenes of {facts.batch.id}"
+    notes: list[str] = []
+
+    def look_at(ideas: list[Idea], stills: Stills | None, missed: list[Collection[str]] | None = None) -> dict[int, Verdict]:
+        scenes = [i.scene for i in ideas]
+        sheets, blind = _drawn(stills, scenes, name)
+        found, more = judge(asker, facts, scenes, sheets, missed, limit)
+        notes.extend([*blind, *more])
+        return {i.number: v for i, v in zip(ideas, found, strict=True)}
+
     first = propose(asker, facts, chapter, limit)
-    seen = first.right
-    sheets, notes = _drawn(stills, [i.scene for i in seen], name)
-    looks, more = judge(asker, facts, [i.scene for i in seen], sheets, limit=limit)
-    notes += more
-    looked = {i.number: v for i, v in zip(seen, looks, strict=True)}
-    for i in seen:
-        i.faults = [*looked[i.number].wrong, *looked[i.number].unclear]
+    looks = look_at(first.right, stills)
+    for i in first.ideas:
+        if look := looks.get(i.number):
+            i.faults = [*look.wrong, *look.unclear]
     drawn, more = drawn_again(asker, facts, first.faulty, limit=limit) if first.faulty else ([], [])
     notes += more
-    back, kept, waiting = {i.number: i for i in drawn}, [], []
-    for old in first.ideas:
-        new, look = back.get(old.number), looked.get(old.number)
-        if new and not new.faults:
-            continue
-        if old.faults and (look is None or look.wrong):
-            why = "; ".join(flat(f, FAULT) for f in (new or old).faults)
-            notes.append(f'{name}: "{old.name}" is left out: it couldn\'t be put right: {why}')
-            continue
-        if look.missing:
-            waiting.append(old)
-            continue
-        kept.append(old)
-        if old.faults:
-            why = f": {'; '.join(flat(f, FAULT) for f in new.faults)}" if new else ""
-            notes.append(f'{name}: "{old.name}" is shown as it was first drawn, for want of a better drawing{why}')
-    mended, more = without_twins(first, [*kept, *waiting], [i for i in drawn if not i.faults], name)
-    notes += more
-    unclear = {i.number: looked[i.number].unclear for i in kept}
 
-    again = sorted([*mended, *waiting], key=lambda i: i.number)
-    left_out = {i.number: looked[i.number].missing for i in waiting}
-    failed = bool(looks) and not any(v.judged for v in looks)          # perhaps the model can't see, and the code matters more
-    sheets, more = _drawn(None if failed else stills, [i.scene for i in again], name)
+    sent, best = {i.number: i for i in first.ideas}, first.best
+    fresh = [i for i in drawn if _put_right(sent[i.number], i)]
+    apart, more = without_twins(first, [i for i in first.ideas if i.number in looks and not looks[i.number].wrong], fresh, name)
     notes += more
-    looks, more = judge(asker, facts, [i.scene for i in again], sheets, [left_out.get(i.number, ()) for i in again], limit)
-    notes += more
-    for i, look in zip(again, looks, strict=True):
-        before = looked.get(i.number)
-        missing = {k: v for k, v in look.missing.items() if k in left_out.get(i.number, look.missing)}
-        if look.wrong:
-            notes.append(f'{name}: "{i.name}" is left out: a second look at the code found it wrong: {"; ".join(look.wrong)}')
-        elif not missing:
-            kept.append(i)
-            unclear[i.number] = [*dict.fromkeys([*(before.unclear if i.number in left_out else ()), *look.unclear])]
-        elif before and before.confirmed:                  # only its picture was at fault
-            old = next(o for o in seen if o.number == i.number)
-            kept.append(old)
-            unclear[i.number] = before.unclear
-            notes.append(f'{name}: "{old.name}" is shown as it was first drawn: the new drawing couldn\'t be checked')
-        else:
-            named = [*missing.values()]
-            of = "; ".join(named[:NAMED]) + (f" and {len(named) - NAMED} more" if len(named) > NAMED else "")
-            notes.append(f'{name}: "{i.name}" is left out: it couldn\'t be checked against the code'
-                         + (f": nothing was said of {of}" if look.judged else ""))
-    notes += [f'{name}: "{i.name}" may be hard to follow: {"; ".join(unclear[i.number])}'
-              for i in sorted(kept, key=lambda i: i.number) if unclear[i.number]]
-    return first.keep(kept, [*dict.fromkeys(notes)])
+    twins = {i.number for i in fresh} - {i.number for i in apart}
+    new = {i.number: i for i in drawn if i.number not in twins}
+    left = [i for i in first.ideas if i.number not in twins or i.number in looks and not looks[i.number].wrong]
+
+    again = [i for old in left if (i := _to_look_at(old, looks.get(old.number), new.get(old.number)))]
+    failed = bool(looks) and not any(v.judged for v in looks.values())     # perhaps the model can't see: the code matters more
+    last = look_at(again, None if failed else stills, [() if new.get(i.number) is i else looks[i.number].missing for i in again])
+    shown = []
+    for old in left:
+        end = _becomes(old, looks.get(old.number), new.get(old.number), last.get(old.number))
+        notes += [f"{name}: {end.note}"] if end.note else []
+        if end.shown:
+            shown.append(end.shown)
+            notes += [f'{name}: "{end.shown.name}" may be hard to follow: {"; ".join(end.unclear)}'] if end.unclear else []
+    if best in (i.number for i in shown):                                  # it stands by itself after all
+        first.best = best
+    return first.keep(shown, [*dict.fromkeys(notes)])

@@ -1,5 +1,6 @@
 """The second look at animated scenes (spec 2026-12-25-animated-scenes §5, §7): what the judge is asked, what its verdicts
 do, and that a chapter never costs more than four calls."""
+import itertools
 import json
 import re
 
@@ -13,7 +14,8 @@ from codetortoise.llm import scene_judge, scene_prompt
 from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger
 from codetortoise.llm.replies import Asker
-from codetortoise.llm.scene_judge import checked_ideas, judge
+from codetortoise.llm.scene_ideas import Idea
+from codetortoise.llm.scene_judge import Verdict, _becomes, _to_look_at, checked_ideas, judge
 from codetortoise.scenes.model import Scene
 from codetortoise.store import Store
 
@@ -130,8 +132,10 @@ def test_an_unclear_picture_never_drops_a_true_scene():
     for answer in (LlmUnreachable("down"), says(skip=["1.B1"])):
         out = checked(scripted(ideas, two, again((0, idea("1st"))), answer), png)        # a new one that nobody confirmed
         assert names(out) == ["One", "Two"] and '"One" is shown as it was first drawn' in told(out)
-    out = checked(scripted(ideas, two, again((0, idea("1st"))), says(["1.B1"], **CLEAR)), png)
-    assert names(out) == ["Two"] and '"1st" is left out' in told(out)
+    out = checked(scripted(ideas, two, again((0, idea("1st"))), says(["1.B1"], **CLEAR)), png)            # or that is wrong
+    assert names(out) == ["One", "Two"] and said.format("One") in told(out)
+    assert f'"One" is shown as it was first drawn: a second look at the code found the new drawing wrong: Before, step 1: {WHY}' \
+        in told(out)
 
 
 def test_a_wrong_scene_that_can_t_be_drawn_again_is_dropped():
@@ -145,6 +149,81 @@ def test_a_mended_scene_that_equals_one_already_confirmed_is_not_judged_again():
     llm = scripted(three(idea("One"), idea("Two"), best=0), says(["1.B2"]), again((0, idea("Two"))))
     out = checked(llm)
     assert (names(out), out.best, len(llm.prompts)) == (["Two"], 0, 3) and '"Two" came twice' in told(out)
+
+
+def test_a_refused_scene_that_comes_back_unchanged_is_dropped():
+    """Asked twice, a judge may say yes once. The objection still stands."""
+    llm = scripted(three(idea("One"), idea("Two")), says(["1.B2.V1"]), again((0, idea("One"))))
+    out = checked(llm)
+    assert (names(out), len(llm.prompts)) == (["Two"], 3)
+    assert f'"One" is left out: it came back unchanged: Before, step 2, value "next": {WHY}' in told(out)
+
+
+def test_an_unclear_scene_that_comes_back_unchanged_is_kept_without_another_look():
+    llm = scripted(three(idea("One")), says(**unclear()), again((0, idea("One"))))
+    out = checked(llm, png)
+    assert (names(out), len(llm.prompts)) == (["One"], 3) and '"One" may be hard to follow' in told(out)
+
+
+def test_an_unclear_scene_whose_new_drawing_is_another_s_keeps_the_first():
+    llm = scripted(three(idea("One"), idea("Two"), best=0), says(**unclear()), again((0, idea("Two"))))
+    out = checked(llm, png)
+    assert (names(out), out.best, len(llm.prompts)) == (["One", "Two"], 0, 3)
+
+
+def test_a_scene_both_unclear_and_incomplete_keeps_its_note():
+    def first(user):
+        return verdicts(user, skip=["1.N3"], **unclear())
+    llm = scripted(three(idea("One")), first, again((0, idea("One", ACTOR))), says(**CLEAR))
+    out = checked(llm, png)
+    assert names(out) == ["One"] and len(llm.prompts) == 4 and SAYS in told(out)
+    assert '"One" is shown as it was first drawn' in told(out) and '"One" may be hard to follow: Before, step 2' in told(out)
+
+
+# ------------------------------------------------------------------ what becomes of one scene
+GAP, BLUR = {"B1": "Before, step 1"}, ["Before, step 2, its picture: Too small."]
+LOOKS = {f"{'wrong ' * w}{'incomplete ' * m}{'unclear' * u}".strip() or "right":
+         Verdict(["Before, step 3: No."] * w, BLUR * u, GAP if m else {}, True)
+         for w, m, u in itertools.product((0, 1), repeat=3)} | {"none": Verdict([], [], GAP, False)}
+ONE, FIRST = (Scene.model_validate(idea(n)) for n in ("One", "1st"))
+REDRAWN = {"nothing": None, "refused": Idea(0, None, None, ["Now, step 1: No."]), "same": Idea(0, None, ONE, []),
+           "new": Idea(0, None, FIRST, [])}
+
+
+@pytest.mark.parametrize("last", LOOKS)
+@pytest.mark.parametrize("mended", REDRAWN)
+@pytest.mark.parametrize("before", ["by code", *LOOKS])
+def test_what_becomes_of_a_scene(before, mended, last):
+    look, new, second = LOOKS.get(before), REDRAWN[mended], LOOKS[last]
+    old = Idea(0, None, ONE, ["Before, step 1: No."] if look is None else [*look.wrong, *look.unclear])
+    if not old.faults:
+        new = None                                                            # it wasn't sent back
+    confirmed = before in ("right", "unclear")
+    again_ = _to_look_at(old, look, new)
+    if new is REDRAWN["new"]:
+        assert again_ is new
+        want = new if last in ("right", "unclear") else old if confirmed else None
+    elif look is None or look.wrong or confirmed:
+        assert again_ is None                                                 # nothing more to learn
+        second, want = None, old if confirmed else None
+    else:
+        assert again_ is old                                                  # for what was left out
+        want = old if last in ("right", "unclear") else None
+    out = _becomes(old, look, new, second)
+    assert out.shown is want
+    if want is None:
+        assert out.unclear == [] and "is left out: " in out.note
+    elif want is new:
+        assert (out.unclear, out.note) == (second.unclear, "")
+    else:
+        assert out.unclear == (BLUR if "unclear" in before or second and last == "unclear" and not confirmed else [])
+        assert bool(out.note) == bool(old.faults) and "left out" not in out.note
+
+
+def test_only_what_both_looks_left_out_is_still_missing():
+    old = Idea(0, None, Scene.model_validate(idea("One")), [])
+    look, last = Verdict([], [], GAP, True), Verdict([], [], {"B4": "Before, step 4"}, True)
+    assert _becomes(old, look, None, last).shown is old
 
 
 # ------------------------------------------------------------------ how many calls, and what a lost one costs
@@ -247,6 +326,71 @@ def test_verdicts_on_what_isn_t_there_change_nothing():
     assert v.wrong == [] and not v.judged and len(v.missing) > 10
 
 
+FORMS = ["{}:", "`{}`", "scene {}", "Scene {}.", " {} | from the code", "[{}]"]
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_an_id_is_read_however_it_is_dressed(form):
+    def answer(user):
+        return {"verdicts": [v | {"id": form.format(v["id"])} for v in verdicts(user, ["1.B2.V1"])["verdicts"]]}
+    v = one(answer)
+    assert v.missing == {} and v.wrong == [f'Before, step 2, value "next": {WHY}']
+
+
+def two(answer):
+    scenes = [Scene.model_validate(idea("One")), Scene.model_validate(idea("Two"))]
+    return judge(Asker(scripted(answer)), lift(), scenes, None)[0]
+
+
+def test_an_id_without_its_scene_is_read_only_when_there_is_one_scene():
+    def answer(user):
+        return {"verdicts": [v | {"id": v["id"].partition(".")[2]} for v in verdicts(user, ["1.B2"])["verdicts"]]}
+    assert (one(answer).missing, len(one(answer).wrong)) == ({}, 1)
+    assert not any(v.judged for v in two(answer))
+
+
+@pytest.mark.parametrize("odd", ["1.B2.1", "1.B", "1.B2 and 1.B3", "1.2.B2", "1.BX", "1.B2.V", "B2 of 1", "3.B2"])
+def test_an_id_that_isn_t_clear_reaches_none(odd):
+    assert not any(v.judged for v in two({"verdicts": [{"id": odd, "why": "", "right": False}]}))
+
+
+@pytest.mark.parametrize("shape", [
+    lambda all_: {"verdicts": {v["id"]: {"why": v["why"], "right": v["right"]} for v in all_}},
+    lambda all_: {"verdicts": {v["id"]: v["right"] for v in all_}},
+    lambda all_: {v["id"]: {"why": v["why"], "right": v["right"]} for v in all_}])
+def test_verdicts_under_their_ids_are_read(shape):
+    v = one(lambda user: shape(verdicts(user, ["1.B2"])["verdicts"]))
+    assert v.missing == {} and len(v.wrong) == 1 and v.wrong[0].startswith("Before, step 2: ")
+
+
+def bare(text, cut=False):
+    """A verdict on one scene from a real client, whose reply is `text`."""
+    def handler(req):
+        user = json.loads(req.content)["messages"][0]["content"]
+        return httpx.Response(200, json={"content": [{"type": "text", "text": text(user)}],
+                                         "stop_reason": "max_tokens" if cut else "end_turn"})
+    llm = LlmClient("http://llm/v1", "k", "m", api="messages", transport=httpx.MockTransport(handler))
+    return judge(Asker(llm), lift(), [Scene.model_validate(idea("One"))], None)
+
+
+def test_a_bare_list_is_read_when_it_is_whole():
+    def reply(user):
+        return json.dumps(verdicts(user, ["1.B2"])["verdicts"])
+    for text in (reply, lambda u: f"```json\n{reply(u)}\n```"):
+        (v,), notes = bare(text)
+        assert v.missing == {} and len(v.wrong) == 1 and "scenes that stand whole" not in " ".join(notes)
+    assert not bare(lambda u: reply(u)[:-30], cut=True)[0][0].judged
+    assert not bare(lambda u: json.dumps(verdicts(u))[:-1], cut=True)[0][0].judged              # cut off is no answer
+
+
+def test_a_picture_without_its_scene_is_read_only_when_there_is_one():
+    answer = says(pictures=[{"unclear": [{"step": "Before 2", "why": "Too small."}]}])
+    scenes = [Scene.model_validate(idea(n)) for n in ("One", "Two")]
+    for count, want in ((1, 1), (2, 0)):
+        found, _ = judge(Asker(scripted(answer)), lift(), scenes[:count], [b"png"] * count)
+        assert sum(len(v.unclear) for v in found) == want
+
+
 def test_an_objection_fits_where_it_is_told():
     def answer(user):
         return {"verdicts": [{"id": "1.B2", "why": "x" * 9000, "right": False}]}
@@ -287,6 +431,34 @@ def test_the_judge_knows_the_rules_of_the_one_who_draws():
         assert rule in text and rule in scene_prompt.ASK
     for said in ("early return", "caller", "same situation", "when in doubt, say false"):
         assert said in text
+
+
+def test_both_prompts_have_the_rules_on_what_can_t_happen_and_what_isn_t_shown():
+    text = shown()
+    assert scene_prompt.UNSEEN in text and scene_prompt.UNSEEN in scene_prompt.ASK and scene_prompt.UNSEEN in scene_prompt.AGAIN
+    assert "unless a check in the same version of the code, such as one in the caller, keeps them from getting here" in text
+    assert "no check in a caller shown below keeps it from getting there" in scene_prompt.ASK
+
+
+def test_the_order_says_which_file_a_line_is_in_when_there_are_several():
+    facts = lift()
+    facts.code.append(facts.code[0].model_copy(update={"id": "C3", "path": "door.c"}))
+    facts.texts["door.c"] = facts.texts["lift.c"]
+    code = [*idea("One")["code"], {"path": "door.c", "old": [20, 25], "new": [20, 25]}]
+    text = shown(idea("One", ("code", code), ("before.steps.1.runs.1.excerpt", 1)), facts=facts)
+    assert "1.BL | the order of its lines: 21 of lift.c, 22 of door.c, 23 of lift.c," in text
+    assert "0.6 s: line 22 of door.c runs" in text
+    assert "1.BL | the order of its lines: 21, 22, 23, 24, 21," in shown()
+
+
+def test_the_judge_can_tell_where_things_are():
+    assert 'layout: graph; "at 2,0" is column 2, row 0, and row 0 is at the top\n' in shown()
+    slots = [{"id": "a", "name": "Queue"}, {"id": "b", "name": "Disk", "col": 3, "row": 1}]
+    text = shown(idea("One", ("layout", {"kind": "places", "slots": slots})))
+    assert 'a is "Queue" at 0,0; b is "Disk" at 3,1' in text and "row 0 is at the top" in text
+    text = shown(idea("One", ("layout", {"kind": "lanes", "slots": slots})))
+    assert 'a is "Queue"; b is "Disk"' in text and "row 0" not in text
+    assert "layout: grid of 40 cells, counted from 0" in shown(idea("One", ("layout", {"kind": "grid", "cells": 40})))
 
 
 def test_a_scene_without_a_before_is_judged_as_one():

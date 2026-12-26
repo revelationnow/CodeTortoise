@@ -155,6 +155,9 @@ FIELD_SAYS = ("how the world outside this code behaves, such as what a machine, 
 CHOSEN = ('inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name; and '
           "what the picture has shown or counted, as a closing step sums it up")
 
+UNSEEN = ("A function whose code isn't shown below does what its name and the author's words say, unless something below speaks "
+          "against it. That it isn't shown is no reason for doubt, but nobody can claim anything about its inner workings.")
+
 # how to read the change itself, for both
 GIVEN = """Numbered lines after a C or L heading are code: "+" marks a line that this change adds, "-" one that it removes, \
 and "~" one that another change of the same review adds or removes. "NEW" and "OLD" say whose numbers they are. L is code \
@@ -164,7 +167,8 @@ SCENE = f"""WHAT TO DRAW
 1. Draw the thing itself, in its own field. Ask what this code is for, and what people in that field would draw on a whiteboard \
 to explain the fault to a colleague. Those are your things, with the names that field uses. Don't draw functions that call each \
 other, boxes named after files, or a diagram of its ifs and loops: the code already runs beside your picture.
-2. Find one situation in which the change matters, the smallest that shows it: 3 items, not 20. Go through it in the old code, \
+2. Find one situation in which the change matters, the smallest that shows it: 3 items, not 20. It must be able to happen: in \
+the old code, no check in a caller shown below keeps it from getting there. Go through it in the old code, \
 line by line, with real values, until it goes wrong; then in the new code. If nothing goes wrong in the old code, take another \
 situation. If the change repairs nothing, show what one had to do without.
 3. Both acts, Before and Now, show that same situation: the same things with the same ids in the same places, the same start, the \
@@ -184,9 +188,9 @@ thread, story, piece, flow or part, unless the code or the author does.
 
 WHAT IS TRUE, AND WHO SAYS SO
 Each step and value has a "source", which the reader sees. A scene that is pretty and wrong is worse than none.
-- "code": {CODE_SAYS}. A second reader will check every word of the sentence against the lines. In a step from the \
-code at least 1 line starts to run: one that is still lit from the step before doesn't count. A value from the code \
-names what holds it in "code".
+- "code": {CODE_SAYS}. A second reader will check every word of the sentence against the lines. {UNSEEN} \
+In a step from the code at least 1 line starts to run: one that is still lit from the step before doesn't count. A value from \
+the code names what holds it in "code".
 - "field": {FIELD_SAYS}. The code doesn't, so the change's creator is asked: write each such claim in "confirm" \
 too, as a full sentence that one can answer with yes or no. Never pass off something about the code as "field": \
 look, or leave it out.

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import itertools
 import json
+import re
 
 import httpx
 import pytest
@@ -564,3 +565,30 @@ def test_a_repair_shows_the_images_again():
     bodies, _ = _sent("messages", PNGS, ("no", '{"answer": "x", "n": 1}'))
     first, second = (json.loads(b)["messages"][0]["content"] for b in bodies)
     assert first[:4] == second[:4] and "It was invalid" in second[4]["text"]
+
+
+@pytest.mark.parametrize("echo", [
+    lambda b: b, lambda b: b.replace("/", "\\/"),
+    lambda b: b.replace("+", "\\u002b").replace("/", "\\u002F").replace("=", "\\u003d"),
+    lambda b: b[:40] + "...", lambda b: b[5:300] + "…", lambda b: "\\n".join(b[i:i + 76] for i in range(0, len(b), 76))])
+def test_no_echo_of_an_image_stays_in_the_log_however_it_is_written(echo):
+    image = b"\x89PNG\r\n\x1a\n" + bytes(i * i % 251 for i in range(3000))
+    coded = echo(base64.b64encode(image).decode())
+    c = client(lambda r: httpx.Response(422, text=f'{{"error": "bad input: {coded}", "at": "/v1/images"}}'))
+    c.start_log()
+    with pytest.raises(LlmError) as e:
+        c.complete_json("", "", Out, (image,))
+    for kept in (c.take_log()[0]["response"], str(e.value)):
+        assert "bad input" in kept and not re.search(r"[A-Za-z0-9+/]{30}", kept), kept
+    c.start_log()                                                            # without images nothing is taken for one
+    with pytest.raises(LlmError):
+        c.complete_json("", "", Out)
+    assert coded in c.take_log()[0]["response"]
+
+
+def test_words_in_an_answer_about_images_stay_in_the_log():
+    said = json.dumps({"answer": "a/long/path/" * 12 + " and " + "n" * 200, "n": 1})
+    c = client(lambda r: reply(said))
+    c.start_log()
+    c.complete_json("", "", Out, PNGS)
+    assert json.loads(c.take_log()[0]["response"])["choices"][0]["message"]["content"] == said
