@@ -270,3 +270,13 @@ def test_blobs_are_found_by_name_across_reviews(tmp_path):
     store.put_blob(c, "x", {"y": 2})
     store.put_blob(b, "xx", 3)
     assert store.blobs_named("x") == {a: 1, c: {"y": 2}}
+
+
+def test_stages_are_reset_all_or_none(tmp_path):
+    """A review never has some of a run's stages: their names tell which run they are of."""
+    store = Store(tmp_path / "t.db")
+    rid = store.create_review("t", "owner", [1])
+    store.reset_stages(rid, ["a", "b"])
+    with pytest.raises(sqlite3.Error):
+        store.reset_stages(rid, ["c", "c"])
+    assert [s["name"] for s in store.list_stages(rid)] == ["a", "b"]

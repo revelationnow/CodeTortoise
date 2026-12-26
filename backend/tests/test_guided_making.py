@@ -15,7 +15,7 @@ from codetortoise.guided.making import State, after_restart, start, state_of
 from codetortoise.llm import batches, chapter_prompt, opening, reason_check, reasons, scene_judge, scene_prompt
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.scene_ideas import Ideas
-from codetortoise.pipeline import AiPool, JobRunner, run_review
+from codetortoise.pipeline import CHANGES_STAGES, STAGES, AiPool, JobRunner, run_review
 from codetortoise.scenes.model import Scene
 
 READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, opening)}
@@ -297,7 +297,7 @@ def test_a_run_that_failed_has_nothing_to_explain(open_, monkeypatch):  # noqa: 
     svc = open_(answered)
     monkeypatch.setattr("codetortoise.pipeline.run_review", lambda rid, svc, **kw: svc.store.set_review_status(rid, "failed"))
     _run(Inline(svc))
-    assert state_of(svc, 1) == State(state="failed", why="the review's run failed") and svc.big.prompts == []
+    assert state_of(svc, 1) == State(state="failed", why="the review's run failed; run the review again") and svc.big.prompts == []
 
 
 def test_a_run_with_another_waiting_leaves_the_read_to_that_one(open_):  # noqa: F811
@@ -430,6 +430,132 @@ def test_a_lost_re_run_leaves_the_review_the_mode_of_what_it_has(open_):  # noqa
     svc.store.put_blob(1, "mode", "changes")               # queued as such, once the model was taken away
     svc.store.set_review_status(1, "queued")
     assert _restarted(svc)[2]()["mode"] == "full"
+
+
+@pytest.mark.parametrize("at", ["facts", "board"])
+def test_a_review_cut_off_twice_is_not_taken_for_whole(open_, at):  # noqa: F811
+    """What it holds is of two runs: the last one's facts, and the reading of the one before."""
+    svc = open_(answered)
+    first = JobRunner(svc)
+    first.submit_review(1)
+    alive = _killed_at(svc, at)
+    with pytest.raises(Killed):
+        first._run(*first._q.get_nowait())
+    alive()
+    for _ in range(2):                                     # Re-run is pressed, and its queue is lost, and again
+        _, owner, seen = _restarted(svc)
+        assert seen()["review"]["status"] == "failed"
+        assert owner.post("/api/reviews/1/rerun").status_code == 200
+    runner, owner, seen = _restarted(svc)
+    got = seen()
+    stages = {s["name"]: (s["status"], s["message"]) for s in got["stages"]}
+    assert svc.store.has_blob(1, "reading") and got["review"]["status"] == "failed"
+    assert stages["finalize"][0] == "failed" and "restarted" in stages["finalize"][1] and stages[at][0] == "failed"
+    r = owner.post("/api/reviews/1/guided")
+    assert r.status_code == 409 and "run the review again" in r.json()["detail"]
+    assert svc.big.prompts == [] and not runner.ai_jobs
+    assert (seen()["guided"]["state"], seen()["guided"]["read"]) == ("failed", False)
+    assert owner.post("/api/reviews/1/rerun").status_code == 200
+    runner._run(*runner._q.get_nowait())
+    _idle(runner)
+    assert seen()["guided"] == MADE.model_dump() and seen()["review"]["status"] == "degraded"
+
+
+def test_a_run_that_breaks_twice_is_not_taken_for_whole(open_, monkeypatch):  # noqa: F811
+    """The second time before it touched the stages."""
+    svc = open_(answered)
+    runner, stage = JobRunner(svc), svc.store.set_stage
+
+    def full(*args):
+        raise OSError("the disk is full")
+    with monkeypatch.context() as m:
+        m.setattr(svc.store, "set_stage", lambda rid, name, status, *more: full() if (name, status) == ("board", "running")
+                  else stage(rid, name, status, *more))
+        _run(runner)
+    assert svc.store.get_review(1)["status"] == "failed"
+    with monkeypatch.context() as m:
+        m.setattr(svc.store, "reset_stages", full)
+        _run(runner)
+    stages = {s["name"]: (s["status"], s["message"]) for s in svc.store.list_stages(1)}
+    assert svc.store.get_review(1)["status"] == "failed"
+    assert stages["finalize"] == ("failed", "the run broke off: OSError: the disk is full")
+    assert state_of(svc, 1).state == "failed" and svc.big.prompts == []
+
+
+ENDS = {"ok": "whole", "degraded": "whole", "failed": "cut", "skipped": "cut", "pending": "cut", "running": "cut", None: "cut"}
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+@pytest.mark.parametrize("names", [STAGES, CHANGES_STAGES], ids=["full", "changes"])
+@pytest.mark.parametrize("ingest", ["ok", "degraded", "failed"])
+@pytest.mark.parametrize("last", list(ENDS))
+def test_only_a_run_that_ended_is_whole(tmp_path_factory, fx, last, ingest, names, status):
+    """Whatever the last stage and the review's status say when the server is gone."""
+    svc = make_services(fx, tmp_path_factory.mktemp("s"))
+    svc.store.create_review("t", "owner", [101])
+    asked = "full" if names is CHANGES_STAGES else "changes"                  # the lost run was to be of the other mode
+    svc.store.put_blob(1, "mode", asked)
+    svc.store.reset_stages(1, [n for n in names if n != "finalize" or last])
+    for n in names[:-1]:
+        svc.store.set_stage(1, n, ingest if n == "ingest" else "ok")
+    if last:
+        svc.store.set_stage(1, "finalize", last)
+    svc.store.set_review_status(1, status)
+    make_app(svc, JobRunner(svc))
+    stages = {s["name"]: (s["status"], s["message"]) for s in svc.store.list_stages(1)}
+    whole = ENDS[last] == "whole"
+    assert svc.store.get_review(1)["status"] == ("degraded" if whole and ingest != "failed" else "failed")
+    assert stages["finalize"][0] == ("degraded" if whole else "failed") and "restarted" in stages["finalize"][1]
+    assert svc.store.review_mode(1) == ("full" if names is STAGES else "changes")
+    before = svc.store.get_review(1)["status"]
+    svc.store.set_review_status(1, "queued")               # and lost once more: nothing changes
+    make_app(svc, JobRunner(svc))
+    assert svc.store.get_review(1)["status"] == before
+
+
+def test_a_run_whose_last_stage_fails_does_not_stay_running(open_, monkeypatch):  # noqa: F811
+    svc = open_(answered)
+    runner, real = JobRunner(svc), svc.store.set_review_status
+
+    def fails(rid, status, *more):
+        if status == "degraded":
+            raise OSError("the disk is full")
+        real(rid, status, *more)
+    monkeypatch.setattr(svc.store, "set_review_status", fails)
+    _run(runner)
+    assert svc.store.get_review(1)["status"] == "failed" and state_of(svc, 1).state == "failed" and svc.big.prompts == []
+
+
+@pytest.mark.parametrize("breaks", ["reset_stages", "clear_ticks", "set_review_status"])
+def test_a_run_that_breaks_at_its_start_leaves_no_older_read(open_, monkeypatch, breaks):  # noqa: F811
+    svc = open_(answered)
+    _drawn(monkeypatch)
+    runner = JobRunner(svc)
+    start(runner, 1, "owner")
+    _idle(runner)
+    assert state_of(svc, 1) == READY
+    real = getattr(svc.store, breaks)
+
+    def broken(rid, *args):
+        if breaks != "set_review_status" or args[0] == "running":
+            raise OSError("the disk is full")
+        return real(rid, *args)
+    monkeypatch.setattr(svc.store, breaks, broken)
+    _run(runner)
+    got = state_of(svc, 1)
+    assert (got.state, got.read) == ("failed", False) and "the disk is full" in got.why
+    assert not svc.store.has_blob(1, "guided_read") and not svc.store.has_blob(1, "guided_scenes")
+
+
+def test_a_review_whose_run_failed_is_to_be_run_again_first(open_):  # noqa: F811
+    svc = open_(answered)
+    runner = JobRunner(svc)
+    owner = _login(make_app(svc, runner), "owner")
+    svc.source.load = lambda cls: 1 / 0
+    _run(runner)
+    assert svc.store.get_review(1)["status"] == "failed"
+    r = owner.post("/api/reviews/1/guided")
+    assert r.status_code == 409 and "run the review again" in r.json()["detail"] and not runner.ai_jobs
 
 
 def test_a_run_of_the_command_line_is_left_alone(open_):  # noqa: F811

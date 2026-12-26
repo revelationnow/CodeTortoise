@@ -31,6 +31,8 @@ log = logging.getLogger(__name__)
 RESTARTED = "interrupted by a restart"
 LOST = f"the review's run was {RESTARTED}; run the review again"
 
+RUN_FAILED = "the review's run failed; run the review again"
+
 
 class _Told(BaseModel):
     state: Literal["off", "old", "waiting", "making", "ready", "failed"]
@@ -155,7 +157,7 @@ def after_run(runner: JobRunner, rid: int, broke: str = "") -> None:
         if broke:
             store.put_blob(rid, STATE, _ended(store, rid, "", f"the review's run broke off: {broke}"))
         elif store.get_review(rid)["status"] == "failed":
-            store.put_blob(rid, STATE, _Stored(state="failed", why="the review's run failed"))
+            store.put_blob(rid, STATE, _Stored(state="failed", why=RUN_FAILED))
         else:
             start(runner, rid, PIPELINE)
     except Exception as e:

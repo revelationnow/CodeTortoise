@@ -283,6 +283,10 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
 def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
     store, cfg = svc.store, svc.cfg
     names = CHANGES_STAGES if mode == "changes" else STAGES
+    # the guided read explains the last run's facts, so it goes before anything that may break; none is stored from here on. The
+    # queue has said that one waits for this run
+    waits = mode == "full" and (store.get_blob(rid, READ_STATE) or {}).get("state") == "waiting"
+    store.replace_blobs(rid, [GUIDED_READ, READ_SCENES] + [READ_STATE] * (not waits), [], {})
     store.put_blob(rid, "mode", mode)          # submit_review has said it already; a direct caller has not
     store.reset_stages(rid, names)
     if svc.ledger:
@@ -290,9 +294,6 @@ def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
     if mode == "full":
         store.clear_ticks(rid)                 # a re-run starts every reader's reading plan over
     store.set_review_status(rid, "running")
-    # the guided read explains the last run's facts; none is stored from here on. The queue has said that one waits for this run
-    waits = mode == "full" and (store.get_blob(rid, READ_STATE) or {}).get("state") == "waiting"
-    store.replace_blobs(rid, [GUIDED_READ, READ_SCENES] + [READ_STATE] * (not waits), [], {})
     status: dict[str, str] = {}
     ctx: dict = {}
     cls = store.get_review(rid)["cls"]
@@ -786,22 +787,29 @@ LOST = "interrupted: CodeTortoise restarted before the review's run ended; run i
 
 def settle_run(store, rid: int, why: str) -> None:
     """A run of review `rid` that was lost, or broke outside its stages, ends here: the review gets a status that ends it, and
-    a stage says why, so its owner can run it again. One that never began left what the run before it stored: the review keeps
-    that, and its mode. The status goes first, as the stages may be what can't be stored."""
+    a stage says why, so its owner can run it again. The stages there are belong to the last run that got as far as resetting
+    them. Only when that run's own last stage ended ("ok", or "degraded" by an earlier call of this) is the review what one
+    run made: a later run was lost before it touched anything, and the review keeps what it has. Otherwise it holds parts of
+    two runs, or of none, and stays failed however often this is called. The status goes first, as the stages may be what
+    can't be stored."""
     st = {s["name"]: s["status"] for s in store.list_stages(rid)}
-    if st.get("finalize") not in (None, "pending", "running"):             # the last run whose stages there are is whole
-        store.set_review_status(rid, "failed" if st.get("ingest") == "failed" else "degraded")
-        store.put_blob(rid, "mode", "full" if "pieces" in st else "changes")
-        store.set_stage(rid, "finalize", "degraded", why)
-        return
-    store.set_review_status(rid, "failed")
-    if not st:
+    whole = st.get("finalize") in ("ok", "degraded")
+    store.set_review_status(rid, "degraded" if whole and st.get("ingest") != "failed" else "failed")
+    if st:                                     # the mode is that of the run they belong to, not of the one that was lost
+        store.put_blob(rid, "mode", "changes" if set(st) <= set(CHANGES_STAGES) else "full")
+    else:
         store.reset_stages(rid, CHANGES_STAGES if store.review_mode(rid) == "changes" else STAGES)
         st = {s["name"]: s["status"] for s in store.list_stages(rid)}
+    if whole:
+        store.set_stage(rid, "finalize", "degraded", why)
+        return
     left = [n for n, s in st.items() if s in ("pending", "running")]
-    at = next((n for n in left if st[n] == "running"), left[0] if left else None)
+    at = next((n for n in left if st[n] == "running"), left[0] if left else "finalize")     # none: it was cut before this one
+    store.ensure_stage(rid, at)
+    store.set_stage(rid, at, "failed", why)
     for n in left:
-        store.set_stage(rid, n, *(("failed", why) if n == at else ("skipped", "the run ended before it")))
+        if n != at:
+            store.set_stage(rid, n, "skipped", "the run ended before it")
 
 
 def end_lost_runs(store) -> list[int]:
@@ -1096,6 +1104,8 @@ class JobRunner:
         why = ""
         try:
             run_review(rid, self.svc, fresh=fresh, mode=mode)
+            if self.svc.store.get_review(rid)["status"] == "running":         # its last stage failed, which says why
+                raise RuntimeError("the review's status couldn't be stored")
         except Exception as e:
             log.error("workspace %s: the run of review %s broke off: %s", seed_name(self.svc.cfg), rid, traceback.format_exc())
             why = f"{type(e).__name__}: {e}"[:300]

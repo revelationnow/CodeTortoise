@@ -450,6 +450,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
                 raise HTTPException(409, RERUNNING)
             if store.review_mode(rid) == "changes" or not read_follows(svc.cfg, svc):
                 raise HTTPException(409, "this review gets no explanation: it needs its analysis, a model and analysis.guided_read")
+            if a.review["status"] == "failed":       # what is stored may be of two runs
+                raise HTTPException(409, "the review's run was cut off or failed; run the review again first")
             if not making.start(a.ws.runner, rid, a.user):
                 raise HTTPException(409, "the explanation is being written; try again when it is done")
         return making.state_of(svc, rid)

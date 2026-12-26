@@ -203,9 +203,11 @@ class Store:
 
     # ---- stages & blobs --------------------------------------------------
     def reset_stages(self, rid: int, names: list[str]) -> None:
-        self._exec("DELETE FROM stages WHERE review_id=?", (rid,))
-        for n in names:
-            self._exec("INSERT INTO stages(review_id, name, status, message) VALUES(?,?,?,?)", (rid, n, "pending", ""))
+        """In one transaction, so that the stages there are always belong to one run."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM stages WHERE review_id=?", (rid,))
+            self._db.executemany("INSERT INTO stages(review_id, name, status, message) VALUES(?,?,'pending','')",
+                                 [(rid, n) for n in names])
 
     def waiting_reruns(self, name: str) -> list[int]:
         """Finished reviews (done, degraded) whose stage `name` waits or runs: a re-run of that stage alone, queued by a
