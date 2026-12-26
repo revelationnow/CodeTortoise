@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { expectNamed, GUIDED, login, reviewMenu, sideways, test } from "./helpers";
+import { expectNamed, GUIDED, login, reviewMenu, sideways, storyLink, test } from "./helpers";
 
 /** A review with AI opens as a guided read (spec 2026-12-24-guided-read §3, §5), here by the fake model: what each chapter says is
  * backend/tests/scripted_llm.py's. */
@@ -39,8 +39,8 @@ async function readReview(page: Page, design_context = ""): Promise<string> {
 }
 
 /** Serves the review with this `guided`, which the test can change while the page is open. */
-async function says(page: Page, base: string, guided: { state: string; why?: string; read: boolean }) {
-  const now = { why: "", scenes: "none", ...guided };
+async function says(page: Page, base: string, guided: { state: string; why?: string; read: boolean; kept?: boolean }) {
+  const now = { why: "", scenes: "none", kept: false, ...guided };
   await page.route(`**/api${base.replace("/r/", "/reviews/")}`, async (route) => {
     const res = await route.fetch(), j = await res.json();
     await route.fulfill({ response: res, json: { ...j, guided: { ...now } } });
@@ -153,7 +153,10 @@ test("a chapter without a reason says so once, after what changed; one with a re
   const one = page.locator("#batch-1");
   await expect(one.getByRole("heading", { name: "Why this change exists" })).toHaveCount(0);
   const text = await one.innerText();
-  expect(text.indexOf("No reason given. Worth asking the author: ")).toBeGreaterThan(text.indexOf("Now."));
+  expect(text.indexOf("No reason given. Worth asking the author:")).toBeGreaterThan(text.indexOf("Now."));
+  await expect(one.locator(".ai-text", { hasText: "No reason given." })).toHaveCount(0);        // the code says that, not a model
+  await expect(one.locator(".ai-text", { hasText: "Worth asking the author" })).toHaveCount(0);
+  await expect(one.locator(".ai-text", { hasText: /^Written by AI\. What made you change the uart now/ })).toBeVisible();
   expect(text.indexOf("No reason given.")).toBeLessThan(text.indexOf("Follow the change"));
 
   await readWith(page, (v) => {
@@ -279,7 +282,7 @@ test("an explanation that failed says why, and only the owner can try again", as
 
 test("a failed retry keeps the read there is, with the reason for its owner", async ({ page }) => {
   const base = await readReview(page);
-  await says(page, base, { state: "ready", why: "the model didn't answer", read: true });
+  await says(page, base, { state: "ready", why: "the model didn't answer", read: true, kept: true });
   await page.goto(base);
   await expect(headline(page)).toBeVisible();
   await expect(line(page)).toContainText("A new explanation couldn't be written: the model didn't answer. This is the one from before.");
@@ -412,13 +415,13 @@ test("a read that can't be loaded leaves the changes to work with", async ({ pag
 });
 
 test("a try that ends before the next look is noticed", async ({ page }) => {
-  const base = await readReview(page), now = await says(page, base, { state: "ready", why: "no answer", read: true });
+  const base = await readReview(page), now = await says(page, base, { state: "ready", why: "no answer", read: true, kept: true });
   let title = HEADLINE;
   await readWith(page, (v) => { v.headline = title; });
   await page.route("**/api/reviews/*/guided", async (r) => {
     if (r.request().method() !== "POST") return r.fallback();
     title = "Another headline";
-    now.why = "";
+    Object.assign(now, { why: "", kept: false });
     await r.fulfill({ status: 202, json: { ...now, state: "making" } });
   });
   await page.goto(base);
@@ -456,6 +459,67 @@ test("a window that is come back to offers a read made meanwhile, and keeps a dr
   await refocus(page);
   await expect(line(page)).toContainText("The explanation is ready.");
   await expect(box).toHaveValue("Why two?");
+});
+
+test("Explore shows the results of a run made in another window", async ({ page }) => {
+  const base = await readReview(page), address = `/api${base.replace("/r/", "/reviews/")}`;
+  let run = 1;
+  await page.route("**/api/reviews/*/stories", async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    await route.fulfill({ response: res, json: { ...j, stories: j.stories.map((s: any) => ({ ...s, title: `Run ${run}: ${s.title}` })) } });
+  });
+  await page.goto(base);
+  await page.getByRole("link", { name: "Explore all code" }).click();
+  await expect(await storyLink(page, /Run 1: /)).toBeVisible();
+  await page.goBack();
+  await expect(headline(page)).toBeVisible();
+
+  const other = await page.context().newPage();
+  await other.goto(base);
+  const ended = async () => (await (await other.request.get(address)).json()).stages.find((s: any) => s.name === "ingest").finished_at;
+  const before = await ended();
+  await expect.poll(() => Date.now() - Date.parse(before)).toBeGreaterThan(1500);        // its times are in seconds
+  await (await reviewMenu(other)).getByRole("menuitem", { name: "Re-run", exact: true }).click();
+  await expect.poll(async () => {
+    const j = await (await other.request.get(address)).json(), at = await ended();
+    return !!at && at !== before && j.guided.state === "ready" && ["done", "degraded"].includes(j.review.status);
+  }, { timeout: 90_000 }).toBe(true);
+  await other.close();
+
+  run = 2;
+  const asked: string[] = [];
+  page.on("request", (r) => { const m = /\/reviews\/\d+\/(stories|findings|names|reading|overview)$/.exec(new URL(r.url()).pathname); if (m) asked.push(m[1]); });
+  await refocus(page);
+  await page.getByRole("link", { name: "Explore all code" }).click();
+  await expect(await storyLink(page, /Run 2: /)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(asked.sort()).toEqual(["findings", "names", "overview", "reading", "stories"]);
+});
+
+for (const [state, text] of [["waiting", "The explanation is being written."], ["making", "The explanation is being written."],
+                             ["failed", "The explanation failed: no answer."], ["off", "No explanation is being written any more."]]) {
+  test(`the changes say "${state}" once there is no read any more, though one was loaded`, async ({ page }) => {
+    const base = await readReview(page), now = await says(page, base, { state: "ready", read: true });
+    await page.goto(`${base}/changes`);
+    await expect(line(page)).toContainText("The explanation is ready.");
+    Object.assign(now, { state, why: state === "failed" ? "no answer" : "", read: false });
+    await refocus(page);
+    await expect(line(page).getByRole("status")).toHaveText(text);
+    await expect(line(page).getByRole("button", { name: "Show it" })).toHaveCount(0);
+    await expect(line(page).getByRole("button", { name: "Try again" })).toHaveCount(state === "failed" ? 1 : 0);
+  });
+}
+
+test("a guest is told that another try failed, without the server's words", async ({ page, browser }) => {
+  const base = await readReview(page), other = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  await login(other, "guest");
+  const now = await says(other, base, { state: "making", read: true });
+  await other.goto(base);
+  await expect(line(other)).toContainText("A new explanation is being written.");
+  Object.assign(now, { state: "ready", kept: true });
+  await expect(line(other)).toHaveText("A new explanation couldn't be written. This is the one from before.");
+  await other.unrouteAll({ behavior: "ignoreErrors" });
+  await other.context().close();
 });
 
 test("the read come back to from the changes isn't replaced by a newer one", async ({ page }) => {

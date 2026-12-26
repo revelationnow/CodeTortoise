@@ -35,6 +35,7 @@ LOST = f"the review's run was {RESTARTED}; run the review again"
 
 MOST_SAID = 600                       # characters of what is missing
 PARTLY = "some of it couldn't be written"         # of a ready read, before what is missing and why
+OF_SCENES = "the animated scenes"        # how `why` of a ready read begins when only its scenes couldn't be made
 KNOWN = 256                           # reads remembered as fit to show, or not
 RUN_FAILED = "the review's run failed; run the review again"
 
@@ -49,6 +50,11 @@ class State(_Told):
     """How far a review's guided read is. "off": its runs get none; "old": its last run had none to follow it, or
     one that this code can't show."""
     read: bool = False                # one of the review's last run is stored and can be shown, whatever `state` says
+    kept: bool = False                # that one is from before: a later try failed
+
+    def told(self, owner: bool) -> State:
+        """The state as a session of the review may know it: `why` is in a server's or a model's words, for the owner alone."""
+        return self if owner else self.model_copy(update={"why": ""})
 
 
 class _Stored(_Told):
@@ -116,7 +122,8 @@ def state_in(store: Store, rid: int, cfg: Config, svc: Services | None) -> State
     if s is None or s.state == "ready" and not read:       # also while a run goes on: nobody said that a read follows it
         return State(state="old")
     scenes = "none" if s.scenes == "ready" and not (read and store.has_blob(rid, SCENES)) else s.scenes
-    return State(state=s.state, why=s.why, scenes=scenes, read=read)
+    kept = read and s.state == "ready" and bool(s.why) and not s.why.startswith((PARTLY, OF_SCENES))
+    return State(state=s.state, why=s.why, scenes=scenes, read=read, kept=kept)
 
 
 def _check(store: Store, rid: int, key: str) -> None:
@@ -218,7 +225,7 @@ def after_restart(store: Store, lost: Collection[int] = ()) -> int:
         if s.state in ("waiting", "making"):
             store.put_blob(rid, STATE, _ended(store, rid, "", RESTARTED))
         elif s.scenes == "making":
-            store.put_blob(rid, STATE, _Stored(state="ready", why=s.why or f"the animated scenes: {RESTARTED}"))
+            store.put_blob(rid, STATE, _Stored(state="ready", why=s.why or f"{OF_SCENES}: {RESTARTED}"))
         else:
             continue
         n += 1
@@ -282,12 +289,12 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
     before what became of its scenes."""
     store, asker = svc.store, Asker(svc.strong, svc.ledger, rid, store=svc.store)
 
-    lost = "the animated scenes couldn't be stored; the server's log says why"
+    lost = f"{OF_SCENES} couldn't be stored; the server's log says why"
 
     def same_read() -> None:
         nonlocal lost
         if store.get_blob(rid, BLOB) != json.loads(read.model_dump_json()):          # the command line made it
-            lost = "the animated scenes: another read was stored meanwhile"
+            lost = f"{OF_SCENES}: another read was stored meanwhile"
             raise _Overtaken
     try:
         drawn = make_scenes(asker, read, facts, step)
@@ -295,10 +302,10 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
         return
     except Exception as e:
         log.exception("the scenes of review %s failed", rid)
-        _put(store, rid, _Stored(state="ready", why=lacks or f"the animated scenes: {type(e).__name__}: {e}"[:300], key=key))
+        _put(store, rid, _Stored(state="ready", why=lacks or f"{OF_SCENES}: {type(e).__name__}: {e}"[:300], key=key))
         return
     some = any(c.scenes for c in drawn)
-    why = lacks or (f"the animated scenes: {asker.stopped}" if asker.stopped and not some else "")
+    why = lacks or (f"{OF_SCENES}: {asker.stopped}" if asker.stopped and not some else "")
     done = _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)
     if not _put(store, rid, done, {SCENES: drawn}, same_read):
         _put(store, rid, _Stored(state="ready", why=lacks or lost, key=key))

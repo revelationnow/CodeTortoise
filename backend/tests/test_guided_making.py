@@ -11,7 +11,7 @@ from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 
 from codetortoise.guided import making
 from codetortoise.guided import scenes as scenes_of
-from codetortoise.guided.making import State, after_restart, start, state_of
+from codetortoise.guided.making import PARTLY, State, after_restart, start, state_of
 from codetortoise.llm import batches, chapter_prompt, opening, reason_check, reasons, scene_judge, scene_prompt
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.scene_ideas import Ideas
@@ -260,7 +260,7 @@ def test_a_restart_ends_what_was_waiting_or_being_made(open_, monkeypatch):  # n
     _drawn(monkeypatch)
     assert start(Inline(svc), 1, "owner") and state_of(svc, 1) == READY and after_restart(svc.store) == 0
     svc.store.put_blob(1, "guided_state", {"state": "making", "key": "k"})    # a second try: the first read still stands
-    assert after_restart(svc.store) == 1 and state_of(svc, 1) == READY.model_copy(update={"why": lost.why})
+    assert after_restart(svc.store) == 1 and state_of(svc, 1) == READY.model_copy(update={"why": lost.why, "kept": True})
     svc.store.put_blob(1, "guided_state", {"state": "ready", "scenes": "making", "key": "k"})
     assert after_restart(svc.store) == 1
     assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: interrupted by a restart"})
@@ -402,7 +402,7 @@ def test_a_run_that_a_restart_stopped_can_be_run_again(open_, when, said):  # no
     runner, owner, seen = _restarted(svc)
     got = seen()
     stages = {s["name"]: (s["status"], s["message"]) for s in got["stages"]}
-    assert got["guided"] == {"state": "failed", "why": LOST, "scenes": "none", "read": False}
+    assert got["guided"] == {"state": "failed", "why": LOST, "scenes": "none", "read": False, "kept": False}
     assert not {"pending", "running"} & {status for status, _ in stages.values()}
     if when == "queued":                                   # what the run before made is all there
         assert got["review"]["status"] == "degraded" and stages["finalize"][0] == "degraded"
@@ -695,10 +695,41 @@ def test_the_page_is_told_the_state_and_the_owner_can_start_one(open_):  # noqa:
 
     def told():
         return bob.get("/api/reviews/1").json()["guided"]
-    assert told() == {"state": "old", "why": "", "scenes": "none", "read": False}
+    assert told() == {"state": "old", "why": "", "scenes": "none", "read": False, "kept": False}
     assert bob.post("/api/reviews/1/guided").status_code == 403 and svc.big.prompts == []
     r = owner.post("/api/reviews/1/guided")
-    assert r.status_code == 202 and r.json() == told() == {"state": "ready", "why": "", "scenes": "none", "read": True}
+    assert r.status_code == 202
+    assert r.json() == told() == {"state": "ready", "why": "", "scenes": "none", "read": True, "kept": False}
+
+
+@pytest.mark.parametrize("state, why, read, kept", [
+    ("failed", "big-model: unreachable", False, False),
+    ("ready", "big-model: unreachable", True, True),                       # another try failed; the read of before stays
+    ("ready", f"{PARTLY}: batch 4: big-model: unreachable", True, False),
+    ("ready", "the animated scenes: big-model: unreachable", True, False)])
+def test_why_something_could_not_be_written_is_told_to_the_owner_alone(open_, state, why, read, kept):  # noqa: F811
+    svc = open_(answered)
+    app = make_app(svc, Inline(svc))
+    owner, guest = _login(app, "owner"), _login(app, "bob")
+    if read:
+        assert owner.post("/api/reviews/1/guided").status_code == 202
+    svc.store.put_blob(1, "guided_state", {"state": state, "why": why, "key": "k"})
+    told = {"state": state, "why": why, "scenes": "none", "read": read, "kept": kept}
+    r = guest.get("/api/reviews/1")
+    assert "unreachable" not in r.text
+    assert r.json()["guided"] == told | {"why": ""}
+    assert owner.get("/api/reviews/1").json()["guided"] == told
+    assert "unreachable" not in guest.get("/api/reviews/1/guided").text
+
+
+def test_a_try_that_fails_at_once_tells_the_owner_who_asked_why(open_):  # noqa: F811
+    svc = open_(lambda system, user: LlmError("big-model: unreachable"))
+    app = make_app(svc, Inline(svc))
+    owner, guest = _login(app, "owner"), _login(app, "bob")
+    assert "unreachable" in owner.post("/api/reviews/1/guided").json()["why"]
+    r = guest.post("/api/reviews/1/guided")
+    assert r.status_code == 403 and "unreachable" not in r.text
+    assert guest.get("/api/reviews/1").json()["guided"]["why"] == ""
 
 
 def test_one_is_refused_while_one_is_made_or_the_review_runs(open_):  # noqa: F811

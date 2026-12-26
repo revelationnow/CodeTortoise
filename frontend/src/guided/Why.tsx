@@ -6,14 +6,17 @@ import Prose from "./Prose";
 import { count, spell } from "./text";
 import type { ChapterView, DisputeRow, ReasonRow } from "./types";
 
-/** What a chapter without any reason says of that: what isn't given and what the author would be asked, in a line. */
+/** What a chapter without any reason says of that: what isn't given and what the author would be asked; only a model's question has the edge. */
 export function NoReason({ ch }: { ch: ChapterView }) {
   const { disputes, open, asked_more } = ch.why, [first, ...rest] = open.flatMap((g) => g.asked);
   const told = open.map((g) => g.text).filter(Boolean).join(" ");
   return (
     <>
       {(told || first) && (
-        <AiText ai={!!first?.ai} className="gd-noreason">{told && `${spell(told)} `}{first && <>Worth asking the author: <Prose text={first.text} /></>}</AiText>
+        <div className="gd-noreason">
+          <p>{told && `${spell(told)} `}{first && "Worth asking the author:"}{first && !first.ai && <> <Prose text={first.text} /></>}</p>
+          {first?.ai && <AiText><Prose text={first.text} /></AiText>}
+        </div>
       )}
       {(rest.length > 0 || asked_more > 0) && (
         <Fold summary={`${count(rest.length + asked_more, "more question")} for the author`}>

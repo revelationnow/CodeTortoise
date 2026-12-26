@@ -4,7 +4,7 @@ import { homeOf, offerOf, type Offer, stateLine, type Visit, visitOf } from "./s
 import { clName, colorOf, firstLines, lead, lineSegments, prose, reachParts, spell, SPELLED } from "./text";
 import type { CodeRow, Mark, ReadView } from "./types";
 
-const g = (state: GuidedState["state"], more: Partial<GuidedState> = {}): GuidedState => ({ state, why: "", scenes: "none", read: false, ...more });
+const g = (state: GuidedState["state"], more: Partial<GuidedState> = {}): GuidedState => ({ state, why: "", scenes: "none", read: false, kept: false, ...more });
 const review = (guided: GuidedState, mode: ReviewDetail["mode"] = "full") => ({ mode, guided }) as ReviewDetail;
 
 describe("which page a review opens on", () => {
@@ -63,9 +63,9 @@ describe("the line on how far the explanation is", () => {
     expect(stateLine(g("off", { read: true }), { ...owner, ...shown })).toBeNull();
     for (const s of ["waiting", "making"] as const)
       expect(stateLine(g(s, { read: true }), { ...reader, ...shown })!.text).toBe("A new explanation is being written. This one stays until you open the new one.");
-    const again = g("ready", { read: true, why: "the model did not answer" });
+    const again = g("ready", { read: true, kept: true, why: "the model did not answer" });
     expect(stateLine(again, { ...owner, ...shown })).toEqual({ text: "A new explanation couldn't be written: the model did not answer. This is the one from before.", act: "retry" });
-    expect(stateLine(again, { ...reader, ...shown })).toEqual({ text: "A new explanation couldn't be written. This is the one from before.", act: null });
+    expect(stateLine({ ...again, why: "" }, { ...reader, ...shown })).toEqual({ text: "A new explanation couldn't be written. This is the one from before.", act: null });
     expect(stateLine(g("failed", { why: "x" }), { ...owner, ...shown, failed: true })!.act).toBe("rerun");   // run again while this one was open
   });
   it("says that none is being written any more, where one was or was to come", () => {

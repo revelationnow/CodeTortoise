@@ -45,9 +45,9 @@ export interface Stage { name: string; status: StageStatus; message: string; sta
 export interface SwarmInfo { id: number; state: string; state_label?: string; url: string; votes: Record<string, number>; author?: string }
 export interface ClRow { review_id: number; cl: number; status: string; user: string | null; description: string | null; swarm: SwarmInfo | null }
 /** How far a review's guided read is (backend/codetortoise/guided/making.py). `read`: there is one to show, whatever `state`
- * says; it goes first. `why`: why the last try failed, on a ready one too, where the read of before stays. */
+ * says; it goes first. `kept`: that one is from before, a later try failed. `why`: why, or what is missing; "" for all but the review's owner. */
 export interface GuidedState {
-  state: "off" | "old" | "waiting" | "making" | "ready" | "failed"; why: string; scenes: "none" | "making" | "ready"; read: boolean;
+  state: "off" | "old" | "waiting" | "making" | "ready" | "failed"; why: string; scenes: "none" | "making" | "ready"; read: boolean; kept: boolean;
 }
 /** A review, its CLs and stages, its workspace, and who the session is inside it: its sign-in on the review's server
  * (spec 2026-10-31 §8). `mode` "changes": it read its changelists only, and has no analysis (spec 2026-12-24-guided-read). */

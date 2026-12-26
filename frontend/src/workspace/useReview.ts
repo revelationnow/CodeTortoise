@@ -94,9 +94,11 @@ export function useReview(id: number) {
     return () => { es.close(); clearTimeout(later); };
   }, [id, status, stream, loadDetail]);
   const exploring = !changes && (!apart || explored);      // one value: `explored` turns true on a page that loaded without it, too
+  // whose results they are: a run started and ended in another window leaves the status as it was, but not its ingest's end
+  const run = status && TERMINAL.has(status) ? `${status} ${detail?.stages.find((s) => s.name === "ingest")?.finished_at}` : null;
   useEffect(() => {
-    if (status && TERMINAL.has(status) && exploring) loadResults();
-  }, [status, exploring, loadResults]);
+    if (run !== null && exploring) loadResults();
+  }, [run, exploring, loadResults]);
   // the Changes page is ready to read once the ingest is over, before the run's end: the files are listed then, and the
   // CLs have their descriptions. Once per ingest, so that the run's end takes no draft away.
   const ingest = apart ? detail?.stages.find((s) => s.name === "ingest") : undefined;

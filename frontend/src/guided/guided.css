@@ -116,6 +116,7 @@
 .gd-say p, .gd .gd-say p { margin: 0; max-width: none; }
 .gd-say .ai-text { padding-left: 10px; }
 .gd-noreason { margin: 14px 0 0; }
+.gd .gd-noreason p { margin: 0; }
 .gd .side_effect { color: var(--bad); }
 .gd-say .copes { color: var(--ok); } .gd-say .ignores { color: var(--warn); } .gd-say .unclear { color: var(--muted); }
 

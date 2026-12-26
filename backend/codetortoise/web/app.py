@@ -425,9 +425,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     def get_review(rid: int, a: Access = Depends(in_review)):
         """The review, what its run was asked for, its CLs and stages, its workspace, and who the session is inside it
         (§8). The workspace comes with whether a run would analyse the review now (`ai`) and has a model (`model`).
-        `guided`: how far its guided read is (guided/making.py)."""
+        `guided`: how far its guided read is (guided/making.py); why something of it failed, to the owner alone."""
         return {"review": a.review, "mode": store.review_mode(rid), "cls": store.list_cls(rid), "stages": store.list_stages(rid),
-                "guided": making.state_in(store, rid, a.ws.cfg, a.ws.svc),
+                "guided": making.state_in(store, rid, a.ws.cfg, a.ws.svc).told(a.is_owner),
                 "workspace": {**ws_ref(a.ws), "ai": a.ws.ai, "model": a.ws.model},
                 "viewer": {"user": a.user, "is_owner": a.is_owner}}
 
@@ -467,7 +467,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
                 raise HTTPException(409, "the review's run was cut off or failed; run the review again first")
             if not making.start(a.ws.runner, rid, a.user):
                 raise HTTPException(409, "the explanation is being written; try again when it is done")
-        return making.state_of(svc, rid)
+        return making.state_of(svc, rid).told(a.is_owner)
 
     @app.get("/api/reviews/{rid}/design-context")
     def get_design_context(rid: int, a: Access = Depends(in_review)):

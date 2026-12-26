@@ -1,6 +1,6 @@
 /** The guided read a reader has on the screen, and the one made since (spec 2026-12-24-guided-read §3): the page never swaps under
  * its reader, so a new one is an offer. */
-import { createContext, useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { ReviewData } from "../workspace/useReview";
 import { type Offer, offerOf, retryFailed } from "./state";
@@ -96,7 +96,8 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const asked = useCallback(() => { tried.current = true; load(); }, [load]);
   const mine = view ?? latest;
   const reading = asReader === "read";
+  const newer = useMemo(() => view && latest && offerOf(view, latest), [view, latest]);      // both are compared whole
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
-           offer: reading ? view && latest && offerOf(view, latest) : mine && "read",
+           offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
            load, accept, shown, same, asked };
 }

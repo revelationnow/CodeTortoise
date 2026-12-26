@@ -27,12 +27,10 @@ export function visitOf(was: Visit | null, now: { key: string; latest: Home; gui
 /** `act`: what the owner can do about it: try again, or run the review again where another try would be refused. */
 export interface StateLine { text: string; act: "retry" | "rerun" | null }
 
-/** How the server begins the reason when the animated scenes failed, not the read. The page shows no scenes yet. */
-const SCENES = "the animated scenes";
 /** How it begins what is missing from a read (`PARTLY` of making.py). */
 const PARTLY = "some of it couldn't be written";
 /** Whether a read there is stands in for one that couldn't be made. */
-export const retryFailed = (g: GuidedState) => g.state === "failed" || (g.state === "ready" && !!g.why && !g.why.startsWith(SCENES) && !g.why.startsWith(PARTLY));
+export const retryFailed = (g: GuidedState) => g.state === "failed" || g.kept;
 const sentence = (text: string, why: string) => (why ? `${text}: ${why}${/[.!?]$/.test(why) ? "" : "."}` : `${text}.`);
 
 /** The line above the page; null: nothing to say. `shown`: a read is on the screen, which may be older than the review's last
