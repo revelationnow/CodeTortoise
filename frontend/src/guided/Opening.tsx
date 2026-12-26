@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { Link } from "react-router-dom";
 import AiText, { AiName } from "../components/AiText";
+import { useWs } from "../workspace/context";
 import { BatchLinks, useBatchLink } from "./links";
 import { LOST } from "./Connected";
 import Prose from "./Prose";
@@ -20,6 +21,7 @@ export default function Opening({ view: v }: { view: ReadView }) {
       <section aria-labelledby="gd-batches">
         <h2 id="gd-batches" className="gd-h3">{v.count}</h2>
         {v.why && <p className="muted">{v.why}</p>}
+        <p className="muted">Click any line of code to comment on it.</p>
         <ol className="gd-batches">{v.batches.map((b) => <Batch key={b.n} batch={b} />)}</ol>
       </section>
       {v.systems.length > 0 && <Systems view={v} />}
@@ -28,12 +30,13 @@ export default function Opening({ view: v }: { view: ReadView }) {
 }
 
 function Batch({ batch: b }: { batch: BatchRow }) {
-  const to = useBatchLink(), [reaches, rest] = reachParts(b.reach), more = b.files.length - FILES;
+  const to = useBatchLink(), read = useWs().data.ticks?.batches?.includes(b.key), [reaches, rest] = reachParts(b.reach), more = b.files.length - FILES;
   return (
     <li>
       <span className="n" aria-hidden>{b.n}</span>
       <div>
         <Link className="title" to={to(b.n)}><span className="vh">Batch {b.n}: </span><AiName ai={b.ai}><Prose text={b.title} /></AiName></Link>
+        {read && <span className="ok gd-read"> Read</span>}
         {b.risk && <Danger n={b.n} risk={b.risk} />}
         {b.changelists.map((c) => {
           const { text } = firstLines(c.author_text);

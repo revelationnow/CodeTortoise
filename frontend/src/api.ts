@@ -92,11 +92,13 @@ export interface FileChange {
   /** Who wrote each line, for a file several CLs of the review edit (spec 2026-10-07-review-reading-phase2 §4). */
   lines?: FileLines;
 }
-export type AnchorKind = "line" | "function" | "finding" | "chapter" | "review" | "story" | "flow" | "file" | "check";
+export type AnchorKind = "line" | "function" | "finding" | "chapter" | "review" | "story" | "flow" | "file" | "check" | "batch" | "scene";
 export interface Comment {
   id: number; review_id: number; parent_id: number | null; author: string; body: string;
   anchor_kind: AnchorKind; anchor: Record<string, unknown>; resolved: boolean; created_at: string; edited_at: string | null;
   ai_meta: AiMeta | null;
+  /** Of one on a step of a drawing: the step isn't there any more. */
+  gone?: boolean;
 }
 /** A tortoise reply's state (spec 2026-10-03 §5). */
 export interface AiMeta { pending: boolean; round?: number; of?: number; read: string[]; files: string[]; calls: number; error: string | null }
@@ -206,6 +208,8 @@ export const api = {
     .then((d) => quietStory(d, showSinks())),
   reading: (id: number) => call<Reading>("GET", `/api/reviews/${id}/reading`),
   /** "Looks fine" on a To check row, for everyone viewing the review; its key holds "|", so it is encoded. */
+  /** The marks alone, for a page that shows checks without the reading. */
+  marks: (id: number) => call<Record<string, Mark>>("GET", `/api/reviews/${id}/checks/marks`),
   markCheck: (id: number, key: string) => call<Mark>("POST", `/api/reviews/${id}/checks/${encodeURIComponent(key)}/mark`),
   unmarkCheck: (id: number, key: string) => call("DELETE", `/api/reviews/${id}/checks/${encodeURIComponent(key)}/mark`),
   /** All look fine: every place of a cause at once (spec 2026-10-16 §4.3). */
@@ -215,7 +219,7 @@ export const api = {
   /** The signed-in reader's own ticks (spec 2026-10-07-review-reading-phase2 §6). */
   ticks: (id: number) => call<ReadTicks>("GET", `/api/reviews/${id}/ticks`),
   /** A file's key is `<cl>|<depot>`: it is viewed in each CL that touches it. */
-  tick: (id: number, kind: "story" | "check" | "file", key: string, on: boolean) =>
+  tick: (id: number, kind: "story" | "check" | "file" | "batch", key: string, on: boolean) =>
     call(on ? "PUT" : "DELETE", `/api/reviews/${id}/ticks/${kind}/${encodeURIComponent(key)}`),
   locate: (id: number, q: { node?: string; flow?: string; finding?: string }) =>
     call<{ cluster: string | null; story?: string | null }>("GET", `/api/reviews/${id}/locate?${new URLSearchParams(q)}`),

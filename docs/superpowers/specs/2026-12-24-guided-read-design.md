@@ -118,12 +118,17 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
    say where to look, never that something isn't there.
 7. **Not known**: at most two reasons, meanings or intents that the changelist's description leaves unsaid and code can't
    answer; then one line on the changed functions no test calls directly, three by name and the rest folded.
+   Looks right stands wherever checks do: here and under a connected snippet too.
 8. **All changes in this batch**: its full diffs, folded, with line comments as in §4.
-9. **Mark as read**, private to the reader, which moves to the next batch.
+9. **Mark as read**, private to the reader, which moves to the next batch they haven't read, and after the last one to the
+   end of the page. It lasts over a re-run while the batch says and changes the same. **Comment on this batch** is beside it.
 
 Comments can be left on any snippet line. On a changed line, the comment belongs to the changelist that last wrote it and
 shows on that changelist's diff too. On unchanged code, it belongs to the file's final text and shows wherever that line
-is shown.
+is shown. A comment keeps the words it was about; when its line, batch or drawing is gone, or the line says something else
+now, it is listed at the end of the page under "Comments on other things" with those words. What a reader is writing is
+kept for the session: over folds, other pages, a reload and a new read. When its place is gone, it waits at the end under
+"Comments you haven't sent".
 
 **The end of the page** lists questions and "Also affected" lines still open, and comments awaiting an answer. The owner also gets the existing
 Swarm "Post summary link" action, whose text becomes the headline and what is still open. It records no verdict:
@@ -134,7 +139,9 @@ approval stays in Swarm.
 A question rests on one or more existing checks and has no state of its own: it is settled when all its checks are marked.
 "Looks right" marks them all, with the same shared mark as today's "Looks fine", so Explore always agrees. "Ask the
 author" and "Raise a problem" open a comment at the snippet. Resolving it (anyone can, as today) offers "Looks right" but
-doesn't press it. A model question that rests on no check stays under "To settle", without buttons. Checks a model
+doesn't press it. They open at the line the question cites, or on the batch when it cites none the chapter shows. A model
+question that rests on no check has no "Looks right"; it is settled once it was asked about and all of that is resolved.
+"Why this change exists", or the line saying no reason is given, has "Ask the author" too. Checks a model
 judged Confirm stay hidden and never reach a prompt.
 
 ### 5.5 What happens to today's workspace

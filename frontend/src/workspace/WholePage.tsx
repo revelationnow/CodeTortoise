@@ -1,10 +1,13 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
+import type { Comment } from "../api";
 import { driftSummary } from "../board/drift";
 import { bandsOf, linkLines } from "../board/overview";
 import { sideEffectFiles } from "../board/sideEffects";
 import type { Board } from "../board/types";
+import { aboutOf } from "../changes/changes";
 import Comments from "../components/Comments";
+import ListedThreads from "../components/ListedThreads";
 import AiText from "../components/AiText";
 import { counted } from "../lib/tidy";
 import { useWs } from "./context";
@@ -69,6 +72,10 @@ export function MapSection() {
   </>;
 }
 
+/** The comments made on the guided read's own words, each with what it was about. */
+const ofGuided = (comments: Comment[]) => comments.filter((c) => c.parent_id === null && (c.anchor_kind === "batch" || c.anchor_kind === "scene"))
+  .map((root) => ({ root, about: aboutOf(root) }));
+
 /** The review's and its layers' comment threads; the overview folds them under its Discussion row (spec
  * 2026-10-25-review-ui-redesign §5.3). */
 export function DiscussionThreads() {
@@ -83,6 +90,7 @@ export function DiscussionThreads() {
           <Comments reviewId={d.id} comments={d.comments} kind="chapter" anchor={{ level }} onChange={d.loadComments} compact />
         </div>
       ))}
+    <ListedThreads threads={ofGuided(d.comments)} comments={d.comments} reviewId={d.id} onChange={d.loadComments} />
   </>;
 }
 

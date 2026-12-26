@@ -157,7 +157,7 @@ test.describe("desktop", () => {
     await expect(aboutThread).toHaveText("The reply could not be posted.");
     await expect(reply, "the reply stays in its box").toHaveValue("and log it");
     await thread.getByRole("button", { name: "Resolve", exact: true }).click();    // Resolve: the thread's own line says this now
-    await expect(aboutThread).toHaveText("The thread could not be resolved.");
+    await expect(aboutThread).toHaveText("The comment could not be resolved.");
     await expect(thread).not.toHaveClass(/\bresolved\b/);
     refusing.on = false;
     await thread.getByRole("button", { name: "Resolve", exact: true }).click();
@@ -165,7 +165,7 @@ test.describe("desktop", () => {
     await expect(aboutThread, "a later success clears it").toHaveCount(0);
     refusing.on = true;
     await thread.getByRole("button", { name: "Reopen", exact: true }).click();
-    await expect(aboutThread).toHaveText("The thread could not be reopened.");
+    await expect(aboutThread).toHaveText("The comment could not be reopened.");
     await expect(thread).toHaveClass(/\bresolved\b/);
     refusing.on = false;
     await thread.getByRole("button", { name: "Reopen", exact: true }).click();
@@ -244,7 +244,7 @@ test.describe("desktop", () => {
     reloading.on = true;                                                   // Reopen
     await reopen.click();
     await expect(aboutThread).toHaveText(done);
-    await expect(panel.getByText("The thread could not be reopened."), "…and not that it failed").toHaveCount(0);
+    await expect(panel.getByText("The comment could not be reopened."), "…and not that it failed").toHaveCount(0);
     expect((await stored(page)).find((c) => c.parent_id === null)?.resolved, "it did land").toBe(false);
     reloading.on = false;                                                  // the list is still the old one, so Reopen is still there: a repeat is harmless
     await reopen.click();
@@ -294,7 +294,7 @@ test.describe("desktop", () => {
     await refuseWrites(page);
     await reopen.click();
     const aboutThread = thread.locator(":scope > [role=alert]"), aboutComment = comment.getByRole("alert");
-    await expect(aboutThread).toHaveText("The thread could not be reopened.");
+    await expect(aboutThread).toHaveText("The comment could not be reopened.");
     expect(await shown(aboutThread), "a refused Reopen reads at full strength").toBe(1);
     await comment.getByRole("button", { name: "delete", exact: true }).click();
     await expect(aboutComment).toHaveText("The comment could not be deleted.");

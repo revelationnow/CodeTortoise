@@ -2,10 +2,11 @@
  * they are. Ticks are the reader's own. */
 import type { Reading } from "./types";
 
-/** The signed-in reader's ticks on one review: story ids, To check keys and the files viewed, as `<cl>|<depot>`. */
-export interface ReadTicks { stories: string[]; checks: string[]; files?: string[] }
+/** The signed-in reader's ticks on one review: story ids, To check keys, the files viewed, as `<cl>|<depot>`, and the batches of the
+ * guided read, by their keys. */
+export interface ReadTicks { stories: string[]; checks: string[]; files?: string[]; batches?: string[] }
 
-/** The next story after `from` in reading order that the reader has not read, wrapping; null when every one is read. */
+/** The next story, or batch, after `from` in reading order that the reader has not read, wrapping; null when every one is read. */
 export function nextUnread(order: string[], read: ReadonlySet<string>, from: string): string | null {
   const at = order.indexOf(from);
   for (let i = 1; i <= order.length; i++) {

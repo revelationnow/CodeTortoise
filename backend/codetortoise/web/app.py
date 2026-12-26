@@ -8,19 +8,19 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError, model_validator
 
 from codetortoise import boardstore, filestore
 from codetortoise.config import program_settings
 from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
-from codetortoise.guided import making
+from codetortoise.guided import making, settling
 from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.scenes import stored_scenes
 from codetortoise.guided.shapes import ReadView
@@ -34,7 +34,7 @@ from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
 from codetortoise.pipeline import end_design_reruns, end_lost_runs, read_follows
 from codetortoise.provenance import tag_board
-from codetortoise.reading import Check, Reading, headline_from, with_marks
+from codetortoise.reading import Check, Reading, headline_from, marks_seen, with_marks
 from codetortoise.services import Services
 from codetortoise.sinks import marks, set_mark
 from codetortoise.swarm import SwarmError
@@ -91,11 +91,50 @@ class RoundsIn(BaseModel):
     rounds: int = Field(ge=1, le=50)
 
 
+ChapterKey = Annotated[StrictStr, Field(pattern=r"\Aguided-read-[0-9a-f]{20}\z")]
+About = Annotated[StrictStr, Field(max_length=4000)]       # what a comment was about, kept for when that is gone
+
+
+class BatchAnchor(BaseModel):
+    """A comment on a batch of the guided read; `text`: the question or the reason it is about, "" for the batch itself."""
+    model_config = ConfigDict(extra="forbid")
+    key: ChapterKey
+    title: StrictStr = Field(max_length=1000)
+    text: About
+
+
+class SceneAnchor(BaseModel):
+    """A comment on a step of a batch's animated scene, with the step's sentence."""
+    model_config = ConfigDict(extra="forbid")
+    key: ChapterKey
+    act: Literal["before", "now"]
+    step: StrictInt = Field(ge=0, lt=1000)
+    text: About
+
+
+class LineAnchor(BaseModel):
+    """What a line's comment may say besides its place: the line's text, and the question it is about."""
+    text: About = ""
+    question: About = ""
+
+
+ANCHORS: dict[str, type[BaseModel]] = {"batch": BatchAnchor, "scene": SceneAnchor, "line": LineAnchor}
+
+
 class CommentIn(BaseModel):
     body: str = Field(min_length=1, max_length=20000)
-    anchor_kind: Literal["line", "function", "finding", "chapter", "review", "story", "flow", "file", "check"]
+    anchor_kind: Literal["line", "function", "finding", "chapter", "review", "story", "flow", "file", "check", "batch", "scene"]
     anchor: dict = Field(default_factory=dict)
     parent_id: int | None = None
+
+    @model_validator(mode="after")
+    def _anchored(self) -> CommentIn:
+        if (shape := ANCHORS.get(self.anchor_kind)) is not None:
+            try:
+                shape.model_validate(self.anchor)
+            except ValidationError as e:
+                raise ValueError(f"what it is about can't be kept: {validation_text(list(e.errors()))}") from None
+        return self
 
 
 class CommentPatch(BaseModel):
@@ -449,7 +488,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         found = store.get_blobs(rid, [BLOB, SCENES]) if making.state_in(store, rid, a.ws.cfg, a.ws.svc).read else {}
         if (read := making.shown(found.get(BLOB))) is None:
             raise HTTPException(404, "this review has no explanation that can be shown")
-        return view(read, stored_scenes(found.get(SCENES) or [], rid))
+        v = view(read, stored_scenes(found.get(SCENES) or [], rid))
+        v.files = settling.files_of(store, rid, canon(str(a.ws.cfg.workspace.root)), v)
+        return v
 
     @app.post("/api/reviews/{rid}/guided", status_code=202)
     def make_guided(rid: int, request: Request, a: Access = Depends(owner_in_review)):
@@ -601,6 +642,14 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             raise HTTPException(404, NO_CHECK)
         return by_key
 
+    @app.get("/api/reviews/{rid}/checks/marks")
+    def check_marks(rid: int, a: Access = Depends(in_review)):
+        """The reading's marks alone, for a page that shows checks without it (spec 2026-12-24-guided-read §5.4)."""
+        raw = store.get_blob(rid, "reading")
+        if not raw:
+            raise HTTPException(404, NO_READING)
+        return marks_seen(Reading.model_validate(raw), store.list_marks(rid))
+
     @app.post("/api/reviews/{rid}/checks/marks")
     def mark_checks(rid: int, body: KeysIn, a: Access = Depends(in_review)):
         """All look fine (spec 2026-10-16 §4.3): every key or none."""
@@ -638,19 +687,23 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             if not any(key == f"{cl}|{f['depot']}" for f in filestore.listing(store, rid) for cl in f["cls"]):
                 raise HTTPException(404, "That file is not in that changelist of this review.")
             return
+        if kind == "batch":
+            if key not in settling.kept_in(store, rid):
+                raise HTTPException(404, "That batch is not in this review's explanation any more.")
+            return
         raw = store.get_blob(rid, "reading") or {}          # the stored keys alone: no need to build the whole model
         known = raw.get("order", []) if kind == "story" else [k.get("key") for k in raw.get("checks", [])]
         if key not in known:
             raise HTTPException(404, "That story or check is not in this review's reading.")
 
     @app.put("/api/reviews/{rid}/ticks/{kind}/{key:path}")
-    def tick(rid: int, kind: Literal["story", "check", "file"], key: str, a: Access = Depends(in_review)):
+    def tick(rid: int, kind: Literal["story", "check", "file", "batch"], key: str, a: Access = Depends(in_review)):
         tick_or_404(rid, kind, key)
         store.set_tick(rid, a.user, kind, key)
         return {"ok": True}
 
     @app.delete("/api/reviews/{rid}/ticks/{kind}/{key:path}")
-    def untick(rid: int, kind: Literal["story", "check", "file"], key: str, a: Access = Depends(in_review)):
+    def untick(rid: int, kind: Literal["story", "check", "file", "batch"], key: str, a: Access = Depends(in_review)):
         tick_or_404(rid, kind, key)
         store.clear_tick(rid, a.user, kind, key)
         return {"ok": True}
@@ -1010,7 +1063,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     # ---- comments ----------------------------------------------------------
     @app.get("/api/reviews/{rid}/comments")
     def comments(rid: int, a: Access = Depends(in_review)):
-        return store.list_comments(rid)
+        return settling.with_gone(store, rid, store.list_comments(rid))
 
     @app.post("/api/reviews/{rid}/comments")
     def add_comment(rid: int, body: CommentIn, a: Access = Depends(in_review)):
@@ -1122,6 +1175,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if store.review_mode(rid) == "changes":      # no risk or summary to give
             cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
             text = f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
+        elif (read := making.shown(store.get_blob(rid, BLOB))) is not None and making.state_in(store, rid, a.ws.cfg, a.ws.svc).read:
+            marks = marks_seen(Reading.model_validate(store.get_blob(rid, "reading") or {}), store.list_marks(rid))
+            settled = {key for key, m in marks.items() if not m["changed"]}
+            text = f"{settling.summary(view(read, []), settled, store.list_comments(rid))}\n\n{link}"
         else:
             sb = store.get_blob(rid, "storyboard") or {}
             text = f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"

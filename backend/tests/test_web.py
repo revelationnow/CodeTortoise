@@ -658,11 +658,12 @@ def test_read_ticks_are_each_readers_own_looks_fine_ticks_the_check_and_a_rerun_
     assert TestClient(app).get(f"/api/reviews/{rid}/ticks").status_code == 401
     assert owner.put(f"/api/reviews/{rid}/ticks/story/{story}").json() == {"ok": True}
     assert owner.put(f"/api/reviews/{rid}/ticks/check/{quote(check, safe='')}").status_code == 200
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [story], "checks": [check], "files": []}
-    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}      # private to each reader
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [story], "checks": [check], "files": [], "batches": []}
+    # private to each reader
+    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [], "batches": []}
     other = r["checks"][1]["key"]
     bob.post(f"/api/reviews/{rid}/checks/{quote(other, safe='')}/mark")                    # Looks fine: read by bob
-    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [other], "files": []}
+    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [other], "files": [], "batches": []}
     bob.delete(f"/api/reviews/{rid}/checks/{quote(other, safe='')}/mark")                  # undoing it keeps the tick
     assert bob.get(f"/api/reviews/{rid}/ticks").json()["checks"] == [other]
     assert owner.delete(f"/api/reviews/{rid}/ticks/story/{story}").json() == {"ok": True}
@@ -672,10 +673,10 @@ def test_read_ticks_are_each_readers_own_looks_fine_ticks_the_check_and_a_rerun_
     assert owner.put(f"/api/reviews/{rid}/ticks/flow/F1").status_code == 422
     assert owner.delete(f"/api/reviews/{rid}/ticks/story/S99").status_code == 404           # review M4: as PUT
     owner.post(f"/api/reviews/{rid}/rerun")
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
-    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [], "batches": []}
+    assert bob.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [], "batches": []}
     svc.store.replace_blobs(rid, ["reading", "reading_head"], ["story_reading:"], {})        # a review run before the reading
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [], "batches": []}
     assert owner.put(f"/api/reviews/{rid}/ticks/story/{story}").status_code == 404
 
 
@@ -684,7 +685,7 @@ def test_ticks_do_not_load_the_reading(env, monkeypatch):
     owner, rid = _review(app)
     real, keys = svc.store.get_blob, []
     monkeypatch.setattr(svc.store, "get_blob", lambda r, k: keys.append(k) or real(r, k))
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": []}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [], "batches": []}
     assert "reading" not in keys
 
 
@@ -1044,7 +1045,7 @@ def test_a_viewed_file_is_ticked_for_its_reader_only_and_a_rerun_clears_it(chang
     owner, rid = _review(app)
     bob = login(app, "bob")
     ticks, key = f"/api/reviews/{rid}/ticks", f"101|{UART}"
-    none = {"stories": [], "checks": [], "files": []}
+    none = {"stories": [], "checks": [], "files": [], "batches": []}
     assert "%7C%2F%2F" in _file_tick(rid, key)
     assert TestClient(app).put(_file_tick(rid, key)).status_code == 401
     r = bob.put(_file_tick(rid, key))
@@ -1066,9 +1067,9 @@ def test_a_full_review_lists_viewed_files_beside_its_stories(env):
     key = f"101|{UART}"
     owner.put(f"/api/reviews/{rid}/ticks/story/S1")
     assert owner.put(_file_tick(rid, key)).status_code == 200
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": ["S1"], "checks": [], "files": [key]}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": ["S1"], "checks": [], "files": [key], "batches": []}
     svc.store.replace_blobs(rid, ["reading", "reading_head"], ["story_reading:"], {})     # no reading: its files still are
-    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [key]}
+    assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [key], "batches": []}
 
 
 def test_the_swarm_post_of_a_changes_review_names_its_changelists_and_a_full_ones_its_risk(changes_env):

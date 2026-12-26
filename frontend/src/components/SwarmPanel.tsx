@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { api, type ClRow, errorText } from "../api";
 
+/** Posts the summary link to a changelist's Swarm review; before a second one it asks. */
+export const postSummary = (reviewId: number, cl: number): Promise<unknown> => api.swarmPost(reviewId, cl).catch((e) => {
+  if (e.status === 409 && window.confirm("A summary was already posted. Post again?")) return api.swarmPost(reviewId, cl, true);
+  throw e;
+});
+export const POSTED = "Summary link posted to Swarm", NOT_POSTED = "The summary link could not be posted to Swarm.";
+
 /** A changelist's Swarm review: its state and votes, and the owner's buttons. */
 export default function SwarmPanel({ reviewId, row, isOwner, onChange }:
   { reviewId: number; row: ClRow; isOwner: boolean; onChange: () => void }) {
@@ -25,10 +32,7 @@ export default function SwarmPanel({ reviewId, row, isOwner, onChange }:
           <button onClick={() => run(() => api.swarmRefresh(reviewId, cl), "Swarm state refreshed", "The Swarm state could not be refreshed.")}>Refresh</button>
           {!row.swarm && row.status === "pending" && <button onClick={() => run(() => api.swarmCreate(reviewId, cl), "Swarm review created",
                                                                              "The Swarm review could not be created.")}>Create review</button>}
-          {row.swarm && <button onClick={() => run(() => api.swarmPost(reviewId, cl).catch((e) => {
-            if (e.status === 409 && window.confirm("A summary was already posted. Post again?")) return api.swarmPost(reviewId, cl, true);
-            throw e;
-          }), "Summary link posted to Swarm", "The summary link could not be posted to Swarm.")}>Post summary link</button>}
+          {row.swarm && <button onClick={() => run(() => postSummary(reviewId, cl), POSTED, NOT_POSTED)}>Post summary link</button>}
         </p>
       )}
     </section>

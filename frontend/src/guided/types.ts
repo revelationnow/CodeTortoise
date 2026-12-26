@@ -42,9 +42,12 @@ export interface ReasonRow {
 export interface GapRow { text: string; asked: Ask[] }
 export interface DisputeRow { quote: string; text: string; asks: string; code: CitedCode[] }
 export interface Why { reasons: ReasonRow[]; disputes: DisputeRow[]; open: GapRow[]; asked_more: number }
-export interface CheckRow { check: string; text: string; path: string; line: number | null }
+/** `at`: what an address calls it, where it is a row of its own. */
+export interface CheckRow { at: string; check: string; text: string; path: string; line: number | null }
 export interface AlsoRows { label: string; rows: CheckRow[]; shown: number }
-export interface QuestionRow { at: string; text: string; checks: string[]; about: { name: string; path: string }[] }
+export interface QuestionRow { at: string; text: string; checks: string[]; about: { name: string; path: string }[]; cites: Cite | null }
+/** The line a question rests on, by its number in the version `side`. */
+export interface Cite { path: string; side: Side; line: number }
 export interface UnknownRow { text: string; checks: string[] }
 export interface Untested { text: string; rows: CheckRow[]; shown: number }
 
@@ -66,7 +69,9 @@ export interface ChapterView {
   /** Not shown yet: animated scenes are a later step. */
   scene: unknown; none_because: string;
 }
+/** Where a file is, and with several changelists where the lines of each one's own diff are: [its line, the line here, how many]. */
+export interface FileAt { depot: string; cls: number[]; maps: Record<number, { new: [number, number, number][]; old: [number, number, number][] }> }
 export interface ReadView {
   headline: string; whole: string; whole_cut: boolean; count: string; why: string; systems: SystemRow[]; passes: Passes[];
-  batches: BatchRow[]; chapters: ChapterView[]; stray: FileRow[]; unlisted: ChapterView[]; notes: string[];
+  batches: BatchRow[]; chapters: ChapterView[]; stray: FileRow[]; unlisted: ChapterView[]; notes: string[]; files: Record<string, FileAt>;
 }

@@ -152,6 +152,7 @@ describe("the folded rows after the threads (§5.3)", () => {
     expect(foldTitles(none, [c(null, "story"), c(null, "line")]).discussion).toBe("Discussion · 2 comments on stories and code");
     expect(foldTitles(none, [c(null, "line")]).discussion).toBe("Discussion · 1 comment on stories and code");
     expect(foldTitles(none, [c(null, "review"), c(null, "line")]).discussion).toBe("Discussion · 1 comment, 1 on stories and code");
+    expect(foldTitles(none, [c(null, "batch"), c(null, "scene"), c(null, "line")]).discussion).toBe("Discussion · 2 comments, 1 on stories and code");
     expect(foldTitles(none, [c(null, "review")]).discussion).toBe("Discussion · 1 comment");
   });
 });

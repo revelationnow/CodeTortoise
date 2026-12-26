@@ -153,19 +153,21 @@ def test_clear_marks_reopens_every_key_in_one_transaction_or_none(store):
     assert list(store.list_marks(rid)) == ["reader|b.c|r|w"]
 
 
-def test_read_ticks_belong_to_one_reader_and_a_run_clears_them_all(store):
+def test_read_ticks_belong_to_one_reader_and_a_run_clears_all_but_those_on_batches(store):
     rid = store.create_review("t", "a", [1])
     store.set_tick(rid, "ana", "story", "S1")
     store.set_tick(rid, "ana", "check", "caller|a.c|f|g")
     store.set_tick(rid, "ana", "story", "S1")                                  # ticking again changes nothing
     store.set_tick(rid, "bob", "story", "S2")
     store.set_tick(rid, "bob", "file", "1|//d/a.c")
-    assert store.list_ticks(rid, "ana") == {"stories": ["S1"], "checks": ["caller|a.c|f|g"], "files": []}
-    assert store.list_ticks(rid, "bob") == {"stories": ["S2"], "checks": [], "files": ["1|//d/a.c"]}
+    store.set_tick(rid, "bob", "batch", "k1")                                 # its key changes with what the batch says
+    assert store.list_ticks(rid, "ana") == {"stories": ["S1"], "checks": ["caller|a.c|f|g"], "files": [], "batches": []}
+    assert store.list_ticks(rid, "bob") == {"stories": ["S2"], "checks": [], "files": ["1|//d/a.c"], "batches": ["k1"]}
     store.clear_tick(rid, "ana", "story", "S1")
-    assert store.list_ticks(rid, "ana") == {"stories": [], "checks": ["caller|a.c|f|g"], "files": []}
+    assert store.list_ticks(rid, "ana") == {"stories": [], "checks": ["caller|a.c|f|g"], "files": [], "batches": []}
     store.clear_ticks(rid)
-    assert store.list_ticks(rid, "ana") == store.list_ticks(rid, "bob") == {"stories": [], "checks": [], "files": []}
+    none = {"stories": [], "checks": [], "files": [], "batches": []}
+    assert store.list_ticks(rid, "ana") == none and store.list_ticks(rid, "bob") == {**none, "batches": ["k1"]}
 
 def test_comments_can_be_anchored_to_a_check(store):
     rid = store.create_review("t", "a", [1])

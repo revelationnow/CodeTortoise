@@ -71,6 +71,15 @@ def _functions(x: _Ctx, ps: PieceSet) -> dict[str, list[_Fn]]:
     return {path: list(fns.values()) for path, fns in out.items()}
 
 
+def as_lines(fc: FileChange) -> FileChange:
+    """The file with each text as the diff's own lines, so that a changelist which only changes line endings changes nothing."""
+    def plain(text: str) -> str:
+        return "".join(row + "\n" for row in linediff.lines(text))
+    return fc.model_copy(update={
+        "before": plain(fc.before), "after": plain(fc.after),
+        "per_cl": [PerClText(cl=p.cl, before=plain(p.before), after=plain(p.after)) for p in fc.per_cl]})
+
+
 def _line_cls(x: _Ctx, fc: FileChange) -> dict[Side, list[int | None]]:
     """The changelist that removed (before) or wrote (after) each line, as `gates.line_cl` finds it: the file's one
     changelist, else what a walk of its changelists records. The walk breaks lines at a newline only and compares them
@@ -80,12 +89,7 @@ def _line_cls(x: _Ctx, fc: FileChange) -> dict[Side, list[int | None]]:
     if len(cls) == 1 or not fc.per_cl:
         only = next(iter(cls)) if len(cls) == 1 else None
         return {"before": [only] * len(linediff.lines(fc.before)), "after": [only] * len(linediff.lines(fc.after))}
-
-    def plain(text: str) -> str:
-        return "".join(row + "\n" for row in linediff.lines(text))
-    fl = walk(fc.model_copy(update={
-        "before": plain(fc.before), "after": plain(fc.after),
-        "per_cl": [PerClText(cl=p.cl, before=plain(p.before), after=plain(p.after)) for p in fc.per_cl]}))
+    fl = walk(as_lines(fc))
     return {"before": fl.removed, "after": fl.wrote}
 
 

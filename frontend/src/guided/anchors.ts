@@ -1,0 +1,113 @@
+/** Where the comments of the guided read belong (spec 2026-12-24-guided-read §5.3): from a line on the page to the changelist that
+ * last wrote it, and back. Pure. */
+import type { Comment } from "../api";
+import { aboutOf, pathOf } from "../changes/changes";
+import type { ChapterView, Cite, CodeRow, FileAt, ReadView } from "./types";
+
+type Files = Record<string, FileAt>;
+type Anchor = Record<string, unknown>;
+type Runs = [number, number, number][];
+
+/** `text` as the server takes it: no longer than `n`, and no half of a character. */
+export const cut = (text: string, n = 4000): string =>
+  text.slice(0, n).replace(/[\ud800-\udbff]$/, (c) => (text.length > n ? "" : c)).replace(/[\ud800-\udfff]/gu, "\ufffd");
+
+/** What a line is known by on this page: a removed one by its number before the change, any other by its number after it. */
+export const rowKey = (path: string, r: CodeRow): string => (r.new === null || r.mark === "del" ? `${path}|old|${r.old}` : `${path}|new|${r.new}`);
+
+const over = (runs: Runs, line: number, back: boolean): number | null => {
+  for (const [m, n, k] of runs) {
+    const [from, to] = back ? [n, m] : [m, n];
+    if (line >= from && line < from + k) return line - from + to;
+  }
+  return null;
+};
+
+/** What a comment on a line is anchored to: a changed line's belongs to the changelist that last wrote it, by its number in that
+ * one's own diff, where the Changes page shows it; an unchanged one's to the file's text. */
+export function rowAnchor(path: string, r: CodeRow, files: Files): Anchor {
+  const f = files[path], [, side, no] = /\|(old|new)\|(\d+)$/.exec(rowKey(path, r)) as unknown as [string, "old" | "new", string];
+  const line = Number(no), base = { path: f?.depot ?? path }, text = cut(r.text);
+  if (r.mark && r.cl !== null && f?.cls.includes(r.cl)) {
+    const maps = f.maps[r.cl], own = maps ? over(maps[side], line, true) : f.cls.length === 1 ? line : null;
+    if (own !== null) return { ...base, cl: r.cl, side, line: own, text };
+  }
+  return { ...base, side, line, text };
+}
+
+/** The line of this page a comment is on, as `rowKey`; null: there is none, as when a later changelist wrote it anew. */
+export function lineOf(a: Anchor, files: Files): string | null {
+  const depot = a.path ?? a.depot, { cl, side, line } = a;
+  const [path, f] = Object.entries(files).find(([, x]) => x.depot === depot) ?? [];
+  if (!f || (side !== "new" && side !== "old") || typeof line !== "number") return null;
+  if (cl == null) return `${path}|${side}|${line}`;
+  if (!f.cls.includes(cl as number)) return null;
+  const maps = f.maps[cl as number], at = maps ? over(maps[side], line, false) : f.cls.length === 1 ? line : null;
+  return at === null ? null : `${path}|${side}|${at}`;
+}
+
+export type Index = ReadonlyMap<string, { text: string; n: number | null }>;
+
+function* codeOf(ch: ChapterView): Generator<[string, CodeRow[]]> {
+  for (const g of ch.groups) {
+    for (const c of g.code) yield [c.path, c.rows];
+    for (const s of g.sets) for (const p of s.places) yield [p.path, p.rows];
+  }
+  for (const d of ch.why.disputes) for (const c of d.code) yield [c.path, c.rows];
+  for (const f of ch.changes) for (const h of f.hunks) yield [f.path, h.rows];
+  for (const s of ch.loose) for (const p of s.places) yield [p.path, p.rows];
+}
+
+/** Every line the page can show, with the first batch that does; null: it is in none. */
+export function indexRows(v: ReadView): Index {
+  const out = new Map<string, { text: string; n: number | null }>();
+  const add = (n: number | null, path: string, rows: CodeRow[]) => {
+    for (const r of rows) if (!out.has(rowKey(path, r))) out.set(rowKey(path, r), { text: r.text, n });
+  };
+  for (const ch of v.chapters) for (const [path, rows] of codeOf(ch)) add(ch.n, path, rows);
+  for (const ch of v.unlisted) for (const [path, rows] of codeOf(ch)) add(null, path, rows);
+  for (const f of v.stray) for (const h of f.hunks) add(null, f.path, h.rows);
+  return out;
+}
+
+/** The line a comment or a draft is on, if it still says what it said then. */
+export function shownLine(a: Anchor, files: Files, index: Index): string | null {
+  const key = lineOf(a, files), at = key !== null && index.get(key);
+  return !at || (typeof a.text === "string" && a.text !== cut(at.text)) ? null : key;
+}
+
+/** Where the page shows a comment; null: only at its end. */
+export function placeOf(c: Comment, v: ReadView, index: Index): { n: number | null } | null {
+  if (c.anchor_kind === "line") {
+    const key = shownLine(c.anchor, v.files, index);
+    return key === null ? null : { n: index.get(key)!.n };
+  }
+  if (c.anchor_kind !== "batch") return null;
+  const ch = v.chapters.find((x) => x.key === c.anchor.key);
+  return ch ? { n: ch.n } : null;
+}
+
+/** What a comment was about, for one shown at the end of the page. */
+export function aboutHere(c: Comment): string {
+  if (c.anchor_kind === "review") return "on the whole review";
+  return pathOf(c) !== undefined || ["line", "file", "batch", "scene"].includes(c.anchor_kind) ? aboutOf(c) : "made in Explore";
+}
+
+export const batchAnchor = (ch: ChapterView, text: string): Anchor => ({ key: ch.key, title: cut(ch.title, 1000), text: cut(text) });
+/** The comments on these words of the batch; "": on the batch itself. */
+export const aboutBatch = (ch: ChapterView, text: string) => (c: Comment): boolean =>
+  c.anchor_kind === "batch" && c.anchor.key === ch.key && c.anchor.text === cut(text);
+
+/** The line a question cites, where the chapter shows it. */
+export function findRow(ch: ChapterView, cite: Cite | null): { path: string; row: CodeRow } | null {
+  if (!cite) return null;
+  let near: { path: string; row: CodeRow } | null = null;
+  for (const [path, rows] of codeOf(ch)) {
+    if (path !== cite.path) continue;
+    for (const row of rows) {
+      if (cite.side === "after" ? row.new === cite.line : row.old === cite.line && row.mark === "del") return { path, row };
+      if (cite.side === "before" && row.old === cite.line) near ??= { path, row };
+    }
+  }
+  return near;
+}

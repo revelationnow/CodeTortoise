@@ -1,15 +1,22 @@
 import { useRef } from "react";
 import AiText from "../components/AiText";
+import { rowKey } from "./anchors";
 import Code, { Num } from "./Code";
 import Fold from "./Fold";
 import { BatchLinks, spotId } from "./links";
 import Prose from "./Prose";
+import { Settle } from "./Settle";
+import type { Seek } from "./talk";
 import { colorOf, spell } from "./text";
-import type { ChangedCode, ChapterView, Effect, Group, PlaceRow, PlaceSet, Verdict } from "./types";
+import type { ChangedCode, ChapterView, CodeRow, Effect, Group, PlaceRow, PlaceSet, Verdict } from "./types";
 import { useJoins } from "./useJoins";
 
 const VERDICT: Record<Verdict, string> = { copes: "Copes", ignores: "Ignores it", side_effect: "Side effect", unclear: "Unclear" };
 export const LOST = "Something was left out here because it couldn't be confirmed.";
+
+/** Whether these lines have the one looked for. */
+export const hasRow = (s: Seek, path: string, rows: CodeRow[]) => !!s.row && rows.some((r) => rowKey(path, r) === s.row);
+const hasPlace = (s: Seek, places: PlaceRow[]) => places.some((p) => (!!s.id && p.at === s.id) || hasRow(s, p.path, p.rows));
 
 /** The changed code, and beside it the code it reaches (§5.3 item 3): joined by lines on a wide screen, by equal numbers on a phone.
  * The places like those shown, and those unlike them, fold below. */
@@ -22,7 +29,7 @@ export default function Connected({ ch }: { ch: ChapterView }) {
       {ch.numbers > 0 && <p className="gd-hint">The same number marks a change and the code that meets it.</p>}
       {open.map((g, i) => <Pair key={i} group={g} ch={ch} />)}
       {folded.map((g, i) => (
-        <Fold key={i} summary={<span><Prose text={g.title} /></span>}><Pair group={g} ch={ch} /></Fold>
+        <Fold key={i} summary={<span><Prose text={g.title} /></span>} has={(s) => g.code.some((c) => hasRow(s, c.path, c.rows)) || g.sets.some((p) => hasPlace(s, p.places))}><Pair group={g} ch={ch} /></Fold>
       ))}
     </section>
   );
@@ -58,7 +65,7 @@ function Changed({ code: c, many }: { code: ChangedCode; many: boolean }) {
   return (
     <div className="gd-snip">
       <header><h4>{spell(c.label || c.path)}</h4><span>{about.filter(Boolean).join(", ")}</span><Others ns={c.others} /></header>
-      <Code rows={c.rows} side={c.side} folds={c.folds} label={`Code of ${c.label || c.path}`} />
+      <Code path={c.path} rows={c.rows} side={c.side} folds={c.folds} label={`Code of ${c.label || c.path}`} />
     </div>
   );
 }
@@ -74,7 +81,7 @@ function Places({ set: s, here, n }: { set: PlaceSet; here: ReadonlySet<number>;
       {!s.folded && met}
       {s.places.slice(0, s.shown).map(row)}
       {rest.length > 0 && (
-        <Fold summary={s.folded || `${rest.length} more like this`}><div className="gd-right">{s.folded && met}{rest.map(row)}</div></Fold>
+        <Fold summary={s.folded || `${rest.length} more like this`} has={(x) => hasPlace(x, rest)}><div className="gd-right">{s.folded && met}{rest.map(row)}</div></Fold>
       )}
     </>
   );
@@ -119,12 +126,13 @@ function Place({ place: p, here, n }: { place: PlaceRow; here: ReadonlySet<numbe
       {p.effect && (
         <p className={`gd-from${p.effect.n && here.has(p.effect.n) ? " beside" : ""}`}>From <Num n={p.effect.n} /><Prose text={p.effect.text} /></p>
       )}
-      {p.rows.length > 0 && <Code rows={p.rows} label={`Code of ${p.label}`} />}
+      {p.rows.length > 0 && <Code path={p.path} rows={p.rows} label={`Code of ${p.label}`} />}
       {p.missing && <p className="gd-from">{p.numbers.map((n) => <Num key={n} n={n} />)}<Prose text={p.missing} /></p>}
       {p.verdict && (
         <div className="gd-say">
           <AiText><b className={p.verdict}>{VERDICT[p.verdict]}.</b> <Prose text={p.text} /></AiText>
           {p.cut && <p className="muted">{LOST}</p>}
+          <Settle checks={p.checks} what={p.text} />
         </div>
       )}
     </article>

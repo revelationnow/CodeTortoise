@@ -1,7 +1,7 @@
 /** Everything the workspace shows about one review (spec 2026-10-04-review-workspace §5: Review.tsx's data loading,
  * progress events and AI state, moved into a hook). */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Names, type Overview,
+import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Mark, type Names, type Overview,
   type Reading, type ReviewDetail, type StoryDetail, type StorySet } from "../api";
 import { homeOf } from "../guided/state";
 import { useAiState } from "../lib/ai";
@@ -27,8 +27,10 @@ export function useReview(id: number) {
   const [findings, setFindings] = useState<Finding[] | undefined>(undefined);       // undefined: on its way
   const [files, setFiles] = useState<ChangedFile[] | undefined>(undefined);         // undefined: on its way, again at a run's end
   const [comments, setComments] = useState<Comment[]>([]);
+  const [commentsLoaded, setCommentsLoaded] = useState(false);
   const [names, setNames] = useState<Names>({});
   const [reading, setReading] = useState<Reading | null | undefined>(undefined);   // null: run before the reading existed
+  const [marks, setMarks] = useState<Record<string, Mark> | null>(null);               // the reading's, also without it; null: on their way
   const [ticks, setTicks] = useState<ReadTicks | null>(null);                          // the reader's own (phase 2 §6)
   const [reload, setReload] = useState(0);                // story pages and cluster graphs fetch again: new results, AI text
   const [error, setError] = useState<string | null>(null);
@@ -42,15 +44,17 @@ export function useReview(id: number) {
   }, []);
   const loadDetail = useCallback(() => api.review(id).then((d) => { setSignIn(null); setGone(false); setDetail(d); return d; })
     .catch(fail), [id, fail]);
-  const loadComments = useCallback(() => api.comments(id).then(setComments), [id]);
+  const loadComments = useCallback(() => api.comments(id).then((c) => { setComments(c); setCommentsLoaded(true); }), [id]);
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);
   const loadNames = useCallback(() => api.names(id).then(setNames).catch(() => { /* names fall back to "a function" */ }), [id]);
-  const loadReading = useCallback(() => api.reading(id).then(setReading, (e) => setReading(missing(null)(e))), [id]);
+  const loadReading = useCallback(() => api.reading(id).then((r) => { setReading(r); setMarks(r.marks); },
+                                                               (e) => setReading(missing(null)(e))), [id]);
+  const loadMarks = useCallback(() => api.marks(id).then(setMarks, (e) => setMarks(missing({})(e))), [id]);
   /** The reader's ticks; a failure reaches the caller, and the last ticks stay on screen. */
   const loadTicks = useCallback(() => api.ticks(id).then(setTicks), [id]);
-  /** Tick or untick a story, check or file for the reader, then show what the server holds. */
-  const tick = useCallback((kind: "story" | "check" | "file", key: string, on: boolean) => api.tick(id, kind, key, on).then(loadTicks), [id, loadTicks]);
+  /** Tick or untick a story, check, file or batch for the reader, then show what the server holds. */
+  const tick = useCallback((kind: "story" | "check" | "file" | "batch", key: string, on: boolean) => api.tick(id, kind, key, on).then(loadTicks), [id, loadTicks]);
   const loadBoard = useCallback(() => api.board(id).then(setBoard, (e) => setBoard(missing(null)(e))), [id]);
   // asked in this order: what the layout and a page wait on first (the reading, the stories), then the list of changed
   // files a panel waits on; the names, the slowest, last. The old list is dropped at once, and a finished run's texts with it.
@@ -64,7 +68,8 @@ export function useReview(id: number) {
   const loadChanges = useCallback(() => Promise.all([
     api.files(id).then((now) => setFiles((was) => (JSON.stringify(was) === JSON.stringify(now) ? was : now))),   // the same list draws nothing anew
     loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
-  ]).catch(fail), [id, loadComments, loadTicks, fail]);
+    guided.current && loadMarks(),
+  ]).catch(fail), [id, loadComments, loadTicks, loadMarks, fail]);
   const loadResults = useCallback(() => (setReload((k) => k + 1), apart || setFiles(undefined), Promise.all([
     loadReading(), loadStories(), apart || api.files(id).then(setFiles),
     loadTicks().catch(() => { /* no reading plan until the ticks load */ }),
@@ -94,6 +99,8 @@ export function useReview(id: number) {
     return () => { es.close(); clearTimeout(later); };
   }, [id, status, stream, loadDetail]);
   const exploring = !changes && (!apart || explored);      // one value: `explored` turns true on a page that loaded without it, too
+  /** After a mark: the reading, which has it, or on a page without one the marks alone. */
+  const refreshMarks = exploring ? loadReading : loadMarks;
   // whose results they are: a run started and ended in another window leaves the status as it was, but not its ingest's end
   const run = status && TERMINAL.has(status) ? `${status} ${detail?.stages.find((s) => s.name === "ingest")?.finished_at}` : null;
   useEffect(() => {
@@ -176,10 +183,12 @@ export function useReview(id: number) {
 
   // the findings so far ([] until they come), and whether they came: a finding's page waits for them
   return useMemo(() => ({ id, detail, board, overview, stories, findings: findings ?? NONE, findingsLoaded: findings !== undefined,
-                         files, comments, names, reading, ticks, about, reload, error, signIn,
-                         ready, designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick }),
-                 [id, detail, board, overview, stories, findings, files, comments, names, reading, ticks, about, reload, error, signIn, ready,
-                  designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadTicks, tick]);
+                         files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, error, signIn,
+                         ready, designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks,
+                         loadTicks, tick }),
+                 [id, detail, board, overview, stories, findings, files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, error, signIn, ready,
+                  designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks, loadTicks,
+                  tick]);
 }
 
 export type ReviewData = ReturnType<typeof useReview>;

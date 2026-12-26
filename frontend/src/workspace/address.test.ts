@@ -167,6 +167,11 @@ describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)",
     expect(read("/b/0")).toEqual({ kind: "guided", batch: 0 });                     // the page says that there is none
     expect(read("/b/1", "", "place-2")).toEqual({ kind: "guided", batch: 1, spot: "place-2" });
     expect(read("/b/1", "", "question-1")).toEqual({ kind: "guided", batch: 1, spot: "question-1" });
+    expect(read("/b/1", "", "also-3")).toEqual({ kind: "guided", batch: 1, spot: "also-3" });
+    expect(read("/b/1", "", "comment-12")).toEqual({ kind: "guided", batch: 1, spot: "comment-12" });
+    expect(read("", "", "comment-12")).toEqual({ kind: "guided", spot: "comment-12" });      // one at the end of the page
+    expect(read("", "", "place-2")).toEqual({ kind: "guided" });
+    expect(href("/r/7", at({ kind: "guided", spot: "comment-12" }), G)).toBe("/r/7#comment-12");
     expect(read("/b/1", "", "x")).toEqual({ kind: "guided", batch: 1 });
     expect(href("/r/7", at({ kind: "guided", batch: 1, spot: "place-2" }), G)).toBe("/r/7/b/1#place-2");
     expect(href("/r/7", at({ kind: "guided", batch: 0 }), G)).toBe("/r/7/b/0");

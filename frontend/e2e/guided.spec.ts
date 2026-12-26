@@ -690,3 +690,312 @@ test("a character that can't be seen, and turns the code round, is spelled out",
   await page.goto(base);
   await expect(page.locator("#batch-1 .gd-right .gd-line").first()).toContainText(/202e/i);
 });
+
+// ------------------------------------------------------------------ settling, commenting, and keeping track of reading (§5.3, §5.4)
+const QUESTION = "Should one long log line make the whole program exit with an error?";
+const settle = (page: Page, n = 1) => chapter(page, n).getByRole("region", { name: "To settle" });
+const end = (page: Page) => page.getByRole("region", { name: "Still open" });
+/** A line of code by its number after the change, in the first place that shows it. */
+const codeLine = (at: Locator, path: string, no: number) => at.locator(`.gd-line[data-key="${path}|new|${no}"]`).first();
+const thread = (at: Page | Locator, text: string) => at.locator(".thread", { hasText: text });
+/** Writes in the one comment box that is open and sends it. */
+async function send(at: Locator, body: string) {
+  await at.getByPlaceholder("Leave a comment…").fill(body);
+  await at.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(thread(at, body).first()).toBeVisible();
+}
+const say = async (page: Page, base: string, kind: string, anchor: object, body: string) =>
+  (await (await page.request.post(`/api${base.replace("/r/", "/reviews/")}/comments`, { data: { body, anchor_kind: kind, anchor } })).json()).id as number;
+
+test("Looks right settles a question here and in Explore, and a mark made there settles it here", async ({ page }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  const ask = settle(page).getByRole("listitem");
+  await ask.getByRole("button", { name: /^Looks right/ }).click();
+  await expect(ask).toContainText(/Looks right · demo · /);
+  const keys = (await (await page.request.get(`/api${base.replace("/r/", "/reviews/")}/guided`)).json()).chapters[0].questions[0].checks;
+  const reading = await (await page.request.get(`/api${base.replace("/r/", "/reviews/")}/reading`)).json();
+  expect(Object.keys(reading.marks)).toEqual(keys);
+  await ask.getByRole("button", { name: /^Reopen/ }).click();
+  await expect(ask.getByRole("button", { name: /^Looks right/ })).toBeFocused();
+
+  const row = page.locator("#batch-3-also-2");
+  await expect(row).toContainText("uart_init");
+  await page.getByRole("link", { name: "Explore all code" }).click();
+  await expect(page.locator(".ws-rail, .ws-outline").first()).toBeVisible();
+  const res = await page.request.post(`/api${base.replace("/r/", "/reviews/")}/checks/marks`, { data: { keys: ["caller|driver/uart.c|uart_init|hal_write"] } });
+  expect(res.ok()).toBe(true);
+  await page.goBack();
+  await refocus(page);
+  await expect(row).toContainText(/Looks right · demo · /);
+  await row.getByRole("button", { name: /^Reopen/ }).click();
+  await expect(row.getByRole("button", { name: /^Looks right/ })).toBeVisible();
+});
+
+test("a question that rests on no check has no Looks right, and a mark the server refuses says so", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => v.chapters[0].questions.push({ at: "question-2", text: "Is 64 enough?", checks: [], about: [], cites: null }));
+  await page.goto(base);
+  const two = settle(page).getByRole("listitem").nth(1);
+  await expect(two.getByRole("button")).toHaveText(["Ask the author", "Raise a problem"]);
+  await page.route("**/checks/marks", (r) => (r.request().method() === "POST" ? r.fulfill({ status: 500, body: "{}" }) : r.fallback()));
+  await settle(page).getByRole("button", { name: /^Looks right/ }).click();
+  await expect(settle(page).getByRole("alert")).toBeVisible();
+  await expect(settle(page).getByRole("button", { name: /^Looks right/ })).toBeVisible();
+});
+
+test("any line takes a comment: unchanged code, in a fold, and with the keyboard", async ({ page }) => {
+  await page.goto(await readReview(page));
+  const one = chapter(page, 1), line = one.locator('.gd-right .gd-line[data-key^="app/main.c|"]').first();
+  await line.click();
+  await expect(one.getByPlaceholder("Leave a comment…")).toBeFocused();
+  await page.keyboard.press("Escape");                       // nothing in it: gone, and the focus is on the line
+  await expect(one.getByPlaceholder("Leave a comment…")).toHaveCount(0);
+  await expect(line.locator("[data-line]")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(one.getByPlaceholder("Leave a comment…")).toBeFocused();
+  await send(one, "Who reads the exit code?");
+  await page.reload();
+  await expect(thread(one, "Who reads the exit code?").first()).toBeVisible();
+
+  await fold(one, "All changes in this batch").click();
+  const deep = one.locator(".gd-changes .gd-line").first();
+  await deep.click();
+  await expect(page.getByPlaceholder("Leave a comment…")).toHaveCount(1);              // where it was pressed, though the line stands above too
+  await send(one.locator(".gd-changes"), "In the fold");
+});
+
+test("a line two changelists wrote is commented on in the later one, and shows on its diff", async ({ page }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  const two = chapter(page, 2);
+  await fold(two, "All changes in this batch").click();
+  const line = page.locator('.gd-line[data-key="service/logger.c|new|7"]:visible').first();
+  await expect(line).toContainText("lg->level = 2;");
+  await line.click();
+  await send(page.locator(".gd"), "Why 2 now?");
+  const [c] = await (await page.request.get(`/api${base.replace("/r/", "/reviews/")}/comments`)).json();
+  expect(c).toMatchObject({ anchor_kind: "line", anchor: { path: "//fixture/service/logger.c", cl: 105, side: "new", line: 7 } });
+  const at = (cl: string) => page.goto(`${base}?${new URLSearchParams({ file: "//fixture/service/logger.c", cl })}`);
+  await at("105");
+  await expect(thread(page.locator(".bd-thread"), "Why 2 now?")).toBeVisible();
+  await at("103");
+  await expect(page.locator(".ch-file")).toBeVisible();
+  await expect(thread(page, "Why 2 now?")).toHaveCount(0);
+});
+
+test("the author is asked at the line a question cites, else on the batch, and a resolved answer offers Looks right", async ({ page }) => {
+  const base = await readReview(page);
+  let cites: object | null = null;
+  await readWith(page, (v) => { v.chapters[0].questions[0].cites = cites; });
+  await page.goto(base);
+  const one = chapter(page, 1), box = page.getByPlaceholder("Leave a comment…");
+  await settle(page).getByRole("button", { name: "Ask the author" }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(QUESTION);
+  await settle(page).getByRole("button", { name: "Raise a problem" }).click();                     // nothing was written yet
+  await expect(box).toHaveValue(`${QUESTION}\n\nProblem: `);
+  await send(settle(page), "Is it on the batch?");
+  await expect(settle(page).getByRole("button", { name: "Raise a problem" })).toBeFocused();      // what opened it
+
+  cites = { path: "driver/uart.c", side: "after", line: 18 };
+  await page.reload();
+  await settle(page).getByRole("button", { name: "Ask the author" }).click();
+  const at = one.locator(".gd-pair .gd-thread");
+  await expect(at.getByPlaceholder("Leave a comment…")).toBeFocused();
+  await expect(at.getByPlaceholder("Leave a comment…")).toBeInViewport();
+  await expect(box).toHaveValue(QUESTION);
+  await send(at, "Is it at the line?");
+  await expect(settle(page).getByRole("link", { name: /demo commented at uart\.c:18/ })).toBeVisible();
+  await thread(at, "Is it at the line?").getByRole("button", { name: "Resolve" }).click();
+  await expect(at.getByRole("button", { name: /^Looks right/ })).toBeVisible();
+  await expect(settle(page).getByRole("button", { name: /^Looks right/ })).toBeVisible();       // offered, not pressed
+  await at.getByRole("button", { name: /^Looks right/ }).click();
+  await expect(settle(page)).toContainText(/Looks right · demo · /);
+});
+
+test("the author can be asked why, where no reason is given and where one is", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => { v.chapters[2].why.reasons = [{ kind: "trigger", told: "What set it off", text: "", quote: "a crash in the field", cl: 102, source: "description" }]; });
+  await page.goto(base);
+  const first = page.locator(".gd-chap").filter({ has: page.locator(".gd-noreason") }).first();
+  await first.locator(".gd-noreason").getByRole("button", { name: "Ask the author" }).click();
+  await send(first.locator(".gd-noreason"), "What made you change it?");
+  const why = page.getByRole("region", { name: "Why this change exists" }).first();
+  await why.getByRole("button", { name: "Ask the author" }).first().click();
+  await expect(why.getByPlaceholder("Leave a comment…")).toBeFocused();
+});
+
+test("after another read, comments on what is gone are listed at the end, on the changes and in Explore", async ({ page }) => {
+  const base = await readReview(page), key = `guided-read-${"0a".repeat(10)}`;
+  await say(page, base, "batch", { key, title: "An older batch", text: "Is `n` right?" }, "On a batch");
+  await say(page, base, "scene", { key, act: "now", step: 1, text: "The write is refused." }, "On a drawing");
+  await say(page, base, "line", { path: "//fixture/app/main.c", side: "new", line: 900, text: "int gone;" }, "On a line");
+  await page.goto(base);
+  const other = page.getByRole("region", { name: "Comments on other things" });
+  await expect(other.locator(".cm-about")).toHaveText(["on the batch “An older batch”: “Is `n` right?”", "On an earlier drawing: “The write is refused.”",
+    "on main.c:900, “int gone;”"]);
+  await page.goto(`${base}/changes`);
+  for (const t of ["on the batch “An older batch”: “Is `n` right?”", "On an earlier drawing: “The write is refused.”"])
+    await expect(page.locator(".cm-about", { hasText: t })).toBeVisible();
+  await page.goto(`${base}/explore`);
+  await page.locator("summary, button", { hasText: "Discussion · 2 comments, 1 on stories and code" }).first().click();
+  await expect(page.locator(".cm-about", { hasText: "On an earlier drawing" })).toBeVisible();
+  await expect(page.locator(".cm-about", { hasText: "An older batch" })).toBeVisible();
+});
+
+test("Mark as read is the reader's own, and goes to the next batch they haven't read", async ({ page, browser }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  await chapter(page, 2).getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.locator("#batch-3-title")).toBeFocused();
+  await expect(page.locator(".gd-bar")).toContainText("1 of 4 batches read");
+  await page.goto(base);
+  await chapter(page, 1).getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.locator("#batch-3-title")).toBeFocused();                                   // 2 is read
+  await expect(page.locator(".gd-batches > li").first()).toContainText("Read");
+  const other = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  await login(other, "guest");
+  await other.goto(base);
+  await expect(other.locator(".gd-bar")).toContainText("0 of 4 batches read");
+  await other.context().close();
+  await chapter(page, 3).getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.locator("#batch-4-title")).toBeFocused();
+  await chapter(page, 4).getByRole("button", { name: "Mark as read" }).click();
+  await expect(end(page).getByRole("heading", { name: "Still open" })).toBeFocused();
+  await chapter(page, 4).getByRole("button", { name: "Mark as unread" }).click();
+  await expect(page.locator(".gd-bar")).toContainText("3 of 4 batches read");
+});
+
+test("the end lists what is open, each a link to it, and says when nothing is", async ({ page }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  await expect(end(page).getByRole("heading")).toHaveText(["Still open", "Questions", "Also affected"]);
+  await end(page).getByRole("link", { name: QUESTION }).click();
+  await expect(page.locator("#batch-1-question-1")).toBeInViewport();
+  await end(page).getByRole("link", { name: /^uart_init calls hal_write/ }).click();
+  await expect(page.locator("#batch-3-also-2")).toBeInViewport();
+
+  // a comment inside rows that are shut: its link opens them
+  const v = await (await page.request.get(`/api${base.replace("/r/", "/reviews/")}/guided`)).json(), row = v.chapters[3].changes[0].hunks[0].rows[0];
+  const id = await say(page, base, "line", { path: v.files[v.chapters[3].changes[0].path].depot, side: row.new ? "new" : "old", line: row.new ?? row.old }, "Look here");
+  await page.goto(base);
+  await end(page).getByRole("link", { name: /Look here/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/b/4#comment-${id}$`));
+  await expect(thread(chapter(page, 4), "Look here").first()).toBeInViewport();
+  await page.goto("/");
+  await page.goto(`${base}/b/2#comment-${id}`);              // the address opens it too, also one from a read with other batches
+  await expect(thread(chapter(page, 4), "Look here").first()).toBeInViewport();
+
+  const all = v.chapters.flatMap((c: any) => [...c.questions.flatMap((q: any) => q.checks), ...c.also.flatMap((a: any) => a.rows.map((r: any) => r.check))]);
+  await page.request.post(`/api${base.replace("/r/", "/reviews/")}/checks/marks`, { data: { keys: all } });
+  await page.request.patch(`/api/comments/${id}`, { data: { resolved: true } });
+  await refocus(page);
+  await expect(page.getByText("Nothing is left open.")).toBeVisible();
+  await expect(end(page)).toHaveCount(0);
+});
+
+test("the owner posts the summary link from the end, asked again before a second one", async ({ page, browser }) => {
+  const base = await readReview(page), asked: boolean[] = [];
+  await page.route(`**/api${base.replace("/r/", "/reviews/")}`, async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    for (const c of j.cls.slice(0, 2)) c.swarm = { id: 7, state: "needsReview", votes: {}, url: "http://swarm.invalid/7" };
+    await route.fulfill({ response: res, json: j });
+  });
+  await page.route("**/swarm/post", (route) => {              // never reaches a Swarm
+    const again = route.request().postDataJSON().confirm_repeat;
+    asked.push(again);
+    return again || asked.length === 1 ? route.fulfill({ json: { comment_id: "1" } })
+      : route.fulfill({ status: 409, json: { detail: "summary already posted; resend with confirm_repeat" } });
+  });
+  await page.goto(base);
+  const post = page.getByRole("button", { name: "Post summary link" });
+  await expect(post).toHaveCount(1);                         // one Swarm review for the two changelists
+  await post.click();
+  await expect(page.getByText("Summary link posted to Swarm")).toBeVisible();
+  const answer = async (yes: boolean) => {
+    const asking = page.waitForEvent("dialog");
+    const pressed = post.click();
+    const d = await asking;
+    expect(d.message()).toBe("A summary was already posted. Post again?");
+    await (yes ? d.accept() : d.dismiss());
+    await pressed;
+  };
+  await answer(false);
+  await expect(post).toBeEnabled();
+  expect(asked).toEqual([false, false]);
+  await answer(true);
+  await expect.poll(() => asked).toEqual([false, false, false, true]);
+  const guest = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  await login(guest, "guest");
+  await guest.goto(base);
+  await expect(headline(guest)).toBeVisible();
+  await expect(guest.getByRole("button", { name: "Post summary link" })).toHaveCount(0);
+  await guest.context().close();
+});
+
+test("a draft stays: folds, the changes, Explore, a reload and a new read", async ({ page }) => {
+  const base = await readReview(page), now = await says(page, base, { state: "ready", read: true });
+  let text = "";
+  await readWith(page, (v) => { if (text) v.chapters[0].now = text; });
+  await page.goto(base);
+  const one = chapter(page, 1), box = page.getByPlaceholder("Leave a comment…");
+  await one.locator('.gd-right .gd-line[data-key^="app/main.c|"]').first().click();
+  await box.fill("Half a thought");
+  await fold(one, "All changes in this batch").click();
+  await refocus(page);
+  await page.locator(".gd-bar").getByRole("link", { name: "Changes" }).click();
+  await expect(page.locator(".ch-page")).toBeVisible();
+  await page.goBack();
+  await expect(box).toHaveValue("Half a thought");
+  await page.getByRole("link", { name: "Explore all code" }).click();
+  await expect(headline(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(box).toHaveValue("Half a thought");
+  await page.reload();
+  await expect(box).toHaveValue("Half a thought");
+
+  await settle(page).getByRole("button", { name: "Ask the author" }).click();                      // on the batch, whose words then change
+  await box.last().fill("Another thought");
+  now.state = "making";
+  await refocus(page);
+  await expect(line(page)).toContainText("being written");
+  await expect(box).toHaveCount(2);
+  text = "It says something else.";
+  now.state = "ready";
+  await line(page).getByRole("button", { name: "Show it" }).click({ timeout: 30_000 });
+  await expect(one).toContainText(text);
+  await expect(box).toHaveCount(2);
+  await expect(one.locator('.gd-right').getByPlaceholder("Leave a comment…").first()).toHaveValue("Half a thought");
+});
+
+test("a draft on what a new read no longer has is kept at the end, and can be given up", async ({ page }) => {
+  const base = await readReview(page);
+  let key = "";
+  await readWith(page, (v) => { if (key) v.chapters[0].key = key; });
+  await page.goto(base);
+  await settle(page).getByRole("button", { name: "Ask the author" }).click();
+  await page.getByPlaceholder("Leave a comment…").fill("Mine");
+  key = `guided-read-${"0b".repeat(10)}`;
+  await page.reload();
+  const kept = page.getByRole("region", { name: "Comments you haven't sent" });
+  await expect(kept.getByPlaceholder("Leave a comment…")).toHaveValue("Mine");
+  await expect(kept).toContainText(QUESTION);
+  await kept.getByRole("button", { name: "Discard" }).click();
+  await expect(kept).toHaveCount(0);
+});
+
+test("on a phone everything pressed is large enough, and a comment stays in view of its line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(await readReview(page));
+  await settle(page).getByRole("button", { name: "Ask the author" }).click();
+  await chapter(page, 1).locator(".gd-pair .gd-line").first().click();
+  await expect(page.getByPlaceholder("Leave a comment…")).toHaveCount(2);
+  const small = await page.locator(".gd").evaluate((el) => [...el.querySelectorAll<HTMLElement>("button, summary, .gd-end a, .gd-asks a")]
+    .filter((b) => b.checkVisibility()).map((b) => [b.textContent!.slice(0, 40), Math.round(b.getBoundingClientRect().height)] as const).filter(([, h]) => h < 44));
+  expect(small).toEqual([]);
+  expect(await sideways(page)).toBe(0);
+  const b = (await page.locator(".gd-pair .gd-thread").first().boundingBox())!;
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(390);
+});

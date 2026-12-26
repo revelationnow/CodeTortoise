@@ -8,8 +8,8 @@ import { FINDING_STATES, type FindingState, SEVERITIES } from "./findings";
 export type Home = "whole" | "guided";
 
 export type Place =
-  /** The guided read, or the Changes page until there is one; `batch`: the one to go to, from 1, and `spot` a place or a question
-   * in it ("place-2"). `changes`: the Changes page, whether there is a read or not. */
+  /** The guided read, or the Changes page until there is one; `batch`: the one to go to, from 1, and `spot` a place, a question or
+   * a row in it ("place-2"), or a comment, which can be in none. `changes`: the Changes page, whether there is a read or not. */
   | { kind: "guided"; batch?: number; spot?: string; changes?: true }
   | { kind: "whole"; view?: "graph" }
   | { kind: "story"; sid: string; view: "steps" | "graph" }
@@ -61,14 +61,14 @@ export interface Address {
 const EXPLORE_QUERY = ["view", "open", "node", "flow", "story", "check", "tab", "x"];
 const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files", "stories"]);
 
-/** A place or a question of a chapter, as `at` of the read names it. */
-const SPOT = /^(place|question)-\d+$/;
+/** A place, a question or an "Also affected" row of a chapter, as `at` of the read names it, or a comment by its number. */
+const SPOT = /^(place|question|also|comment)-\d+$/, COMMENT = /^comment-\d+$/;
 
 function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);
   const [kind, id, ...rest] = parts;
   if (!kind && home === "guided" && !EXPLORE_HASH.has(hash) && !EXPLORE_QUERY.some((k) => q.has(k)) && (!q.has("file") || q.has("cl")))
-    return q.has("file") ? { kind: "guided", changes: true } : { kind: "guided" };          // the Changes page's address of a file
+    return q.has("file") ? { kind: "guided", changes: true } : { kind: "guided", ...(COMMENT.test(hash) ? { spot: hash } : {}) };     // the Changes page's address of a file
   if (kind === "changes" && !id) return home === "guided" ? { kind: "guided", changes: true } : { kind: "whole" };
   if (!kind || (kind === "explore" && !id)) return q.get("view") === "graph" ? { kind: "whole", view: "graph" } : { kind: "whole" };
   if (kind === "b" && !rest.length && /^\d+$/.test(id ?? ""))

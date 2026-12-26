@@ -270,10 +270,14 @@ def _anchor_context(svc: Services, rid: int, comment: dict, ctx: AiContext, boar
         reader.ids.update(nodes)
         return "LAYER FUNCTIONS:\n" + _facts_for_nodes(im, nodes)
     flows = "\n".join(f"{f.id}: {f.title} — {f.what}" for f in board.flows)
+    about = ""
+    if kind in ("batch", "scene"):                           # something the guided read says
+        said = {"BATCH OF THE CHANGE": a.get("title"), "THE COMMENT IS ABOUT": a.get("text")}
+        about = "".join(f"{name}: {text}\n" for name, text in said.items() if text)
     told = [f for f in ctx.findings if not f.sink]           # a shared sink's finding is not the change's risk
     finds = "\n".join(f"{f.id} [{f.severity}] {tidy(f.title)}" for f in told)
     reader.ids.update(f.id for f in told)
-    return f"CHANGE: {board.about.intent}\nFLOWS:\n{flows}\nFINDINGS:\n{finds}"
+    return f"{about}CHANGE: {board.about.intent}\nFLOWS:\n{flows}\nFINDINGS:\n{finds}"
 
 
 def _check(svc: Services, rid: int, key: str) -> Check | None:

@@ -3,6 +3,7 @@ import AiText from "../components/AiText";
 import Fold from "./Fold";
 import { spotId } from "./links";
 import Prose from "./Prose";
+import { Asked, Settle } from "./Settle";
 import { spell } from "./text";
 import type { AlsoRows, ChapterView } from "./types";
 
@@ -10,7 +11,7 @@ import type { AlsoRows, ChapterView } from "./types";
 export default function OpenEnds({ ch }: { ch: ChapterView }) {
   return (
     <>
-      {ch.also.length > 0 && <Titled ch={ch} id="also" title="Also affected">{ch.also.map((a) => <Also key={a.label} rows={a} />)}</Titled>}
+      {ch.also.length > 0 && <Titled ch={ch} id="also" title="Also affected">{ch.also.map((a) => <Also key={a.label} rows={a} n={ch.n} />)}</Titled>}
       {ch.questions.length > 0 && (
         <section className="gd-ask" aria-labelledby={`gd-settle-${ch.n}`}>
           <h3 id={`gd-settle-${ch.n}`}>To settle</h3>
@@ -20,6 +21,7 @@ export default function OpenEnds({ ch }: { ch: ChapterView }) {
                 <AiText className="gd-question"><Prose text={q.text} /></AiText>
                 {q.about.length > 0 && <p className="muted">About {q.about.map((a, k) => (
                   <span key={k}>{k > 0 && "; "}<code>{spell(a.name)}</code> in {spell(a.path)}</span>))}</p>}
+                <Asked ch={ch} q={q} />
               </li>
             ))}
           </ul>
@@ -33,7 +35,7 @@ export default function OpenEnds({ ch }: { ch: ChapterView }) {
       {(ch.unknown.length > 0 || ch.untested) && (
         <Titled ch={ch} id="unknown" title="Not known">
           <ul className="gd-rows">
-            {ch.unknown.map((u, i) => <li key={i}><AiText ai={!u.checks.length}><Prose text={u.text} /></AiText></li>)}
+            {ch.unknown.map((u, i) => <li key={i}><AiText ai={!u.checks.length}><Prose text={u.text} /></AiText><Settle checks={u.checks} what={u.text} /></li>)}
             {ch.untested && <Untested rows={ch.untested} />}
           </ul>
         </Titled>
@@ -47,11 +49,12 @@ function Titled({ ch, id, title, children }: { ch: ChapterView; id: string; titl
 }
 
 /** The open checks of one kind; those past the first few, which are alike, fold. */
-function Also({ rows: a }: { rows: AlsoRows }) {
+function Also({ rows: a, n }: { rows: AlsoRows; n: number }) {
   const list = (rows: AlsoRows["rows"]) => (
     <ul className="gd-rows">
       {rows.map((r) => (
-        <li key={r.check}><Prose text={r.text} />{r.path && <span className="gd-at">{spell(r.path)}{r.line ? `, line ${r.line}` : ""}</span>}</li>
+        <li key={r.check} id={spotId(n, r.at)} tabIndex={-1}><Prose text={r.text} />{r.path && <span className="gd-at">{spell(r.path)}{r.line ? `, line ${r.line}` : ""}</span>}
+          <Settle checks={[r.check]} what={r.text} /></li>
       ))}
     </ul>
   );
@@ -60,7 +63,7 @@ function Also({ rows: a }: { rows: AlsoRows }) {
     <>
       <h4>{a.label}</h4>
       {list(a.rows.slice(0, a.shown))}
-      {rest.length > 0 && <Fold summary={`${rest.length} more like this`}>{list(rest)}</Fold>}
+      {rest.length > 0 && <Fold summary={`${rest.length} more like this`} has={(s) => rest.some((r) => r.at === s.id)}>{list(rest)}</Fold>}
     </>
   );
 }
@@ -71,6 +74,7 @@ function Untested({ rows: u }: { rows: NonNullable<ChapterView["untested"]> }) {
     <li>
       <Prose text={u.text} />
       {rest.length > 0 && <Fold summary={`The other ${rest.length}`}><p><Prose text={rest.map((r) => r.text).join(", ")} /></p></Fold>}
+      <Settle checks={u.rows.map((r) => r.check)} what={u.text} />
     </li>
   );
 }

@@ -164,6 +164,46 @@
 .gd-q { quotes: "“" "”"; }
 .gd-notes { margin-top: 40px; }
 
+/* settling, and talking about it (§5.4) */
+.gd .ok { color: var(--ok); }
+.gd-settle, .gd-asks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; font-weight: 400; }
+.gd-asks { display: flex; margin-top: 8px; }
+.gd-settle > [role="status"]:empty { display: none; }
+.gd-rows > li > .gd-settle, .gd-say > .gd-settle { display: flex; margin-top: 6px; }
+.gd-ask .gd-asks { padding-left: 16px; }
+.gd-noreason .gd-asks, .gd-why .gd-asks { margin-bottom: 10px; }
+.gd-talk { margin: 10px 0 4px; max-width: 680px; font-size: 14px; }
+
+/* a comment on a line: as wide as what the code scrolls in, and staying there while it does */
+.gd-code { container-type: inline-size; }
+.gd-line { position: relative; cursor: pointer; }
+.gd-line:hover { box-shadow: inset 3px 0 0 var(--accent); }
+.gd-line:hover > .no { color: var(--accent); font-weight: 700; }
+.gd-line > .no:focus { outline: none; }
+.gd .gd-line:has(> .no:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gd .gd-line > .no:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gd-thread { position: sticky; left: 0; width: 100cqw; padding: 4px 13px 8px; font: 14px/1.5 var(--sans); white-space: normal; overflow-wrap: anywhere; }
+.gd .comments, .gd .thread { margin: 6px 0 0; }
+.gd .thread { background: var(--surface); }
+.gd-said:focus { outline: none; }
+.gd-said:focus > .thread { border-color: var(--accent); }
+.gd .composer { flex-wrap: wrap; }
+.gd .composer .mention-box { flex: 1 1 260px; }
+.gd .composer textarea { width: 100%; }
+.gd :is(.composer, .thread-actions) > .link { min-height: 34px; }
+.gd .comment-head { flex-wrap: wrap; gap: 0 8px; }
+
+/* the end of a chapter, and of the page */
+.gd-foot { margin-top: 26px; }
+.gd-read { font-size: 13px; font-weight: 600; }
+.gd-bar .read { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gd-end { margin-top: 56px; padding-top: 30px; border-top: 3px solid var(--ink); }
+.gd-end p:focus { outline: none; }
+.gd-end > section > h2 { scroll-margin-top: 60px; }
+.gd-end > section + section, .gd-post + section { margin-top: 30px; }
+.gd-post { margin-top: 24px; }
+.gd-others { max-width: 760px; font-size: 14px; }
+
 @media (max-width: 900px) {
   .gd-bar, .gd-state:not(.none) { padding-left: 16px; padding-right: 16px; }
   .gd-bar { gap: 8px 12px; } .gd-bar :is(.where, .wide) { display: none; } .gd-bar .name { margin-right: auto; }
@@ -193,4 +233,13 @@
 @media (max-width: 900px) {
   .gd-systems .pass p { display: flex; align-items: center; gap: 10px; padding: 4px 14px; font-size: 13px; }
   .gd-systems .pass i { transform: rotate(90deg); } .gd-systems .pass .back { transform: rotate(-90deg); }
+}
+@media (max-width: 900px) {                                /* what is pressed with a finger */
+  .gd :is(button, summary), .gd :is(.composer, .thread-actions) > .link, .gd-end li a, .gd-asks a { min-height: 44px; }
+  .gd :is(.link, .gd-lines) { min-width: 44px; }
+  .gd-end li a, .gd-asks a { display: inline-block; padding: 9px 0; }
+  .gd-end .gd-rows > li { padding: 0; }
+  .gd-ask .gd-asks { padding-left: 0; }
+  .gd .comment-head { align-items: center; }
+  .gd .composer .mention-box { flex-basis: 100%; }
 }

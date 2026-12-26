@@ -3,13 +3,13 @@ import { Link } from "react-router-dom";
 import { at } from "../workspace/address";
 import { useWs } from "../workspace/context";
 
-/** The address of a batch on this page, or of a place or a question in it. */
+/** The address of a batch on this page, or of a place, a question, a row or a comment in it; null: of a comment that is in none. */
 export const useBatchLink = () => {
   const ws = useWs();
-  return (n: number, spot?: string) => ws.link(at({ kind: "guided", batch: n, spot }));
+  return (n: number | null, spot?: string) => ws.link(at({ kind: "guided", ...(n === null ? {} : { batch: n }), spot }));
 };
 
-/** The element an address of a chapter's place or question leads to. */
+/** The element an address of a chapter's place, question or row leads to. */
 export const spotId = (n: number, at: string) => `batch-${n}-${at}`;
 
 /** "batch 2", "batches 2, 4", each a link to it. */

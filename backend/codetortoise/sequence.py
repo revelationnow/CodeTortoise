@@ -44,6 +44,13 @@ class FileLines(BaseModel):
     gaps: list[Gap] = Field(default_factory=list)
 
 
+class ClLines(BaseModel):
+    """Where the lines of one CL's own two texts are: runs of (its line, that line in the review's text, how many follow each
+    other). `new`: of its after text, in the final text; `old`: of its before text, in the base. A line in no run isn't there."""
+    new: list[tuple[int, int, int]] = Field(default_factory=list)
+    old: list[tuple[int, int, int]] = Field(default_factory=list)
+
+
 @dataclass
 class _Line:
     id: int
@@ -62,6 +69,25 @@ def _split(text: str) -> list[str]:
 def walk(fc: FileChange) -> FileLines:
     """Walk the file's CLs in order (§4.2): each CL's diff from its before to its after moves the lines' origins along;
     a CL whose before is not the previous after had an outside change first (a gap, whose lines carry no CL)."""
+    return _walk(fc)[0]
+
+
+def line_maps(fc: FileChange) -> dict[int, ClLines]:
+    """Where the lines of each CL's texts are in the review's, by that walk: a comment made on one is found on the other."""
+    return _walk(fc)[1]
+
+
+def _runs(pairs: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
+    out: list[tuple[int, int, int]] = []
+    for m, n in pairs:
+        if out and (m, n) == (out[-1][0] + out[-1][2], out[-1][1] + out[-1][2]):
+            out[-1] = (*out[-1][:2], out[-1][2] + 1)
+        else:
+            out.append((m, n, 1))
+    return out
+
+
+def _walk(fc: FileChange) -> tuple[FileLines, dict[int, ClLines]]:
     cur = base = _split(fc.before)
     ids = iter(range(1 << 62))
     attrs = [_Line(next(ids), None, None, i) for i in range(len(cur))]
@@ -71,6 +97,7 @@ def walk(fc: FileChange) -> FileLines:
     succ: dict[int, int] = {}                                 # a replaced line's id → the first line put in its place
     gaps: list[Gap] = []
     prev: int | None = None
+    texts: dict[int, tuple[list[_Line], list[_Line]]] = {}    # each CL's before and after, as lines
 
     def apply(new: list[str], cl: int | None) -> None:
         nonlocal cur, attrs
@@ -104,7 +131,9 @@ def walk(fc: FileChange) -> FileLines:
             if prev is not None:
                 gaps.append(Gap(file=fc.depot, after_cl=prev, before_cl=st.cl, same_base=before == base))
             apply(before, None)
+        was = attrs
         apply(_split(st.after), st.cl)
+        texts[st.cl] = (was, attrs)
         prev = st.cl
     at = {a.id: i + 1 for i, a in enumerate(attrs)}
 
@@ -113,10 +142,14 @@ def walk(fc: FileChange) -> FileLines:
         while i is not None and i not in at:
             i = succ.get(i)
         return at.get(i) if i is not None else None
-    return FileLines(depot=fc.depot, local=fc.local, wrote=[a.origin[0] if a.origin else None for a in attrs],
-                     over=[a.over for a in attrs], removed=removed, rewritten=dict(rewritten),
-                     replaced=[(a, m, by, stands(put)) for a, m, by, put, _ in events],
-                     near=[stands(here) for *_, here in events], gaps=gaps)
+    maps = {cl: ClLines(new=_runs([(m, at[a.id]) for m, a in enumerate(new, 1) if a.id in at]),
+                        old=_runs([(m, a.base + 1) for m, a in enumerate(old, 1) if a.base is not None]))
+            for cl, (old, new) in texts.items()}
+    lines = FileLines(depot=fc.depot, local=fc.local, wrote=[a.origin[0] if a.origin else None for a in attrs],
+                      over=[a.over for a in attrs], removed=removed, rewritten=dict(rewritten),
+                      replaced=[(a, m, by, stands(put)) for a, m, by, put, _ in events],
+                      near=[stands(here) for *_, here in events], gaps=gaps)
+    return lines, maps
 
 
 def _holding(fns: list[Function], local: str, line: int | None) -> str | None:

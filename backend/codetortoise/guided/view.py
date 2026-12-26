@@ -36,6 +36,7 @@ from codetortoise.guided.shapes import (
     ChangedCode,
     ChapterView,
     CheckRow,
+    Cite,
     CitedCode,
     ClRow,
     CodeRow,
@@ -556,6 +557,8 @@ class _Chapter:
         by: dict[str, list[CheckRow]] = defaultdict(list)
         for a in self.ch.also:
             by[a.label or KIND_LABEL.get(a.kind, "To check")].append(_check(a))
+        for i, row in enumerate((r for rows in by.values() for r in rows), 1):
+            row.at = f"also-{i}"
         return [AlsoRows(label=label, rows=rows, shown=len(rows) if len(rows) <= ALIKE + 1 else ALIKE)
                 for label, rows in by.items()]
 
@@ -579,7 +582,7 @@ class _Chapter:
             [(c.verdict, c.text, effect(self.causes.get(c.cause)), place(self.places.get(c.place))) for c in ch.connections],
             [(m.differs, [place(self.places.get(i)) for i in m.places]) for m in ch.more],
             [(a.kind, a.text, a.path, a.label) for a in ch.also], [q.text for q in ch.questions], [s.text for s in ch.unknown],
-            ch.rewritten, ch.left_out, *([ch.lost] if ch.lost else []),
+            ch.rewritten, ch.left_out, *([unseen] if (unseen := self.unseen()) else []), *([ch.lost] if ch.lost else []),
             *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
             *([[(r.kind, r.text, r.quote, r.source) for r in ch.why]] if ch.why else []),
             *([[(d.quote, d.text) for d in ch.disputes]] if ch.disputes else []),
@@ -590,6 +593,26 @@ class _Chapter:
                 break
         seen.add(key)
         return key
+
+    def unseen(self) -> list[tuple[str, Side, str]]:
+        """The batch's changed lines outside its code above, which only "All changes in this batch" shows: a reader who has read the
+        chapter hasn't read them once they change. The report keeps the keys it has."""
+        if self.report:
+            return []
+        shown = {(s.path, s.side, n) for s in self.own for n in s.changed}
+        return [(r.path, r.side, text) for path in sorted(self.lines.runs) for r in self.lines.of(path, self.n)
+                for n, text in enumerate(r.rows, r.first) if (r.path, r.side, n) not in shown]
+
+    def cited(self, q: Question) -> Cite | None:
+        """The first line of the chapter's code that a question rests on."""
+        for i in q.cites:
+            if (c := self.causes.get(i)) is not None and (home := self.home(c)) is not None:
+                return Cite(path=c.at.path, side=self.own[home].side, line=c.at.line)
+            if i in self.around:
+                return Cite(path=self.places[i].at.path, side="after", line=self.places[i].at.line)
+            if (s := next((s for s in self.own if s.id == i), None)) is not None:
+                return Cite(path=s.path, side=s.side, line=min(s.changed, default=s.first))
+        return None
 
     def view(self, title: str, seen: set[str], cls: list[ClRow], drawn: ChapterScene | None) -> ChapterView:
         ch = self.ch
@@ -604,7 +627,7 @@ class _Chapter:
             n=self.n, key=self.key(title, seen), title=self.b.title, ai=not self.b.other, changelists=cls, files=self.b.files,
             source=ch.source, why=self.why(), before=ch.before and ch.before.text, now=ch.now and ch.now.text, lost=ch.lost,
             left_out=ch.left_out, rewritten=ch.rewritten, numbers=len(self.number), groups=self.groups(), also=self.also(),
-            questions=[QuestionRow(at=f"question-{i}", text=q.text, checks=q.checks, about=_about(q))
+            questions=[QuestionRow(at=f"question-{i}", text=q.text, checks=q.checks, about=_about(q), cites=self.cited(q))
                        for i, q in enumerate(ch.questions, 1)],
             to_check=[s.text for s in ch.to_check], unknown=[UnknownRow(text=s.text, checks=s.checks) for s in ch.unknown],
             untested=self.untested(), changes=changes, added=marks.count("add"), removed=marks.count("del"),

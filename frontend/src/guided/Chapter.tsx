@@ -2,11 +2,13 @@ import AiText, { AiName } from "../components/AiText";
 import Markdown from "../components/Markdown";
 import Again, { useAct } from "./Again";
 import AllChanges from "./AllChanges";
+import Foot from "./Foot";
 import Connected, { LOST } from "./Connected";
 import Fold from "./Fold";
 import { BatchLinks } from "./links";
 import OpenEnds from "./OpenEnds";
 import Prose from "./Prose";
+import { ChapterContext } from "./talk";
 import { clName, count, firstLines, spell } from "./text";
 import type { ChapterView, ClRow } from "./types";
 import Why, { NoReason } from "./Why";
@@ -14,12 +16,13 @@ import Why, { NoReason } from "./Why";
 /** One batch explained (§5.3). Its address is /r/{id}/b/{n}. */
 export default function Chapter({ ch }: { ch: ChapterView }) {
   return (
-    <section className="gd-chap" id={`batch-${ch.n}`} aria-labelledby={`batch-${ch.n}-title`}>
+    <ChapterContext.Provider value={ch}><section className="gd-chap" id={`batch-${ch.n}`} aria-labelledby={`batch-${ch.n}-title`}>
       <h2 id={`batch-${ch.n}-title`} tabIndex={-1}>{ch.n}. <AiName ai={ch.ai}><Prose text={ch.title} /></AiName></h2>
       <Authors ch={ch} />
       <Body ch={ch} />
       <AllChanges ch={ch} />
-    </section>
+      <Foot ch={ch} />
+    </section></ChapterContext.Provider>
   );
 }
 

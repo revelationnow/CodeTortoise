@@ -17,6 +17,7 @@ from codetortoise.guided.model import Kind, Passes, Verdict
 from codetortoise.guided.parts import Side
 from codetortoise.scenes import check
 from codetortoise.scenes.model import Scene
+from codetortoise.sequence import ClLines
 
 NO_PLACE = "A place not shown"
 # control characters but tab and line feed, those that reorder a line as it is read, invisible ones, and halves of a character
@@ -149,6 +150,7 @@ class Why(BaseModel):
 
 
 class CheckRow(BaseModel):
+    at: str = ""                      # what an address calls it, on this page, as "also-2"; "": it is no row of its own
     check: str                        # its key
     text: str
     path: str
@@ -167,11 +169,18 @@ class About(BaseModel):
     path: str
 
 
+class Cite(BaseModel):
+    path: str
+    side: Side
+    line: int
+
+
 class QuestionRow(BaseModel):
     at: str                           # what an address calls it: "question-1"
     text: str
     checks: list[str]                 # none: it rests on no check, and can't be settled
     about: list[About]                # the functions its checks are at
+    cites: Cite | None = None         # the first line it rests on that the chapter shows: where a comment on it goes
 
 
 class UnknownRow(BaseModel):
@@ -267,6 +276,13 @@ class ChapterView(BaseModel):
     none_because: str = ""            # why a model drew none; "" without a scene: the page shows nothing about scenes there
 
 
+class FileAt(BaseModel):
+    """Where a file named in the read is, for the comments on its lines."""
+    depot: str
+    cls: list[int] = Field(default_factory=list)           # the changelists that change it; none: the review leaves it alone
+    maps: dict[int, ClLines] = Field(default_factory=dict)  # with several of them, where the lines of each one's own diff are
+
+
 class ReadView(BaseModel):
     headline: str
     whole: str
@@ -280,3 +296,4 @@ class ReadView(BaseModel):
     stray: list[FileRow]              # changed lines of no batch
     unlisted: list[ChapterView]       # chapters of batches that aren't listed
     notes: list[str]                  # what went wrong on the way, without a server's or a model's own words
+    files: dict[str, FileAt] = Field(default_factory=dict)  # by the path used above; filled in by the route (settling.py)

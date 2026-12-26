@@ -78,6 +78,8 @@ export function sectionConnections(threads: Thread[], conns: Connection[]): Map<
   return out;
 }
 
+/** What Discussion shows itself: the comments on the whole review and on layers, and those made on the guided read's own words. */
+const HERE = new Set(["review", "chapter", "batch", "scene"]);
 /** The folded rows after the threads (§5.3): Build impact and Coverage only when they have something to say. */
 export function foldTitles(r: Pick<Reading, "build_impact" | "coverage" | "rules_only" | "sinks">,
                            comments: { parent_id: number | null; anchor_kind: string }[]):
@@ -85,7 +87,7 @@ export function foldTitles(r: Pick<Reading, "build_impact" | "coverage" | "rules
   const most = Math.max(0, ...r.build_impact.map((b) => b.files));
   const notes = r.coverage.length + (r.rules_only ? 1 : 0) + ((r.sinks?.length ?? 0) > 0 ? 1 : 0);
   const roots = comments.filter((c) => c.parent_id === null);
-  const elsewhere = roots.filter((c) => c.anchor_kind !== "review" && c.anchor_kind !== "chapter").length;
+  const elsewhere = roots.filter((c) => !HERE.has(c.anchor_kind)).length;
   const here = roots.length - elsewhere;
   const n = (k: number) => `${k} comment${k === 1 ? "" : "s"}`;
   const talk = here && elsewhere ? `${n(here)}, ${elsewhere} on stories and code`

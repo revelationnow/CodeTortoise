@@ -157,10 +157,19 @@ describe("where a comment shows", () => {
         .map((about, i) => [list[i], about]));
   });
 
+  it("says what a comment made on the guided read was about, with its words", () => {
+    const list = [comment("batch", { key: "k", title: "Long writes", text: "" }), comment("batch", { key: "k", title: "Long writes", text: "Is `x`\u202e right?" }),
+      { ...comment("scene", { key: "k", act: "now", step: 1, text: "It is refused." }), gone: true },
+      { ...comment("scene", { key: "k", act: "now", step: 1, text: "It is refused." }), gone: false }];
+    expect(elsewhere(list, files).map((e) => e.about)).toEqual(["on the batch “Long writes”", "on the batch “Long writes”: “Is `x`‹U+202E› right?”",
+      "On an earlier drawing: “It is refused.”", "on a step of the drawing: “It is refused.”"]);
+  });
+
   it("puts every root comment in exactly one place", () => {
     const anchors: [AnchorKind, Record<string, unknown>][] = [
       ["story", { id: "S1" }], ["check", { key: "k" }], ["finding", { kind: "x", title: "t" }], ["flow", { id: "F1" }],
       ["function", { key: "f" }], ["chapter", { level: 0 }], ["review", {}],
+      ["batch", { key: "k", title: "t", text: "" }], ["scene", { key: "k", act: "now", step: 0, text: "s" }],
       ["file", { path: LOG }], ["file", { path: LOG, cl: 104 }], ["file", { path: LOG, cl: 999 }], ["file", { path: UART }], ["file", { path: "//d/gone.h" }], ["file", { depot: LOG }],
       ...[LOG, UART, "//d/unchanged.h"].flatMap((p) => ["new", "old"].flatMap((side): [AnchorKind, Record<string, unknown>][] =>
         [undefined, null, p === LOG ? 104 : 101, 999].flatMap((n): [AnchorKind, Record<string, unknown>][] => [

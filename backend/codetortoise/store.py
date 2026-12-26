@@ -59,11 +59,13 @@ CREATE TABLE IF NOT EXISTS read_ticks(review_id INTEGER, user TEXT, kind TEXT, k
     PRIMARY KEY(review_id, user, kind, key));
 """
 
-ANCHOR_KINDS = {"line", "function", "finding", "chapter", "review", "story", "flow", "file", "check"}
+ANCHOR_KINDS = {"line", "function", "finding", "chapter", "review", "story", "flow", "file", "check", "batch", "scene"}
 # a workspace's own columns (spec 2026-10-31 §5): compile_commands is JSON ("auto", a path or a list), settings YAML
 WORKSPACE_FIELDS = ("name", "vcs", "p4port", "client", "p4user", "root", "compile_commands", "build_root", "swarm_url",
                     "settings")
 
+# what a run does to the readers' ticks; those on batches stay, since their keys change with what the batch says
+_START_OVER = "DELETE FROM read_ticks WHERE review_id=? AND kind<>'batch'"
 FINDING_STATES = "finding_states"    # blob: the states people gave findings that drop_analysis deleted
 
 
@@ -321,7 +323,7 @@ class Store:
                                  (rid, FINDING_STATES, _dump(decided)))
             self._db.execute("DELETE FROM findings WHERE review_id=?", (rid,))
             self._db.execute("UPDATE reviews SET risk=NULL WHERE id=?", (rid,))
-            self._db.execute("DELETE FROM read_ticks WHERE review_id=?", (rid,))
+            self._db.execute(_START_OVER, (rid,))
 
     def list_findings(self, rid: int) -> list[Finding]:
         out = []
@@ -422,7 +424,7 @@ class Store:
 
     # ---- read ticks (spec 2026-10-07-review-reading-phase2 §6) -----------
     def set_tick(self, rid: int, user: str, kind: str, key: str) -> None:
-        """`user` has read the story, check or file `key`; nobody else sees it."""
+        """`user` has read the story, check, file or batch `key`; nobody else sees it."""
         self._exec("INSERT OR IGNORE INTO read_ticks(review_id, user, kind, key, at) VALUES(?,?,?,?,?)",
                    (rid, user, kind, key, _now()))
 
@@ -433,11 +435,12 @@ class Store:
         rows = self._all("SELECT kind, key FROM read_ticks WHERE review_id=? AND user=? ORDER BY at, key", (rid, user))
         return {"stories": [r["key"] for r in rows if r["kind"] == "story"],
                 "checks": [r["key"] for r in rows if r["kind"] == "check"],
-                "files": [r["key"] for r in rows if r["kind"] == "file"]}
+                "files": [r["key"] for r in rows if r["kind"] == "file"],
+                "batches": [r["key"] for r in rows if r["kind"] == "batch"]}
 
     def clear_ticks(self, rid: int) -> None:
-        """A run starts every reader over (§6.5)."""
-        self._exec("DELETE FROM read_ticks WHERE review_id=?", (rid,))
+        """A run starts every reader over (§6.5), but for the batches of the guided read that say what they said."""
+        self._exec(_START_OVER, (rid,))
 
     # ---- sessions: one sign-in per Perforce server (spec 2026-10-31 §5) ---------------
     def open_session(self, ttl_days: int = 7) -> str:

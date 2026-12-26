@@ -3,6 +3,7 @@
 import type { AnchorKind, ChangedFile, ClRow, Comment, PerCl } from "../api";
 import { codeItems, type Line, lineDiff, lineKey, plainLines, type Side, where } from "../board/codeRows";
 import { textCl } from "../lib/anchors";
+import { spell } from "../guided/text";
 import type { ReadTicks } from "../reading/plan";
 import { readAddress } from "../workspace/address";
 
@@ -126,16 +127,21 @@ export const talkText = ({ n, open }: Talk): string => `${n} comment${n === 1 ? 
 /** A root comment shown away from what it is about, which `about` says. */
 export interface Listed { root: Comment; about: string }
 
-const ABOUT: Record<Exclude<AnchorKind, "line" | "file" | "review">, string> = {
+const ABOUT: Record<Exclude<AnchorKind, "line" | "file" | "review" | "batch" | "scene">, string> = {
   story: "on a story", check: "on a check", finding: "on a finding", flow: "on a flow", function: "on a function",
   chapter: "on a layer",
 };
 
-function aboutOf(c: Comment): string {
+/** What a comment was about, with the words it was about where it kept them: they may be gone since. */
+export function aboutOf(c: Comment): string {
+  const words = (key: string) => (typeof c.anchor[key] === "string" ? spell(c.anchor[key]).trim() : "");
+  const said = words("text") && `“${words("text")}”`;
+  if (c.anchor_kind === "batch") return `on the batch “${words("title")}”${said && `: ${said}`}`;
+  if (c.anchor_kind === "scene") return `${c.gone ? "On an earlier drawing" : "on a step of the drawing"}${said && `: ${said}`}`;
   if (c.anchor_kind !== "line" && c.anchor_kind !== "file") return ABOUT[c.anchor_kind as keyof typeof ABOUT];
   const path = pathOf(c) ?? (c.anchor.depot as string | undefined);
   const name = path ? path.slice(path.lastIndexOf("/") + 1) : "a file";
-  return typeof c.anchor.line === "number" ? `on ${name}:${c.anchor.line}` : `on ${name}`;
+  return typeof c.anchor.line === "number" ? `on ${name}:${c.anchor.line}${said && `, ${said}`}` : `on ${name}`;
 }
 
 /** Root comments no file on the page shows, each with what it was about. */

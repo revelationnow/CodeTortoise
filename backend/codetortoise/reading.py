@@ -1466,12 +1466,17 @@ def _marked(lines: dict[str, str], marks: dict[str, dict]) -> dict[str, dict]:
     return {key: {**m, "changed": m["source_line"] != lines[key]} for key, m in marks.items() if key in lines}
 
 
+def marks_seen(r: Reading, marks: dict[str, dict]) -> dict[str, dict]:
+    """The marks as viewers see them, on their own."""
+    return _marked({k.key: k.source_line for k in r.checks + r.cleared}, marks)
+
+
 def with_marks(r: Reading, marks: dict[str, dict], findings: list[Finding], ss: StorySet | None = None) -> dict:
     """The reading as viewers see it (§7.4): its marks, and the headline and threads' open counts without the marked
     checks; the rules-written lead rebuilt, so a review stored with an older one reads like a new one; with the stories
     `ss`, also the fixed intros and route (spec 2026-10-09-review-introduction §3.2). The story links stay out: the
     browser does not use them."""
-    view = _marked({k.key: k.source_line for k in r.checks + r.cleared}, marks)
+    view = marks_seen(r, marks)
     marked = {key for key, m in view.items() if not m["changed"]}
     out = r.model_dump(exclude={"links"})
     out["marks"] = view

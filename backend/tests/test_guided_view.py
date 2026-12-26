@@ -397,7 +397,7 @@ def test_a_chapter_is_found_again_in_a_read_made_anew():
         ch.batch = b.id = name
         b.parts = [p + "9" for p in b.parts]
     for r in read.runs:
-        r.part += "9"
+        r.part, r.first, r.last = r.part + "9", r.first + 5, r.last + 5
     read.batches.reverse()
     ch = read.chapters[0]
     for e in (*ch.causes, *ch.places):
@@ -429,7 +429,8 @@ def test_the_read_is_served_whenever_there_is_one(open_):  # noqa: F811
     read = built(svc)
     assert GuidedRead.model_validate(svc.store.get_blob(1, BLOB)) == read
     got = c.get("/api/reviews/1/guided")
-    assert got.status_code == 200 and got.json() == _of(read).model_dump(mode="json", by_alias=True)
+    assert got.status_code == 200
+    assert {**got.json(), "files": {}} == _of(read).model_dump(mode="json", by_alias=True)       # `files`: test_guided_settling
     svc.store.put_blob(1, STATE, {"state": "making", "key": "k"})             # a retry keeps the read there is
     assert c.get("/api/reviews/1/guided").json() == got.json()
     svc.store.put_blob(1, SCENES, [_scene("B1")])
