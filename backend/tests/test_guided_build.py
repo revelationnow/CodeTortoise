@@ -749,7 +749,7 @@ def test_a_second_read_waits_for_the_first(open_):
 
 def test_a_read_that_died_blocks_no_later_one(open_, reviewed, tmp_path):
     svc = open_()
-    code = ("import os, sys; from codetortoise.store import Store; from codetortoise.guided.running import alone\n"
+    code = ("import os, sys; from codetortoise.store import Store; from codetortoise.running import alone\n"
             "with alone(Store(sys.argv[1]), 1) as mine:\n    print(mine, flush=True); os.kill(os.getpid(), 9)")
     done = subprocess.run([sys.executable, "-c", code, str(svc.store.path)], capture_output=True, text=True)
     assert (done.stdout, done.returncode) == ("True\n", -9)

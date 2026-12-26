@@ -214,6 +214,10 @@ class Store:
             "SELECT r.id FROM reviews r JOIN stages s ON s.review_id = r.id WHERE r.status IN ('done', 'degraded') "
             "AND s.name = ? AND s.status IN ('pending', 'running') ORDER BY r.id", (name,))]
 
+    def unfinished_reviews(self) -> list[int]:
+        """Reviews whose run waits or goes on, by their status."""
+        return [r["id"] for r in self._all("SELECT id FROM reviews WHERE status IN ('queued', 'running') ORDER BY id")]
+
     def ensure_stage(self, rid: int, name: str) -> None:
         """Give review `rid` a row for stage `name` when it has none, as a run before the stage existed left it."""
         self._exec("INSERT INTO stages(review_id, name, status, message) SELECT ?, ?, 'pending', '' "

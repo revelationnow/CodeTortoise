@@ -959,8 +959,9 @@ def test_a_review_started_with_a_design_context_reads_it_from_its_first_run(env)
 
 def test_a_design_re_run_cut_off_by_a_restart_is_failed_at_startup_and_its_review_settles(fx, tmp_path):
     """Saving a design context queues the design stage alone; a restart drops the queue, so a finished review's design
-    stage left pending or running would wait for ever (final review I3). A full run's own stages are its own."""
-    from codetortoise.pipeline import INTERRUPTED
+    stage left pending or running would wait for ever (final review I3). A full run cut off is settled as a run: its owner is
+    not asked to save the context again."""
+    from codetortoise.pipeline import INTERRUPTED, LOST
     svc = make_services(fx, tmp_path)
     queued, cut, full = (svc.store.create_review("t", "owner", [101]) for _ in range(3))
     for rid, design, status in ((queued, "pending", "done"), (cut, "running", "degraded"), (full, "pending", "running")):
@@ -973,8 +974,8 @@ def test_a_design_re_run_cut_off_by_a_restart_is_failed_at_startup_and_its_revie
         st = {s["name"]: (s["status"], s["message"]) for s in svc.store.list_stages(rid)}
         assert st["design"] == ("failed", INTERRUPTED)
         assert svc.store.get_review(rid)["status"] == "degraded"
-    assert {s["name"]: s["status"] for s in svc.store.list_stages(full)}["design"] == "pending"
-    assert svc.store.get_review(full)["status"] == "running"
+    assert {s["name"]: (s["status"], s["message"]) for s in svc.store.list_stages(full)}["design"] == ("failed", LOST)
+    assert svc.store.get_review(full)["status"] == "failed"
 
 
 def test_a_field_over_its_own_limit_is_refused_in_a_sentence_without_the_text_sent(env):

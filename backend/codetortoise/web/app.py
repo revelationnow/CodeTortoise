@@ -28,7 +28,7 @@ from codetortoise.llm import ondemand, request_log, tortoise
 from codetortoise.llm.design import MAX_INSTRUCTION
 from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
-from codetortoise.pipeline import end_design_reruns, read_follows
+from codetortoise.pipeline import end_design_reruns, end_lost_runs, read_follows
 from codetortoise.provenance import tag_board
 from codetortoise.reading import Check, Reading, headline_from, with_marks
 from codetortoise.services import Services
@@ -206,8 +206,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     store = reg.store
     # work a stopped server left unfinished: answers can't resume, so end them (spec 2026-10-03 §5); once per server
     store.end_pending_ai_replies("I couldn't answer: CodeTortoise restarted before the answer was finished. Ask again.")
+    lost = end_lost_runs(store)                # reviews left queued or running, so that they can be run again
     end_design_reruns(store)                   # a design re-run the stopped queue held (final review I3)
-    making.after_restart(store)                # and the guided reads that waited or were being made
+    making.after_restart(store, lost)          # and the guided reads that waited or were being made
     reg.ledger.fail_running()
     reg.ledger.prune()                         # logged requests past llm.request_log_days
 
@@ -445,7 +446,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         with reg.guard(a.ws.id):                     # no run is queued between the checks and the start
             a = owner_in_review(in_review(rid, request))
             svc = bundle(a.ws, wait=False)
-            if a.review["status"] not in TERMINAL:
+            if a.review["status"] not in TERMINAL or a.ws.runner.run_waits(rid):
                 raise HTTPException(409, RERUNNING)
             if store.review_mode(rid) == "changes" or not read_follows(svc.cfg, svc):
                 raise HTTPException(409, "this review gets no explanation: it needs its analysis, a model and analysis.guided_read")

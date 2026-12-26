@@ -62,6 +62,7 @@ from codetortoise.reading import (
     thread_files,
 )
 from codetortoise.repeated import find_repeated
+from codetortoise.running import alone
 from codetortoise.sequence import file_lines
 from codetortoise.services import Services
 from codetortoise.sinks import marks as sink_marks
@@ -275,6 +276,11 @@ CHANGES_KEEP_PREFIXES = (filestore.FILE, READ_REPLIES)
 def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full") -> None:
     """Run every stage of review `rid`, or with `mode` "changes" only those that read its changelists. `fresh`: the
     strong model forms the stories again, even for a change it has seen (no cached brief)."""
+    with alone(svc.store, rid, "run"):         # it is known to be under way, whichever process runs it
+        _run_stages(rid, svc, fresh, mode)
+
+
+def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
     store, cfg = svc.store, svc.cfg
     names = CHANGES_STAGES if mode == "changes" else STAGES
     store.put_blob(rid, "mode", mode)          # submit_review has said it already; a direct caller has not
@@ -775,6 +781,41 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
                 stage(name, fn)
 
 
+LOST = "interrupted: CodeTortoise restarted before the review's run ended; run it again"
+
+
+def settle_run(store, rid: int, why: str) -> None:
+    """A run of review `rid` that was lost, or broke outside its stages, ends here: the review gets a status that ends it, and
+    a stage says why, so its owner can run it again. One that never began left what the run before it stored: the review keeps
+    that, and its mode. The status goes first, as the stages may be what can't be stored."""
+    st = {s["name"]: s["status"] for s in store.list_stages(rid)}
+    if st.get("finalize") not in (None, "pending", "running"):             # the last run whose stages there are is whole
+        store.set_review_status(rid, "failed" if st.get("ingest") == "failed" else "degraded")
+        store.put_blob(rid, "mode", "full" if "pieces" in st else "changes")
+        store.set_stage(rid, "finalize", "degraded", why)
+        return
+    store.set_review_status(rid, "failed")
+    if not st:
+        store.reset_stages(rid, CHANGES_STAGES if store.review_mode(rid) == "changes" else STAGES)
+        st = {s["name"]: s["status"] for s in store.list_stages(rid)}
+    left = [n for n, s in st.items() if s in ("pending", "running")]
+    at = next((n for n in left if st[n] == "running"), left[0] if left else None)
+    for n in left:
+        store.set_stage(rid, n, *(("failed", why) if n == at else ("skipped", "the run ended before it")))
+
+
+def end_lost_runs(store) -> list[int]:
+    """At startup, before `end_design_reruns`: the reviews that a stopped server left queued or running are settled, for its queue
+    is gone. One that another process is running, as the command line may, is left alone. Returns those that were settled."""
+    lost = []
+    for rid in store.unfinished_reviews():
+        with alone(store, rid, "run") as nobody:
+            if nobody:
+                settle_run(store, rid, LOST)
+                lost.append(rid)
+    return lost
+
+
 QUEUED = "queued: the design context changed"
 
 
@@ -918,6 +959,7 @@ class JobRunner:
         self.pool = pool if pool is not None else AiPool(svc.cfg.llm.concurrency)
         self.ai_jobs = self.pool.jobs
         self._pending: Counter[str] = Counter()          # jobs queued or running, by kind
+        self._reviews: Counter[int] = Counter()          # runs queued and not yet started, by review
         self._designs: Counter[int] = Counter()          # design re-runs queued and not yet started, by review
         self._pending_lock = threading.Lock()
         self._stop = threading.Event()                   # set by stop(): an index build ends early
@@ -936,7 +978,11 @@ class JobRunner:
                    "error": None}
             jobs.append(job)
             del jobs[:-50]
-        self._dispatch_ai(job, fn)
+        try:
+            self._dispatch_ai(job, fn)
+        except Exception as e:  # the pool takes no more
+            job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}"[:300]
+            raise
         return job
 
     def _dispatch_ai(self, job: dict, fn: Callable[[], None]) -> None:
@@ -980,6 +1026,8 @@ class JobRunner:
         if mode == "full":
             self._read_waits(rid)
         self.svc.store.set_review_status(rid, "queued")
+        with self._pending_lock:
+            self._reviews[rid] += 1
         self._count("review", 1)
         self._q.put(("review", (rid, fresh, mode)))
 
@@ -989,7 +1037,9 @@ class JobRunner:
         if not read_follows(self.svc.cfg, self.svc):
             return False
         try:
-            self.svc.store.put_blob(rid, READ_STATE, {"state": "waiting"})
+            was = self.svc.store.get_blob(rid, READ_STATE) or {}
+            scenes = "ready" if was.get("scenes") == "ready" else "none"       # they stand, with their read, until the run starts
+            self.svc.store.put_blob(rid, READ_STATE, {"state": "waiting", "scenes": scenes})
         except Exception:
             log.exception("the state of review %s's guided read couldn't be stored", rid)
         return True
@@ -1031,6 +1081,32 @@ class JobRunner:
                 return
             self._run(*job)
 
+    def run_waits(self, rid: int) -> bool:
+        """Whether a run of the review is queued behind the one under way, or the last. The run that ends sets the review's
+        status, so that can't tell."""
+        with self._pending_lock:
+            return self._reviews[rid] > 0
+
+    def _run_review(self, rid: int, fresh: bool, mode: Mode) -> None:
+        """A review's run and, for one with a guided read, what follows it. One that breaks outside its stages leaves nothing
+        waiting for it."""
+        with self._pending_lock:
+            self._reviews[rid] -= 1
+        reads = mode == "full" and self._read_waits(rid)     # said again: the run before may have ended since
+        why = ""
+        try:
+            run_review(rid, self.svc, fresh=fresh, mode=mode)
+        except Exception as e:
+            log.error("workspace %s: the run of review %s broke off: %s", seed_name(self.svc.cfg), rid, traceback.format_exc())
+            why = f"{type(e).__name__}: {e}"[:300]
+            try:
+                settle_run(self.svc.store, rid, f"the run broke off: {why}")
+            except Exception:
+                log.exception("review %s couldn't be settled", rid)
+        if reads:
+            from codetortoise.guided.making import after_run  # it imports this module
+            after_run(self, rid, why)
+
     def _waiting(self, rid: int) -> bool:
         with self._pending_lock:
             return self._designs[rid] > 0
@@ -1039,11 +1115,7 @@ class JobRunner:
         """Run one job the queue took."""
         try:
             if kind == "review":
-                reads = arg[2] == "full" and self._read_waits(arg[0])    # said again: the run before may have ended since
-                run_review(arg[0], self.svc, fresh=arg[1], mode=arg[2])
-                if reads:
-                    from codetortoise.guided.making import after_run  # it imports this module
-                    after_run(self, arg[0])
+                self._run_review(*arg)
             elif kind == "design":
                 with self._pending_lock:
                     self._designs[arg] -= 1

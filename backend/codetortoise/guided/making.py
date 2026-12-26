@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -29,16 +29,21 @@ from codetortoise.store import Store
 
 log = logging.getLogger(__name__)
 RESTARTED = "interrupted by a restart"
+LOST = f"the review's run was {RESTARTED}; run the review again"
 
 
-class State(BaseModel):
-    """How far a review's guided read is. "off": its runs get none; "old": it was last run before they did."""
+class _Told(BaseModel):
     state: Literal["off", "old", "waiting", "making", "ready", "failed"]
     why: str = ""                     # why it failed; of a ready one, what couldn't be made after it
     scenes: Literal["none", "making", "ready"] = "none"    # "ready": at least one chapter has a scene
 
 
-class _Stored(State):
+class State(_Told):
+    """How far a review's guided read is. "off": its runs get none; "old": its last run had none to follow it."""
+    read: bool = False                # one of the review's last run is stored and can be shown, whatever `state` says
+
+
+class _Stored(_Told):
     key: str = ""                     # of the making it tells of; "": of none
 
 
@@ -67,17 +72,16 @@ def state_in(store: Store, rid: int, cfg: Config, svc: Services | None) -> State
     """`state_of` for a workspace whose bundle may not be built yet (`svc` None)."""
     if store.review_mode(rid) == "changes":
         return State(state="off")
-    s = _stored(store, rid)
-    if s is not None and s.state != "failed":
-        return State(state=s.state, why=s.why, scenes=s.scenes if s.scenes != "ready" or store.has_blob(rid, SCENES) else "none")
-    if store.has_blob(rid, BLOB):                          # the command line made it
-        return State(state="ready")
-    if s is not None:
-        return State(state="failed", why=s.why)
+    read = store.has_blob(rid, BLOB)
     if not read_follows(cfg, svc):
-        return State(state="off")
-    review = store.get_review(rid)
-    return State(state="waiting" if review is not None and review["status"] in ("queued", "running") else "old")
+        return State(state="off", read=read)
+    s = _stored(store, rid)
+    if read and (s is None or s.state == "failed"):        # the command line made it
+        return State(state="ready", read=True)
+    if s is None:                                          # also while a run goes on: nobody said that a read follows it
+        return State(state="old")
+    scenes = "none" if s.scenes == "ready" and not store.has_blob(rid, SCENES) else s.scenes
+    return State(state=s.state, why=s.why, scenes=scenes, read=read)
 
 
 def _check(store: Store, rid: int, key: str) -> None:
@@ -107,14 +111,18 @@ def _ended(store: Store, rid: int, key: str, why: str) -> _Stored:
     """What is left when a making ends without a new read: the read and scenes made before it for the same run, if any."""
     if not store.has_blob(rid, BLOB):
         return _Stored(state="failed", why=why, key=key)
-    drawn = any(c["scenes"] for c in store.get_blob(rid, SCENES) or [])
-    return _Stored(state="ready", why=why, scenes="ready" if drawn else "none", key=key)
+    return _Stored(state="ready", why=why, scenes=_drawn(store, rid), key=key)
+
+
+def _drawn(store: Store, rid: int) -> Literal["none", "ready"]:
+    return "ready" if any(c["scenes"] for c in store.get_blob(rid, SCENES) or []) else "none"
 
 
 # ------------------------------------------------------------------ starting one
 def start(runner: JobRunner, rid: int, user: str) -> bool:
     """Makes the read of a finished review, and then its scenes, in the AI pool. False when one is being made. Raises when its
-    state can't be stored, or no job can be started; nothing is made then."""
+    state can't be stored, or no job can be started; nothing is made then. The read there is stays, with its scenes, until the
+    new one is stored."""
     store, pool = runner.svc.store, runner.pool
     if store.get_review(rid) is None:
         return False
@@ -123,7 +131,7 @@ def start(runner: JobRunner, rid: int, user: str) -> bool:
         under_way = pool.reads.get(rid)
         if under_way is not None and (s := _stored(store, rid)) is not None and s.key == under_way.key:
             return False
-        store.put_blob(rid, STATE, _Stored(state="making", key=mine.key))
+        store.put_blob(rid, STATE, _Stored(state="making", scenes=_drawn(store, rid), key=mine.key))
         pool.reads[rid] = mine
     if under_way is not None:                              # its job was overtaken, and goes on with this one
         return True
@@ -137,14 +145,18 @@ def start(runner: JobRunner, rid: int, user: str) -> bool:
     return True
 
 
-def after_run(runner: JobRunner, rid: int) -> None:
-    """What follows a full run. Never raises: the review stands whatever becomes of its read."""
+def after_run(runner: JobRunner, rid: int, broke: str = "") -> None:
+    """What follows a full run; `broke`: why it broke off, if it did. Never raises: the review stands whatever becomes of its
+    read."""
     store = runner.svc.store
+    if runner.run_waits(rid):                              # that one has its own read
+        return
     try:
-        status = store.get_review(rid)["status"]
-        if status == "failed":
+        if broke:
+            store.put_blob(rid, STATE, _ended(store, rid, "", f"the review's run broke off: {broke}"))
+        elif store.get_review(rid)["status"] == "failed":
             store.put_blob(rid, STATE, _Stored(state="failed", why="the review's run failed"))
-        elif status != "queued":                           # else the run that waits has its own read
+        else:
             start(runner, rid, PIPELINE)
     except Exception as e:
         log.exception("the guided read of review %s couldn't be started", rid)
@@ -156,11 +168,17 @@ def after_run(runner: JobRunner, rid: int) -> None:
             log.exception("the state of review %s's guided read couldn't be stored", rid)
 
 
-def after_restart(store: Store) -> int:
+def after_restart(store: Store, lost: Collection[int] = ()) -> int:
     """At startup: what a stopped server left waiting or being made is lost with its queue, so it ends here, and the owner can
-    try again. Returns how many there were."""
+    try again. `lost`: the reviews whose run was lost too (`pipeline.end_lost_runs`), which have to be run again first. Returns
+    how many there were."""
     n = 0
+    for rid in lost:
+        store.put_blob(rid, STATE, _ended(store, rid, "", LOST))
+        n += 1
     for rid, raw in store.blobs_named(STATE).items():
+        if rid in lost:
+            continue
         s = _Stored.model_validate(raw)
         if s.state in ("waiting", "making"):
             store.put_blob(rid, STATE, _ended(store, rid, "", RESTARTED))
@@ -225,8 +243,12 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
     """The scenes of the read just stored; whatever goes wrong, it stays ready."""
     store, asker = svc.store, Asker(svc.strong, svc.ledger, rid, store=svc.store)
 
+    lost = "the animated scenes couldn't be stored; the server's log says why"
+
     def same_read() -> None:
-        if store.get_blob(rid, BLOB) != json.loads(read.model_dump_json()):          # the command line made another
+        nonlocal lost
+        if store.get_blob(rid, BLOB) != json.loads(read.model_dump_json()):          # the command line made it
+            lost = "the animated scenes: another read was stored meanwhile"
             raise _Overtaken
     try:
         drawn = make_scenes(asker, read, facts, step)
@@ -240,4 +262,4 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
     why = f"the animated scenes: {asker.stopped}" if asker.stopped and not some else ""
     done = _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)
     if not _put(store, rid, done, {SCENES: drawn}, same_read):
-        _put(store, rid, _Stored(state="ready", key=key))
+        _put(store, rid, _Stored(state="ready", why=lost, key=key))

@@ -22,7 +22,8 @@ READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, open
 DRAWS = {scene_prompt.SYSTEM, scene_prompt.SYSTEM_AGAIN, scene_judge.SYSTEM}
 NONE = {"none_because": "It changes a name.", "scenes": []}
 WAITING, MAKING = State(state="waiting"), State(state="making")
-READY = State(state="ready", scenes="ready")
+MADE = State(state="ready", read=True)
+READY = State(state="ready", scenes="ready", read=True)
 
 
 def answered(system, user):
@@ -95,8 +96,8 @@ def test_the_state_follows_a_run(fx, tmp_path):
     assert state_of(svc, 1) == WAITING
     runner._run(*runner._q.get_nowait())
     told = [s for n, s in enumerate(seen) if n == 0 or s != seen[n - 1]]
-    assert told == [WAITING, MAKING, State(state="ready", scenes="making")]
-    assert state_of(svc, 1) == State(state="ready") and len(svc.store.get_blob(1, "guided_read")["batches"]) == 4
+    assert told == [WAITING, MAKING, State(state="ready", scenes="making", read=True)]
+    assert state_of(svc, 1) == MADE and len(svc.store.get_blob(1, "guided_read")["batches"]) == 4
     assert [(c["none_because"], c["scenes"]) for c in svc.store.get_blob(1, "guided_scenes")] == [("It changes a name.", [])] * 4
     assert svc.store.get_review(1)["status"] == "degraded" and runner.busy() is None
 
@@ -116,8 +117,10 @@ def test_a_review_that_gets_no_read_is_off(open_, why):  # noqa: F811
         svc.store.put_blob(1, "guided_read", {})           # even while an older read stands
         svc.store.put_blob(1, "mode", "changes")
     svc.cfg.analysis.guided_read = why != "the setting"
-    assert state_of(svc, 1) == State(state="off")
-    svc.store.set_review_status(1, "running")
+    for status in ("done", "running"):
+        svc.store.set_review_status(1, status)
+        assert state_of(svc, 1) == State(state="off")
+    svc.store.put_blob(1, "guided_state", {"state": "failed", "why": "no answer"})           # from before it was turned off
     assert state_of(svc, 1) == State(state="off")
 
 
@@ -133,14 +136,14 @@ def test_a_run_without_a_read_starts_none(open_, monkeypatch):  # noqa: F811
 def test_a_review_last_run_before_this_is_old(open_):  # noqa: F811
     svc = open_(answered)
     assert state_of(svc, 1) == State(state="old")
-    svc.store.set_review_status(1, "running")
-    assert state_of(svc, 1) == WAITING
+    svc.store.set_review_status(1, "running")              # a run that nobody said a read follows, as the command line's
+    assert state_of(svc, 1) == State(state="old")
 
 
 def test_a_read_made_by_the_command_line_is_ready(open_):  # noqa: F811
     svc = open_(answered)
     making.make_read(svc, 1, say=lambda said: None)
-    assert state_of(svc, 1) == State(state="ready")
+    assert state_of(svc, 1) == MADE
 
 
 def test_a_grouping_that_fails_is_told(open_):  # noqa: F811
@@ -156,7 +159,7 @@ def test_the_state_is_in_the_store_not_in_the_jobs(open_):  # noqa: F811
     svc = open_(answered)
     start(Inline(svc), 1, "owner")
     again = open_(answered, copy=False)                    # another server on the same folder
-    assert state_of(again, 1) == state_of(svc, 1) == State(state="ready")
+    assert state_of(again, 1) == state_of(svc, 1) == MADE
 
 
 # ------------------------------------------------------------------ the job
@@ -195,6 +198,7 @@ def test_another_review_is_not_held_up(open_, monkeypatch):  # noqa: F811
     svc.cfg.analysis.guided_read = False
     runner.submit_review(svc.store.create_review("other", "owner", [101]))
     _until(lambda: len(ran) == 2)
+    svc.cfg.analysis.guided_read = True
     assert state_of(svc, 1) == MAKING
     held.go.set()
     _idle(runner)
@@ -222,7 +226,7 @@ def test_a_run_that_ends_meanwhile_leads_to_a_second_read(open_, at):  # noqa: F
     assert len(runner.ai_jobs[1]) == 1 and stored == []     # the job that was overtaken goes on with the new one
     held.go.set()
     _idle(runner)
-    assert state_of(svc, 1) == State(state="ready") and stored == ["guided_read", "guided_scenes"]
+    assert state_of(svc, 1) == MADE and stored == ["guided_read", "guided_scenes"]
 
 
 def test_a_read_overtaken_by_a_run_that_is_still_going_stops(open_):  # noqa: F811
@@ -259,7 +263,7 @@ def test_a_restart_ends_what_was_waiting_or_being_made(open_, monkeypatch):  # n
     assert after_restart(svc.store) == 1 and state_of(svc, 1) == READY.model_copy(update={"why": lost.why})
     svc.store.put_blob(1, "guided_state", {"state": "ready", "scenes": "making", "key": "k"})
     assert after_restart(svc.store) == 1
-    assert state_of(svc, 1) == State(state="ready", why="the animated scenes: interrupted by a restart")
+    assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: interrupted by a restart"})
 
 
 def test_a_server_that_starts_ends_them(open_):  # noqa: F811
@@ -298,10 +302,22 @@ def test_a_run_that_failed_has_nothing_to_explain(open_, monkeypatch):  # noqa: 
 
 def test_a_run_with_another_waiting_leaves_the_read_to_that_one(open_):  # noqa: F811
     svc = open_(answered)
-    runner = Inline(svc)
+    runner, stage = JobRunner(svc), svc.store.set_stage
+    owner = _login(make_app(svc, runner), "owner")
+
+    def again(rid, name, status, *more):
+        stage(rid, name, status, *more)
+        if name == "board" and status == "running" and runner._q.empty():
+            runner.submit_review(1)
+    svc.store.set_stage = again
     runner.submit_review(1)
-    making.after_run(runner, 1)
-    assert state_of(svc, 1) == WAITING and svc.big.prompts == []
+    runner._run(*runner._q.get_nowait())
+    assert svc.store.get_review(1)["status"] == "degraded" and not runner.ai_jobs and state_of(svc, 1) == WAITING
+    assert owner.post("/api/reviews/1/guided").status_code == 409 and svc.big.prompts == []
+    svc.store.set_stage = stage
+    runner._run(*runner._q.get_nowait())
+    _idle(runner)
+    assert state_of(svc, 1) == MADE and len(runner.ai_jobs[1]) == 1
 
 
 def test_a_job_that_cannot_be_queued_is_told(open_):  # noqa: F811
@@ -310,13 +326,161 @@ def test_a_job_that_cannot_be_queued_is_told(open_):  # noqa: F811
     runner.pool.executor.shutdown()
     making.after_run(runner, 1)
     assert state_of(svc, 1).state == "failed" and "couldn't be started" in state_of(svc, 1).why and not runner.pool.reads
+    [job] = runner.ai_jobs[1]
+    assert job["status"] == "failed" and "shutdown" in job["error"]
+
+
+def test_a_retry_keeps_the_read_and_its_scenes_until_the_next(open_, monkeypatch):  # noqa: F811
+    svc = open_(answered)
+    _drawn(monkeypatch)
+    start(Inline(svc), 1, "owner")
+    svc.big.answer = held = Held()
+    runner = JobRunner(svc)
+    for key in svc.store.blob_keys(1, "guided_answer:"):                           # so that it is asked anew
+        svc.store.put_blob(1, key, {"reply": 7})
+    start(runner, 1, "owner")
+    assert held.reached.wait(60)
+    assert state_of(svc, 1) == State(state="making", scenes="ready", read=True)
+    assert svc.store.has_blob(1, "guided_read") and svc.store.has_blob(1, "guided_scenes")
+    held.answer = lambda s, u: LlmError("no answer")
+    held.go.set()
+    _idle(runner)
+    got = state_of(svc, 1)
+    assert (got.state, got.scenes, got.read) == ("ready", "ready", True) and "grouped into batches" in got.why
+
+
+def test_a_queued_re_run_keeps_the_read_until_it_starts(open_, monkeypatch):  # noqa: F811
+    svc = open_(answered)
+    _drawn(monkeypatch)
+    runner = Inline(svc)
+    start(runner, 1, "owner")
+    runner.submit_review(1)
+    assert state_of(svc, 1) == State(state="waiting", scenes="ready", read=True)
+
+
+# ------------------------------------------------------------------ a run that stops or breaks
+class Killed(BaseException):
+    """The server ends here."""
+
+
+def _killed_at(svc, name):
+    stage = svc.store.set_stage
+
+    def killed(rid, which, status, *more):
+        if which == name:
+            raise Killed
+        stage(rid, which, status, *more)
+    svc.store.set_stage = killed
+    return lambda: setattr(svc.store, "set_stage", stage)
+
+
+def _restarted(svc):
+    """The same data under a new server: its queue is empty."""
+    runner = JobRunner(svc)
+    owner = _login(make_app(svc, runner), "owner")
+    return runner, owner, lambda: owner.get("/api/reviews/1").json()
+
+
+LOST = "the review's run was interrupted by a restart; run the review again"
+
+
+@pytest.mark.parametrize("when", ["queued", "running", "between"])
+@pytest.mark.parametrize("said", [True, False])
+def test_a_run_that_a_restart_stopped_can_be_run_again(open_, when, said):  # noqa: F811
+    svc = open_(answered)
+    first = JobRunner(svc)
+    first.submit_review(1)
+    if when != "queued":
+        alive = _killed_at(svc, "facts")
+        with pytest.raises(Killed):
+            first._run(*first._q.get_nowait())
+        alive()
+        if when == "running":
+            svc.store.set_stage(1, "facts", "running")
+    if not said:                                           # stopped before there were states, or it couldn't be stored
+        svc.store.replace_blobs(1, ["guided_state"], [], {})
+    runner, owner, seen = _restarted(svc)
+    got = seen()
+    stages = {s["name"]: (s["status"], s["message"]) for s in got["stages"]}
+    assert got["guided"] == {"state": "failed", "why": LOST, "scenes": "none", "read": False}
+    assert not {"pending", "running"} & {status for status, _ in stages.values()}
+    if when == "queued":                                   # what the run before made is all there
+        assert got["review"]["status"] == "degraded" and stages["finalize"][0] == "degraded"
+        assert "restarted" in stages["finalize"][1] and stages["facts"][0] == "ok"
+    else:
+        assert got["review"]["status"] == "failed" and stages["facts"][0] == "failed" and "restarted" in stages["facts"][1]
+        assert stages["finalize"][0] == "skipped" and stages["diffmap"][0] == "ok"
+    assert owner.post("/api/reviews/1/rerun").status_code == 200
+    runner._run(*runner._q.get_nowait())
+    _idle(runner)
+    assert seen()["guided"] == MADE.model_dump() and seen()["review"]["status"] == "degraded"
+
+
+def test_a_first_run_lost_with_the_queue_is_told(fx, tmp_path):
+    svc = make_services(fx, tmp_path, strong=ScriptedLlm(answered))
+    svc.store.create_review("t", "owner", [101])
+    JobRunner(svc).submit_review(1)
+    got = _restarted(svc)[2]()
+    assert got["review"]["status"] == "failed" and got["guided"]["why"] == LOST
+    assert (got["stages"][0]["name"], got["stages"][0]["status"]) == ("ingest", "failed")
+
+
+def test_a_lost_re_run_leaves_the_review_the_mode_of_what_it_has(open_):  # noqa: F811
+    svc = open_(answered)
+    svc.store.put_blob(1, "mode", "changes")               # queued as such, once the model was taken away
+    svc.store.set_review_status(1, "queued")
+    assert _restarted(svc)[2]()["mode"] == "full"
+
+
+def test_a_run_of_the_command_line_is_left_alone(open_):  # noqa: F811
+    """It promises no read, and a server that starts beside it doesn't end it."""
+    svc, seen = open_(answered), []
+    stage = svc.store.set_stage
+
+    def watched(rid, name, status, *more):
+        stage(rid, name, status, *more)
+        if name == "facts" and status == "running":
+            make_app(svc, Inline(svc))
+            seen.append((svc.store.get_review(1)["status"], {s["name"]: s["status"] for s in svc.store.list_stages(1)}["facts"]))
+        seen.append(state_of(svc, 1))
+    svc.store.set_stage = watched
+    run_review(1, svc)
+    assert ("running", "running") in seen and [s for s in seen if isinstance(s, State) and s != State(state="old")] == []
+
+
+@pytest.mark.parametrize("breaks", ["run_review", "reset_stages", "set_stage", "clear_ticks"])
+def test_a_run_that_breaks_leaves_nothing_waiting(open_, monkeypatch, breaks):  # noqa: F811
+    svc = open_(answered)
+
+    def broken(*args, **kw):
+        if breaks != "set_stage" or args[1] == "facts" and not broken.once:
+            broken.once = True
+            raise OSError("the disk is full")
+        return real(*args, **kw)
+    broken.once = False
+    real = svc.store.set_stage
+    with monkeypatch.context() as m:
+        m.setattr("codetortoise.pipeline.run_review", broken) if breaks == "run_review" else m.setattr(svc.store, breaks, broken)
+        runner = JobRunner(svc)
+        owner = _login(make_app(svc, runner), "owner")
+        assert owner.post("/api/reviews/1/rerun").status_code == 200
+        runner._run(*runner._q.get_nowait())
+    got = owner.get("/api/reviews/1").json()
+    assert got["guided"]["state"] == "failed" and "the disk is full" in got["guided"]["why"] and runner.busy() is None
+    assert got["review"]["status"] == ("degraded" if breaks in ("run_review", "reset_stages") else "failed")
+    assert any("the disk is full" in s["message"] for s in got["stages"])
+    assert not {"pending", "running"} & {s["status"] for s in got["stages"]}
+    assert owner.post("/api/reviews/1/rerun").status_code == 200
+    runner._run(*runner._q.get_nowait())
+    _idle(runner)
+    assert state_of(svc, 1) == MADE
 
 
 # ------------------------------------------------------------------ the scenes
 def test_a_scene_call_that_fails_leaves_the_read_ready(open_):  # noqa: F811
     svc = open_(lambda s, u: LlmError("no answer") if s in DRAWS else answered(s, u))
     start(Inline(svc), 1, "owner")
-    assert state_of(svc, 1) == State(state="ready")
+    assert state_of(svc, 1) == MADE
     assert all("no answer" in c["notes"][0] for c in svc.store.get_blob(1, "guided_scenes"))
 
 
@@ -324,7 +488,7 @@ def test_scenes_that_break_leave_the_read_ready(open_, monkeypatch):  # noqa: F8
     svc = open_(answered)
     monkeypatch.setattr(making, "make_scenes", lambda *a: 1 / 0)
     start(Inline(svc), 1, "owner")
-    assert state_of(svc, 1) == State(state="ready", why="the animated scenes: ZeroDivisionError: division by zero")
+    assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: ZeroDivisionError: division by zero"})
 
 
 @pytest.mark.parametrize("why", ["only the weak model", "no allowance", "no chapter"])
@@ -336,7 +500,7 @@ def test_no_scene_is_asked_for(open_, why):  # noqa: F811
         return LlmError("no answer") if why == "no chapter" and read_step(user) in READ_TITLES else answered(system, user)
     svc = open_(answer, weak=why == "only the weak model", **({"scenes_per_review": 0} if why == "no allowance" else {}))
     start(Inline(svc), 1, "owner")
-    assert state_of(svc, 1) == State(state="ready") and not DRAWS & set(asked) and not svc.store.has_blob(1, "guided_scenes")
+    assert state_of(svc, 1) == MADE and not DRAWS & set(asked) and not svc.store.has_blob(1, "guided_scenes")
 
 
 def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatch):  # noqa: F811
@@ -345,7 +509,7 @@ def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatc
     _drawn(monkeypatch)
     start(Inline(svc), 1, "owner")
     making.make_read(svc, 1, say=lambda said: None)
-    assert not svc.store.has_blob(1, "guided_scenes") and state_of(svc, 1) == State(state="ready")
+    assert not svc.store.has_blob(1, "guided_scenes") and state_of(svc, 1) == MADE
     real = making.make_scenes
 
     def meanwhile(asker, read, facts, step):
@@ -353,7 +517,22 @@ def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatc
         return real(asker, read, facts, step)
     monkeypatch.setattr(making, "make_scenes", meanwhile)
     start(Inline(svc), 1, "owner")
-    assert not svc.store.has_blob(1, "guided_scenes") and state_of(svc, 1) == State(state="ready")
+    assert not svc.store.has_blob(1, "guided_scenes")
+    assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: another read was stored meanwhile"})
+
+
+def test_scenes_that_cannot_be_stored_say_so(open_, monkeypatch):  # noqa: F811
+    svc = open_(answered)
+    _drawn(monkeypatch)
+    real = svc.store.replace_blobs
+
+    def fails(rid, keys, prefixes, puts, check=None):
+        if "guided_scenes" in puts:
+            raise OSError("the disk is full")
+        real(rid, keys, prefixes, puts, check)
+    svc.store.replace_blobs = fails
+    start(Inline(svc), 1, "owner")
+    assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes couldn't be stored; the server's log says why"})
 
 
 def test_scenes_have_calls_of_their_own(open_):  # noqa: F811
@@ -377,10 +556,10 @@ def test_the_page_is_told_the_state_and_the_owner_can_start_one(open_):  # noqa:
 
     def told():
         return bob.get("/api/reviews/1").json()["guided"]
-    assert told() == {"state": "old", "why": "", "scenes": "none"}
+    assert told() == {"state": "old", "why": "", "scenes": "none", "read": False}
     assert bob.post("/api/reviews/1/guided").status_code == 403 and svc.big.prompts == []
     r = owner.post("/api/reviews/1/guided")
-    assert r.status_code == 202 and r.json() == told() == {"state": "ready", "why": "", "scenes": "none"}
+    assert r.status_code == 202 and r.json() == told() == {"state": "ready", "why": "", "scenes": "none", "read": True}
 
 
 def test_one_is_refused_while_one_is_made_or_the_review_runs(open_):  # noqa: F811

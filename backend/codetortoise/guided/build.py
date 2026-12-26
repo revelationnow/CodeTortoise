@@ -25,7 +25,6 @@ from codetortoise.guided.lookup import Look
 from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
-from codetortoise.guided.running import alone
 from codetortoise.index.symbols import SymbolIndex, iter_source_files
 from codetortoise.llm import batches as grouping
 from codetortoise.llm import chapter_prompt, chapters, opening, reason_check
@@ -41,6 +40,7 @@ from codetortoise.llm.tiers import TiersFailed
 from codetortoise.pieces import PieceSet
 from codetortoise.pipeline import stored_analysis
 from codetortoise.reading import Check, Reading, StoryReading, rel_path
+from codetortoise.running import alone
 from codetortoise.sequence import FileLines
 from codetortoise.services import Services
 from codetortoise.stories import StoryDetail, StorySet

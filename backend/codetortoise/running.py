@@ -1,4 +1,5 @@
-"""One guided read of a review at a time (spec 2026-12-24-guided-read §7): two would pay for the same answers twice."""
+"""Whether a piece of work on a review is under way, in this process or another: its guided read, of which two would pay for the
+same answers twice (spec 2026-12-24-guided-read §7), or its run, which a server that starts beside it must not take for lost."""
 from __future__ import annotations
 
 import fcntl
@@ -10,10 +11,11 @@ from codetortoise.store import Store
 
 
 @contextmanager
-def alone(store: Store, rid: int) -> Iterator[bool]:
-    """Whether no other read of the review is being made, by this process or another; if so, none can start until this ends.
-    It is a lock on a file beside the database, which the system lets go of when its process ends, however that ends."""
-    path = store.path.with_name(f"{store.path.name}.read-{rid}.lock")
+def alone(store: Store, rid: int, what: str = "read") -> Iterator[bool]:
+    """Whether no other work of this kind on the review is under way, by this process or another; if so, none can start until
+    this ends. It is a lock on a file beside the database, which the system lets go of when its process ends, however that
+    ends."""
+    path = store.path.with_name(f"{store.path.name}.{what}-{rid}.lock")
     while True:
         f = open(path, "a")
         try:
