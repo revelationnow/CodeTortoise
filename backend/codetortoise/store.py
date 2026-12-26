@@ -279,6 +279,11 @@ class Store:
         rows = self._all(f"SELECT key, json FROM blobs WHERE review_id=? AND key IN ({','.join('?' * len(keys))})", (rid, *keys))
         return {r["key"]: json.loads(r["json"]) for r in rows}
 
+    def blob_text(self, rid: int, key: str) -> str | None:
+        """A blob as it is stored, not parsed."""
+        rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))
+        return rows[0]["json"] if rows else None
+
     def has_blob(self, rid: int, key: str) -> bool:
         """Whether the review has the blob, without reading it."""
         return bool(self._all("SELECT 1 FROM blobs WHERE review_id=? AND key=?", (rid, key)))

@@ -940,6 +940,13 @@ def _cmp_text(c) -> str:
     return ", ".join(c.compared_names.get(v[2:], v[2:]) if v.startswith("==") else v for v in c.compared)
 
 
+def _deleted(x: _Ctx, n: str) -> bool:
+    """Whether the change takes a function out. Not one that the parser only missed in the new version's text."""
+    node = x.im.nodes[n]
+    return node.status == "removed" and node.key not in x.fa and not any(
+        c.misread and (c.file, c.qualname) == (node.file, node.label) for c in x.c.dm.functions)
+
+
 def build_checks(ss: StorySet, threads: list[Thread], conns: list[Connection], x: _Ctx,
                  targets: dict[str, list[str]] | None = None, has_tests: bool = False,
                  test_callers: Callable[[str], set[str]] | None = None,
@@ -1060,7 +1067,7 @@ def build_checks(ss: StorySet, threads: list[Thread], conns: list[Connection], x
             if s.kind == "tests":
                 continue
             for n in _story_fns(s, x):
-                if x.is_test_path(n) or n not in x.changed:
+                if x.is_test_path(n) or n not in x.changed or _deleted(x, n):
                     continue
                 name = x.label(n).split("::")[-1]
                 by_test = any(x.is_test_path(e.src) for e in _live(x, {"call", "virtual"}) if e.dst == n)

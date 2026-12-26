@@ -6,6 +6,7 @@ is queued, takes the key away, and whatever is still being made for the run befo
 one job at most (`AiPool.reads`); one that is overtaken goes on with the read asked for last."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import secrets
@@ -13,14 +14,14 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from codetortoise.config import Config
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
-from codetortoise.guided.build import ReadFailed, make_read
+from codetortoise.guided.build import VERSION, ReadFailed, make_read
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import GuidedRead
-from codetortoise.guided.scenes import CALLS, make_scenes
+from codetortoise.guided.scenes import CALLS, make_scenes, stored_scenes
 from codetortoise.llm.ledger import PIPELINE
 from codetortoise.llm.replies import Asker
 from codetortoise.pipeline import JobRunner, read_follows
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 RESTARTED = "interrupted by a restart"
 LOST = f"the review's run was {RESTARTED}; run the review again"
 
+KNOWN = 256                           # reads remembered as fit to show, or not
 RUN_FAILED = "the review's run failed; run the review again"
 
 
@@ -41,7 +43,8 @@ class _Told(BaseModel):
 
 
 class State(_Told):
-    """How far a review's guided read is. "off": its runs get none; "old": its last run had none to follow it."""
+    """How far a review's guided read is. "off": its runs get none; "old": its last run had none to follow it, or
+    one that this code can't show."""
     read: bool = False                # one of the review's last run is stored and can be shown, whatever `state` says
 
 
@@ -66,6 +69,33 @@ def _stored(store: Store, rid: int) -> _Stored | None:
     return _Stored.model_validate(raw) if raw else None
 
 
+def shown(raw: Any) -> GuidedRead | None:
+    """A stored read, unless this code can't show it: it is of another version, or broken."""
+    try:
+        read = GuidedRead.model_validate(raw)
+    except ValidationError:
+        return None
+    return read if read.version == VERSION else None
+
+
+_known: dict[bytes, bool] = {}         # by the hash of a stored read: whether it can be shown. A page asks for the state often
+
+
+def has_read(store: Store, rid: int) -> bool:
+    """Whether the review has a read that can be shown. One that can't counts as none, so that a new one is offered."""
+    text = store.blob_text(rid, BLOB)
+    if text is None:
+        return False
+    key = hashlib.sha256(text.encode()).digest()
+    if (known := _known.get(key)) is None:
+        if len(_known) >= KNOWN:
+            _known.clear()
+        known = _known[key] = shown(json.loads(text)) is not None
+        if not known:
+            log.warning("the guided read of review %s can't be shown: it is of another version, or broken", rid)
+    return known
+
+
 def state_of(svc: Services, rid: int) -> State:
     return state_in(svc.store, rid, svc.cfg, svc)
 
@@ -74,15 +104,15 @@ def state_in(store: Store, rid: int, cfg: Config, svc: Services | None) -> State
     """`state_of` for a workspace whose bundle may not be built yet (`svc` None)."""
     if store.review_mode(rid) == "changes":
         return State(state="off")
-    read = store.has_blob(rid, BLOB)
+    read = has_read(store, rid)
     if not read_follows(cfg, svc):
         return State(state="off", read=read)
     s = _stored(store, rid)
     if read and (s is None or s.state == "failed"):        # the command line made it
         return State(state="ready", read=True)
-    if s is None:                                          # also while a run goes on: nobody said that a read follows it
+    if s is None or s.state == "ready" and not read:       # also while a run goes on: nobody said that a read follows it
         return State(state="old")
-    scenes = "none" if s.scenes == "ready" and not store.has_blob(rid, SCENES) else s.scenes
+    scenes = "none" if s.scenes == "ready" and not (read and store.has_blob(rid, SCENES)) else s.scenes
     return State(state=s.state, why=s.why, scenes=scenes, read=read)
 
 
@@ -111,13 +141,13 @@ def _put(store: Store, rid: int, s: _Stored, puts: dict[str, Any] | None = None,
 
 def _ended(store: Store, rid: int, key: str, why: str) -> _Stored:
     """What is left when a making ends without a new read: the read and scenes made before it for the same run, if any."""
-    if not store.has_blob(rid, BLOB):
+    if not has_read(store, rid):
         return _Stored(state="failed", why=why, key=key)
     return _Stored(state="ready", why=why, scenes=_drawn(store, rid), key=key)
 
 
 def _drawn(store: Store, rid: int) -> Literal["none", "ready"]:
-    return "ready" if any(c["scenes"] for c in store.get_blob(rid, SCENES) or []) else "none"
+    return "ready" if any(c.scenes for c in stored_scenes(store.get_blob(rid, SCENES) or [], rid)) else "none"
 
 
 # ------------------------------------------------------------------ starting one

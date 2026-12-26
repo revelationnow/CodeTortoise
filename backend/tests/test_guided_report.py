@@ -29,8 +29,9 @@ from codetortoise.guided.model import (
 from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Place
 from codetortoise.guided.report import render
+from codetortoise.guided.shapes import CodeRow
 from codetortoise.guided.source import Expr
-from codetortoise.guided.view import CodeRow, _kept
+from codetortoise.guided.view import _kept
 
 EVIL = '<script>alert("x")</script><img src=x onerror=alert(1)>'
 VOID = {"meta", "input", "br", "link", "img", "hr"}
@@ -359,7 +360,7 @@ def test_each_changelist_of_a_chapter_is_named_with_what_it_leaves_open():
     said, rows = _left(ClReasons(cl=7, reasons=[bug], questions=[ASK_7]),
                        ClReasons(cl=8, reasons=[elsewhere], questions=[ASK_8]))
     first = "CL 7, not said: what triggered it, or who noticed."
-    second = "CL 8's description gives a reason only for other parts of it."
+    second = "CL 8's description gives a reason only for other changes in it."
     assert said.index(first) < said.index(ASK_7.text) < said.index(second) < said.index("Who asked for two?")
     assert rows == [f"    {first}", f"    {second}"]
     assert "CL 8: no reason given." in _left(ClReasons(cl=7, reasons=[bug]), ClReasons(cl=8))[0]
@@ -371,7 +372,7 @@ def test_each_changelist_of_a_chapter_is_named_with_what_it_leaves_open():
 def test_a_reason_of_other_parts_only_is_told_as_that():
     found = [ClReasons(cl=7, reasons=[HANG.model_copy(update={"parts": ["P9"]})], questions=[ASK_7]), ClReasons(cl=8)]
     said = _flat(_chapter(render(_explained([], found), "t")).text)
-    assert "CL 7's description gives a reason only for other parts of it." in said and "No reason given." not in said
+    assert "CL 7's description gives a reason only for other changes in it." in said and "No reason given." not in said
     found = [ClReasons(cl=7, reasons=[FOUND, LOST_IT]), ClReasons(cl=8)]      # neither says why, in somebody's words
     assert "No reason given." in _flat(_chapter(render(_explained([], found), "t")).text)
 

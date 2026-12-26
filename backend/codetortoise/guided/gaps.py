@@ -33,7 +33,7 @@ def _unsaid(c: ClReasons, parts: set[str], named: bool) -> str:
             whose = f"CL {c.cl}'s" if named else "The"
             return f"{whose} description may give a reason, but it couldn't be confirmed."
         if c.given():
-            return f"CL {c.cl}'s description gives a reason only for other parts of it."
+            return f"CL {c.cl}'s description gives a reason only for other changes in it."
         return "" if c.told_by_owner else f"CL {c.cl}: no reason given."
     if c.unsure or c.told_by_owner:
         return ""

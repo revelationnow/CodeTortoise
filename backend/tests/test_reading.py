@@ -633,6 +633,14 @@ def test_a_changed_function_no_test_calls_or_mentions_is_no_test_touched_only_wh
     assert [(k.kind, k.function, k.text) for k in open_] == [("untested", "send", "No test calls `send`")]
 
 
+def test_a_deleted_function_needs_no_test():
+    """One that the parser only missed in the new version is still there (R13)."""
+    c = _world([_edit("send", "drv/uart.c"), ("gone", "drv/uart.c", ["x;"], None), ("lost", "drv/uart.c", ["x;"], None)])
+    next(f for f in c.dm.functions if f.name == "lost").misread = True
+    open_, _ = _checks(c, _set(["N1", "N2", "N3"]), has_tests=True)
+    assert sorted((k.kind, k.function) for k in open_) == [("untested", "lost"), ("untested", "send")]
+
+
 def test_capped_fan_in_is_a_not_analysed_row():
     c = _world([_edit("send", "drv/uart.c")])
     c.impact.capped = {"send": 90}

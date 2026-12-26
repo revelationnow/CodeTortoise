@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -47,6 +48,20 @@ def make_scenes(asker: Asker, read: GuidedRead, facts: dict[str, ChapterFacts],
             n = asker.ledger.limits.scenes_per_review
             asker.stopped = f"this review has fewer than {CALLS} of its {n} AI calls for scenes left"
         out.append(_of_chapter(asker, facts[b.id], explained[b.id]))
+    return out
+
+
+def stored_scenes(raw: list[Any], rid: int) -> list[ChapterScene]:
+    """The stored scenes of a review's read. One that can't be read costs its chapter the scene, and nothing else."""
+    out = []
+    for n, r in enumerate(raw):
+        try:
+            c = ChapterScene.model_validate(r)
+            if len(c.rows) != len(c.scenes):
+                raise ValueError(f"{len(c.scenes)} scenes with the code of {len(c.rows)}")
+            out.append(c)
+        except ValueError as e:                            # pydantic's is one too
+            log.warning("stored scenes %s of review %s can't be shown: %s", n, rid, e)
     return out
 
 

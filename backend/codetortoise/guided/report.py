@@ -16,8 +16,8 @@ from itertools import groupby
 from codetortoise.guided.model import GuidedRead
 from codetortoise.guided.parts import Side
 from codetortoise.guided.report_page import SCRIPT, STYLE
-from codetortoise.guided.view import (
-    COLORS,
+from codetortoise.guided.shapes import (
+    HIDDEN,
     Ask,
     BatchRow,
     ChangedCode,
@@ -33,12 +33,8 @@ from codetortoise.guided.view import (
     PlaceSet,
     ReadView,
     ReasonRow,
-    asked_of,
-    at_unit,
-    many,
-    view,
-    where,
 )
+from codetortoise.guided.view import COLORS, asked_of, at_unit, many, view, where
 
 LOST = '<p class="s muted">Something was left out here because it couldn\'t be confirmed.</p>'
 FILES = 4                             # files named for a batch; its changes name them all
@@ -46,8 +42,7 @@ AUTHOR = 240                          # characters of an author's first line in 
 WORDS = 140                           # characters of an author's words shown before the rest fold: 3 lines on a phone
 LINES = 3                             # or that many lines of them
 VERDICT = {"copes": "Copes", "ignores": "Ignores it", "side_effect": "Side effect", "unclear": "Unclear"}
-# control characters, those that reorder a line as it is read, invisible ones, and halves of a character
-_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
+_HIDDEN = re.compile(HIDDEN)
 
 
 # ------------------------------------------------------------------ text

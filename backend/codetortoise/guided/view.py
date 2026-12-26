@@ -1,18 +1,12 @@
-"""A guided read as data to draw (spec 2026-12-24-guided-read §5.1, §5.3): the web page and the report (`report.py`) both draw
-this, so what is grouped, highlighted, folded or said to be missing is worked out once, here.
-
-Texts are plain, with code between backticks. They are data, written by an author, a model or a compiler: whoever draws them
-shows them as text. No id of the read is among them, and keys of checks stand in fields of their own (`check`, `checks`). A
-number `n` of a batch is its place in the list, from 1; a number `n` of an effect joins it to the places it reaches."""
+"""A stored guided read turned into data to draw (spec 2026-12-24-guided-read §5.1, §5.3). The web page and the report
+(`report.py`) both draw it, so what is grouped, highlighted, folded or said to be missing is worked out once, here. What the
+data looks like, and what whoever draws it has to do, is in `shapes.py`."""
 from __future__ import annotations
 
 import hashlib
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from codetortoise.guided import model
 from codetortoise.guided.facts import no_test_line
@@ -27,18 +21,44 @@ from codetortoise.guided.model import (
     Connection,
     Dispute,
     GuidedRead,
-    Kind,
-    Passes,
     Question,
     Snippet,
-    Verdict,
 )
 from codetortoise.guided.parts import Run, Side
 from codetortoise.guided.places import MOST_REACHED, Cause, Expr, Place, joins
 from codetortoise.guided.scenes import ChapterScene
+from codetortoise.guided.shapes import (
+    NO_PLACE,
+    About,
+    AlsoRows,
+    Ask,
+    BatchRow,
+    ChangedCode,
+    ChapterView,
+    CheckRow,
+    CitedCode,
+    ClRow,
+    CodeRow,
+    DisputeRow,
+    Effect,
+    FileRow,
+    Fold,
+    GapRow,
+    Group,
+    Hunk,
+    Mark,
+    PlaceRow,
+    PlaceSet,
+    QuestionRow,
+    ReadView,
+    ReasonRow,
+    SceneView,
+    SystemRow,
+    UnknownRow,
+    Untested,
+    Why,
+)
 from codetortoise.reading import KIND_LABEL
-from codetortoise.scenes import check
-from codetortoise.scenes.model import Scene
 
 FAR = 3                               # lines kept each side of a change when a long function is folded
 LONG = 24                             # a changed function of more lines than this has some folded
@@ -53,254 +73,7 @@ ALIKE = 3                             # checks of one kind shown before the rest
 TOLD = 3                              # functions without a test named before the rest fold
 INLINE = 90                           # characters of an expression named in a sentence
 NO_REASON = "No reason given."
-NO_PLACE = "A place not shown"
 COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
-
-
-# ------------------------------------------------------------------ code
-class Mark(BaseModel):
-    """A highlighted expression, or its share of a line. Several may overlap: the shortest is the innermost."""
-    model_config = ConfigDict(populate_by_name=True)
-    from_: int = Field(alias="from")  # in UTF-16 units, as a browser counts; `to` is the one past the last
-    to: int
-    n: int                            # the number of the effect; 0: it has none
-
-
-class CodeRow(BaseModel):
-    """A line of code, with its numbers in the old and the new file; None where that version doesn't have it."""
-    old: int | None
-    new: int | None
-    text: str
-    mark: Literal["", "add", "del", "other"] = ""          # "other": another batch changes it
-    cl: int | None = None             # wrote or removed it; None: unchanged, or not known
-    marks: list[Mark] = Field(default_factory=list)
-
-
-class Fold(BaseModel):
-    """Lines of a long function that may be hidden at first: from row `first` on, up to the one before `last`."""
-    first: int
-    last: int
-    text: str                         # "57 more lines, 30 of them changed"
-
-
-class Effect(BaseModel):
-    n: int                            # 0: it has no number
-    text: str
-
-
-class ChangedCode(BaseModel):
-    """Lines of the batch's own code. Without `rows` the code isn't there, and `missing` tells the effects in words."""
-    path: str = ""
-    label: str = ""                   # the changed functions in it
-    side: Side = "after"              # "before": it is gone now
-    cls: list[int] = Field(default_factory=list)           # that wrote its changed lines
-    others: list[int] = Field(default_factory=list)        # the batches that change its lines marked "other"
-    rows: list[CodeRow] = Field(default_factory=list)
-    folds: list[Fold] = Field(default_factory=list)
-    missing: list[Effect] = Field(default_factory=list)
-
-
-class CitedCode(BaseModel):
-    path: str
-    line: int                         # its first
-    side: Side
-    rows: list[CodeRow]
-
-
-class PlaceRow(BaseModel):
-    """Code that a change reaches."""
-    label: str                        # its function, else its file; NO_PLACE: the read doesn't describe it
-    path: str = ""
-    line: int | None = None
-    changed: bool = False             # the review changes this function too
-    how: str = ""                     # what it does with what it meets: "result not used"
-    via: str = ""                     # the function it gets it through
-    others: list[int] = Field(default_factory=list)
-    numbers: list[int] = Field(default_factory=list)       # of the effects it meets
-    rows: list[CodeRow] = Field(default_factory=list)
-    missing: str = ""                 # its expression in words, where that isn't found in `rows`
-    # of a connection, which a model explained:
-    verdict: Verdict | None = None
-    text: str = ""
-    cut: bool = False                 # the end of the text was left out: it couldn't be confirmed
-    effect: Effect | None = None      # what reaches it; None: the read doesn't describe that
-    checks: list[str] = Field(default_factory=list)
-
-
-class PlaceSet(BaseModel):
-    """Places that meet the same effects."""
-    meets: list[Effect] = Field(default_factory=list)      # the first few; none: not known, or told at each place
-    meets_more: int = 0
-    ruled_out: list[Effect] = Field(default_factory=list)  # what their own arguments rule out
-    ruled_out_more: int = 0
-    places: list[PlaceRow]
-    shown: int                        # how many are seen at once; the rest fold
-
-
-class Group(BaseModel):
-    """Changed code, and beside it the places it reaches."""
-    title: str = ""                   # of the fold it stands in; "": it is open
-    code: list[ChangedCode] = Field(default_factory=list)  # none: it stands in an open group, or isn't known
-    sets: list[PlaceSet]
-
-
-# ------------------------------------------------------------------ texts
-class Ask(BaseModel):
-    text: str
-    ai: bool                          # a model worded it
-
-
-class ReasonRow(BaseModel):
-    kind: Kind
-    told: str                         # the kind, to a reader
-    text: str                         # by a model; "": the quote speaks for itself
-    quote: str
-    cl: int
-    source: Literal["description", "code"]                 # "code": shown apart, as "Inferred from the code"
-
-
-class GapRow(BaseModel):
-    text: str                         # what isn't said; "": only the questions
-    asked: list[Ask]                  # what the creator would be asked
-
-
-class DisputeRow(BaseModel):
-    """The author's words that the code contradicts, as a question to them."""
-    quote: str
-    text: str                         # what the code shows
-    asks: str
-    code: list[CitedCode]
-
-
-class Why(BaseModel):
-    """Why the change exists (§5.6)."""
-    reasons: list[ReasonRow] = Field(default_factory=list)      # a person's words first; those of one kind together
-    disputes: list[DisputeRow] = Field(default_factory=list)
-    open: list[GapRow] = Field(default_factory=list)
-    asked_more: int = 0               # questions past the first few
-
-
-class CheckRow(BaseModel):
-    check: str                        # its key
-    text: str
-    path: str
-    line: int | None
-
-
-class AlsoRows(BaseModel):
-    """The open checks of one kind that no connection or question holds."""
-    label: str
-    rows: list[CheckRow]
-    shown: int
-
-
-class About(BaseModel):
-    name: str
-    path: str
-
-
-class QuestionRow(BaseModel):
-    text: str
-    checks: list[str]                 # none: it rests on no check, and can't be settled
-    about: list[About]                # the functions its checks are at
-
-
-class UnknownRow(BaseModel):
-    text: str
-    checks: list[str]                 # those it stands for; code words these, a model the others
-
-
-class Untested(BaseModel):
-    """The changed functions that no test calls directly."""
-    text: str                         # the first few in a sentence
-    rows: list[CheckRow]
-    shown: int                        # how many of them `text` names
-
-
-# ------------------------------------------------------------------ changes, batches, chapters
-class Hunk(BaseModel):
-    cl: int | None                    # None: not known
-    rows: list[CodeRow]
-
-
-class FileRow(BaseModel):
-    """The lines a batch changes in a file; none: the file has no text to show."""
-    path: str
-    hunks: list[Hunk]
-    also: list[int]                   # the batches that change it too
-
-
-class ClRow(BaseModel):
-    cl: int
-    part: bool                        # some of it is in no batch, or in those of `elsewhere`: "CL 104, part"
-    elsewhere: list[int]
-    author_text: str                  # the author's own words
-
-
-class BatchRow(BaseModel):
-    n: int
-    key: str                          # its chapter's
-    title: str
-    ai: bool                          # a model gave the title
-    changelists: list[ClRow]
-    files: list[str]
-    reach: str
-    why: str                          # "": nobody looked, or the review's owner told it
-
-
-class SystemRow(BaseModel):
-    name: str
-    does: str
-    batches: list[int]
-
-
-class SceneView(BaseModel):
-    scene: Scene
-    rows: list[check.Row]             # its code as a diff
-
-
-class ChapterView(BaseModel):
-    n: int                            # its batch; 0: that isn't listed
-    key: str                          # made from what it says alone: a comment or a tick finds it again in a read made anew
-    title: str
-    ai: bool
-    changelists: list[ClRow]
-    files: list[str]
-    source: Literal["model", "none"]  # "none": "This batch has no explanation"
-    why: Why
-    before: str | None
-    now: str | None
-    lost: list[Literal["before", "now"]]                   # those with something left out: it couldn't be confirmed
-    left_out: list[str]               # what the text was written without
-    rewritten: list[str]
-    numbers: int                      # how many effects have a number
-    groups: list[Group]               # connected code: the open ones, then folded places, those unlike the open ones first
-    also: list[AlsoRows]
-    questions: list[QuestionRow]
-    to_check: list[str]
-    unknown: list[UnknownRow]
-    untested: Untested | None
-    changes: list[FileRow]
-    added: int
-    removed: int
-    loose: list[PlaceSet]             # places the chapter has and lists nowhere
-    gone: int                         # places it lists and doesn't have
-    scene: SceneView | None = None    # the suggested one
-    none_because: str = ""            # why a model drew none
-
-
-class ReadView(BaseModel):
-    headline: str
-    whole: str
-    whole_cut: bool                   # something was left out there: it couldn't be confirmed
-    count: str                        # "Five changelists, in four batches"
-    systems: list[SystemRow]
-    passes: list[Passes]
-    batches: list[BatchRow]
-    chapters: list[ChapterView]       # one for each batch, in their order
-    stray: list[FileRow]              # changed lines of no batch
-    unlisted: list[ChapterView]       # chapters of batches that aren't listed
-    notes: list[str]                  # what went wrong on the way
 
 
 # ------------------------------------------------------------------ words
@@ -361,21 +134,26 @@ def _reach(b: Batch) -> str:
     return "No unchanged function was found that uses it"
 
 
-_ID = re.compile(r"(?<![\w./-])[A-Z]\d+(?![\w/-]|\.\w)")
 _DETAILS = {": left out of the answer: ": ": some of the answer was left out",
             ": problems in the answer used: ": ": some of the answer had problems"}
+_CHAPTER = re.compile(r"chapter (B\d+)(?=:)")           # the start of a note on a chapter's answer
+_UNASKED = re.compile(r"(?<=; no explanation for )(?:B\d+|the opening)(?:, (?:B\d+|the opening))*$")
+_JUDGED = re.compile(r'(reasons: CL \d+, \w+, (?:only its passage is shown|left out): ".*?"): .*', re.S)
 
 
 def _note(text: str, number: dict[str, int]) -> str:
-    """A note on how the read was made, for a reader: batches by their numbers, and nothing from the first other id on, since
-    ids stand in what only whoever works on the read can use."""
-    text = text.replace("the first answer's valid parts stand", "what was right in the first answer stands")
+    """A note on how the read was made, for a reader. Ids stand in known positions alone: a batch's becomes its number, and
+    what a model or a check says in ids is left out. All else, such as a quoted text or why a call failed, stays."""
+    def batch(m: re.Match) -> str:
+        return f"batch {number[m[1]]}" if m[1] in number else "a batch that isn't listed"
     for details, told in _DETAILS.items():
         if details in text:
             text = text.partition(details)[0] + told
-    text = _ID.sub(lambda m: f"batch {number[m[0]]}" if m[0] in number else m[0], text).replace("chapter batch ", "batch ")
-    other = _ID.search(text)
-    return text[:other.start()].rstrip(" :;,(") + " …" if other else text
+    if m := _JUDGED.match(text):
+        text = m[1]
+    text = _CHAPTER.sub(batch, text, count=1) if text.startswith("chapter ") else text
+    text = _UNASKED.sub(lambda m: re.sub(r"(B\d+)", batch, m[0]), text)
+    return text.replace("the first answer's valid parts stand", "what was right in the first answer stands")
 
 
 # ------------------------------------------------------------------ highlights

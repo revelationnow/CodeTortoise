@@ -437,9 +437,6 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
     that `complete` holds for. `lines`: `sequence.file_lines`."""
     rows = _Rows(x, src, batch, runs)
     offered, unknown = checks
-    # a function the change deletes needs no test
-    gone = {i for i, n in x.im.nodes.items() if n.kind == "function" and n.key not in x.fa}
-    unknown = [k for k in unknown if k.kind != "untested" or k.node not in gone]
     open_keys = {k.key for k in (*offered, *unknown)}
     code, whole, extra = _code(rows)
     around, fuller, more = _round(rows, places, whole)

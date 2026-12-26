@@ -14,10 +14,12 @@ from test_scene_ideas import idea
 
 from codetortoise import linediff
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
+from codetortoise.guided.making import after_restart, state_of
 from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Run
 from codetortoise.guided.scenes import ChapterScene
-from codetortoise.guided.view import NO_REASON, ReadView, view
+from codetortoise.guided.shapes import ReadView
+from codetortoise.guided.view import NO_REASON, view
 from codetortoise.llm.client import LlmError
 from codetortoise.scenes.model import Scene
 
@@ -48,7 +50,8 @@ def _texts(x, under=""):
         yield under, x
     elif isinstance(x, dict):
         for k, v in x.items():
-            if k not in HELD | {"rows", "scene"} or k == "rows" and v and "mark" not in v[0]:
+            named = k == "title" and "changelists" in x         # by a model or an author; a fold's title is ours
+            if k not in HELD | {"rows", "scene"} and not named or k == "rows" and v and "mark" not in v[0]:
                 yield from _texts(v, k)
     elif isinstance(x, list):
         for v in x:
@@ -110,6 +113,14 @@ def test_every_open_check_is_shown_and_no_confirm_check(open_, answer):  # noqa:
     svc.store.put_findings(1, [*found, twin])
     reading = svc.store.get_blob(1, "reading")
     reading["checks"].append({**unjudged, "key": "confirm|judged", "finding": "F99"})        # a model judged this one Confirm
+    gone = {**unjudged, "kind": "untested", "finding": None, "node": "N404", "function": "gone"}      # as stored before R13
+    impact = svc.store.get_blob(1, "impact")
+    impact["nodes"]["N404"] = {"id": "N404", "key": "c:@F@gone", "label": "gone", "status": "removed"}
+    svc.store.put_blob(1, "impact", impact)
+    tests = [gone | {"key": f"untested|driver/uart.c|{name}|{name}", "text": f"No test calls `{name}`", "node": node}
+             for name, node in (("gone", "N404"), ("uart_send", unjudged["node"]))]
+    reading["checks"] += tests
+    checks += tests
     svc.store.put_blob(1, "reading", reading)
     v = _of(built(svc))
     of_places = {k for ch in v.chapters for p in _places(ch) for k in p.checks}
@@ -117,6 +128,7 @@ def test_every_open_check_is_shown_and_no_confirm_check(open_, answer):  # noqa:
     alone = [r.check for ch in v.chapters for a in ch.also for r in a.rows]
     alone += [k for ch in v.chapters for u in ch.unknown for k in u.checks]
     alone += [r.check for ch in v.chapters if ch.untested for r in ch.untested.rows]
+    assert v.chapters[0].untested.text == "No test calls these directly: `gone`, `uart_send`."
     assert len(alone) == len(set(alone)) and not set(alone) & (of_places | of_questions)
     assert {*alone, *of_places, *of_questions} == {k["key"] for k in checks} and "confirm|judged" not in v.model_dump_json()
     assert bool(of_places) == bool(of_questions) == (answer is read_answer)
@@ -261,8 +273,7 @@ def test_the_demos_texts_hold_no_id(demo):
 def _plain(v):
     for field, text in _texts(v.model_dump()):
         assert not re.search(r"\b[A-Z]\d+\b", text), (field, text)
-        if field not in ("title", "part") and "reason only for other parts" not in text:
-            assert not re.search(r"\b(threads?|stor(y|ies)|pieces?|flows?|parts?)\b", text, re.I), (field, text)
+        assert not re.search(r"\b(threads?|stor(y|ies)|pieces?|flows?|parts?)\b", text, re.I), (field, text)
 
 
 @pytest.mark.parametrize("note, told", [
@@ -273,7 +284,10 @@ def _plain(v):
     ("chapter B1: asked again: unreachable; the first answer's valid parts stand",
      "batch 1: asked again: unreachable; what was right in the first answer stands"),
     ("no calls left; no explanation for B1, B2, the opening", "no calls left; no explanation for batch 1, batch 2, the opening"),
-    ('reasons: CL 7, trigger, left out: "x": R4 says nothing of it', 'reasons: CL 7, trigger, left out: "x" …'),
+    ('reasons: CL 7, trigger, left out: "fixes B2 stepping": R4 says nothing of it',
+     'reasons: CL 7, trigger, left out: "fixes B2 stepping"'),
+    ("chapter B1: H100 driver timeout on B2; it has no explanation", "batch 1: H100 driver timeout on B2; it has no explanation"),
+    ("chapter B9: unreachable; it has no explanation", "a batch that isn't listed: unreachable; it has no explanation"),
     ("these files may have changed: src/B1.c, B2.h", "these files may have changed: src/B1.c, B2.h")])
 def test_a_note_is_told_without_ids(note, told):
     v = _of(_read(notes=[note]))
@@ -342,6 +356,54 @@ def test_the_read_is_served_whenever_there_is_one(open_):  # noqa: F811
     assert c.get("/api/reviews/1/guided").json()["chapters"][0]["scene"]["scene"]["name"] == "One"
     svc.store.put_blob(1, "mode", "changes")
     assert c.get("/api/reviews/1/guided").status_code == 404
+
+
+def _client(svc, user="reader"):
+    c = TestClient(make_app(svc, Inline(svc)))
+    assert c.post("/api/login", json={"user": user, "password": "x"}).status_code == 200
+    return c
+
+
+def test_a_scene_that_cannot_be_read_costs_only_itself(open_, caplog):  # noqa: F811
+    svc = open_()
+    built(svc)
+    good = _scene("B2").model_dump(mode="json")
+    unknown, short = _scene("B1").model_dump(mode="json"), _scene("B3").model_dump(mode="json")
+    unknown["scenes"][0]["layout"]["kind"] = "spiral"
+    short["rows"] = []
+    svc.store.put_blob(1, SCENES, [unknown, good, short, None])
+    got = _client(svc).get("/api/reviews/1/guided")
+    assert got.status_code == 200
+    assert [ch["scene"] and ch["scene"]["scene"]["name"] for ch in got.json()["chapters"]] == [None, "One", None, None]
+    assert sum("scenes" in r.getMessage() and "review 1" in r.getMessage() for r in caplog.records) == 3
+    assert _client(svc, "owner").post("/api/reviews/1/guided").status_code == 202              # nor does it stand in a retry's way
+
+
+@pytest.mark.parametrize("broken", [{"version": 99}, {"version": 0}, {"batches": "none"}])
+@pytest.mark.parametrize("state", ["ready", "failed", None])
+def test_a_read_this_code_cannot_show_is_an_old_one(open_, broken, state):  # noqa: F811
+    svc = open_()
+    raw = built(svc).model_dump(mode="json")
+    if state:
+        svc.store.put_blob(1, STATE, {"state": state, "why": "no answer" if state == "failed" else "", "scenes": "ready"})
+    c = _client(svc, "owner")
+    assert c.get("/api/reviews/1").json()["guided"]["read"] is True
+    svc.store.put_blob(1, BLOB, raw | broken)
+    told = c.get("/api/reviews/1").json()["guided"]
+    assert (told["read"], told["scenes"], told["state"]) == (False, "none", "failed" if state == "failed" else "old")
+    got = c.get("/api/reviews/1/guided")
+    assert got.status_code == 404 and got.json()["detail"] == "this review has no explanation that can be shown"
+    assert c.post("/api/reviews/1/guided").status_code == 202
+    assert c.get("/api/reviews/1/guided").status_code == 200 and c.get("/api/reviews/1").json()["guided"]["read"] is True
+
+
+def test_a_retry_that_fails_over_an_old_read_says_why(open_):  # noqa: F811
+    svc = open_()
+    raw = built(svc).model_dump(mode="json")
+    svc.store.put_blob(1, BLOB, raw | {"version": 99})
+    after_restart(svc.store, [1])
+    s = state_of(svc, 1)
+    assert (s.state, s.read) == ("failed", False) and "interrupted by a restart" in s.why
 
 
 def test_a_batch_of_many_changelists_names_the_batches_of_the_rest():

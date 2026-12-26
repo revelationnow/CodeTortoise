@@ -886,8 +886,8 @@ def test_functions_without_a_test_are_listed_once(tmp_path):
                     text=f"No test calls `{s.x.label(n)}`") for n in sorted(s.x.changed, key=s.x.label)]
     f = _facts(s, Sources(s.x, _on_disk), [p.id for p in s.parts], Reading(checks=checks), [])
     ch = plain_chapter(f)
-    assert len(checks) == 5 and [a.text for a in ch.untested] == ["`f0`", "`f1`", "`f2`", "`f3`"] and ch.unknown == []
-    assert "No test calls these directly: `f0`, `f1`, `f2` and 1 more." in prompt(f).text
+    assert len(checks) == 5 and [a.text for a in ch.untested] == ["`f0`", "`f1`", "`f2`", "`f3`", "`f4`"] and ch.unknown == []
+    assert "No test calls these directly: `f0`, `f1`, `f2` and 2 more." in prompt(f).text
     assert no_test_line(["`f`"]) == "No test calls `f` directly."
 
 

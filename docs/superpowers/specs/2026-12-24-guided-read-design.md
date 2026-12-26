@@ -167,7 +167,7 @@ itself: "Not said: what triggered it, or who noticed.", then what the creator wo
 to be unsaid. A trigger for some of those parts leaves "what triggered the rest of it", and "who noticed" isn't missing
 when a confirmed passage of any kind names them. With several changelists, each has its own line that names it. A
 chapter without any reason from a person's words says "No reason given."; a line can also say that a description gives
-one only for other parts, or that it may give one that couldn't be confirmed. The list of what the creator would be
+one only for other changes in it, or that it may give one that couldn't be confirmed. The list of what the creator would be
 asked marks a reason that is "for part of the change" only. Later a chapter has an "Ask the author" button there, which
 opens a comment.
 
