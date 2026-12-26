@@ -427,6 +427,9 @@ def facts_of(git: Git, c: Commit) -> ChapterFacts:
 _COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*")|//[^\n]*|/\*.*?\*/', re.S)
 
 
+_KEYWORDS = {"return", "else", "do", "case", "throw", "co_return", "co_await", "co_yield", "not", "and", "or"}
+
+
 def _called(files: list[_File], f: _File, caller: FuncDef, call: CallSite) -> tuple[_File, FuncDef] | None:
     """The function of these files, as they are now, that a call means. None when that isn't sure: a neighbour that is missing
     does less harm than a false one, which the model is given as a fact."""
@@ -451,6 +454,7 @@ def _called(files: list[_File], f: _File, caller: FuncDef, call: CallSite) -> tu
             return None
         if m := re.search(r"((?:\w+\s*::\s*)*\w+)?\s*::$", text):
             of = re.sub(r"\s", "", m[1] or "")
+            of = "" if of in _KEYWORDS else of             # `return ::name()`: of the outermost scope
             fits = [(g, d) for g, d in all_ if _scope(d.qualname) == of or of and _scope(d.qualname).endswith(f"::{of}")]
         elif re.search(r"(?:\.|->)$", text) and not re.search(r"\bthis\s*->$", text):
             return None                                    # on an object, whose class only a compiler knows

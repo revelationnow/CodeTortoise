@@ -2,7 +2,7 @@
  * this turns them into positions on a stage 400 wide and as high as it needs. A plan gives each thing, for as long as it
  * rests in a slot, room of its own there: two that rest in one slot at the same time stand under or beside each other, and
  * neither moves when the other comes or goes. So nothing at rest covers anything else. Words wrap and are never shortened;
- * they are torn only where nothing else helps, which backend scenes/check.py refuses. */
+ * they are torn only where nothing else helps, which backend scenes/room.py refuses. */
 import { type Act, at, type Layout, length, type Look, moves, NEAR, type Shown, type Slot, type Thing, upTo } from "./scene";
 import { fit, type Fit, LINE, whole } from "./words";
 
@@ -264,7 +264,7 @@ function stack(cast: Cast, cells: Cell[], x: (col: number) => number, empty: num
 
 /** Where the columns stand: spread evenly as far as the things in them allow. `rows` holds, for each row, its columns with
  * how wide each is; `joined` pairs of columns in a row that a link joins. Null when they don't fit side by side. The last
- * resort (`tight`) is what backend scenes/check.py reckons with. */
+ * resort (`tight`) is what backend scenes/room.py reckons with. */
 function columns(rows: Map<number, number>[], tight: boolean, pitch: number, joined: (row: number, a: number, b: number) => boolean = () => false): ((col: number) => number) | null {
   const [edge, gap] = tight ? [EDGE, GAP] : [12, 8];
   const used = rows.flatMap((r) => [...r.keys()]), first = Math.min(...used), n = Math.max(...used) - first + 1;

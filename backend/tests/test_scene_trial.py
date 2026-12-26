@@ -229,6 +229,14 @@ def test_what_a_call_is_on_may_stand_on_the_line_before(repo, call, own):
     assert neighbours(repo, code(1), code(2)) == ["Log::Own, is called by Log::Go"] * own
 
 
+@pytest.mark.parametrize("call", ["return ::Own();", "if (n) n++; else ::Own();", "return n + ::Own();"])
+def test_a_call_from_the_outermost_scope_makes_a_neighbour(repo, call):
+    def code(n):
+        return (f"int Log::Go(int n) {{\n  n += {n};\n  {call}\n}}\n\n"
+                "int Log::Own() {\n  return 2;\n}\n\nint Own() {\n  return 3;\n}\n")
+    assert neighbours(repo, code(1), code(2)) == ["Own, is called by Log::Go"]
+
+
 def test_a_name_with_several_owners_makes_no_neighbour(repo):
     def code(n):
         return (f"int New::Go() {{\n  Reset();\n  Old::Go();\n  Twice();\n  return {n};\n}}\n\n"
@@ -590,8 +598,9 @@ def test_an_answer_belongs_to_the_scenes_that_were_shown(lab):
     assert now[0] != first[0] and now[1] == first[1]
 
 
-def test_the_page_says_what_was_checked_and_what_was_not():
-    said = " ".join(trial.ABOUT)
+def test_the_page_says_what_was_checked_and_what_was_not(lab):
+    lab(scripted()[0])
+    said = " ".join(lab.data()["about"])
     assert "second AI call checked each scene against the code" in said and "usual analysis" in said
     assert "no checks" not in said
 

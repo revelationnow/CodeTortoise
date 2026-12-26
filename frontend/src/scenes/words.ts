@@ -1,6 +1,6 @@
 /** How much room words take on a scene's stage, and where they break. Layouts are worked out without a browser, so a
  * width here is reckoned from the letters of common system fonts; the page squeezes a line that its own font makes wider.
- * backend scenes/check.py reckons with the same table (a test compares the two), to refuse words that must be torn. */
+ * backend scenes/room.py reckons with the same table (a test compares the two), to refuse words that must be torn. */
 
 /** Words broken into lines, in pixels of the 400 wide stage. `torn`: a word was broken where it has no joint. */
 export interface Fit { lines: string[]; size: number; w: number; h: number; torn: boolean }

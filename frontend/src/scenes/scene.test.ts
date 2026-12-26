@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { type Act, at, length, outdented, running, type Scene, starts, upTo, values } from "./scene";
+import { type Act, at, length, outdented, type Row, running, type Scene, shownCode, starts, upTo, values, whereOf } from "./scene";
 import type { Sample } from "./samples";
 
 const samples = Object.entries(import.meta.glob<Sample>("./samples/*.json", { eager: true, import: "default" }))
@@ -107,3 +107,20 @@ describe("the indentation all rows share is left out", () => {
   ];
   test.each(cases)("%s", (_, rows, shown) => expect(outdented(rows)).toEqual(shown));
 });
+
+test("excerpts of one file keep how deep they stand in it, and a tab is as wide in all of them", () => {
+  const row = (excerpt: number, text: string): Row => ({ excerpt, old: null, new: 1, text });
+  const code = ["a.c", "b.c", "a.c"].map((path) => ({ path, old: null, new: [1, 1] as [number, number] }));
+  const rows = [row(0, "\tif (one)"), row(1, "\t\tother();"), row(2, "\t\tinner();"), row(2, "")];
+  expect(shownCode(code, rows).map((e) => e.map((r) => r.text))).toEqual([["if (one)"], ["other();"], ["    inner();", ""]]);
+  rows[0].text = "    if (one)";                    // four spaces beside the other box's tabs
+  rows[2].text = "\tinner();";
+  const shown = shownCode(code, rows);
+  expect(shown.map((e) => e.map((r) => r.text))).toEqual([["if (one)"], ["other();"], ["    inner();", ""]]);
+  expect(shown[0][0]).toEqual({ ...rows[0], text: "if (one)" });
+});
+
+test.each<[string, [number, number] | null, [number, number] | null]>([
+  ["Line 5", [5, 5], [5, 5]], ["Lines 5 to 7", [5, 7], [5, 7]], ["Line 5 before, lines 6 to 7 now", [5, 5], [6, 7]],
+  ["Lines 5 to 7 before", [5, 7], null], ["Line 9 now", null, [9, 9]],
+])("where an excerpt stands is said: %s", (said, old, now) => expect(whereOf({ path: "a.c", old, new: now })).toBe(said));

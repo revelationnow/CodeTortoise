@@ -58,8 +58,7 @@ test.each(samples)("nothing at rest covers anything else, and nothing leaves the
   for (const act of actsOf(s)) expect(look(s.layout, [act])).toEqual([]);
 });
 
-test.each(samples)("both acts share one stage, so that what stays stands still: %s", (_, s) => {
-  if (s.layout.kind !== "places") return;
+test.each(samples.filter(([, s]) => s.layout.kind === "places"))("both acts share one stage, so that what stays stands still: %s", (_, s) => {
   const plan = planOf(s.layout, actsOf(s));
   const areas = (act: Act) => place(s.layout, act, at(act, 0), 0, plan).filter((x) => x.type === "area");
   expect(areas(s.before!)).toEqual(areas(s.now));
@@ -146,8 +145,10 @@ function dice(seed: number) {
   return (n: number) => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor((s / 2147483648) * n); };
 }
 
-test("no made scene is drawn with one thing on another", () => {
-  for (let seed = 1; seed <= 80; seed++) {
+const TENS = Array.from({ length: 8 }, (_, i) => [10 * i + 1, 10 * i + 10]);          // so that no test takes long on a busy machine
+
+test.each(TENS)("no made scene is drawn with one thing on another: seeds %i to %i", (first, last) => {
+  for (let seed = first; seed <= last; seed++) {
     const roll = dice(seed * 7919), kind = (["lanes", "graph", "places", "grid"] as const)[seed % 4], cells = 1 + roll(100);
     const layout: Layout = { kind, slots: kind === "lanes" || kind === "places" ? slots(1 + roll(8), "Some slot ") : [], cells, panel: roll(2) ? "Panel" : "" };
     const slot = () => layout.panel && !roll(6) ? "panel" : kind === "graph" ? `${roll(8)},${roll(5)}` : kind === "grid" ? `${roll(cells)}` : `s${roll(layout.slots!.length)}`;
@@ -204,9 +205,12 @@ test.each<[string, Layout, Thing[], string[]]>([
 });
 
 test("a growing bar is named from the moment it appears", () => {
-  for (const [name, s] of samples) for (const act of actsOf(s)) for (let t = 0; t <= length(act); t += 0.1) {
-    const shapes = place(s.layout, act, at(act, t), t), drawn = words(shapes);
-    for (const b of shapes) if (b.type === "thing" && b.kind === "bar") expect(drawn, `${name}, ${t}`).toContain(at(act, t).get(b.id)!.label.replace(/\s/g, ""));
+  for (const [name, s] of samples) for (const act of actsOf(s)) {
+    const plan = planOf(s.layout, [act]);
+    for (let t = 0; t <= length(act); t += 0.1) {
+      const shapes = place(s.layout, act, at(act, t), t, plan), drawn = words(shapes);
+      for (const b of shapes) if (b.type === "thing" && b.kind === "bar") expect(drawn, `${name}, ${t}`).toContain(at(act, t).get(b.id)!.label.replace(/\s/g, ""));
+    }
   }
   const shapes = place(samples.find(([n]) => n === "radio-lanes")![1].layout, samples.find(([n]) => n === "radio-lanes")![1].before!, at(samples.find(([n]) => n === "radio-lanes")![1].before!, 1), 1);
   expect(shapes.filter((x) => x.type === "words" && x.text?.lines[0] === "data")).toHaveLength(2);

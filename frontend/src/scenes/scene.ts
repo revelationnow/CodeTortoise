@@ -20,8 +20,9 @@ export interface Row { excerpt: number; old: number | null; new: number | null; 
 
 /** Rows of code without the indentation they all share, so that a narrow page has room for the code. Tabs and spaces are
  * measured alike, and blank rows have no say. Only for showing: a scene's lines and checks go by the rows as they are.
- * A tab is four wide, as in scenes.css. Where four spaces stand beside tabs a tab was meant to be eight: at four, what is
- * inside a loop would stand level with it. */
+ * How wide a tab was meant to be is a guess: eight where four spaces stand beside tabs, since at four what is inside a loop
+ * could stand level with it, or else four, as in scenes.css. Give it all the rows of a file together, so that one guess and
+ * one edge hold for the file. */
 export function outdented(texts: string[]): string[] {
   const code = texts.filter((text) => text.trim()), tab = code.some((text) => /^\s* {4}/.test(text)) ? 8 : 4;
   const all = texts.map((text) => {
@@ -32,6 +33,31 @@ export function outdented(texts: string[]): string[] {
   });
   const shared = Math.min(...all.filter((r) => r.rest).map((r) => r.wide));
   return all.map(({ rest, wide }) => rest && " ".repeat(wide - shared) + rest);
+}
+
+/** The rows of each excerpt as they are shown: how deep one stands beside another of the same file can be seen. */
+export function shownCode(code: Excerpt[], rows: Row[]): Row[][] {
+  const texts = new Map<Row, string>();
+  for (const path of new Set(code.map((e) => e.path))) {
+    const own = rows.filter((r) => code[r.excerpt].path === path);
+    outdented(own.map((r) => r.text)).forEach((text, i) => texts.set(own[i], text));
+  }
+  return code.map((_, n) => rows.filter((r) => r.excerpt === n).map((r) => ({ ...r, text: texts.get(r)! })));
+}
+
+const linesOf = ([a, b]: [number, number]) => (a === b ? `line ${a}` : `lines ${a} to ${b}`);
+
+/** Where in its file an excerpt stands: said once if it is the same before and now. */
+export function whereOf({ old, new: now }: Excerpt): string {
+  const said = old && now && `${old}` === `${now}` ? linesOf(now)
+    : [old && `${linesOf(old)} before`, now && `${linesOf(now)} now`].filter(Boolean).join(", ");
+  return said[0].toUpperCase() + said.slice(1);
+}
+
+/** Whether an excerpt goes on right where another of its file ends. */
+export function goesOn(from: Excerpt, to: Excerpt): boolean {
+  const follows = (side: "old" | "new") => (from[side] && to[side] ? to[side][0] === from[side][1] + 1 : null);
+  return follows("new") !== false && follows("old") !== false && (follows("new") ?? follows("old") ?? false);
 }
 
 export const SOURCE: Record<Source, string> =

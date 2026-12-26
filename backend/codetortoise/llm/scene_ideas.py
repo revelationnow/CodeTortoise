@@ -215,7 +215,7 @@ def propose(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LI
 
 def mend(asker: Asker, facts: ChapterFacts, faulty: Sequence[Idea], limit: int = LIMIT) -> tuple[list[Idea], list[str]]:
     """Those of the ideas that came back right, by what code can check, and notes on the others. All are asked for in one call,
-    each with its `faults`. Never raises."""
+    each with its `faults`. Never raises. For a use without the second look, as `suggest` is."""
     return _again(asker, facts, faulty, "", limit) if faulty else ([], [])
 
 
@@ -268,7 +268,8 @@ def without_twins(first: Proposal, right: Sequence[Idea], mended: Sequence[Idea]
 
 
 def suggest(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LIMIT) -> Ideas:
-    """The scenes for a chapter that code finds nothing wrong with. Two calls at most. Never raises."""
+    """The scenes for a chapter that code finds nothing wrong with. Two calls at most. Never raises.
+    Nothing calls it yet: it is for the reviews' scenes to come (spec 2026-12-25-animated-scenes §9, step 4)."""
     first = propose(asker, facts, chapter, limit)
     mended, notes = mend(asker, facts, first.faulty, limit)
     mended, twins = without_twins(first, first.right, mended, f"scenes of {facts.batch.id}")

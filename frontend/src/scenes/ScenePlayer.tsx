@@ -1,11 +1,11 @@
 /** The one player for animated scenes (spec 2026-12-25-animated-scenes §3, §6). Everything it shows is worked out from the
  * scene and the moment (scene.ts, layout.ts); all text of a scene is put on the page as text. Its styles are in
  * scenes.css, which whoever shows a player has to load. */
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { load, save } from "../board/prefs";
 import { place, planOf, type Plan, type Shape } from "./layout";
 import { LINE, reckon } from "./words";
-import { type Act, at, type Layout, length, NEAR, outdented, type Row, running, runs, type Scene, SOURCE, starts, stepAt, upTo, values } from "./scene";
+import { type Act, at, goesOn, type Layout, length, NEAR, type Row, running, runs, type Scene, shownCode, SOURCE, starts, stepAt, upTo, values, whereOf } from "./scene";
 
 export type Side = "before" | "now";
 type View = Side | "both";
@@ -275,6 +275,8 @@ function pairs(rows: Row[]): Pair[] {
   return out;
 }
 
+const depth = (text: string) => text.length - text.trimStart().length;
+
 function Code({ scene, rows, shown, both, toLine }: { scene: Scene; rows: Row[]; shown: Told[]; both: boolean; toLine: (row: Row, side?: Side) => void }) {
   const [split, setSplit] = useState(() => load<unknown>(HOW, "stacked") === "split");
   const choose = (on: boolean) => { save(HOW, on ? "split" : "stacked"); setSplit(on); };
@@ -283,10 +285,12 @@ function Code({ scene, rows, shown, both, toLine }: { scene: Scene; rows: Row[];
   const ever = useMemo(() => new Set((["before", "now"] as const).flatMap((side) =>
     scene[side] ? runs(scene[side]).map((r) => `${side} ${r.excerpt ?? 0} ${r.line}`) : [])), [scene]);
 
-  const excerpts = useMemo(() => scene.code.map((_, n) => {
-    const own = rows.filter((r) => r.excerpt === n), texts = outdented(own.map((r) => r.text));
-    return own.map((r, i) => ({ ...r, text: texts[i] }));
-  }), [scene, rows]);
+  const excerpts = useMemo(() => shownCode(scene.code, rows), [scene, rows]);
+  const deepest = useMemo(() => {                // how deep each file goes: a narrow box draws all of its depths closer together
+    const all = new Map<string, number>();
+    scene.code.forEach(({ path }, n) => all.set(path, Math.max(all.get(path) ?? 1, ...excerpts[n].map((r) => depth(r.text)))));
+    return all;
+  }, [scene, excerpts]);
 
   const line = (row: Row | undefined, key: string, side?: Side) => {
     if (!row) return <span className="sc-line sc-gap" key={key} />;
@@ -299,7 +303,8 @@ function Code({ scene, rows, shown, both, toLine }: { scene: Scene; rows: Row[];
     }).filter(Boolean).join("; ");
     const off = !both && (side ? side !== shown[0].side : number(shown[0].side) === null);
     const cls = ["sc-line", row.old === null && "sc-added", row.new === null && "sc-removed", on.length && "sc-on", off && "sc-off"].filter(Boolean).join(" ");
-    const words = <><i>{row.old === null ? "+" : row.new === null ? "-" : " "}</i><code>{row.text || " "}</code>{who && <b>{who}</b>}</>;
+    const deep = depth(row.text), room = { "--sc-deep": deep, "--sc-deepest": deepest.get(scene.code[row.excerpt].path) } as CSSProperties;
+    const words = <><i>{row.old === null ? "+" : row.new === null ? "-" : " "}</i><code>{deep > 0 && <span style={room}>{row.text.slice(0, deep)}</span>}<span>{row.text.slice(deep) || " "}</span></code>{who && <b>{who}</b>}</>;
     return (side ? [side] : (["before", "now"] as const)).some((s) => number(s) !== null && ever.has(`${s} ${row.excerpt} ${number(s)}`))
       ? <button type="button" key={key} className={cls} aria-current={on.length ? "true" : undefined} onClick={() => toLine(row, side)}>{words}</button>
       : <span key={key} className={cls}>{words}</span>;
@@ -312,11 +317,13 @@ function Code({ scene, rows, shown, both, toLine }: { scene: Scene; rows: Row[];
         <button type="button" aria-pressed={!split} onClick={() => choose(false)}>Stacked</button>
         <button type="button" aria-pressed={split} onClick={() => choose(true)}>Side by side</button>
       </span>
-      {scene.code.map(({ path }, n) => {
-        const own = excerpts[n];
+      {scene.code.map((e, n) => {
+        const own = excerpts[n], last = scene.code[n - 1], same = e.path === last?.path;
         return (
           <div key={n}>
-            {path !== scene.code[n - 1]?.path && <h3>{path}</h3>}
+            {!same && <h3>{e.path}</h3>}
+            {same && !goesOn(last, e) && <span className="sc-between" aria-hidden="true">⋮</span>}
+            <p className="sc-where">{whereOf(e)}</p>
             {split
               ? <div className="sc-lines sc-split"><b>Before</b><b>Now</b>{pairs(own).flatMap((p, i) => [line(p.before, `${i}b`, "before"), line(p.now, `${i}n`, "now")])}</div>
               : <div className="sc-lines">{own.map((r, i) => line(r, `${i}`))}</div>}

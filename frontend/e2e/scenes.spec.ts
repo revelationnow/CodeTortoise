@@ -443,6 +443,45 @@ test("code stands at the edge, its tabs four wide, stacked and side by side", as
   }
 });
 
+for (const width of WIDTHS) test(`code that wraps keeps how deep it stands at ${width}`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const d = drawing(read("rebase-graph")), texts = ["if (a)", "\tb();", "\t\t\t\t\ta_name_too_long_for_the_room_that_is_left_beside_it();", "\t\t\t\t\tc();"];
+  d.scene.code = texts.map((_, n) => ({ path: "a.c", old: [9 * n + 1, 9 * n + 1], new: [9 * n + 1, 9 * n + 1] }));
+  await show(page, info, [{ ...d, rows: texts.map((text, n) => ({ excerpt: n, old: 9 * n + 1, new: 9 * n + 1, text })) }]);
+  for (const how of ["Stacked", "Side by side"]) {
+    await press(page.locator("article"), how);
+    // where the first letter of each line stands, from the left of its row and from the top
+    const first = await page.locator(".sc-lines").evaluateAll((boxes) => boxes.map((box) => {
+      const row = box.querySelector(".sc-line")!, all = document.createTreeWalker(row.querySelector("code")!, NodeFilter.SHOW_TEXT), range = document.createRange();
+      while (all.nextNode() && !all.currentNode.textContent!.trim());
+      const at = all.currentNode.textContent!.search(/\S/);
+      range.setStart(all.currentNode, at); range.setEnd(all.currentNode, at + 1);
+      const a = range.getBoundingClientRect(), b = row.getBoundingClientRect();
+      return { x: a.left - b.left, y: a.top - b.top };
+    }));
+    expect(first[1].x, how).toBeGreaterThan(first[0].x + 4);
+    expect(first[2].x, how).toBeGreaterThan(first[1].x + 16);
+    expect(first[3].x, how).toBeCloseTo(first[2].x, 0);
+    for (const f of first) expect(f.y, how).toBeLessThan(8);                // on the row's first line
+  }
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
+for (const width of WIDTHS) test(`two excerpts of one file don't read as adjoining lines at ${width}`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const d = drawing(read("rebase-graph")), row = (excerpt: number, old: number | null, now: number, text: string): Row => ({ excerpt, old, new: now, text });
+  d.scene.code = [{ path: "a.c", old: [5, 5], new: [5, 5] }, { path: "a.c", old: null, new: [9, 10] }, { path: "a.c", old: [9, 9], new: [11, 11] }, { path: "b.c", old: [1, 1], new: [2, 2] }];
+  await show(page, info, [{ ...d, rows: [row(0, 5, 5, "\tif (a)"), row(1, null, 9, "\t\tb();"), row(1, null, 10, "\t\tc();"), row(2, 9, 11, "\t}"), row(3, 1, 2, "\t\t\td();")] }]);
+  for (const how of ["Stacked", "Side by side"]) {
+    await press(page.locator("article"), how);
+    expect((await page.locator(".sc-line code").allTextContents()).filter((t, n, all) => t !== all[n - 1]), how).toEqual(["if (a)", "    b();", "    c();", "}", "d();"]);
+    await expect(page.locator(".sc-where")).toHaveText(["Line 5", "Lines 9 to 10 now", "Line 9 before, line 11 now", "Line 1 before, line 2 now"]);
+    await expect(page.locator(".sc-code h3")).toHaveText(["a.c", "b.c"]);
+    await expect(page.locator(".sc-between")).toHaveCount(1);            // none where the lines do adjoin, nor between files
+  }
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
 test("the first real paragraph of a message is in sight, and code in it is code", async ({ page }, info) => {
   const data = trial();
   Object.assign(data.items[0], { message: ["Summary: Pull Request resolved: https://example.com/1", `The lift ${"went on and on ".repeat(60)}`, { code: "int a;\n\nint b;" }, "The end."] });

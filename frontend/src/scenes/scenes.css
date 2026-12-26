@@ -69,12 +69,18 @@
 .sc-scene .sc-reading p { margin: 0 0 8px; font-size: 14px; color: var(--muted); } .sc-scene h3 { margin: 12px 0 2px; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .sc-scene .sc-code .sc-choice button { padding: 6px 12px; min-height: 36px; font-size: 14px; }
 
-.sc-scene .sc-lines { margin: 6px 0 12px; padding: 8px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.sc-scene .sc-reading .sc-where { margin: 4px 0; font-size: 13px; }
+.sc-scene .sc-between { display: block; margin: 0 0 0 13px; font: 700 18px/1 var(--mono); color: var(--muted); }
+.sc-scene .sc-lines { margin: 4px 0 10px; padding: 8px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; container-type: inline-size; }
 .sc-scene .sc-line { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 0; margin: 0; padding: 0 12px 0 8px; border: 0;
   border-left: 4px solid transparent; border-radius: 0; background: none; color: var(--ink); font: 13px/1.65 var(--mono); text-align: left; }
 .sc-scene button.sc-line:focus-visible { outline-offset: -3px; }
 .sc-scene .sc-line i { flex: none; width: 1ch; font-style: normal; white-space: pre; }
-.sc-scene .sc-line code { flex: 1 1 auto; min-width: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.sc-scene .sc-line code { display: flex; flex: 1 1 auto; min-width: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.sc-scene .sc-line code > span { min-width: 0; }
+/* what stands before the code: where it would take too much of the box, every depth of the file is drawn as much narrower */
+.sc-scene .sc-line code > span[style] { flex: 0 0 min(var(--sc-deep) * 1ch, var(--sc-deep) / var(--sc-deepest) * var(--sc-most, 36cqi)); overflow: hidden; white-space: pre; }
+.sc-scene .sc-split { --sc-most: 16cqi; }
 .sc-scene .sc-line b { flex: none; max-width: 45%; font: 600 12px/1.8 var(--sans); overflow-wrap: anywhere; }
 .sc-scene .sc-added { background: var(--add-bg); } .sc-scene .sc-removed { background: var(--del-bg); } .sc-scene .sc-off { opacity: .45; }
 .sc-scene .sc-line.sc-on { background: var(--sc-on); border-left-color: var(--sc-hot); color: var(--sc-on-ink); }
