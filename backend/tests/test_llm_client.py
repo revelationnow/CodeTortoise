@@ -472,10 +472,22 @@ def test_once_an_invalid_reply_is_not_repaired_and_keeps_its_text():
     assert len(sent) == 1 and e.value.text == "not json"
 
 
-def test_once_a_reply_that_takes_too_long_is_not_asked_for_again():
+@pytest.mark.parametrize(("lost", "says"), [
+    (httpx.ReadTimeout, "no reply in time"), (httpx.ReadError, "connection was lost"),
+    (httpx.RemoteProtocolError, "connection was lost")])
+def test_once_a_reply_that_may_have_been_written_is_not_asked_for_again(lost, says):
     def late(req):
-        raise httpx.ReadTimeout("late")
+        raise lost("late")
     sent, handler = _counted(late)
-    with pytest.raises(LlmError, match="no reply in time"):
+    with pytest.raises(LlmError, match=says) as e:
         client(handler).complete_json("s", "u", Out, once=True)
-    assert len(sent) == 1
+    assert len(sent) == 1 and not isinstance(e.value, LlmUnreachable)
+
+
+def test_once_a_model_that_was_never_reached_is_tried_again():
+    def refused(req):
+        raise httpx.ConnectError("refused")
+    sent, handler = _counted(refused)
+    with pytest.raises(LlmUnreachable):
+        client(handler).complete_json("s", "u", Out, once=True)
+    assert len(sent) == 3

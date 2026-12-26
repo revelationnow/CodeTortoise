@@ -6,6 +6,7 @@ Everything about the change itself comes from `chapter_prompt.prompt`, and is da
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sequence
 from typing import get_args
 
@@ -25,6 +26,8 @@ IDEAS = 3                             # asked for, and kept
 SAID = 600                            # characters shown of a text the page already tells
 FAULT = 500                           # and of what is wrong with a scene
 WISH = 2000
+PACE = 3                              # words a reader takes in a second, beside the picture
+STEP_WORDS = 15                       # of one step
 SAME = "THE SAME LINES IN BOTH VERSIONS"             # a heading
 
 # ------------------------------------------------------------------ the example
@@ -33,58 +36,73 @@ OLD = ["while (waiting(calls)) {", "    next = oldest(calls);", "    move_to(nex
 NEW = [OLD[0], "    next = nearest_ahead(calls, floor);", *OLD[2:]]
 FIRST = 20                            # the number of their first line in lift.c
 
-_FLOORS = [{"id": f"f{n}", "kind": "label", "label": f"Floor {n}", "at": f"1,{5 - n}"} for n in (5, 4, 3, 2, 1)]
-_CALLS = [{"id": f"call{n}", "kind": "dot", "label": label, "look": "waiting", "at": f"3,{5 - n}", "shown": False}
+_FLOORS = [{"id": f"f{n}", "kind": "label", "label": f"Floor {n}", "at": f"0,{5 - n}"} for n in (5, 4, 3, 2, 1)]
+_CALLS = [{"id": f"call{n}", "kind": "dot", "label": label, "look": "waiting", "at": f"2,{5 - n}", "shown": False}
           for n, label in ((5, "1st"), (2, "2nd"), (4, "3rd"))]
-_THINGS = [*_FLOORS, *_CALLS, {"id": "lift", "kind": "box", "label": "Lift", "look": "main", "at": "5,4"}]
+_PASSED = [{"id": f"pass{n}", "kind": "label", "label": "passed once", "look": "bad", "at": f"4,{5 - n}", "shown": False}
+           for n in (2, 4)]
 
 
-def _trip(text: str, floor: int, line: float, takes: float, left: str, traveled: int, look: str = "good") -> dict:
+def _act(*steps: dict) -> dict:
+    return {"things": [*_FLOORS, *_CALLS, *_PASSED, {"id": "lift", "kind": "box", "label": "Lift", "look": "main", "at": "6,4"},
+                       {"id": "total", "kind": "label", "label": "0 floors traveled", "look": "main", "at": "4,4",
+                        "shown": False}], "steps": list(steps)}
+
+
+def _step(text: str, source: str, least: float, **more: list) -> dict:
+    """A step that lasts `least` seconds, or as long as its words take to read."""
+    return {"text": text, "takes": max(least, math.ceil(len(text.split()) * 10 / PACE) / 10), "source": source, **more}
+
+
+def _trip(text: str, floor: int, takes: float, left: str, traveled: int, *passed: dict) -> dict:
     """The lift takes `takes` seconds to a floor, and one call less is waiting."""
-    there = round(line + takes, 1)
-    return {"text": text, "takes": round(there + 1.4, 1), "source": "code",
-            "moves": [{"thing": "lift", "after": line, "takes": takes, "do": "go", "to": f"5,{5 - floor}"},
-                      {"thing": f"call{floor}", "after": round(there + 0.2, 1), "takes": 0.3, "do": "look", "to": look}],
-            "runs": [{"line": FIRST + 1, "thing": f"call{floor}"}, {"after": line, "line": FIRST + 2, "thing": "lift"},
-                     {"after": there, "line": FIRST + 3, "thing": "lift"},
-                     {"after": round(there + 0.7, 1), "line": FIRST + 4, "thing": f"call{floor}"}],
-            "values": [{"after": 0.2, "name": "next", "value": str(floor), "code": "next", "source": "code"},
-                       {"after": there, "name": "floors traveled", "value": str(traveled), "source": "illustration"},
-                       {"after": round(there + 0.9, 1), "name": "calls", "value": left, "code": "calls", "source": "code"}]}
+    there = round(0.6 + takes, 1)
+    return _step(
+        text, "code", round(there + 1.2, 1),
+        moves=[{"thing": "lift", "after": 0.6, "takes": takes, "do": "go", "to": f"6,{5 - floor}"}, *passed,
+               {"thing": f"call{floor}", "after": round(there + 0.2, 1), "takes": 0.3, "do": "look", "to": "good"}],
+        runs=[{"line": FIRST + 1, "thing": f"call{floor}"}, {"after": 0.6, "line": FIRST + 2, "thing": "lift"},
+              {"after": there, "line": FIRST + 3, "thing": "lift"},
+              {"after": round(there + 0.7, 1), "line": FIRST + 4, "thing": f"call{floor}"}],
+        values=[{"after": 0.2, "name": "next", "value": str(floor), "code": "next", "source": "code"},
+                {"after": there, "name": "floors traveled", "value": str(traveled), "source": "illustration"},
+                {"after": round(there + 0.9, 1), "name": "calls", "value": left, "code": "calls", "source": "code"}])
 
 
-_OPENING = {"text": "The lift stands at floor 1. Floor 5 calls, then floor 2, then floor 4.", "takes": 3.4,
-            "source": "illustration",
-            "moves": [{"thing": f"call{n}", "after": after, "takes": 0.3, "do": "appear"}
-                      for n, after in ((5, 0.8), (2, 1.6), (4, 2.4))],
-            "values": [{"name": "calls", "value": "none", "code": "calls", "source": "illustration"},
-                       {"name": "next", "value": "–", "code": "next", "source": "illustration"},
-                       {"name": "floors traveled", "value": "0", "source": "illustration"},
-                       {"after": 0.8, "name": "calls", "value": "5", "code": "calls", "source": "illustration"},
-                       {"after": 1.6, "name": "calls", "value": "5, 2", "code": "calls", "source": "illustration"},
-                       {"after": 2.4, "name": "calls", "value": "5, 2, 4", "code": "calls", "source": "illustration"}]}
+def _end(text: str, source: str, traveled: int) -> dict:
+    return _step(text, source, 2, runs=[{"line": None}],
+                 moves=[{"thing": "total", "takes": 0, "do": "label", "to": f"{traveled} floors traveled"},
+                        {"thing": "total", "after": 0.3, "takes": 0.3, "do": "appear"}])
+
+
+_OPENING = _step(
+    "Floor 5 calls the lift, then floor 2, then floor 4.", "illustration", 3.4,
+    moves=[{"thing": f"call{n}", "after": after, "takes": 0.3, "do": "appear"} for n, after in ((5, 0.6), (2, 1.6), (4, 2.6))],
+    values=[{"name": "floors traveled", "value": "0", "source": "illustration"},
+            *({"after": after, "name": "calls", "value": value, "code": "calls", "source": "illustration"}
+              for after, value in ((0.6, "5"), (1.6, "5, 2"), (2.6, "5, 2, 4")))])
+_WAIT = "The longer the lift travels, the longer its callers wait."
 EXAMPLE = {
     "name": "Three calls, one lift",
-    "pitch": "Watch the lift answer the same 3 calls twice, and count how often it goes past somebody who waits.",
+    "pitch": "Watch the lift answer the same 3 calls twice, and see whom it passes on the way.",
     "layout": {"kind": "graph"},
     "code": [{"path": "lift.c", "old": [FIRST, FIRST + 5], "new": [FIRST, FIRST + 5]}],
-    "before": {"things": _THINGS, "steps": [
+    "before": _act(
         _OPENING,
-        _trip("Floor 5 called first, so the lift climbs straight past floors 2 and 4.", 5, 0.6, 2.4, "2, 4", 4),
-        _trip("Floor 2 is next in line. The lift goes past floor 4 again, on its way down.", 2, 0.6, 1.8, "4", 7),
-        _trip("Now it turns and climbs back to floor 4.", 4, 0.6, 1.2, "none", 9),
-        {"text": "Floor 4 turns red: the lift went past it twice, and most of its wait was travel.", "takes": 3.2,
-         "source": "field", "moves": [{"thing": "call4", "after": 0.3, "takes": 0.4, "do": "look", "to": "bad"}],
-         "runs": [{"line": None}]}]},
-    "now": {"things": _THINGS, "steps": [
+        _trip("Floor 5 called first, so the lift climbs straight past floors 2 and 4.", 5, 2.8, "2, 4", 4,
+              {"thing": "pass2", "after": 1.7, "takes": 0.3, "do": "appear"},
+              {"thing": "pass4", "after": 2.6, "takes": 0.3, "do": "appear"}),
+        _trip("Floor 2 is next. On its way down the lift passes floor 4 again.", 2, 2.1, "4", 7,
+              {"thing": "pass4", "after": 1.6, "takes": 0, "do": "label", "to": "passed twice"}),
+        _trip("Now it turns and climbs back to floor 4.", 4, 1.4, "none", 9),
+        _end(_WAIT, "field", 9)),
+    "now": _act(
         _OPENING,
-        _trip("Floor 2 is the nearest call on the way up, so the lift stops there first.", 2, 0.6, 0.6, "5, 4", 1),
-        _trip("It climbs on to floor 4, the next one it meets.", 4, 0.6, 1.2, "5", 3),
-        _trip("Floor 5 called first and is reached last.", 5, 0.6, 0.6, "none", 4),
-        {"text": "Floor 5 turns yellow: it had to wait for 2 stops. That is the price, and it is small beside the travel saved.",
-         "takes": 3.8, "source": "field",
-         "moves": [{"thing": "call5", "after": 0.3, "takes": 0.4, "do": "look", "to": "waiting"}], "runs": [{"line": None}]}]},
-    "confirm": ["Most of the time a caller waits is the lift's travel. A stop is short beside it."]}
+        _trip("Floor 2 is the nearest call on the way up, so it comes first.", 2, 0.7, "5, 4", 1),
+        _trip("The lift climbs on to floor 4, the next one it meets.", 4, 1.4, "5", 3),
+        _trip("Floor 5 called first and is reached last.", 5, 0.7, "none", 4),
+        _end("Floor 5 waited for 2 stops, but the lift traveled 4 floors, not 9.", "illustration", 4)),
+    "confirm": [_WAIT]}
 
 
 def _tight(value: object) -> str:
@@ -122,55 +140,54 @@ def letters(columns: int, linked: bool = False, place: bool = False) -> int:
 
 _WHOLE = check.LABEL["box"]           # from here on a word of a box is limited by its label, not by its column
 WORDS = "; ".join(f"{n} columns: {min(_WHOLE, letters(n))} letters, {min(_WHOLE, letters(n, linked=True))} where links join "
-                  f"neighbors, {letters(n, place=True)} in places" for n in (4, 5, 6, 8))
+                  f"neighbors, {letters(n, place=True)} in places" for n in (4, 5, 8))
 
 _GRID = min(120, (room.STAGE - 40) / 4) - 2 * room.PAD         # a cell of the widest grid, as in room.too_narrow
 CELL, CELL_LINKED = (int((_GRID - less) / room._reckon("n", room.SMALLEST)) for less in (5, room.LINKED))
 LONGEST = int(130 / room._reckon("n", room.SMALLEST, bold=True))         # in the name of a lane, which has the least room
 
 SCENE = f"""WHAT TO DRAW
-1. Draw the thing itself, in its own field. Ask what this code is for, and what the people who work in that field would draw on a \
-whiteboard to explain the fault to a colleague. Those are your things, with the names that field uses. Don't draw functions that \
-call each other, boxes named after files, or a diagram of its ifs and loops: the code runs beside your picture, line by line, and \
-shows that already.
-2. Find one situation in which the change matters, the smallest that shows it: 3 items, not 20. Go through it by hand in the old \
-code, line by line, with real values, until it goes wrong; then in the new code. What you find is your scene. If nothing goes \
-wrong in the old code, take another situation. If the change repairs nothing, show what one had to do without.
+1. Draw the thing itself, in its own field. Ask what this code is for, and what people in that field would draw on a whiteboard \
+to explain the fault to a colleague. Those are your things, with the names that field uses. Don't draw functions that call each \
+other, boxes named after files, or a diagram of its ifs and loops: the code already runs beside your picture.
+2. Find one situation in which the change matters, the smallest that shows it: 3 items, not 20. Go through it in the old code, \
+line by line, with real values, until it goes wrong; then in the new code. If nothing goes wrong in the old code, take another \
+situation. If the change repairs nothing, show what one had to do without.
 3. Both acts, Before and Now, show that same situation: the same things with the same ids in the same places, the same start, the \
-same events from outside. Then the only difference on the screen is the one the change makes, and nobody has to look for it. \
-Before ends where the harm can be seen. Now ends at the same moment, gone right. If the new way costs something, show that too.
-4. Each step is 1 sentence, or 2 short ones, that say what is seen to happen while they are told. Something moves, appears, turns \
-or stops, and that is what the words are about. If your sentence tells of something that nothing in the picture does, change the \
-picture or the sentence. The first step may only set the scene. Cover the text in your mind: can one still see what went wrong?
+same events from outside. So the only difference on the screen is the one the change makes. Before ends where the harm can be \
+seen. Now ends at the same moment, gone right. If the new way costs something, show that too.
+4. Each step has at most {STEP_WORDS} words, in 1 sentence or 2 short ones, that say what is seen to happen meanwhile: something \
+moves, appears, turns or stops. If nothing in the picture does what your words tell, change one or the other. The first step may \
+only set the scene. Cover the text in your mind: can one still see what went wrong?
 5. Put in "values" the few that change and matter to the outcome: what the code holds, and what it means outside. Change each at \
 the moment when the picture does. Leave out those that never change, unless they explain why it goes wrong.
-6. Let one thing happen at a time, unless the point is that 2 happen at once. A step takes 2 to 5 seconds: enough to read its \
-sentence, at about 3 words a second, and to see the move. A move takes 0.3 to 1.5 seconds, and longer for a longer way.
-7. Write short, plain sentences in the present tense. Explain a word of the field where it first comes up, or do without it. \
-Don't put code in a sentence. Don't call anything a thread, story, piece, flow or part, unless the code or the author does.
+6. Let one thing happen at a time, unless the point is that 2 happen at once. A step takes 2 to 5 seconds, and never less than 1 \
+second for every {PACE} of its words: the picture may stand still while one reads. A move takes 0.3 to 1.5 seconds, or longer for \
+a long way.
+7. Explain a word of the field where it first comes up, or do without it. Don't put code in a sentence. Don't call anything a \
+thread, story, piece, flow or part, unless the code or the author does.
 
 WHAT IS TRUE, AND WHO SAYS SO
 Each step and value has a "source", which the reader sees. A scene that is pretty and wrong is worse than none.
-- "code": the lines shown do this, in this order, with these values. Everything in the sentence can be read from them. A second \
-reader will check it line by line. In a step from the code at least 1 line starts to run: one that is still lit from the step \
-before doesn't count. A value from the code names what holds it in "code".
+- "code": the lines shown do this, in this order, with these values. A second reader will check every word of the sentence \
+against them. In a step from the code at least 1 line starts to run: one that is still lit from the step before doesn't count. A \
+value from the code names what holds it in "code".
 - "field": how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's \
 text says it. The code doesn't, so the change's creator is asked: write each such claim in "confirm" too, as a full sentence that \
-can be answered with yes or no by itself. Never pass off something about the code as "field", also not when you are unsure of it: \
-look, or leave it out.
-- "illustration": inputs and counts that you chose, to show the effect, and what follows from counting in the picture. The value \
-that a variable starts with because you chose it is one too, and keeps its "code" name. Nothing else may be made up. Don't say \
-who is affected, how many, or how often, as if it were known.
-In "confirm" stand {check.CONFIRM[0]} to {check.CONFIRM[1]} sentences: what the scene relies on and the code doesn't say. There \
-is always at least 1. There are no other sources.
+one can answer with yes or no. Never pass off something about the code as "field": look, or leave it out.
+- "illustration": inputs and counts that you chose, also as a variable's first value, which keeps its "code" name; and what the \
+picture has shown or counted, as a closing step sums it up. Nothing else may be made up. Don't say who is affected, how many, or \
+how often, as if it were known.
+There are no other sources, and no sentence mixes 2: tell what the picture has shown and what that means in the world in 2 steps, \
+or leave 1 out.
+In "confirm" stand {check.CONFIRM[0]} to {check.CONFIRM[1]} sentences: what the scene relies on and the code doesn't say.
 
 THE FORMAT
-A scene is JSON. It names places, never pixels: the page does the drawing, and gives everything room. Fields marked ? may be left \
-out, and then have the value given here. Leave them out where that value is right. There are no other fields. Write it compactly, \
-on few lines.
+A scene is JSON. It names places, never pixels. Leave out a field marked ? where the value given here is right. There are no \
+other fields. Write it compactly.
 Scene: {{"name", "pitch", "layout", "code": [Excerpt], "before": Act or null, "now": Act, "confirm": [sentence]}}
   "name" is a few words. "pitch" is 1 sentence that says what to watch for.
-Layout: {{"kind", "slots"? [], "cells"? 0, "counts"? {{}}, "panel"? ""}}. Both acts share it. "kind" is one of these:
+Layout: {{"kind", "slots"? [], "cells"? 0, "counts"? {{}}, "panel"? ""}}. "kind" is one of these:
   "lanes": time runs from left to right, with a lane for each actor. For who does what when, and what overlaps. A thing stands at \
 the moment it appears, so nothing needs to move sideways. "slots" are the lanes from top to bottom: {{"id", "name"}}.
   "places": named areas that things move between. For where something is, waits or gets stuck. "slots" are the areas: {{"id", \
@@ -178,12 +195,12 @@ the moment it appears, so nothing needs to move sideways. "slots" are the lanes 
   "graph": things on a board, and links between them. For how things hang together, or a map. It needs no slots.
   "grid": many equal cells, filled one after the other. For how much of something goes right or wrong. "cells" is how many, and \
 "counts" names the looks to count, such as {{"good": "On time", "bad": "Late"}}.
-  "panel" is the title of an area of text below, such as what a command prints. "" means there is none.
+  "panel" is the title of an area of text below, such as what a command prints.
 Act: {{"things": [Thing], "steps": [Step]}}
 Thing: {{"id", "kind", "label"? "", "look"? "plain", "at"? "", "ends"? null, "shown"? true}}
   "kind": "box", "dot", "bar", "label" or "link". A link has "ends": [thing id, thing id] and no "at"; it follows its ends.
   "look": {", ".join(f'"{look}"' for look in get_args(Look))}. "bad" is red, "good" green, "waiting" yellow, "new" and "main" \
-stand out in colors of their own, and "faded" steps back. A look means the same thing throughout.
+stand out in colors of their own, and "faded" steps back. Give each look 1 meaning, and keep to it in both acts.
   "at": the id of a lane or place; "col,row" in a graph, such as "3,0"; the cell's number in a grid, such as "7"; or "panel". A \
 move that goes somewhere says where in "to", in the same way.
   "shown": false for a thing that appears later.
@@ -200,27 +217,28 @@ Excerpt: {{"path", "old": [first, last] or null, "new": [first, last] or null}}.
 
 LIMITS. A program checks each one, and a scene that breaks any goes back.
 - Time: an act lasts at most {check.SECONDS} seconds and has {check.STEPS[0]} to {check.STEPS[1]} steps. Something moves in it. \
-No move, run or value goes past the end of its step. 2 moves of one kind on one thing, such as 2 "go", neither overlap nor start \
-together: mind that a move takes 0.6 seconds when you don't say.
+No move, run or value goes past the end of its step. 2 moves of one kind on one thing neither overlap nor start together (a move \
+takes 0.6 seconds when you don't say).
 - Code: at most {check.LINES} lines of diff in all excerpts together: an unchanged line counts once, a changed one as a removed \
-and an added line. Take only lines that you see below, by the numbers there. The 2 ranges go together: when one holds an \
-unchanged line, the other holds that same line under its own number. "{SAME}" at the end tells the numbers of both. "old" is null \
-only when the range holds nothing but added lines, and "new" only when it holds nothing but removed ones.
-- Which lines run: Before runs old lines, by their old numbers, and Now runs new lines, by their new numbers. So Before never \
-runs an added line, nor Now a removed one. Each line is inside its excerpt; excerpts are counted from 0.
+and an added line. Take only lines that you see below. The 2 ranges go together: when one holds an unchanged line, the other \
+holds that same line under its own number. "{SAME}" at the end tells the numbers of both. "old" is null only when the range holds \
+nothing but added lines, and "new" only when it holds nothing but removed ones.
+- Which lines run: Before runs old lines, by their old numbers, and Now new lines, by their new ones. So Before never runs an \
+added line, nor Now a removed one. Each line is inside its excerpt; excerpts are counted from 0.
 - "before" is null only when there was nothing before, such as a new feature, and then no removed line is shown. When a check is \
 added to old code, there is a Before: the old code without it.
 - Actors: name them when more than 1 runs code at once, at most {check.ACTORS}, and then in every run of that act. An actor whose \
 value has a "code" name runs a line in that act.
 - Values: at most {check.VALUES} rows, counting both acts together, and each actor's own. So use the same names in both. "code" \
-is a variable or a path to one, such as s->len, whose names all stand in the lines shown: no call, no number. When the running \
-line sets it to a fixed number or string, the value is that one.
+is a variable or a path to one, such as s->len, whose names all stand in the lines shown: no call, no number. What has no name \
+there, such as a returned -1, is no value from the code: show it as a label in the picture. When the running line sets it to a \
+fixed number or string, the value is that one.
 - Things: at most {check.THINGS} in an act, each with an id of its own. A step, run or link names only things of its own act.
 - What is there at the end of each step: at most 1 box or dot in a cell of a graph or grid (labels and bars may join it), \
 {check.IN_ONE_PLACE} things in a place, {check.IN_ONE_LANE} in a lane and {check.IN_THE_LANES} in all lanes together, \
 {check.IN_THE_PANEL} in the panel. Where a thing goes, the one before it must have left.
 - Links: they join 2 different things that aren't links, and show no words: put a label beside it. While a link is there, so are \
-both its ends: they appear before it or with it, and disappear after it or with it.
+both its ends, which appear no later and disappear no earlier.
 - Board: graph cells and places have col 0 to {check.COLUMNS - 1} from left to right and row 0 to {check.ROWS - 1} from top to \
 bottom. Each place has a cell of its own. A grid has 1 to {check.CELLS} cells, counted from 0. There are at most {check.LANES} \
 lanes. Only a grid has counts. No slot has the id "panel", and a thing is at "panel" only when the panel has a title.
@@ -230,11 +248,11 @@ a bar or as a label of its own; also when it changes. The name of a lane, place,
 are in use, the shorter the longest word in a box, label or name has to be, about: {WORDS}. A word in a cell of a grid has at \
 most {CELL} letters, {CELL_LINKED} where links join cells, and no word anywhere more than {LONGEST}.
 
-EXAMPLE. It is about something else than your change: learn the craft from it, not the subject, the layout or the names. It was \
-drawn for this code:
+EXAMPLE, for other code than yours: learn the craft from it, not its subject, layout or names. Its code:
 {_diffed(FIRST, OLD, NEW)}
-Why it works: one sees the lift go past people who wait, before reading a word. Both acts start alike and end on what the callers \
-got. The values count what the picture shows. It admits what the new way costs. What the code can't tell stands in "confirm".
+Why it works: one sees the lift go past people who wait, before reading a word. Yellow waits, green is served, red was passed by. \
+Both acts start alike and end on the total. Now admits what it costs. Before closes on a claim about the world: "field", and in \
+"confirm". Now closes on what the picture counted: "illustration".
 {_spread(EXAMPLE)}
 
 WHAT YOU GET BELOW
@@ -250,30 +268,30 @@ _SCENES = '{"none_because": sentence or "", "best": number, "scenes": [Scene]}'
 _REDRAWN = '{"scenes": [{"scene_number": number, "changed": sentence, "scene": Scene}]}'
 _WHO = ("You explain changes in code with short animated scenes, as a good teacher does at a whiteboard. You know the field that "
         "the code serves, and you only show what is true. Reply with one JSON object: ")
-SYSTEM = f"{_WHO}{_SCENES}. {STYLE}"
-SYSTEM_AGAIN = f"{_WHO}{_REDRAWN}. {STYLE}"
+_SHORT = f"A step of a scene is shorter still: at most {STEP_WORDS} words in all."
+SYSTEM = f"{_WHO}{_SCENES}. {STYLE} {_SHORT}"
+SYSTEM_AGAIN = f"{_WHO}{_REDRAWN}. {STYLE} {_SHORT}"
 
 ASK = f"""Suggest animated scenes that show a reviewer what the change below does. The reviewer half knows this field. After \
-watching a scene once, with nobody there to explain it, they can say what went wrong before and what happens now.
+watching a scene once, they can say what went wrong before and what happens now.
 
 FIRST: IS THERE A PICTURE IN IT?
 A scene pays when a reader of the text would have to imagine something: things that move, meet, pile up, get lost, wait, come in \
 the wrong order, or are seen by the wrong one. Most small changes have nothing of that: a new name, a typo, other words in a \
 message, a check that turns a bad argument away, a repaired build. The page already tells the change in words, which you find at \
-the end. If a sentence does it as well, give no scenes, and say why in "none_because", in 1 sentence. That is a good answer, and \
-better than a weak scene.
+the end. If a sentence does it as well, give no scenes, and say why in "none_because", in 1 sentence. That is a good answer.
 
 HOW MANY
 Otherwise give {IDEAS} scenes, from which the change's creator picks 1. They differ in what they show, not in color or layout \
-alone. For example: the mechanism, so that one sees why it goes wrong; one item's life, from its start to its end; the effect, as \
-somebody who only uses the thing would notice it. Each stands alone, and has both acts. Give 2 or 1 rather than fill up with a \
-weak one, or with the same one again. "best" is the one that teaches most, counted from 0. "none_because" is then "".
+alone. For example: the mechanism, so that one sees why it goes wrong; one item's life; the effect, as somebody who only uses the \
+thing would notice it. Each stands alone. Give fewer rather than a weak one, or the same one twice. "best" is the one that \
+teaches most, counted from 0. "none_because" is then "".
 
 {SCENE}"""
 
 AGAIN = f"""You drew animated scenes that show a reviewer what the change below does. The reviewer half knows this field. After \
-watching a scene once, with nobody there to explain it, they can say what went wrong before and what happens now. Your scenes \
-stand at the end, each with what has to change. Draw those again.
+watching a scene once, they can say what went wrong before and what happens now. Your scenes stand at the end, each with what has \
+to change. Draw those again.
 Keep what is right: the same idea, and the same ids, words and times wherever nothing speaks against them. A fault often has the \
 same cause in the other act, or in later steps: look there too. If what the scene shows isn't what the code does, don't only \
 change the word that was named: go through the code again, and make the scene tell what really happens. Give each scene whole, \

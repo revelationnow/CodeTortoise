@@ -180,8 +180,9 @@ class LlmClient:
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), error=f"{type(e).__name__}: {e}")
                 last = e
-                if once and isinstance(e, httpx.ReadTimeout):       # the model may be writing, and is paid for it
-                    raise LlmError("no reply in time") from e
+                if once and isinstance(e, httpx.ReadTimeout | httpx.ReadError | httpx.RemoteProtocolError):
+                    # the model may have written its reply, and is paid for it
+                    raise LlmError("no reply in time" if isinstance(e, httpx.ReadTimeout) else "the connection was lost") from e
             else:
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), status=r.status_code, response=r.text)

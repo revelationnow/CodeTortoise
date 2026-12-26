@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import re
+from types import SimpleNamespace
 from typing import get_args
 
 import pytest
@@ -11,6 +12,8 @@ from scripted_llm import ScriptedLlm
 from test_guided_chapters import _demo, split  # noqa: F401  (a fixture)
 
 from codetortoise.config import LlmBudget
+from codetortoise.guided import facts as facts_of
+from codetortoise.guided.blobs import REPLIES
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, BatchCl, Chapter, Said, Snippet
 from codetortoise.llm import chapter_prompt, scene_prompt
@@ -151,6 +154,39 @@ def test_a_scene_nobody_asked_for_again_is_not_taken():
     assert names(asked(llm)) == ["One", "Two"]
 
 
+@pytest.mark.parametrize("best", ["2", 2.0, " 2 "])
+def test_the_best_is_read_however_it_is_written(best):
+    assert asked(scripted(three(idea("One"), idea("Two"), idea("Three"), best=best))).best == 2
+
+
+@pytest.mark.parametrize("best", [True, 1.5, "two", None, -1, float("inf")])
+def test_a_best_that_is_no_number_is_the_first(best):
+    assert asked(scripted(three(idea("One"), idea("Two"), best=best))).best == 0
+
+
+def test_a_scene_given_twice_is_offered_once():
+    twin = idea("One") | {"confirm": list(EXAMPLE["confirm"])}
+    llm = scripted(three(idea("One"), twin, idea("Three"), idea("Four"), best=1))
+    out = asked(llm)
+    assert (names(out), out.best) == (["One", "Three", "Four"], 0)
+    assert out.notes == ['scenes of B1: "One" came twice, and is used once']
+
+
+@pytest.mark.parametrize("entry", [
+    {"scene_number": "1", "changed": "Right.", "scene": idea("Two")},
+    {"scene_number": 1.0, "changed": "Right.", "scene": idea("Two")},
+    {"scene_number": 1, "changed": "Right.", **idea("Two")}, {"scene_number": "1", "changed": "Right.", **idea("Two")}])
+def test_slips_of_form_lose_no_mended_scene(entry):
+    asker = Asker(scripted(three(idea("One"), idea("Two", ACTOR), idea("Three", ACTOR)), {"scenes": [entry]}))
+    done, _ = mend(asker, lift(), propose(asker, lift(), CHAPTER).faulty)
+    assert [(i.number, i.scene.name, i.changed) for i in done] == [(1, "Two", "Right.")]
+
+
+def test_a_first_answer_may_wrap_its_scenes():
+    llm = scripted(three({"scene": idea("One")}, {"scene_number": 1, "scene": idea("Two")}))
+    assert names(asked(llm)) == ["One", "Two"] and len(llm.prompts) == 1
+
+
 # ------------------------------------------------------------------ propose and mend, for whoever judges in between
 def test_the_judge_s_objections_go_back_with_the_code_s_problems():
     llm = scripted(three(idea("One", ACTOR), idea("Two"), idea("Three")), again((0, idea("One")), (1, idea("Two, too"))))
@@ -192,6 +228,17 @@ def test_a_scene_that_is_no_json_costs_only_itself():
     assert names(asked(llm)) == ["One", "Three"] and len(llm.prompts) == 1
 
 
+def test_the_best_of_a_broken_reply_is_still_the_one_that_was_meant():
+    def broken(best):
+        text = json.dumps(three(*(idea(n) for n in ("One", "Two", "Three")), best=best))
+        return asked(scripted(LlmInvalid(text.replace('"name": "One",', '"name": "One" "name",'))))
+    assert [(names(o), o.best) for o in map(broken, (2, 1, 0, "2"))] == [(["Two", "Three"], n) for n in (1, 0, 0, 1)]
+    text = json.dumps(three(*(idea(n) for n in ("One", "Two", "Three")), best=2))
+    for name in ("One", "Two"):
+        text = text.replace(f'"name": "{name}",', f'"name": "{name}" "name",')
+    assert names(asked(scripted(LlmInvalid(text)))) == ["Three"]
+
+
 def test_half_a_character_does_no_harm():
     text = json.dumps(three(idea("One", ("pitch", "x\ud800")), idea("Two"))) + "}"
     llm = scripted(LlmInvalid(text.replace("]}}", "]} }")))
@@ -228,7 +275,11 @@ def test_a_reply_is_kept_and_each_call_is_on_the_ledger(tmp_path):
     assert names(first) == ["One", "Two"]
     assert [c["target"] for c in ledger.usage(rid)["calls"]] == ["B1", "B1 (again)"]
     llm = scripted()
-    assert names(asked(llm, ledger=ledger, rid=rid, store=store)) == ["One", "Two"] and llm.prompts == []
+    second = asked(llm, ledger=ledger, rid=rid, store=store)
+    assert names(second) == ["One", "Two"] and llm.prompts == []
+    assert second.notes == first.notes and "cut off" in first.notes[0]
+    kept = [json.loads(row["json"]) for row in store._all("SELECT json FROM blobs WHERE key LIKE ?", (REPLIES + "%",))]
+    assert sorted(map(sorted, kept)) == [["cut", "model", "purpose", "reply"], ["model", "purpose", "reply"]]
     refused = asked(scripted(), lift(text="another text"), ledger=ledger, rid=rid, store=store)
     assert refused.scenes == [] and "AI budget" in refused.notes[0]
 
@@ -255,6 +306,9 @@ def test_a_redraw_that_code_refuses_goes_back_once_with_the_wish():
     scene, changed, notes = redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), "Slower")
     assert scene and (changed, notes) == ("Slower.", []) and len(llm.prompts) == 2
     assert "\n> Slower\n" in llm.prompts[1] and SAYS in llm.prompts[1]
+    llm = scripted(again((0, idea("One", ACTOR))), again((0, idea("One"))))
+    redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), objections=["Now, step 3: that is false."])
+    assert SAYS in sent_back(llm.prompts[1]) and "Now, step 3: that is false." in sent_back(llm.prompts[1])
     llm = scripted(again((0, idea("One", ACTOR))), again((0, idea("One", ACTOR))))
     scene, changed, notes = redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), "Slower")
     assert (scene, changed) == (None, "") and SAYS in notes[0] and len(llm.prompts) == 2
@@ -271,6 +325,32 @@ def test_the_example_is_right():
     steps = [*scene.before.steps, *scene.now.steps]
     assert any(s.moves and s.runs and s.values for s in steps) and any(s.source == "field" for s in steps)
     assert [t for t in scene.before.things] == [t for t in scene.now.things] and scene.before.steps[0] == scene.now.steps[0]
+
+
+def words(step):
+    return len(re.findall(r"[\w'’-]+", step["text"]))
+
+
+def test_the_example_keeps_its_own_rules():
+    for act in (EXAMPLE["before"], EXAMPLE["now"]):
+        for step in act["steps"]:
+            assert words(step) <= scene_prompt.STEP_WORDS and step["takes"] >= words(step) / 3, step["text"]
+            if step["source"] == "field":                                  # nothing about the code or the picture in it
+                assert step["text"] in EXAMPLE["confirm"]
+    closing = [act["steps"][-1]["source"] for act in (EXAMPLE["before"], EXAMPLE["now"])]
+    assert sorted(closing) == ["field", "illustration"]
+
+
+def test_a_look_has_one_meaning_in_the_example():
+    """Yellow waits, green is served, red was passed by: a dot only ever goes from yellow to green."""
+    for act in (EXAMPLE["before"], EXAMPLE["now"]):
+        looks = {t["id"]: [t.get("look", "plain")] for t in act["things"]}
+        for step in act["steps"]:
+            for m in step["moves"]:
+                if m["do"] == "look":
+                    looks[m["thing"]].append(m["to"])
+        assert all(v == ["waiting", "good"] for k, v in looks.items() if k.startswith("call"))
+        assert {k for k, v in looks.items() if "bad" in v} == {"pass2", "pass4"}
 
 
 def test_the_example_counts_right():
@@ -295,10 +375,11 @@ def test_the_prompt_names_no_tested_field():
 
 def test_the_prompt_tells_every_limit():
     for said in ("at most 30 seconds and has 3 to 8 steps", "at most 14 lines of diff", "at most 4, and then in every run",
-                 "at most 8 rows", "at most 60 in an act", "4 things in a place, 8 in a lane and 24 in all lanes", "8 in the panel",
-                 "col 0 to 7", "row 0 to 4", "1 to 100 cells", "at most 8 lanes", "14 characters on a box, 4 on a dot, and 40 on a",
-                 "has at most 40.", "in a cell of a grid has at most 13 letters, 10 where",
-                 "no word anywhere more than 19", "stand 1 to 4 sentences"):
+                 "at most 8 rows", "at most 60 in an act", f"at most {scene_prompt.STEP_WORDS} words",
+                 "4 things in a place, 8 in a lane and 24 in all lanes", "8 in the panel", "col 0 to 7", "row 0 to 4",
+                 "1 to 100 cells", "at most 8 lanes", "14 characters on a box, 4 on a dot, and 40 on a", "has at most 40.",
+                 "in a cell of a grid has at most 13 letters, 10 where", "no word anywhere more than 19",
+                 "stand 1 to 4 sentences"):
         assert said in ASK, said
 
 
@@ -357,6 +438,13 @@ def test_an_old_line_that_is_shown_as_new_only_can_run_in_before():
     llm = scripted({"none_because": "No."})
     asked(llm, facts)
     assert "lift.c: old 20 to 21 = new 20 to 21; old 22 to 23 = new 24 to 25" in llm.prompts[0]
+
+
+def test_each_file_is_read_once_for_the_facts():
+    read = []
+    rows = SimpleNamespace(text=lambda path, side: read.append((path, side)) or [side])
+    texts = facts_of._texts(rows, lift().code)
+    assert texts == {"lift.c": (["before"], ["after"])} and read == [("lift.c", "before"), ("lift.c", "after")]
 
 
 def test_only_lines_the_facts_show_are_given():

@@ -82,9 +82,16 @@ class Proposal:
 
 
 # ------------------------------------------------------------------ the answers
+def _whole_number(v: Any) -> int | None:
+    """2, "2" and 2.0; None for anything else."""
+    if isinstance(v, str) and re.fullmatch(r"\s*[0-9]{1,3}\s*", v) or isinstance(v, float) and v.is_integer():
+        return int(v)
+    return v if type(v) is int else None
+
+
 class _Answer(BaseModel):             # a wrong type in any of these costs that value, not the answer
     none_because: Text = ""
-    best: Annotated[int, BeforeValidator(lambda v: v if type(v) is int else 0)] = 0
+    best: Annotated[int, BeforeValidator(lambda v: _whole_number(v) or 0)] = 0
     scenes: Annotated[list[Any], BeforeValidator(lambda v: v if isinstance(v, list) else [v] if isinstance(v, dict) else [])] = \
         Field(default_factory=list)
 
@@ -105,14 +112,17 @@ def _saved[A: BaseModel](schema: type[A]) -> Callable[[str], A | None]:
         found = [*_whole(text, start.end())]
         if not found:
             return None
-        head = {m[1]: json.loads(m[2]) for m in re.finditer(r'"(best)"\s*:\s*(\d{1,3})\b', text[:start.start()])}
-        return schema.model_validate({**head, "scenes": found})
+        best = re.search(r'"best"\s*:\s*"?(\d{1,3})\b', text[:start.start()])
+        # the best one is meant by its place among all, the broken ones too
+        place = next((n for n, (at, _) in enumerate(found) if best and at == int(best[1])), 0)
+        return schema.model_validate({"best": place, "scenes": [scene for _, scene in found]})
     return save
 
 
-def _whole(text: str, at: int) -> Iterator[dict]:
-    """The scenes that can be read from here on. One that can't is passed over, up to the next that can."""
-    read = json.JSONDecoder()
+def _whole(text: str, at: int) -> Iterator[tuple[int, dict]]:
+    """The scenes that can be read from here on, each with its place among all. One that can't is passed over, up to the next
+    that can; what is passed over holds as many as it has pitches."""
+    read, place, begin = json.JSONDecoder(), 0, at
     while (at := text.find("{", at)) >= 0:
         try:
             value, end = read.raw_decode(text, at)
@@ -120,8 +130,19 @@ def _whole(text: str, at: int) -> Iterator[dict]:
             at += 1
             continue
         if "scene" in value or {"layout", "now"} <= value.keys():
-            yield json.loads(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))      # half a character: "?"
+            place += len(re.findall(r'"pitch"\s*:', text[begin:at]))
+            yield place, json.loads(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))    # half a character: "?"
+            place, begin = place + 1, end
         at = end
+
+
+def _unwrapped(entry: Any) -> tuple[int | None, str, Any]:
+    """The number, what changed, and the scene of an entry, whether the scene stands under "scene" or beside the others."""
+    if not isinstance(entry, dict):
+        return None, "", entry
+    changed = entry.get("changed")
+    scene = entry["scene"] if "scene" in entry else {k: v for k, v in entry.items() if k not in ("scene_number", "changed")}
+    return _whole_number(entry.get("scene_number")), flat(changed) if isinstance(changed, str) else "", scene
 
 
 def _read(number: int, raw: Any, files: Files, changed: str = "") -> Idea:
@@ -165,12 +186,22 @@ def propose(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LI
     answer, notes = _ask(asker, call, prompt(facts, files, chapter, limit))
     if answer is None:
         return Proposal(notes=notes)
-    if len(answer.scenes) > IDEAS:
-        notes.append(f"{call.name}: only the first {IDEAS} of {len(answer.scenes)} are used")
-    ideas = [_read(n, raw, files) for n, raw in enumerate(answer.scenes[:IDEAS])]
+    ideas, best = [], answer.best
+    for n, entry in enumerate(answer.scenes):
+        new = _read(n, _unwrapped(entry)[2], files)
+        twin = next((i for i in ideas if i.raw == new.raw or i.scene and i.scene == new.scene), None)
+        if twin is None:
+            ideas.append(new)
+            continue
+        notes.append(f'{call.name}: "{twin.name}" came twice, and is used once')
+        if best == n:
+            best = twin.number
+    if len(ideas) > IDEAS:
+        notes.append(f"{call.name}: only the first {IDEAS} of {len(ideas)} are used")
+        ideas = ideas[:IDEAS]
     if not ideas and not answer.none_because:
         notes.append(f"{call.name}: the answer has none, and doesn't say why")
-    return Proposal(ideas, answer.best, "" if ideas else answer.none_because, notes)
+    return Proposal(ideas, best, "" if ideas else answer.none_because, notes)
 
 
 def mend(asker: Asker, facts: ChapterFacts, faulty: Sequence[Idea], limit: int = LIMIT) -> tuple[list[Idea], list[str]]:
@@ -201,12 +232,11 @@ def _drawn_again(asker: Asker, facts: ChapterFacts, files: Files, ideas: Sequenc
     numbers = [i.number for i in ideas]
     out: dict[int, Idea] = {}
     for n, entry in enumerate(answer.scenes if answer else []):
-        number = entry.get("scene_number")
-        if type(number) is not int:                        # it was forgotten: then their order tells
+        number, changed, raw = _unwrapped(entry)
+        if number is None:                                 # it was forgotten: then their order tells
             number = numbers[n] if len(answer.scenes) == len(numbers) else None
         if number in numbers and number not in out:
-            changed = entry.get("changed")
-            out[number] = _read(number, entry.get("scene", entry), files, flat(changed) if isinstance(changed, str) else "")
+            out[number] = _read(number, raw, files, changed)
     return [out[n] for n in sorted(out)], notes
 
 
@@ -226,6 +256,7 @@ def redraw(asker: Asker, facts: ChapterFacts, scene: Scene, wish: str = "",
     out, notes = _drawn_again(asker, facts, files, [old], wish, LIMIT)
     if out and out[0].faults:
         changed = out[0].changed
+        out[0].faults += [f"said of the drawing before this one, and to be right in the next: {o}" for o in objections]
         out, more = _again(asker, facts, out, wish, LIMIT)
         notes += more
         if out:                                            # the second only tells what it put right in the first

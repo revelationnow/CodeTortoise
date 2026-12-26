@@ -62,10 +62,12 @@ class Asker:
     def _send[A: BaseModel](self, client: LlmClient, call: Call[A], text: str) -> A:
         return self._store(client, call, text, client.complete_json(call.system, text, call.schema))
 
-    def _store[A: BaseModel](self, client: LlmClient, call: Call[A], text: str, out: A) -> A:
+    def _store[A: BaseModel](self, client: LlmClient, call: Call[A], text: str, out: A, cut: str = "") -> A:
+        """`cut`: why the reply isn't whole."""
         if self.store is not None:
             self.store.put_blob(self.rid, _key(client.model, call, text),
-                                {"purpose": call.purpose, "model": client.model, "reply": out.model_dump(mode="json")})
+                                {"purpose": call.purpose, "model": client.model, "reply": out.model_dump(mode="json")}
+                                | ({"cut": cut} if cut else {}))
         return out
 
     def _unreachable(self) -> None:
@@ -136,7 +138,7 @@ class Asker:
             raise TiersFailed([], False)
         old = self.kept(call, text)
         if old is not None:
-            return old, ""
+            return old, self.store.get_blob(self.rid, _key(self.first.model, call, text)).get("cut", "")
         if self.stopped:
             self.refused += 1
             raise Refused(self.stopped)
@@ -149,7 +151,7 @@ class Asker:
                 out = save(e.text)
                 if out is None:
                     raise
-                return self._store(client, call, text, out), failure_text(e)
+                return self._store(client, call, text, out, failure_text(e)), failure_text(e)
         client = model.with_start(model.cap)
         try:
             if self.ledger is None:

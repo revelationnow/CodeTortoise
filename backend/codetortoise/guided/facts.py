@@ -333,6 +333,10 @@ def _round(rows: _Rows, places: list[Place], whole: list[str]) -> tuple[list[Sni
     return near, fuller, extra
 
 
+def _texts(rows: _Rows, snippets: list[Snippet]) -> dict[str, tuple[list[str], list[str]]]:
+    return {path: (rows.text(path, "before"), rows.text(path, "after")) for path in dict.fromkeys(s.path for s in snippets)}
+
+
 # ------------------------------------------------------------------ rewritten lines, and what is known of all
 def _rewritten(rows: _Rows, batch: Batch, runs: list[Run], lines: dict[str, FileLines]) -> list[str]:
     """What a later changelist did to an earlier one's lines in the batch: with what stands there now only when that later
@@ -436,7 +440,6 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
     open_keys = {k.key for k in (*offered, *unknown)}
     code, whole, extra = _code(rows)
     around, fuller, more = _round(rows, places, whole)
-    texts = {s.path: (rows.text(s.path, "before"), rows.text(s.path, "after")) for s in (*code, *around, *fuller)}
     names = {i: x.label(i) if i in x.im.nodes else i.rsplit("#", 1)[-1] for i in _ids(causes, places)}
     return ChapterFacts(
         batch=batch, context=context, code=code, extra=extra | more, whole=whole,
@@ -444,7 +447,8 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
         places=[p.model_copy(update={"checks": [k for k in p.checks if k in open_keys]}) for p in places],
         around=around, fuller=fuller,
         rewritten=_rewritten(rows, batch, runs, lines), offered=offered, unknown=unknown,
-        covered=_covered(x, src, causes, complete, names), texts=texts)
+        covered=_covered(x, src, causes, complete, names),
+        texts=_texts(rows, [*code, *around, *fuller]))
 
 
 def _ids(causes: list[Cause], places: list[Place]) -> Iterable[str]:
