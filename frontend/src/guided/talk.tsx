@@ -4,8 +4,8 @@ import { NewComment, Thread } from "../components/Comments";
 import { type Box, type Drafts, DraftsContext, draftsOf } from "../lib/drafts";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
-import { aboutBatch, batchAnchor, cut, findRow, type Index, indexRows, rowAnchor, rowKey, shownLine } from "./anchors";
-import type { ChapterView, Cite, CodeRow, ReadView } from "./types";
+import { aboutBatch, batchAnchor, cut, type Index, indexRows, rowAnchor, rowKey, shownLine } from "./anchors";
+import type { ChapterView, CodeRow, ReadView } from "./types";
 
 /** Something on the page to go to, which a shut row may hold. `row`: a line's key; `text`: the words of the batch a
  * comment is on; `n`: the batch it is in, if any. */
@@ -132,6 +132,8 @@ function DraftBox({ box: b }: { box: Box }) {
   return (
     <div ref={el} className="gd-box">
       <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={!!drafts.from(b.key)} />
+      {!!(b.anchor.question || (b.kind === "batch" && b.anchor.text)) && (
+        <p className="muted small">Everyone who opens this review can read it here. Nobody is sent a message.</p>)}
     </div>
   );
 }
@@ -143,19 +145,19 @@ export function SaidOn({ ch, text }: { ch: ChapterView; text: string }) {
   return roots.length || boxes.length ? <div className="gd-talk"><Threads roots={roots} boxes={boxes} /></div> : null;
 }
 
-/** Opens a comment box that begins with `start`: on the line `cites`, where the chapter shows it, else on the batch. */
+/** Opens a comment box that begins with `start`: on the line `at`, else on the batch. `within`: the element to find the line in, which other
+ * places of the chapter can show too. */
 export function useAsk() {
   const { view, drafts, go } = useTalk();
-  return (ch: ChapterView, text: string, start: string, cites: Cite | null = null) => {
+  return (ch: ChapterView, text: string, start: string, at: { path: string; row: CodeRow } | null = null, within = "") => {
     const from = document.activeElement as HTMLElement | null;
     const onBatch = () => { drafts.open("batch", batchAnchor(ch, text), start, undefined, from); };
-    const at = findRow(ch, cites);
     if (!at) { onBatch(); return; }
     const key = rowKey(at.path, at.row), n = ch.n > 0 ? ch.n : null;
-    go({ row: key, n, find: () => seen(lineSelector(key), n), lost: onBatch, then: (el) => {
+    go({ row: key, n, find: () => seen(`${within && `#${within} `}${lineSelector(key)}`, n), lost: onBatch, then: (el) => {
       el.scrollIntoView({ block: "center" });
       const holder = Number(el.closest<HTMLElement>("[data-holder]")!.dataset.holder);
-      drafts.open("line", { ...rowAnchor(at.path, at.row, view.files), question: cut(text) }, start, holder, from);
+      drafts.open("line", { ...rowAnchor(at.path, at.row, view.files), question: cut(text), batch: ch.key }, start, holder, from);
     } });
   };
 }

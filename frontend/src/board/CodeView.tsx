@@ -4,6 +4,7 @@ import Comments from "../components/Comments";
 import FoldButton from "../components/FoldButton";
 import SinkMark from "../components/SinkMark";
 import { lineAnchor, onLine } from "../lib/anchors";
+import { writtenAbout } from "../lib/about";
 import type { Tag } from "../reading/sequence";
 import { codeItems, lineKey, type Line, type Side, WINDOW, windowAround } from "./codeRows";
 import { type Run, STEP } from "./fold";
@@ -35,6 +36,8 @@ interface Props {
   onTag?: (cl: number) => void;
   /** Lines can be commented on from the keyboard too (useLineKeys.ts); left out, they take the pointer only. */
   keyboard?: boolean;
+  /** The lines (by lineKey) with a comment the reader hasn't sent, whose boxes are open from the start. */
+  kept?: ReadonlySet<string>;
 }
 
 const ICON = { warn: "⚠ ", ok: "✓ ", info: "ⓘ " } as const;
@@ -54,8 +57,9 @@ function Chip({ tag, onTag }: { tag?: Tag; onTag?: (cl: number) => void }) {
 }
 
 /** Code lines (diff or plain) with inline annotations and line comment threads; click a line to comment. */
-function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, focus, windowed, runs, onExpand, cl = null, cls, tags, onTag, keyboard = false }: Props) {
-  const [opened, setOpened] = useState<Set<string>>(new Set());
+function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, focus, windowed, runs, onExpand, cl = null, cls, tags, onTag, keyboard = false, kept }: Props) {
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(kept));
+  const [quiet, setQuiet] = useState<Set<string>>(() => new Set(kept));      // those take no focus: nobody opened them just now
   const at = `${cl}:${path}`, [openedAt, setOpenedAt] = useState(at);
   if (openedAt !== at) {                                   // another diff: boxes opened on the last one's lines would open on this one's and take focus
     setOpenedAt(at);
@@ -86,7 +90,10 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
     return `gap:${next}:${blocks.filter((b) => b.kind === "gap" && b.run.end > run.end && (next < 0 || b.run.end <= next)).length}`;
   };
   const more = (side: "above" | "below", n: number) => setExtra({ ...grow, [side]: grow[side] + n });
-  const openKey = (key: string) => setOpened((s) => new Set(s).add(key));
+  const openKey = (key: string) => {
+    setOpened((s) => new Set(s).add(key));
+    if (quiet.has(key)) setQuiet(new Set([...quiet].filter((k) => k !== key)));
+  };
   const open = (side: Side, no: number) => openKey(lineKey(side, no));
   const keysOn = useLineKeys(keyboard, openKey, (key) => setOpened((s) => new Set([...s].filter((k) => k !== key))));
   const uid = useId();
@@ -131,7 +138,8 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
               {it.beside && <p className="cm-about">on old line {it.no}</p>}
               <Comments reviewId={reviewId} comments={comments} kind="line" anchor={lineAnchor(path, it.side, it.no, cl)}
                         match={(c) => onLine(c, path, it.side, it.no, cl, cls)} onChange={onComments}
-                        autoFocus={opened.has(lineKey(it.side, it.no))} />
+                        autoFocus={opened.has(lineKey(it.side, it.no)) && !quiet.has(lineKey(it.side, it.no))}
+                        about={(c) => writtenAbout(c, lines.find((l) => (it.side === "new" ? l.n : l.o) === it.no)?.text)} />
             </div>
           );
         if (it.kind === "line") {

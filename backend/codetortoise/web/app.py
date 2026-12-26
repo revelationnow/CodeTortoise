@@ -95,6 +95,9 @@ ChapterKey = Annotated[StrictStr, Field(pattern=r"\Aguided-read-[0-9a-f]{20}\z")
 About = Annotated[StrictStr, Field(max_length=4000)]       # what a comment was about, kept for when that is gone
 
 
+DepotPath = Annotated[StrictStr, Field(max_length=4096)]
+
+
 class BatchAnchor(BaseModel):
     """A comment on a batch of the guided read; `text`: the question or the reason it is about, "" for the batch itself."""
     model_config = ConfigDict(extra="forbid")
@@ -113,9 +116,17 @@ class SceneAnchor(BaseModel):
 
 
 class LineAnchor(BaseModel):
-    """What a line's comment may say besides its place: the line's text, and the question it is about."""
+    """A comment on a line of a file (lib/anchors.ts). It may keep the line's text and, asked at a question's line, the question or
+    the words about a place, with their batch's key. `depot` is `path` as the first comments had it."""
+    model_config = ConfigDict(extra="forbid")
+    path: DepotPath | None = None
+    depot: DepotPath | None = None
+    cl: StrictInt | None = Field(default=None, ge=0, lt=2**53)
+    side: Literal["old", "new"] | None = None
+    line: StrictInt | None = Field(default=None, ge=0, lt=2**53)
     text: About = ""
     question: About = ""
+    batch: ChapterKey | None = None
 
 
 ANCHORS: dict[str, type[BaseModel]] = {"batch": BatchAnchor, "scene": SceneAnchor, "line": LineAnchor}
@@ -129,7 +140,9 @@ class CommentIn(BaseModel):
 
     @model_validator(mode="after")
     def _anchored(self) -> CommentIn:
-        if (shape := ANCHORS.get(self.anchor_kind)) is not None:
+        if self.parent_id is not None:                     # a reply stands where its thread does, whatever it says itself
+            self.anchor = {}
+        elif (shape := ANCHORS.get(self.anchor_kind)) is not None:
             try:
                 shape.model_validate(self.anchor)
             except ValidationError as e:
@@ -143,6 +156,7 @@ class CommentPatch(BaseModel):
 
 
 class SwarmPostIn(BaseModel):
+    text: str                         # as `swarm_summary` gave it to the owner: nothing they didn't see is sent
     confirm_repeat: bool = False
 
 
@@ -1071,6 +1085,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             parent = store.get_comment(body.parent_id)
             if parent is None or parent["review_id"] != rid:
                 raise HTTPException(400, "bad parent_id")
+            body.anchor_kind, body.anchor = parent["anchor_kind"], parent["anchor"]
         c = store.add_comment(rid, a.user, body.body, body.anchor_kind, body.anchor, body.parent_id)
         if tortoise.mentions(body.body) and a.user != tortoise.AUTHOR:
             ask_tortoise(a, c)
@@ -1164,26 +1179,43 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         store.record_swarm_post(rid, cl, "create", str(data.get("id")))
         return data
 
-    @app.post("/api/reviews/{rid}/cls/{cl}/swarm/post")
-    def swarm_post(rid: int, cl: int, body: SwarmPostIn, a: Access = Depends(owner_in_review)):
-        row = cl_row(rid, cl)
-        if not row.get("swarm"):
+    def swarm_of(rid: int, cl: int) -> tuple[int | str, bool]:
+        """A changelist's Swarm review, and whether a summary went there already, from whichever changelist it has."""
+        swarm = cl_row(rid, cl).get("swarm")
+        if not swarm:
             raise HTTPException(409, "CL has no Swarm review")
-        if any(p["kind"] == "summary" for p in store.swarm_posts(rid, cl)) and not body.confirm_repeat:
-            raise HTTPException(409, "summary already posted; resend with confirm_repeat")
+        same = [c["cl"] for c in store.list_cls(rid) if (c["swarm"] or {}).get("id") == swarm["id"]]
+        return swarm["id"], any(p["kind"] == "summary" for n in same for p in store.swarm_posts(rid, n))
+
+    def summary_text(rid: int, a: Access) -> str:
+        """What "Post summary link" sends."""
         link = f"{reg.base.server.public_url.rstrip('/')}/r/{rid}"
         if store.review_mode(rid) == "changes":      # no risk or summary to give
             cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
-            text = f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
-        elif (read := making.shown(store.get_blob(rid, BLOB))) is not None and making.state_in(store, rid, a.ws.cfg, a.ws.svc).read:
+            return f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
+        if (read := making.shown(store.get_blob(rid, BLOB))) is not None and making.state_in(store, rid, a.ws.cfg, a.ws.svc).read:
             marks = marks_seen(Reading.model_validate(store.get_blob(rid, "reading") or {}), store.list_marks(rid))
             settled = {key for key, m in marks.items() if not m["changed"]}
-            text = f"{settling.summary(view(read, []), settled, store.list_comments(rid))}\n\n{link}"
-        else:
-            sb = store.get_blob(rid, "storyboard") or {}
-            text = f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"
+            return f"{settling.summary(view(read, []), settled, store.list_comments(rid))}\n\n{link}"
+        sb = store.get_blob(rid, "storyboard") or {}
+        return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"
+
+    @app.get("/api/reviews/{rid}/cls/{cl}/swarm/summary")
+    def swarm_summary(rid: int, cl: int, a: Access = Depends(owner_in_review)):
+        """What `swarm_post` would send now, for the owner to read first, and whether that would be a second one."""
+        swarm, posted = swarm_of(rid, cl)
+        return {"text": summary_text(rid, a), "swarm": swarm, "posted": posted}
+
+    @app.post("/api/reviews/{rid}/cls/{cl}/swarm/post")
+    def swarm_post(rid: int, cl: int, body: SwarmPostIn, a: Access = Depends(owner_in_review)):
+        swarm, posted = swarm_of(rid, cl)
+        text = summary_text(rid, a)
+        if body.text != text:
+            raise HTTPException(409, "the summary has changed since it was shown")
+        if posted and not body.confirm_repeat:
+            raise HTTPException(409, "summary already posted; resend with confirm_repeat")
         try:
-            cid = swarm_client(a).post_comment(row["swarm"]["id"], text)
+            cid = swarm_client(a).post_comment(swarm, text)
         except SwarmError as e:
             raise HTTPException(502, str(e)) from e
         store.record_swarm_post(rid, cl, "summary", cid)

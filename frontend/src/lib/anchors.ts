@@ -4,6 +4,10 @@ import type { Comment } from "../api";
 export const lineAnchor = (path: string, side: "new" | "old", line: number, cl?: number | null) =>
   cl == null ? { path, side, line } : { path, cl, side, line };
 
+/** `text` as the server takes it: no longer than `n`, and no half of a character. */
+export const cut = (text: string, n = 4000): string =>
+  text.slice(0, n).replace(/[\ud800-\udbff]$/, (c) => (text.length > n ? "" : c)).replace(/[\ud800-\udfff]/gu, "\ufffd");
+
 const NO_CLS: number[] = [];
 
 /** The CL whose own diff has the same text as one side of the diff of all `cls` together: the last one's new side, the

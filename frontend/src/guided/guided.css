@@ -15,7 +15,12 @@
 .gd-state.offer button { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
 .ch-page:has(> .gd-state.offer) .ch-files { top: 62px; max-height: calc(100cqh - 78px); }
 
-.gd-bar { display: flex; align-items: center; gap: 8px 18px; padding: 9px 28px; border-bottom: 1px solid var(--line); background: var(--surface); }
+/* The bar stays in sight, --gd-bar high (GuidedPage.tsx): what is linked to, and what else stays, goes below it. */
+.gd-page { position: relative;                             /* holds the labels only a screen reader gets (.vh), which else make the document scroll */
+  scroll-padding-top: calc(var(--gd-bar, 50px) + 12px); }
+.gd-page:has(> .gd-state.offer) { scroll-padding-top: calc(var(--gd-bar, 50px) + 66px); }
+.gd-page > .gd-state.offer { top: var(--gd-bar, 50px); }
+.gd-bar { position: sticky; top: 0; z-index: 21; display: flex; align-items: center; gap: 8px 18px; padding: 9px 28px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .gd-bar .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .gd-bar .where { margin-right: auto; color: var(--muted); white-space: nowrap; }
 .gd-bar > a { white-space: nowrap; }
@@ -69,7 +74,6 @@
 
 /* a chapter */
 .gd-chap { margin-top: 56px; padding-top: 30px; border-top: 3px solid var(--ink); }
-.gd-chap > h2 { scroll-margin-top: 60px; }
 .gd-by { color: var(--muted); font-size: 14px; line-height: 1.55; }
 .gd-by p { margin: 0 0 2px; max-width: 80ch; }
 .gd-by .ws-desc { color: var(--ink); max-width: 80ch; padding-bottom: 8px; }
@@ -95,7 +99,7 @@
 .gd-pair.alone { grid-template-columns: minmax(0, 1fr); max-width: 640px; }
 .gd-pair.alone > .gd-right { gap: 0; }
 .gd-pair.alone .gd-right .gd-right { margin-top: 12px; }
-.gd-pair.still > .gd-left { position: sticky; top: 64px; }
+.gd-pair.still > .gd-left { position: sticky; top: calc(var(--gd-bar, 50px) + 14px); }
 .gd-pair > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 1; }
 .gd-pair .to { fill: none; stroke: var(--kl); stroke-width: 2; }
 .gd-pair .head { fill: var(--kl); }
@@ -199,14 +203,16 @@
 .gd-bar .read { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gd-end { margin-top: 56px; padding-top: 30px; border-top: 3px solid var(--ink); }
 .gd-end p:focus { outline: none; }
-.gd-end > section > h2 { scroll-margin-top: 60px; }
 .gd-end > section + section, .gd-post + section { margin-top: 30px; }
-.gd-post { margin-top: 24px; }
+.gd-post { margin-top: 24px; display: grid; gap: 14px; font-size: 14px; }
+.gd-end .cm-about, .gd-foot .cm-about { margin: 10px 0 0; }
 .gd-others { max-width: 760px; font-size: 14px; }
 
 @media (max-width: 900px) {
   .gd-bar, .gd-state:not(.none) { padding-left: 16px; padding-right: 16px; }
   .gd-bar { gap: 8px 12px; } .gd-bar :is(.where, .wide) { display: none; } .gd-bar .name { margin-right: auto; }
+  .gd-bar { flex-wrap: wrap; row-gap: 0; padding-top: 5px; padding-bottom: 5px; } .gd-bar .name { flex: 1 1 60px; }
+  .gd-bar .read { order: 1; flex-basis: 100%; font-size: 13px; }
   .gd { padding: 22px 16px 56px; }
   .gd h1 { font-size: 24px; }
   .gd-batches > li { grid-template-columns: 26px minmax(0, 1fr); gap: 4px 0; }

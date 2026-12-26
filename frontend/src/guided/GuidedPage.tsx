@@ -74,11 +74,18 @@ function Bar({ view }: { view: ReadView }) {
   const box = useRef<HTMLElement>(null), [top, setTop] = useState(56);
   const under = useCallback(() => (box.current?.getBoundingClientRect().bottom ?? 50) + 6, []);
   useLayoutEffect(() => { if (ai?.usageOpen) setTop(under()); }, [ai?.usageOpen, under]);
+  useLayoutEffect(() => {                                  // it stays in sight: what is scrolled to goes below it
+    const bar = box.current!, tell = () => bar.parentElement!.style.setProperty("--gd-bar", `${bar.offsetHeight}px`);
+    const seen = new ResizeObserver(tell);
+    tell();
+    seen.observe(bar);
+    return () => seen.disconnect();
+  }, []);
   return (
     <header className="gd-bar" ref={box}>
       <span className="name" title={review.title}>{review.title}</span>
       <span className="where" title={`Workspace ${workspace.name} on ${workspace.server}`}>{workspace.name}</span>
-      {batches && <span className="wide read">{view.chapters.filter((c) => batches.includes(c.key)).length} of {count(view.chapters.length, "batch")} read</span>}
+      {batches && <span className="read">{view.chapters.filter((c) => batches.includes(c.key)).length} of {count(view.chapters.length, "batch")} read</span>}
       <Link className="wide" to={ws.link(at({ kind: "guided", changes: true }))}>Changes</Link>
       <Link to={ws.whole}>Explore all code</Link>
       {ws.data.ready ? <AiPill /> : <span className="bd-pill ghost">{review.status}</span>}

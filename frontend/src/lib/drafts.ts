@@ -7,11 +7,15 @@ export type Shelf = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Anchor = Record<string, unknown>;
 /** An open box for a new comment. `start`: what it began with, which is nobody's own words. */
 export interface Box { key: string; kind: AnchorKind; anchor: Anchor; start: string }
-interface Open extends Box { holder?: number; from?: HTMLElement | null }
+/** `wrote`: the reader did write in it, so it stays although they cleared it. */
+interface Open extends Box { holder?: number; from?: HTMLElement | null; wrote?: boolean }
 
 const KINDS: readonly unknown[] = ["line", "batch"];       // what a box can be opened for
 const isObj = (v: unknown): v is Anchor => !!v && typeof v === "object" && !Array.isArray(v);
-const keyOf = (kind: AnchorKind, a: Anchor) => `new:${kind}:${JSON.stringify(Object.entries(a).sort(([x], [y]) => (x < y ? -1 : 1)))}`;
+const flat = (kind: AnchorKind, a: Anchor) => `${kind}:${JSON.stringify(Object.entries(a).sort(([x], [y]) => (x < y ? -1 : 1)))}`;
+const keyOf = (kind: AnchorKind, a: Anchor) => `new:${flat(kind, a)}`;
+/** The key of what is written where a page always has a box, as the Changes page under a file's comments: no box is kept for it. */
+export const hereKey = (kind: AnchorKind, a: Anchor) => `here:${flat(kind, a)}`;
 
 export class Drafts {
   private open_: Open[] = [];
@@ -29,7 +33,7 @@ export class Drafts {
       for (const b of Array.isArray(v.boxes) ? v.boxes : [])
         if (isObj(b) && KINDS.includes(b.kind) && isObj(b.anchor)) {
           const kind = b.kind as AnchorKind, key = keyOf(kind, b.anchor);
-          if (this.texts.has(key)) this.open_.push({ key, kind, anchor: b.anchor, start: "" });
+          if (this.texts.has(key)) this.open_.push({ key, kind, anchor: b.anchor, start: "", wrote: true });
         }
     } catch { /* no storage, or not ours: nothing is remembered */ }
   }
@@ -71,7 +75,16 @@ export class Drafts {
 
   write(key: string, text: string) {
     if (text || this.open_.some((b) => b.key === key)) this.texts.set(key, text); else this.texts.delete(key);
+    this.open_ = this.open_.map((b) => (b.key === key && !b.wrote && this.own(b) ? { ...b, wrote: true } : b));
     this.changed();
+  }
+
+  /** What the texts under `hereKey` of this kind are about. */
+  here(kind: AnchorKind): Anchor[] {
+    const pre = `here:${kind}:`;
+    return [...this.texts].filter(([k, t]) => k.startsWith(pre) && t.trim()).flatMap(([k]) => {
+      try { return [Object.fromEntries(JSON.parse(k.slice(pre.length)) as [string, unknown][])]; } catch { return []; }
+    });
   }
 
   /** Sent, or given up. */
@@ -110,9 +123,9 @@ export class Drafts {
   boxesIn(holder: number, placeOf: (b: Box) => string | null): Box[] {
     return this.open_.filter((b) => this.home(b, placeOf) === holder);
   }
-  /** Those with words of the reader's that no part of the page shows now. */
+  /** Those the reader wrote in that no part of the page shows now, until they are sent or given up. */
   unplaced(placeOf: (b: Box) => string | null): Box[] {
-    return this.open_.filter((b) => this.own(b) && this.home(b, placeOf) === null);
+    return this.open_.filter((b) => (b.wrote || this.own(b)) && this.home(b, placeOf) === null);
   }
 }
 

@@ -1,17 +1,17 @@
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { errorText } from "../api";
 import AiText from "../components/AiText";
-import { NOT_POSTED, POSTED, postSummary } from "../components/SwarmPanel";
+import { PostSummary } from "../components/SwarmPanel";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import { aboutHere, placeOf } from "./anchors";
 import { leftOpen, nothingLeft } from "./end";
+import { VERDICT } from "./Connected";
 import { useBatchLink } from "./links";
 import Prose from "./Prose";
 import { Threads, useTalk, useUnplaced } from "./talk";
 import { spell } from "./text";
-import type { ReadView } from "./types";
+import type { OpenRow, ReadView } from "./types";
 
 /** The end of the page (§5.3): what is still open, each a link to it, the owner's way to tell Swarm, and the comments and drafts whose
  * place this read doesn't have. */
@@ -27,14 +27,11 @@ export default function End({ view }: { view: ReadView }) {
       {left && !nothingLeft(left) && (
         <section aria-labelledby={id}>
           <h2 id={id} tabIndex={-1}>Still open</h2>
-          {left.questions.length > 0 && (
-            <><h3>Questions</h3><ul className="gd-rows">{left.questions.map((q) => (
-              <li key={`${q.n}${q.at}`}><AiText><Link to={to(q.n, q.at)}><Prose text={q.text} /></Link></AiText></li>))}</ul></>
-          )}
-          {left.also.length > 0 && (
-            <><h3>Also affected</h3><ul className="gd-rows">{left.also.map((r) => (
-              <li key={`${r.n}${r.at}`}><Link to={to(r.n, r.at)}><Prose text={r.text} /></Link></li>))}</ul></>
-          )}
+          {KINDS.map(([kind, title]) => [title, left.rows.filter((r) => r.kind === kind)] as const).map(([title, rows]) => rows.length > 0 && (
+            <Fragment key={title}><h3>{title}</h3><ul className="gd-rows">{rows.map((r) => (
+              <li key={`${r.n}${r.at}`}><AiText ai={!!r.verdict || r.kind === "question"}>
+                {r.n > 0 ? <Link to={to(r.n, r.at)}><Said row={r} /></Link> : <Said row={r} />}</AiText></li>))}</ul></Fragment>
+          ))}
           {left.comments.length > 0 && (
             <><h3>Comments awaiting an answer</h3><ul className="gd-rows">{left.comments.map(({ root: c, n }) => (
               <li key={c.id}><Link to={to(n, `comment-${c.id}`)}>{c.author}: {short(c.body)}</Link></li>))}</ul></>
@@ -61,6 +58,9 @@ export default function End({ view }: { view: ReadView }) {
   );
 }
 
+const KINDS = [["place", "Side effects and unclear places"], ["question", "Questions"], ["also", "Also affected"], ["other", "Other checks"]] as const;
+const Said = ({ row: r }: { row: OpenRow }) => <>{r.verdict && <b className={r.verdict}>{VERDICT[r.verdict]}. </b>}<Prose text={r.text} /></>;
+
 function Listed({ title, children }: { title: string; children: React.ReactNode }) {
   const id = useId();
   return <section aria-labelledby={id} className="gd-others"><h2 id={id} className="gd-h3">{title}</h2>{children}</section>;
@@ -72,24 +72,16 @@ const short = (body: string) => { const t = spell(body.replace(/\s+/g, " ").trim
 
 /** The owner's "Post summary link", one for each Swarm review the changelists have. */
 function Post() {
-  const { data } = useWs(), me = useViewer(), [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null), [busy, setBusy] = useState(false);
+  const { data } = useWs(), me = useViewer();
   const { cls } = data.detail!, reviews = cls.filter((c, i) => c.swarm && cls.findIndex((x) => x.swarm?.id === c.swarm!.id) === i);
   if (!me?.is_owner || !reviews.length) return null;
-  const post = (cl: number) => {
-    setSaid(null);
-    setBusy(true);
-    postSummary(data.id, cl).then(() => { setSaid({ text: POSTED, failed: false }); void data.loadDetail(); },
-                                  (e) => setSaid({ text: errorText(e, NOT_POSTED), failed: true })).finally(() => setBusy(false));
-  };
   return (
     <div className="gd-post">
       {reviews.map((c) => (
-        <div key={c.cl} className="gd-asks">
-          <button type="button" disabled={busy} onClick={() => post(c.cl)}>Post summary link</button>
-          <span className="muted">Sends the headline and what is still open to <a href={c.swarm!.url} target="_blank" rel="noreferrer">Swarm review #{c.swarm!.id}</a>.</span>
-        </div>
+        <PostSummary key={c.cl} reviewId={data.id} cl={c.cl} swarm={c.swarm!} onPosted={() => void data.loadDetail()}>
+          <span className="muted">Shows you the headline and what is still open, to post to Swarm review #{c.swarm!.id}.</span>
+        </PostSummary>
       ))}
-      {said && <p className={said.failed ? "error" : "ok"} role={said.failed ? "alert" : "status"}>{said.text}</p>}
     </div>
   );
 }

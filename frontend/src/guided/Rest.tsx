@@ -32,7 +32,7 @@ function Missing({ ch }: { ch: ChapterView }) {
   const whose = ch.n ? `batch ${ch.n}` : "this explanation";
   return (
     <>
-      {ch.loose.length > 0 && <><h3>Places of {whose} that it doesn't show</h3><LoosePlaces sets={ch.loose} /></>}
+      {ch.loose.length > 0 && <><h3>Places of {whose} that it doesn't show</h3><LoosePlaces ch={ch} /></>}
       {ch.gone > 0 && <p>{count(ch.gone, "place")} named for {whose}, but not described.</p>}
     </>
   );

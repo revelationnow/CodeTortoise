@@ -2,15 +2,13 @@
  * last wrote it, and back. Pure. */
 import type { Comment } from "../api";
 import { aboutOf, pathOf } from "../changes/changes";
-import type { ChapterView, Cite, CodeRow, FileAt, ReadView } from "./types";
+import { cut } from "../lib/anchors";
+import type { ChapterView, Cite, CodeRow, FileAt, PlaceRow, ReadView } from "./types";
 
+export { cut };
 type Files = Record<string, FileAt>;
 type Anchor = Record<string, unknown>;
 type Runs = [number, number, number][];
-
-/** `text` as the server takes it: no longer than `n`, and no half of a character. */
-export const cut = (text: string, n = 4000): string =>
-  text.slice(0, n).replace(/[\ud800-\udbff]$/, (c) => (text.length > n ? "" : c)).replace(/[\ud800-\udfff]/gu, "\ufffd");
 
 /** What a line is known by on this page: a removed one by its number before the change, any other by its number after it. */
 export const rowKey = (path: string, r: CodeRow): string => (r.new === null || r.mark === "del" ? `${path}|old|${r.old}` : `${path}|new|${r.new}`);
@@ -111,3 +109,17 @@ export function findRow(ch: ChapterView, cite: Cite | null): { path: string; row
   }
   return near;
 }
+
+/** Whether the author can be asked about a place: where the change does harm, or nobody can tell. */
+export const asksAt = (p: PlaceRow): boolean => p.verdict === "side_effect" || p.verdict === "unclear";
+
+export const WHY = "Why this change exists";
+/** The words of a chapter under which the page draws comments, as those keep them: what isn't here is listed at its foot. */
+export function spoken(ch: ChapterView): Set<string> {
+  const { reasons, open, disputes } = ch.why, asked = open.flatMap((g) => g.asked.map((a) => a.text));
+  const why = asked.length ? asked : reasons.length ? [WHY] : [noReason(ch)];
+  const places = ch.groups.flatMap((g) => g.sets).flatMap((s) => s.places).filter(asksAt).map((p) => p.text);
+  return new Set([...why, ...disputes.map((d) => d.text), ...ch.questions.map((q) => q.text), ...places].filter(Boolean).map((t) => cut(t)));
+}
+/** What a chapter says of the reasons it doesn't have; "": nothing. */
+export const noReason = (ch: ChapterView): string => ch.why.open.map((g) => g.text).filter(Boolean).join(" ");

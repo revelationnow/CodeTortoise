@@ -164,9 +164,10 @@ export function commentsAt(comments: Comment[], files: ChangedFile[], at: FileAt
 const threadKey = (c: Comment) => lineKey(c.anchor.side as Side, c.anchor.line as number);
 const lineRoots = (here: Comment[]) => here.filter((c) => c.parent_id === null && c.anchor_kind === "line");
 
-/** The rows (indices into `lines`) with a thread, of `here` from `commentsAt`: the changes view never folds them. */
-export function threadRows(here: Comment[], lines: Line[]): Set<number> {
-  const keys = new Set(lineRoots(here).map(threadKey));
+/** The rows (indices into `lines`) with a thread, of `here` from `commentsAt`: the changes view never folds them, nor those
+ * of `kept`, by their lineKey. */
+export function threadRows(here: Comment[], lines: Line[], kept: ReadonlySet<string> = new Set()): Set<number> {
+  const keys = new Set([...kept, ...lineRoots(here).map(threadKey)]);
   return new Set(lines.flatMap((l, i) => (keys.has(lineKey(...where(l))) ? [i] : [])));
 }
 

@@ -61,8 +61,8 @@ export interface Address {
 const EXPLORE_QUERY = ["view", "open", "node", "flow", "story", "check", "tab", "x"];
 const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files", "stories"]);
 
-/** A place, a question or an "Also affected" row of a chapter, as `at` of the read names it, or a comment by its number. */
-const SPOT = /^(place|question|also|comment)-\d+$/, COMMENT = /^comment-\d+$/;
+/** A place, a question or another row of a chapter that has checks, as `at` of the read names it, or a comment by its number. */
+const SPOT = /^(place|question|also|unknown|untested|comment)-\d+$/, COMMENT = /^comment-\d+$/;
 
 function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);

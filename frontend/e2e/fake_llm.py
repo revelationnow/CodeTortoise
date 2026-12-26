@@ -4,10 +4,12 @@ import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "tests"))
 from scripted_llm import READ_TITLES, read_answer, read_step  # noqa: E402  (the demo's guided read, as the backend's tests have it)
 
+POSTED: list[dict] = []     # what was sent to the Swarm
 CITES = [f"N{i}" for i in range(1, 80)] + [f"F{i}" for i in range(1, 20)]
 
 
@@ -251,10 +253,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):  # noqa: N802 — /v1/models, the health check
+    def do_GET(self):  # noqa: N802 — /v1/models, the health check; and a Swarm, for serve-guided.sh
+        if self.path.startswith("/api/v9/reviews"):        # one review holds the first two changelists, the others have none
+            cl = parse_qs(urlparse(self.path).query)["change[]"][0]
+            self._send({"reviews": [{"id": 7, "state": "needsReview"}] if cl in ("101", "102") else []})
+            return
+        if self.path == "/api/v9/comments":
+            self._send({"comments": POSTED})
+            return
         self._send({"data": [{"id": "fake"}]})
 
-    def do_POST(self):  # noqa: N802 — /v1/chat/completions
+    def do_POST(self):  # noqa: N802 — /v1/chat/completions, and a comment for that Swarm
+        if self.path == "/api/v9/comments":
+            form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            POSTED.append({"topic": form["topic"][0], "body": form["body"][0]})
+            self._send({"comment": {"id": len(POSTED)}})
+            return
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         msgs = req["messages"]
         content = json.dumps(answer(msgs[0]["content"], msgs[-1]["content"]))

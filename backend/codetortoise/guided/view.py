@@ -48,6 +48,7 @@ from codetortoise.guided.shapes import (
     Group,
     Hunk,
     Mark,
+    OpenRow,
     PlaceRow,
     PlaceSet,
     QuestionRow,
@@ -629,7 +630,8 @@ class _Chapter:
             left_out=ch.left_out, rewritten=ch.rewritten, numbers=len(self.number), groups=self.groups(), also=self.also(),
             questions=[QuestionRow(at=f"question-{i}", text=q.text, checks=q.checks, about=_about(q), cites=self.cited(q))
                        for i, q in enumerate(ch.questions, 1)],
-            to_check=[s.text for s in ch.to_check], unknown=[UnknownRow(text=s.text, checks=s.checks) for s in ch.unknown],
+            to_check=[s.text for s in ch.to_check], unknown=[UnknownRow(at=f"unknown-{i}", text=s.text, checks=s.checks)
+                                                             for i, s in enumerate(ch.unknown, 1)],
             untested=self.untested(), changes=changes, added=marks.count("add"), removed=marks.count("del"),
             loose=self.loose(), gone=len({i for m in ch.more for i in m.places if i not in self.places}),
             scene=scene, none_because=drawn.none_because if drawn is not None and scene is None else "")
@@ -652,6 +654,27 @@ def _about(q: Question) -> list[About]:
 
 
 # ------------------------------------------------------------------ the whole
+def _checklist(chapters: list[tuple[int, ChapterView]]) -> list[OpenRow]:
+    """Every row that people settle (R24): what may go wrong first, then the questions, what else is affected, and the rest."""
+    first: dict[str, list[OpenRow]] = {"place": [], "question": [], "also": [], "other": []}
+
+    def add(n: int, row: PlaceRow | QuestionRow | CheckRow | UnknownRow | Untested, kind: str, checks: list[str], **more) -> None:
+        first[kind].append(OpenRow(n=n, at=row.at, kind=kind, text=row.text, checks=checks, **more))
+    for n, ch in chapters:
+        for p in (p for g in ch.groups for s in g.sets for p in s.places if p.checks):
+            wrong = p.verdict in ("side_effect", "unclear")
+            add(n, p, "place" if wrong else "other", p.checks, verdict=p.verdict, path=p.path, line=p.line)
+        for q in ch.questions:
+            add(n, q, "question", q.checks)
+        for r in (r for a in ch.also for r in a.rows):
+            add(n, r, "also", [r.check], path=r.path, line=r.line)
+        for u in (u for u in ch.unknown if u.checks):
+            add(n, u, "other", u.checks)
+        if ch.untested is not None:
+            add(n, ch.untested, "other", [r.check for r in ch.untested.rows])
+    return [row for rows in first.values() for row in rows]
+
+
 def _changelists(read: GuidedRead, b: Batch) -> list[ClRow]:
     """A batch's changelists, each with the batches that hold the rest of it."""
     return [ClRow(cl=c.cl, part=c.part, author_text=words(c.author_text), elsewhere=[
@@ -706,4 +729,5 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
         why=NO_REASONS if none else "", passes=read.passes,
         systems=[SystemRow(name=s.name, does=s.does, batches=[number[b] for b in s.batches if b in number]) for s in read.systems],
         batches=batches, chapters=chapters, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
-        unlisted=unlisted, notes=[_note(t, number) for t in read.notes])
+        unlisted=unlisted, notes=[_note(t, number) for t in read.notes],
+        checklist=_checklist([*((ch.n, ch) for ch in chapters), *((-1 - i, ch) for i, ch in enumerate(unlisted))]))

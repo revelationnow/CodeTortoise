@@ -3,7 +3,7 @@ import AiText from "../components/AiText";
 import Code from "./Code";
 import Fold from "./Fold";
 import Prose from "./Prose";
-import { cut } from "./anchors";
+import { cut, noReason, WHY } from "./anchors";
 import { AskAuthor } from "./Settle";
 import { count, spell } from "./text";
 import type { ChapterView, DisputeRow, ReasonRow } from "./types";
@@ -11,7 +11,7 @@ import type { ChapterView, DisputeRow, ReasonRow } from "./types";
 /** What a chapter without any reason says of that: what isn't given and what the author would be asked; only a model's question has the edge. */
 export function NoReason({ ch }: { ch: ChapterView }) {
   const { disputes, open, asked_more } = ch.why, [first, ...rest] = open.flatMap((g) => g.asked);
-  const told = open.map((g) => g.text).filter(Boolean).join(" ");
+  const told = noReason(ch);
   return (
     <>
       {(told || first) && (
@@ -32,7 +32,6 @@ export function NoReason({ ch }: { ch: ChapterView }) {
   );
 }
 
-export const WHY = "Why this change exists";
 /** Why the change exists (§5.6): a person's words, what the descriptions leave open, then what was read from the code. */
 export default function Why({ ch }: { ch: ChapterView }) {
   const { reasons, disputes, open, asked_more } = ch.why;
@@ -93,7 +92,7 @@ function Dispute({ ch, dispute: d, heading: H = "h4" }: { ch: ChapterView; dispu
           <Code path={c.path} rows={c.rows} side={c.side} label={`Code of ${c.path}`} />
         </div>
       ))}
-      <AskAuthor ch={ch} text={d.asks || d.text} />
+      <AskAuthor ch={ch} text={d.text} />
     </div>
   );
 }

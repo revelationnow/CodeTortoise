@@ -228,7 +228,9 @@ def test_a_bad_anchor_ends_the_answer_instead_of_leaving_it_pending(world):
     script = Script({"action": "answer", "text": "uart_send can now return -2.", "cites": ["N9"]})
     svc, app, rid = world(script)
     bob = login(app, "bob")
-    q = _ask(bob, rid, "@tortoise what changed?", anchor={"path": UART, "side": "new", "line": "seventeen"})
+    bad = {"path": UART, "side": "new", "line": "seventeen"}           # refused now, but an older comment can have it
+    q = svc.store.add_comment(rid, "bob", "What changed?", "line", bad)
+    assert _ask(bob, rid, "@tortoise what changed?", anchor=bad, parent=q["id"])["id"]
     [r] = _reply_to(bob, rid, q["id"])
     assert r["ai_meta"]["pending"] is False and r["body"].startswith("I couldn't answer:")
 

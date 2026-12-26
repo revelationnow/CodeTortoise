@@ -35,8 +35,8 @@ export default function OpenEnds({ ch }: { ch: ChapterView }) {
       {(ch.unknown.length > 0 || ch.untested) && (
         <Titled ch={ch} id="unknown" title="Not known">
           <ul className="gd-rows">
-            {ch.unknown.map((u, i) => <li key={i}><AiText ai={!u.checks.length}><Prose text={u.text} /></AiText><Settle checks={u.checks} what={u.text} /></li>)}
-            {ch.untested && <Untested rows={ch.untested} />}
+            {ch.unknown.map((u, i) => <li key={i} id={spotId(ch.n, u.at)} tabIndex={-1}><AiText ai={!u.checks.length}><Prose text={u.text} /></AiText><Settle checks={u.checks} what={u.text} /></li>)}
+            {ch.untested && <Untested rows={ch.untested} n={ch.n} />}
           </ul>
         </Titled>
       )}
@@ -68,10 +68,10 @@ function Also({ rows: a, n }: { rows: AlsoRows; n: number }) {
   );
 }
 
-function Untested({ rows: u }: { rows: NonNullable<ChapterView["untested"]> }) {
+function Untested({ rows: u, n }: { rows: NonNullable<ChapterView["untested"]>; n: number }) {
   const rest = u.rows.slice(u.shown);
   return (
-    <li>
+    <li id={spotId(n, u.at)} tabIndex={-1}>
       <Prose text={u.text} />
       {rest.length > 0 && <Fold summary={`The other ${rest.length}`}><p><Prose text={rest.map((r) => r.text).join(", ")} /></p></Fold>}
       <Settle checks={u.rows.map((r) => r.check)} what={u.text} />

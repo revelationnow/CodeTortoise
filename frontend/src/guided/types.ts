@@ -48,8 +48,8 @@ export interface AlsoRows { label: string; rows: CheckRow[]; shown: number }
 export interface QuestionRow { at: string; text: string; checks: string[]; about: { name: string; path: string }[]; cites: Cite | null }
 /** The line a question rests on, by its number in the version `side`. */
 export interface Cite { path: string; side: Side; line: number }
-export interface UnknownRow { text: string; checks: string[] }
-export interface Untested { text: string; rows: CheckRow[]; shown: number }
+export interface UnknownRow { at: string; text: string; checks: string[] }
+export interface Untested { at: string; text: string; rows: CheckRow[]; shown: number }
 
 export interface Hunk { cl: number | null; rows: CodeRow[] }
 export interface FileRow { path: string; hunks: Hunk[]; also: number[] }
@@ -71,7 +71,14 @@ export interface ChapterView {
 }
 /** Where a file is, and with several changelists where the lines of each one's own diff are: [its line, the line here, how many]. */
 export interface FileAt { depot: string; cls: number[]; maps: Record<number, { new: [number, number, number][]; old: [number, number, number][] }> }
+/** A row people settle. `n`: its batch; -1, -2…: of `unlisted`, whose rows have no address. "place": it may do harm. */
+export interface OpenRow {
+  n: number; at: string; kind: "place" | "question" | "also" | "other"; verdict: Verdict | null; text: string; path: string; line: number | null;
+  checks: string[];
+}
 export interface ReadView {
   headline: string; whole: string; whole_cut: boolean; count: string; why: string; systems: SystemRow[]; passes: Passes[];
   batches: BatchRow[]; chapters: ChapterView[]; stray: FileRow[]; unlisted: ChapterView[]; notes: string[]; files: Record<string, FileAt>;
+  /** Every row people settle, in the order in which the end of the page lists those that are open. */
+  checklist: OpenRow[];
 }

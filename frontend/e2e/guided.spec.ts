@@ -676,7 +676,7 @@ test("a change of one new file has no empty headings and no broken columns", asy
     const c = v.chapters[3];
     Object.assign(c, { n: 1, key: "one", source: "none", before: null, now: null, groups: [], also: [], questions: [], to_check: [], unknown: [],
       untested: null, why: { reasons: [], disputes: [], open: [], asked_more: 0 } });
-    Object.assign(v, { chapters: [c], batches: [{ ...v.batches[3], n: 1, why: "" }], systems: [], passes: [], count: "One batch", notes: [] });
+    Object.assign(v, { chapters: [c], batches: [{ ...v.batches[3], n: 1, why: "" }], systems: [], passes: [], count: "One batch", notes: [], checklist: [] });
   });
   await page.goto(base);
   await expect(page.locator("main").getByRole("heading")).toHaveText([`Written by AI: ${HEADLINE}`, "One batch", `1. Written by AI: ${TITLES[3]}`,
@@ -704,6 +704,13 @@ async function send(at: Locator, body: string) {
   await at.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(thread(at, body).first()).toBeVisible();
 }
+const api = (base: string, rest = "") => `/api${base.replace("/r/", "/reviews/")}${rest}`;
+const readOf = async (page: Page, base: string) => (await page.request.get(api(base, "/guided"))).json();
+const markAll = (page: Page, base: string, keys: string[]) => page.request.post(api(base, "/checks/marks"), { data: { keys } });
+/** What the fake Swarm was sent about this review. */
+const sent = async (page: Page, base: string): Promise<string[]> =>
+  (await (await page.request.get("http://127.0.0.1:8797/api/v9/comments")).json()).comments.map((c: any) => c.body).filter((b: string) => b.endsWith(base));
+const summary = (page: Page) => page.getByRole("group", { name: "Summary for Swarm review #7" });
 const say = async (page: Page, base: string, kind: string, anchor: object, body: string) =>
   (await (await page.request.post(`/api${base.replace("/r/", "/reviews/")}/comments`, { data: { body, anchor_kind: kind, anchor } })).json()).id as number;
 
@@ -870,7 +877,7 @@ test("Mark as read is the reader's own, and goes to the next batch they haven't 
 test("the end lists what is open, each a link to it, and says when nothing is", async ({ page }) => {
   const base = await readReview(page);
   await page.goto(base);
-  await expect(end(page).getByRole("heading")).toHaveText(["Still open", "Questions", "Also affected"]);
+  await expect(end(page).getByRole("heading")).toHaveText(["Still open", "Side effects and unclear places", "Questions", "Also affected", "Other checks"]);
   await end(page).getByRole("link", { name: QUESTION }).click();
   await expect(page.locator("#batch-1-question-1")).toBeInViewport();
   await end(page).getByRole("link", { name: /^uart_init calls hal_write/ }).click();
@@ -887,51 +894,230 @@ test("the end lists what is open, each a link to it, and says when nothing is", 
   await page.goto(`${base}/b/2#comment-${id}`);              // the address opens it too, also one from a read with other batches
   await expect(thread(chapter(page, 4), "Look here").first()).toBeInViewport();
 
-  const all = v.chapters.flatMap((c: any) => [...c.questions.flatMap((q: any) => q.checks), ...c.also.flatMap((a: any) => a.rows.map((r: any) => r.check))]);
-  await page.request.post(`/api${base.replace("/r/", "/reviews/")}/checks/marks`, { data: { keys: all } });
+  await markAll(page, base, v.checklist.flatMap((r: any) => r.checks));
   await page.request.patch(`/api/comments/${id}`, { data: { resolved: true } });
   await refocus(page);
   await expect(page.getByText("Nothing is left open.")).toBeVisible();
   await expect(end(page)).toHaveCount(0);
 });
 
-test("the owner posts the summary link from the end, asked again before a second one", async ({ page, browser }) => {
-  const base = await readReview(page), asked: boolean[] = [];
-  await page.route(`**/api${base.replace("/r/", "/reviews/")}`, async (route) => {
-    const res = await route.fetch(), j = await res.json();
-    for (const c of j.cls.slice(0, 2)) c.swarm = { id: 7, state: "needsReview", votes: {}, url: "http://swarm.invalid/7" };
-    await route.fulfill({ response: res, json: j });
-  });
-  await page.route("**/swarm/post", (route) => {              // never reaches a Swarm
-    const again = route.request().postDataJSON().confirm_repeat;
-    asked.push(again);
-    return again || asked.length === 1 ? route.fulfill({ json: { comment_id: "1" } })
-      : route.fulfill({ status: 409, json: { detail: "summary already posted; resend with confirm_repeat" } });
-  });
+test("with every question and Also affected row settled the side effect is still listed, on the page and in the text for Swarm", async ({ page }) => {
+  const base = await readReview(page);
   await page.goto(base);
-  const post = page.getByRole("button", { name: "Post summary link" });
-  await expect(post).toHaveCount(1);                         // one Swarm review for the two changelists
-  await post.click();
+  await expect(headline(page)).toBeVisible();
+  for (const n of [1, 3])
+    for (const at of await chapter(page, n).locator(`[id^="batch-${n}-question-"], [id^="batch-${n}-also-"]`).all()) {
+      await at.getByRole("button", { name: /^Looks right/ }).click();
+      await expect(at).toContainText(/Looks right · demo · /);
+    }
+  await expect(page.getByText("Nothing is left open.")).toHaveCount(0);
+  await expect(end(page).getByRole("heading")).toHaveText(["Still open", "Side effects and unclear places", "Other checks"]);
+  const reading = await (await page.request.get(api(base, "/reading"))).json();
+  const open = reading.causes.filter((c: any) => c.places.some((k: string) => !reading.marks[k])).length;                 // what Explore counts
+  expect(open).toBe(3);
+  await expect(end(page).getByRole("listitem")).toHaveCount(open);
+  await page.getByRole("button", { name: "Post summary link" }).click();
+  await expect(summary(page)).toContainText("Still open:\n- Side effect: A refused write now makes the program exit with an error.");
+  await summary(page).getByRole("button", { name: "Cancel" }).click();
+
+  await end(page).getByRole("link", { name: /Side effect\. A refused write/ }).click();
+  const place = page.locator("#batch-1-place-3");
+  await expect(place).toBeInViewport();
+  await place.getByRole("button", { name: /^Looks right/ }).click();
+  await end(page).getByRole("link", { name: /Ignores it\./ }).click();
+  await page.locator("#batch-1-place-2").getByRole("button", { name: /^Looks right/ }).click();
+  await expect(page.getByText("Nothing is left open.")).toHaveCount(0);
+  await end(page).getByRole("link", { name: /^Nothing in the code ties/ }).click();
+  await expect(page.locator("#batch-4-unknown-1")).toBeInViewport();
+  await page.locator("#batch-4-unknown-1").getByRole("button", { name: /^Looks right/ }).click();
+  await expect(page.getByText("Nothing is left open.")).toBeVisible();
+});
+
+test("the owner reads the summary before it is sent, what is sent is what was shown, and a second one is asked for", async ({ page, browser }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  const start = page.getByRole("button", { name: "Post summary link" }), box = summary(page), text = box.locator("pre");
+  await expect(start).toHaveCount(1);                        // one Swarm review for the two changelists
+  await start.click();
+  await expect(text).toContainText(HEADLINE);
+  await expect(text).toContainText(base);
+  await box.getByRole("button", { name: "Cancel" }).click();
+  await expect(box).toHaveCount(0);
+  await expect(page.locator(".gd-post").getByRole("alert")).toHaveCount(0);
+  await expect(start).toBeFocused();
+  expect(await sent(page, base)).toEqual([]);
+
+  await start.click();
+  const first = await text.innerText();
+  await markAll(page, base, ["caller|driver/uart.c|uart_init|hal_write"]);                       // somebody settles one meanwhile
+  await box.getByRole("button", { name: "Post", exact: true }).click();
+  await expect(box).toContainText("It has changed since you read it.");
+  await expect(text).not.toHaveText(first);
+  expect(await sent(page, base)).toEqual([]);
+  const now = await text.innerText();
+  await box.getByRole("button", { name: "Post", exact: true }).click();
   await expect(page.getByText("Summary link posted to Swarm")).toBeVisible();
-  const answer = async (yes: boolean) => {
-    const asking = page.waitForEvent("dialog");
-    const pressed = post.click();
-    const d = await asking;
-    expect(d.message()).toBe("A summary was already posted. Post again?");
-    await (yes ? d.accept() : d.dismiss());
-    await pressed;
-  };
-  await answer(false);
-  await expect(post).toBeEnabled();
-  expect(asked).toEqual([false, false]);
-  await answer(true);
-  await expect.poll(() => asked).toEqual([false, false, false, true]);
+  expect(await sent(page, base)).toEqual([now]);
+
+  await start.click();
+  await expect(box).toContainText("A summary was already posted there. Post again?");
+  await box.getByRole("button", { name: "Cancel" }).click();
+  await start.click();
+  await box.getByRole("button", { name: "Post again" }).click();
+  await expect.poll(() => sent(page, base)).toEqual([now, now]);
   const guest = await (await browser.newContext({ baseURL: GUIDED })).newPage();
   await login(guest, "guest");
   await guest.goto(base);
   await expect(headline(guest)).toBeVisible();
   await expect(guest.getByRole("button", { name: "Post summary link" })).toHaveCount(0);
   await guest.context().close();
+});
+
+test("a kept draft that is cleared and typed on keeps its box, and what is typed", async ({ page }) => {
+  const base = await readReview(page);
+  let key = "";
+  await readWith(page, (v) => { if (key) v.chapters[0].key = key; });
+  await page.goto(base);
+  await settle(page).getByRole("button", { name: "Ask the author" }).click();
+  await page.getByPlaceholder("Leave a comment…").fill("Mine");
+  key = `guided-read-${"0c".repeat(10)}`;
+  await page.reload();
+  const box = page.getByRole("region", { name: "Comments you haven't sent" }).getByPlaceholder("Leave a comment…");
+  await box.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.type("Better words");
+  await expect(box).toHaveValue("Better words");
+  await page.reload();
+  await expect(box).toHaveValue("Better words");
+});
+
+test("a comment on why a change exists stays listed when the next read asks about it, also a resolved one", async ({ page }) => {
+  const base = await readReview(page);
+  let asked: object[] = [];
+  await readWith(page, (v) => {
+    v.chapters[0].why = { reasons: [{ kind: "trigger", told: "What set it off", text: "", quote: "a crash in the field", cl: 101, source: "description" }],
+      disputes: [], open: asked, asked_more: 0 };
+  });
+  await page.goto(base);
+  const why = page.getByRole("region", { name: "Why this change exists" }).first();
+  await why.getByRole("button", { name: "Ask the author" }).click();
+  await send(why, "Which crash?");
+  asked = [{ text: "It doesn't say when.", asked: [{ text: "When did it happen?", ai: true }] }];
+  await page.reload();
+  const foot = page.locator("#batch-1 .gd-foot");
+  await expect(foot.locator(".cm-about")).toHaveText("on “Why this change exists”");
+  await expect(thread(foot, "Which crash?")).toBeVisible();
+  await thread(foot, "Which crash?").getByRole("button", { name: "Resolve" }).click();
+  await page.reload();
+  await expect(thread(foot, "Which crash?")).toBeVisible();
+});
+
+test("two messages the code contradicts are asked about apart, each in its own words", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => {
+    v.chapters[0].why.disputes = ["one", "two"].map((n) => ({ quote: `Message ${n}`, text: `The code does ${n}.`, asks: "Is the message still right?", code: [] }));
+  });
+  await page.goto(base);
+  const [one, two] = ["one", "two"].map((n) => page.locator("#batch-1 .gd-ask").filter({ hasText: `Message ${n}` }));
+  await two.getByRole("button", { name: "Ask the author" }).click();
+  await expect(two.getByPlaceholder("Leave a comment…")).toHaveValue("The code does two.");
+  await expect(one.getByPlaceholder("Leave a comment…")).toHaveCount(0);
+  await send(two, "Is two still so?");
+  await expect(one.locator(".thread")).toHaveCount(0);
+});
+
+test("Looks right names everybody who marked a check, says how many are done, and whose marks Reopen takes", async ({ page, browser }) => {
+  const base = await readReview(page), keys = (await readOf(page, base)).checklist.flatMap((r: any) => r.checks).slice(0, 3) as string[];
+  await readWith(page, (v) => { v.chapters[0].questions[0].checks = keys; });
+  const other = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  await login(other, "guest");
+  await markAll(other, base, [keys[0]]);
+  await page.goto(base);
+  const ask = settle(page).getByRole("listitem");
+  await expect(ask).toContainText("1 of 3 checked");
+  await ask.getByRole("button", { name: /^Looks right/ }).click();
+  await expect(ask).toContainText(/Looks right · guest, demo · /);
+  await expect(ask.getByRole("button", { name: /^Reopen/ })).toHaveText("Reopen, also for guest");
+  await other.context().close();
+});
+
+test("the author is asked at the place a change does harm, and the page says it waits for an answer", async ({ page }) => {
+  const base = await readReview(page), told = (await readOf(page, base)).checklist[0].text as string;
+  await page.goto(base);
+  const place = page.locator("#batch-1-place-3"), box = page.getByPlaceholder("Leave a comment…");
+  await expect(page.locator("#batch-1-place-1, #batch-1-place-2").getByRole("button", { name: "Ask the author" })).toHaveCount(0);
+  await place.getByRole("button", { name: "Ask the author" }).click();
+  const at = place.locator(".gd-thread");
+  await expect(at.getByPlaceholder("Leave a comment…")).toBeFocused();
+  await expect(box).toHaveValue(told);
+  await expect(at).toContainText("Everyone who opens this review can read it here. Nobody is sent a message.");
+  await send(at, "Is the exit meant?");
+  await expect(place.locator(".gd-say")).toContainText("Asked, waiting for an answer");
+  await expect(place.getByRole("button", { name: /^Looks right/ })).toBeVisible();
+  await expect(end(page).getByRole("link", { name: /Side effect\./ })).toBeVisible();
+  await thread(at, "Is the exit meant?").getByRole("button", { name: "Resolve" }).click();
+  await expect(place.locator(".gd-say")).not.toContainText("waiting for an answer");
+
+  const ask = settle(page).getByRole("listitem");
+  await ask.getByRole("button", { name: "Ask the author" }).click();
+  await send(page.locator("#batch-1"), "Is one line meant?");
+  await expect(ask.locator(".gd-asks").first()).toContainText("Asked, waiting for an answer");
+});
+
+for (const width of [390, 1280])
+  test(`at ${width} px how much is read stays in sight, and covers nothing that is linked to`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const base = await readReview(page), bar = page.locator(".gd-bar"), read = bar.getByText("0 of 4 batches read");
+    await page.goto(base);
+    await expect(read).toBeInViewport({ ratio: 1 });
+    await end(page).getByRole("link", { name: QUESTION }).click();
+    await expect(page.locator("#batch-1-question-1")).toBeInViewport();
+    await expect(read).toBeInViewport({ ratio: 1 });
+    await page.goto(`${base}/b/3`);
+    await expect(page.locator("#batch-3-title")).toBeFocused();
+    await expect(read).toBeInViewport({ ratio: 1 });
+    const below = (await bar.boundingBox())!;
+    expect((await page.locator("#batch-3-title").boundingBox())!.y).toBeGreaterThanOrEqual(below.y + below.height);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop), "the app's header isn't pushed out").toBe(0);
+    await expect(page.locator(".topbar")).toBeInViewport({ ratio: 1 });
+  });
+
+test("a comment whose line says something else now says what it was written about on the changes", async ({ page }) => {
+  const base = await readReview(page), at = { path: "//fixture/service/logger.c", cl: 105, side: "new", line: 7 };
+  await say(page, base, "line", { ...at, text: "lg->level = 9;" }, "Why nine?");
+  await page.goto(`${base}?${new URLSearchParams({ file: at.path, cl: "105" })}`);
+  const box = page.locator(".bd-thread");
+  await expect(thread(box, "Why nine?")).toBeVisible();
+  await expect(box).toContainText("Written about: “lg->level = 9;”");
+  await box.getByPlaceholder("Start another thread…").fill("And this one?");
+  await box.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(thread(box, "And this one?")).toBeVisible();
+  await expect(box.getByText("Written about:")).toHaveCount(1);
+});
+
+test("a comment being written on the changes stays over other files, other pages and a reload", async ({ page }) => {
+  const base = await readReview(page), box = page.locator(".bd-thread").getByPlaceholder("Leave a comment…");
+  const at = (cl: string) => `${base}?${new URLSearchParams({ file: "//fixture/driver/uart.c", cl })}`;
+  await page.goto(at("101"));
+  await draft(page);
+  await files(page).getByRole("link", { name: /logger\.c/ }).first().click();
+  await expect(box).toHaveCount(0);
+  await page.goBack();
+  await expect(box).toHaveValue("Why two?");
+  await expect(box).not.toBeFocused();
+  await page.reload();
+  await expect(box).toHaveValue("Why two?");
+  await page.getByRole("link", { name: "Explore all code" }).click();
+  await expect(page.locator(".ch-page")).toHaveCount(0);
+  await page.goBack();
+  await box.fill("");
+  await box.fill("Why minus two?");                          // cleared and typed on: still there
+  await page.locator(".bd-thread").getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(thread(page.locator(".bd-thread"), "Why minus two?")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".ch-file")).toBeVisible();
+  await expect(page.locator(".bd-thread textarea").first()).toHaveValue("");
 });
 
 test("a draft stays: folds, the changes, Explore, a reload and a new read", async ({ page }) => {

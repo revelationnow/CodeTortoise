@@ -184,12 +184,14 @@ class QuestionRow(BaseModel):
 
 
 class UnknownRow(BaseModel):
+    at: str                           # what an address calls it: "unknown-1"
     text: str
     checks: list[str]                 # those it stands for; code words these, a model the others
 
 
 class Untested(BaseModel):
     """The changed functions that no test calls directly."""
+    at: str = "untested-1"            # what an address calls it; a chapter has one at most
     text: str                         # the first few in a sentence
     rows: list[CheckRow]
     shown: int                        # how many of them `text` names
@@ -276,6 +278,18 @@ class ChapterView(BaseModel):
     none_because: str = ""            # why a model drew none; "" without a scene: the page shows nothing about scenes there
 
 
+class OpenRow(BaseModel):
+    """A row of the page that stays open until its checks are marked, or, without any, until what was asked on it is resolved."""
+    n: int                            # its batch; -1, -2…: of the chapters in `unlisted`, which have no address
+    at: str
+    kind: Literal["place", "question", "also", "other"]    # "place": a side effect or an unclear one
+    verdict: Verdict | None = None    # of a place
+    text: str
+    path: str = ""
+    line: int | None = None
+    checks: list[str]
+
+
 class FileAt(BaseModel):
     """Where a file named in the read is, for the comments on its lines."""
     depot: str
@@ -295,5 +309,6 @@ class ReadView(BaseModel):
     chapters: list[ChapterView]       # one for each batch, in their order
     stray: list[FileRow]              # changed lines of no batch
     unlisted: list[ChapterView]       # chapters of batches that aren't listed
+    checklist: list[OpenRow]          # what the end of the page and the summary for Swarm go by (R24), in their order
     notes: list[str]                  # what went wrong on the way, without a server's or a model's own words
     files: dict[str, FileAt] = Field(default_factory=dict)  # by the path used above; filled in by the route (settling.py)

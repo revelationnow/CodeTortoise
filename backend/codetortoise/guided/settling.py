@@ -13,7 +13,7 @@ from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, QuestionRow, ReadView
+from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, OpenRow, QuestionRow, ReadView
 from codetortoise.guided.view import view, where
 from codetortoise.sequence import line_maps
 from codetortoise.store import Store
@@ -21,6 +21,7 @@ from codetortoise.vcs.model import FileChange
 
 KNOWN = 200                           # reads whose chapters are remembered
 LISTED = 10                           # open things named in the summary for Swarm
+VERDICT = {"copes": "Copes", "ignores": "Ignores it", "side_effect": "Side effect", "unclear": "Unclear"}       # as on the page
 _HIDDEN = re.compile(HIDDEN)
 
 Steps = dict[tuple[str, int], str]    # of a chapter's scene: ("before" or "now", the step from 0) -> its sentence
@@ -91,7 +92,7 @@ def files_of(store: Store, rid: int, root: str, v: ReadView) -> dict[str, FileAt
 def _asked_and_answered(ch: ChapterView, q: QuestionRow, roots: list[dict]) -> bool:
     """Whether people talked about a question and every such comment is resolved: all that can settle one without checks."""
     on = [c for c in roots if (c["anchor_kind"], c["anchor"].get("key"), c["anchor"].get("text")) == ("batch", ch.key, q.text)
-          or c["anchor_kind"] == "line" and c["anchor"].get("question") == q.text]
+          or c["anchor_kind"] == "line" and c["anchor"].get("question") == q.text and c["anchor"].get("batch", ch.key) == ch.key]
     return bool(on) and all(c["resolved"] for c in on)
 
 
@@ -101,13 +102,14 @@ def summary(v: ReadView, settled: Collection[str], comments: list[dict]) -> str:
     def told(text: str) -> str:
         return _HIDDEN.sub(lambda m: f"‹U+{ord(m[0]):04X}›", " ".join(text.split()))
     roots = [c for c in comments if c["parent_id"] is None]
-    rows = []
-    for ch in v.chapters:
-        rows += [told(q.text) for q in ch.questions
-                 if (not settled >= set(q.checks) if q.checks else not _asked_and_answered(ch, q, roots))]
-    for ch in v.chapters:
-        rows += [told(r.text) + (f" ({told(where(r.path, r.line))})" if r.path else "")
-                 for a in ch.also for r in a.rows if r.check not in settled]
+    ch_of = {**{ch.n: ch for ch in v.chapters}, **{-1 - i: ch for i, ch in enumerate(v.unlisted)}}
+
+    def is_open(r: OpenRow) -> bool:
+        if r.checks:
+            return not settled >= set(r.checks)
+        return not _asked_and_answered(ch_of[r.n], next(q for q in ch_of[r.n].questions if q.at == r.at), roots)
+    rows = [f"{VERDICT[r.verdict] + ': ' if r.verdict else ''}{told(r.text)}{f' ({told(where(r.path, r.line))})' if r.path else ''}"
+            for r in v.checklist if is_open(r)]
     more, waiting = len(rows) - LISTED, sum(not c["resolved"] for c in roots)
     rows = rows[:LISTED] + ([f"and {more} more"] if more > 0 else [])
     if waiting:

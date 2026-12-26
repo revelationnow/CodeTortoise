@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { api, errorText, type Stage } from "../api";
 import Comments from "../components/Comments";
 import ListedThreads from "../components/ListedThreads";
+import { DraftsContext, draftsOf } from "../lib/drafts";
 import { useViewer } from "../viewer";
 import type { ReviewData } from "../workspace/useReview";
 import { clGroups, elsewhere, type FileAt, firstFile, namedFile, nextFile, sharedFolder, talk, talkAt, tickKey, viewedText } from "./changes";
@@ -47,8 +48,9 @@ export default function ChangesPage({ data, above, explore, rerun = true }: {
     if (top < 0 || top > page.clientHeight / 2) el.scrollIntoView({ block: "start" });
   }, [picked, location.key]);                              // the key: picking the same file again goes there too
 
+  const drafts = useMemo(() => draftsOf(data.id, me?.user ?? ""), [data.id, me?.user]);
   return (
-    <main className="ch-page">
+    <DraftsContext.Provider value={drafts}><main className="ch-page">
       {above}
       <div className="ch-in">
         <header className="ch-head">
@@ -80,7 +82,7 @@ export default function ChangesPage({ data, above, explore, rerun = true }: {
           </div>
         </div>
       </div>
-    </main>
+    </main></DraftsContext.Provider>
   );
 }
 

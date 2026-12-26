@@ -122,27 +122,36 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
 8. **All changes in this batch**: its full diffs, folded, with line comments as in §4.
 9. **Mark as read**, private to the reader, which moves to the next batch they haven't read, and after the last one to the
    end of the page. It lasts over a re-run while the batch says and changes the same. **Comment on this batch** is beside it.
+   How many batches are read stands in the page's bar, which stays in sight on every screen (R28).
 
 Comments can be left on any snippet line. On a changed line, the comment belongs to the changelist that last wrote it and
 shows on that changelist's diff too. On unchanged code, it belongs to the file's final text and shows wherever that line
 is shown. A comment keeps the words it was about; when its line, batch or drawing is gone, or the line says something else
 now, it is listed at the end of the page under "Comments on other things" with those words. What a reader is writing is
-kept for the session: over folds, other pages, a reload and a new read. When its place is gone, it waits at the end under
-"Comments you haven't sent".
+kept for the session, here and on the Changes page: over folds, other pages, a reload and a new read. When its place here is
+gone, it waits at the end under "Comments you haven't sent", until it is sent or discarded.
 
-**The end of the page** lists questions and "Also affected" lines still open, and comments awaiting an answer. The owner also gets the existing
-Swarm "Post summary link" action, whose text becomes the headline and what is still open. It records no verdict:
-approval stays in Swarm.
+**The end of the page** lists every row of the page with an open check, each a link to it: side effects and unclear places
+first, then questions, "Also affected", and the rest. Comments awaiting an answer follow. "Nothing is left open." stands there
+only when no check on the page is open, no question is, and no comment awaits an answer (R24).
+
+The owner also gets the existing Swarm "Post summary link" action, whose text becomes the headline and what is still open, by
+the same rule. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
+shown: if it changed in between, the owner sees the new text instead. A second summary for the same Swarm review is asked about
+in the same place (R27). It records no verdict: approval stays in Swarm.
 
 ### 5.4 Questions and checks
 
 A question rests on one or more existing checks and has no state of its own: it is settled when all its checks are marked.
-"Looks right" marks them all, with the same shared mark as today's "Looks fine", so Explore always agrees. "Ask the
+"Looks right" marks them all, with the same shared mark as today's "Looks fine", so Explore always agrees. It names everybody
+who marked one; while some are open it says how many are done; "Reopen" says when it takes back others' marks too. "Ask the
 author" and "Raise a problem" open a comment at the snippet. Resolving it (anyone can, as today) offers "Looks right" but
 doesn't press it. They open at the line the question cites, or on the batch when it cites none the chapter shows. A model
 question that rests on no check has no "Looks right"; it is settled once it was asked about and all of that is resolved.
-"Why this change exists", or the line saying no reason is given, has "Ask the author" too. Checks a model
-judged Confirm stay hidden and never reach a prompt.
+"Why this change exists", or the line saying no reason is given, has "Ask the author" too, and so has a place judged *side
+effect* or *unclear*, at its marked line (R25). While a comment that asks about something is unresolved, "Asked, waiting for
+an answer" stands beside its buttons, and it stays open. The box says what posting does: everyone who opens the review can read
+the comment there, and nobody is sent a message (R26). Checks a model judged Confirm stay hidden and never reach a prompt.
 
 ### 5.5 What happens to today's workspace
 

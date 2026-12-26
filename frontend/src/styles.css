@@ -102,6 +102,13 @@ h4 { font-size: 15px; font-weight: 650; color: var(--ink); margin: 20px 0 6px; }
 .comment + .comment { border-top: 1px dashed var(--line); margin-top: 6px; padding-top: 6px; }
 .comment-head { display: flex; gap: 8px; align-items: baseline; } .comment-body { white-space: pre-wrap; }
 .cm-about { margin: 10px 0 0; color: var(--muted); font-size: 13px; }       /* what a thread shown away from it is about */
+/* the summary for Swarm, read before it is sent (SwarmPanel.tsx) */
+.sw-post { font-size: 14px; }
+.sw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.sw-box { margin: 10px 0; padding: 12px 14px; max-width: 760px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.sw-box:focus { outline: none; }
+.sw-box p, .sw-post > p { margin: 0 0 8px; }
+.sw-box pre { margin: 0 0 10px; padding: 10px 12px; background: var(--gap-bg); border-radius: 6px; font: inherit; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cm-about::first-letter { text-transform: uppercase; }
 .thread-actions { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
 .composer { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; flex: 1; } .composer textarea { flex: 1; }

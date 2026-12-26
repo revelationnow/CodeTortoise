@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AnchorKind, Comment } from "../api";
-import { Drafts, type Shelf } from "../lib/drafts";
+import { Drafts, hereKey, type Shelf } from "../lib/drafts";
 import type { Mark } from "../reading/types";
 import { aboutBatch, aboutHere, batchAnchor, cut, findRow, indexRows, lineOf, placeOf, rowAnchor, rowKey } from "./anchors";
-import { leftOpen, nothingLeft } from "./end";
-import type { ChapterView, CodeRow, FileAt, QuestionRow, ReadView } from "./types";
+import { askedOn, leftOpen, nothingLeft } from "./end";
+import type { ChapterView, CodeRow, FileAt, OpenRow, QuestionRow, ReadView } from "./types";
 
 const LOG = "//d/logger.c", UART = "//d/uart.c", MAIN = "//d/main.c";
 const row = (more: Partial<CodeRow>): CodeRow => ({ old: null, new: null, text: "x;", mark: "", cl: null, marks: [], ...more });
@@ -58,7 +58,7 @@ const chapter = (n: number, more: Partial<ChapterView> = {}) => ({
   n, key: `k${n}`, title: `Batch ${n}`, why: { reasons: [], disputes: [], open: [], asked_more: 0 }, groups: [], also: [], questions: [], loose: [],
   changes: [], ...more }) as unknown as ChapterView;
 const code = (path: string, ...rows: CodeRow[]) => ({ title: "", sets: [], code: [{ path, label: "", side: "after", cls: [], others: [], rows, folds: [], missing: [] }] }) as never;
-const read = (...chapters: ChapterView[]) => ({ chapters, unlisted: [], stray: [], files }) as unknown as ReadView;
+const read = (...chapters: ChapterView[]) => ({ chapters, unlisted: [], stray: [], files, checklist: [] }) as unknown as ReadView;
 const mark = (more: Partial<Mark> = {}): Mark => ({ key: "", user: "ana", at: "2026-01-01T00:00:00Z", source_line: "", changed: false, ...more });
 
 describe("where a comment stands on the page", () => {
@@ -102,27 +102,40 @@ describe("where a comment stands on the page", () => {
 });
 
 describe("what is left open", () => {
-  const also = [{ label: "Caller not updated", shown: 1, rows: [{ at: "also-1", check: "a", text: "one", path: "m.c", line: 3 }, { at: "also-2", check: "b", text: "two", path: "", line: null }] }];
-  const v = read(chapter(1, { questions: [question("Right?", ["q1", "q2"]), question("Enough?", [], "question-2")] }), chapter(2, { also }));
-  const left = (marks: Record<string, Mark>, comments: Comment[] = []) => {
-    const l = leftOpen(v, marks, comments);
-    return { questions: l.questions.map((q) => [q.n, q.at]), also: l.also.map((a) => [a.n, a.at]), comments: l.comments.map((c) => [c.n, c.root.id]) };
-  };
-  it("is every question with an open check, or without one and nothing settled on it, and every open row", () => {
-    expect(left({})).toEqual({ questions: [[1, "question-1"], [1, "question-2"]], also: [[2, "also-1"], [2, "also-2"]], comments: [] });
-    expect(left({ q1: mark(), a: mark() })).toMatchObject({ questions: [[1, "question-1"], [1, "question-2"]], also: [[2, "also-2"]] });
-    expect(left({ q1: mark(), q2: mark(), a: mark(), b: mark({ changed: true }) })).toMatchObject({ questions: [[1, "question-2"]], also: [[2, "also-2"]] });
+  const list: OpenRow[] = [
+    { n: 1, at: "place-1", kind: "place", verdict: "side_effect", text: "It exits.", path: "m.c", line: 3, checks: ["p"] },
+    { n: 1, at: "question-1", kind: "question", verdict: null, text: "Right?", path: "", line: null, checks: ["q1", "q2"] },
+    { n: 1, at: "question-2", kind: "question", verdict: null, text: "Enough?", path: "", line: null, checks: [] },
+    { n: 2, at: "also-1", kind: "also", verdict: null, text: "one", path: "m.c", line: 3, checks: ["a"] },
+    { n: 2, at: "untested-1", kind: "other", verdict: null, text: "No test calls it.", path: "", line: null, checks: ["t1", "t2"] }];
+  const v = { ...read(chapter(1, { questions: [question("Right?", ["q1", "q2"]), question("Enough?", [], "question-2")] }),
+    chapter(2)), checklist: list };
+  const rows = (marks: Record<string, Mark>, comments: Comment[] = []) => leftOpen(v, marks, comments).rows.map((r) => r.at);
+  const settled = { q1: mark(), q2: mark(), a: mark() };
+  it("isn't nothing while a side effect or a function without a test is, though all questions are settled", () => {
+    const asked = comment("batch", { key: "k1", title: "", text: "Enough?" }, { resolved: true });
+    expect(nothingLeft(leftOpen(v, settled, [asked]))).toBe(false);
+    expect(nothingLeft(leftOpen(v, { ...settled, p: mark(), t1: mark(), t2: mark() }, [asked]))).toBe(true);
+  });
+  it("is every row with an open check, in the server's order", () => {
+    expect(rows({})).toEqual(["place-1", "question-1", "question-2", "also-1", "untested-1"]);
+    expect(rows({ q1: mark(), a: mark(), t1: mark(), p: mark({ changed: true }) })).toEqual(["place-1", "question-1", "question-2", "untested-1"]);
   });
   it("holds a question without checks settled once all that was asked on it is resolved", () => {
     const on = (resolved: boolean) => comment("batch", { key: "k1", title: "", text: "Enough?" }, { resolved });
-    const line = comment("line", { path: MAIN, question: "Enough?" }, { resolved: true });
-    expect(left({}, [on(false), line]).questions).toHaveLength(2);
-    expect(left({}, [on(true), line]).questions).toEqual([[1, "question-1"]]);
+    const line = comment("line", { path: MAIN, question: "Enough?", batch: "k1" }, { resolved: true });
+    expect(rows(settled, [on(false), line])).toContain("question-2");
+    expect(rows(settled, [on(true), line])).not.toContain("question-2");
+  });
+  it("doesn't take a line's comment for one on the same question of another batch", () => {
+    const line = comment("line", { path: MAIN, question: "Enough?", batch: "k2" }, { resolved: true });
+    expect([askedOn(v.chapters[0], "Enough?", [line]).length, askedOn(v.chapters[1], "Enough?", [line]).length]).toEqual([0, 1]);
+    expect(rows(settled, [line])).toContain("question-2");
   });
   it("is every comment nobody resolved, with the batch it is in", () => {
     const open = comment("batch", { key: "k2", title: "", text: "" }), lost = comment("batch", { key: "gone", title: "", text: "" });
     const all = [open, lost, comment("review", {}, { resolved: true }), comment("batch", open.anchor, { parent_id: open.id })];
-    expect(left({}, all).comments).toEqual([[2, open.id], [null, lost.id]]);
+    expect(leftOpen(v, {}, all).comments.map((c) => [c.n, c.root.id])).toEqual([[2, open.id], [null, lost.id]]);
     expect(nothingLeft(leftOpen(read(), {}, []))).toBe(true);
     expect(nothingLeft(leftOpen(read(), {}, all))).toBe(false);
   });
@@ -156,6 +169,27 @@ describe("drafts", () => {
     expect(d.boxes().map((x) => x.key)).toEqual([a.key]);
     d.drop(a.key);
     expect([d.boxes(), d.text(a.key), d.text(b.key), s.m.size]).toEqual([[], undefined, undefined, 0]);
+  });
+  it("whose place is gone stay in their box when they are cleared, until the page opens anew", () => {
+    const d = new Drafts("1.ana", shelf()), box = d.open("line", at, ""), none = () => null, left = d.open("batch", { key: "k" }, "Right?");
+    d.write(box.key, "Mine");
+    d.write(box.key, "");
+    expect(d.unplaced(none).map((b) => b.key)).toEqual([box.key]);         // the other was only opened: nothing of the reader's is in it
+    d.write(box.key, "Better");
+    expect(d.text(box.key)).toBe("Better");
+    d.write(box.key, "");
+    d.tidy();
+    expect([d.unplaced(none), d.text(left.key)]).toEqual([[], undefined]);
+  });
+  it("written on the Changes page come back at their lines after a reload", () => {
+    const s = shelf(), d = new Drafts("1.ana", s);
+    d.write(hereKey("line", at), "Why two?");
+    d.write(hereKey("file", { path: LOG, cl: 105 }), "Whole file");
+    const again = new Drafts("1.ana", s);
+    expect(again.here("line")).toEqual([at]);
+    expect(again.text(hereKey("line", { line: 7, side: "new", path: LOG }))).toBe("Why two?");
+    again.write(hereKey("line", at), "");
+    expect(again.here("line")).toEqual([]);
   });
   it("work without a storage, or with one that holds nonsense", () => {
     const broken: Shelf = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("no"); } };

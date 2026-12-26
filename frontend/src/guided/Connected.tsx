@@ -5,13 +5,13 @@ import Code, { Num } from "./Code";
 import Fold from "./Fold";
 import { BatchLinks, spotId } from "./links";
 import Prose from "./Prose";
-import { Settle } from "./Settle";
+import { AtPlace } from "./Settle";
 import type { Seek } from "./talk";
 import { colorOf, spell } from "./text";
 import type { ChangedCode, ChapterView, CodeRow, Effect, Group, PlaceRow, PlaceSet, Verdict } from "./types";
 import { useJoins } from "./useJoins";
 
-const VERDICT: Record<Verdict, string> = { copes: "Copes", ignores: "Ignores it", side_effect: "Side effect", unclear: "Unclear" };
+export const VERDICT: Record<Verdict, string> = { copes: "Copes", ignores: "Ignores it", side_effect: "Side effect", unclear: "Unclear" };
 export const LOST = "Something was left out here because it couldn't be confirmed.";
 
 /** Whether these lines have the one looked for. */
@@ -47,7 +47,7 @@ function Pair({ group: { code, sets }, ch }: { group: Group; ch: ChapterView }) 
         </svg>
       )}
       {code.length > 0 && <div className="gd-left">{code.map((c, i) => <Changed key={i} code={c} many={many} />)}</div>}
-      <div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={here} n={ch.n} />)}</div>
+      <div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={here} ch={ch} />)}</div>
     </div>
   );
 }
@@ -72,9 +72,8 @@ function Changed({ code: c, many }: { code: ChangedCode; many: boolean }) {
 
 const Others = ({ ns }: { ns: number[] }) => (ns.length ? <span>lines with ~ are changed in <BatchLinks ns={ns} /></span> : null);
 
-/** `n`: the batch's, for the addresses of its places. */
-function Places({ set: s, here, n }: { set: PlaceSet; here: ReadonlySet<number>; n: number }) {
-  const rest = s.places.slice(s.shown), row = (p: PlaceRow, i: number) => <Place key={i} place={p} here={here} n={n} />;
+function Places({ set: s, here, ch }: { set: PlaceSet; here: ReadonlySet<number>; ch: ChapterView }) {
+  const rest = s.places.slice(s.shown), row = (p: PlaceRow, i: number) => <Place key={i} place={p} here={here} ch={ch} />;
   const met = <Meets set={s} here={here} />;
   return (
     <>
@@ -112,11 +111,11 @@ function Effects({ some, more, what }: { some: Effect[]; more: number; what: str
 
 /** Code a change reaches, with what a model says happens there. `here`: the numbers that stand in the code beside it; what comes
  * from anywhere else is told, and on a phone, where that code may be far above, all of it. */
-function Place({ place: p, here, n }: { place: PlaceRow; here: ReadonlySet<number>; n: number }) {
+function Place({ place: p, here, ch }: { place: PlaceRow; here: ReadonlySet<number>; ch: ChapterView }) {
   const known = !!p.path;
   const state = p.changed ? "also changed" : p.others.length ? "" : "unchanged";         // lines round it are another batch's
   return (
-    <article className="gd-snip" id={p.at ? spotId(n, p.at) : undefined}>
+    <article className="gd-snip" id={p.at ? spotId(ch.n, p.at) : undefined}>
       <header>
         <h4 tabIndex={p.at ? -1 : undefined}>{spell(p.label)}</h4>
         {known && <span>{[p.label !== p.path && spell(p.path), state, spell(p.how)].filter(Boolean).join(", ")}</span>}
@@ -132,7 +131,7 @@ function Place({ place: p, here, n }: { place: PlaceRow; here: ReadonlySet<numbe
         <div className="gd-say">
           <AiText><b className={p.verdict}>{VERDICT[p.verdict]}.</b> <Prose text={p.text} /></AiText>
           {p.cut && <p className="muted">{LOST}</p>}
-          <Settle checks={p.checks} what={p.text} />
+          <AtPlace ch={ch} place={p} />
         </div>
       )}
     </article>
@@ -140,6 +139,6 @@ function Place({ place: p, here, n }: { place: PlaceRow; here: ReadonlySet<numbe
 }
 
 /** Places that belong to no snippet above. */
-export function LoosePlaces({ sets }: { sets: PlaceSet[] }) {
-  return <div className="gd-pair alone"><div className="gd-right">{sets.map((s, i) => <Places key={i} set={s} here={new Set()} n={0} />)}</div></div>;
+export function LoosePlaces({ ch }: { ch: ChapterView }) {
+  return <div className="gd-pair alone"><div className="gd-right">{ch.loose.map((s, i) => <Places key={i} set={s} here={new Set()} ch={ch} />)}</div></div>;
 }

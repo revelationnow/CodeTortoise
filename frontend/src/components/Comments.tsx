@@ -1,9 +1,9 @@
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { api, type AnchorKind, type Comment, errorText } from "../api";
 import { useViewer } from "../viewer";
 import { useAi } from "../lib/ai";
 import { aiAvailability } from "../lib/aiState";
-import { type Box, DraftsContext, useDraft } from "../lib/drafts";
+import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
 import { insertMention, mentionOptions, mentionQuery, TORTOISE } from "../lib/mention";
 import Logo from "./Logo";
 import AiText from "./AiText";
@@ -27,6 +27,8 @@ interface Props {
   autoFocus?: boolean;
   /** What the compact view's button says. */
   add?: string;
+  /** What stands above a thread; nothing: nothing does. */
+  about?: (root: Comment) => string | null;
 }
 
 /** What a refused action says, under the thread or composer it came from: the server's own words, else the action's sentence.
@@ -54,19 +56,22 @@ function Failure({ said }: { said: string | null }) {
 /** All threads for one anchor plus a composer. A comment, reply, Resolve, Reopen, delete or edit the server refuses says so beside
  * the thread or composer it came from, and a draft stays in its box. One it took, whose list will not reload, says that instead,
  * and the draft goes. */
-export default function Comments({ reviewId, comments, kind, anchor, onChange, compact, match, autoFocus, add = "+ comment" }: Props) {
+export default function Comments({ reviewId, comments, kind, anchor, onChange, compact, match, autoFocus, add = "+ comment", about }: Props) {
   const roots = comments.filter((c) => c.parent_id === null && (match ? match(c) : anchorMatches(c, kind, anchor)));
-  const [open, setOpen] = useState(!compact);
+  const drafts = useContext(DraftsContext), draft = drafts ? hereKey(kind, anchor) : undefined;       // kept, on a page that keeps them
+  const [open, setOpen] = useState(!compact || drafts?.text(draft!) !== undefined);
   const post = useFailure(onChange);
   if (!open && roots.length === 0)                  // a thread that arrives later (an Ask…) shows without a click
     return <button className="link small" onClick={() => setOpen(true)}>{add}</button>;
   return (
     <div className="comments">
       {roots.map((root) => (
-        <Thread key={root.id} root={root} replies={comments.filter((c) => c.parent_id === root.id)}
-                reviewId={reviewId} onChange={onChange} />
+        <Fragment key={root.id}>
+          {about?.(root) && <p className="cm-about">{about(root)}</p>}
+          <Thread root={root} replies={comments.filter((c) => c.parent_id === root.id)} reviewId={reviewId} onChange={onChange} />
+        </Fragment>
       ))}
-      <Composer onSubmit={(body) => post.run(() => api.addComment(reviewId, body, kind, anchor), "The comment could not be posted.")}
+      <Composer draft={draft} onSubmit={(body) => post.run(() => api.addComment(reviewId, body, kind, anchor), "The comment could not be posted.")}
                 autoFocus={autoFocus} placeholder={roots.length ? "Start another thread…" : "Leave a comment…"} />
       <Failure said={post.said} />
     </div>

@@ -207,9 +207,9 @@ export const api = {
   story: (id: number, sid: string) => call<StoryDetail>("GET", `/api/reviews/${id}/stories/${sid}`)
     .then((d) => quietStory(d, showSinks())),
   reading: (id: number) => call<Reading>("GET", `/api/reviews/${id}/reading`),
-  /** "Looks fine" on a To check row, for everyone viewing the review; its key holds "|", so it is encoded. */
   /** The marks alone, for a page that shows checks without the reading. */
   marks: (id: number) => call<Record<string, Mark>>("GET", `/api/reviews/${id}/checks/marks`),
+  /** "Looks fine" on a To check row, for everyone viewing the review; its key holds "|", so it is encoded. */
   markCheck: (id: number, key: string) => call<Mark>("POST", `/api/reviews/${id}/checks/${encodeURIComponent(key)}/mark`),
   unmarkCheck: (id: number, key: string) => call("DELETE", `/api/reviews/${id}/checks/${encodeURIComponent(key)}/mark`),
   /** All look fine: every place of a cause at once (spec 2026-10-16 §4.3). */
@@ -243,8 +243,11 @@ export const api = {
   deleteComment: (cid: number) => call("DELETE", `/api/comments/${cid}`),
   swarmRefresh: (id: number, cl: number) => call<SwarmInfo | null>("POST", `/api/reviews/${id}/cls/${cl}/swarm/refresh`),
   swarmCreate: (id: number, cl: number) => call<SwarmInfo>("POST", `/api/reviews/${id}/cls/${cl}/swarm/create`),
-  swarmPost: (id: number, cl: number, confirm_repeat = false) =>
-    call<{ comment_id: string }>("POST", `/api/reviews/${id}/cls/${cl}/swarm/post`, { confirm_repeat }),
+  /** What `swarmPost` would send now, and whether a summary went to that Swarm review before. */
+  swarmSummary: (id: number, cl: number) => call<{ text: string; swarm: number | string; posted: boolean }>("GET", `/api/reviews/${id}/cls/${cl}/swarm/summary`),
+  /** `text`: as `swarmSummary` gave it; the server refuses (409) when it would now send something else. */
+  swarmPost: (id: number, cl: number, text: string, confirm_repeat: boolean) =>
+    call<{ comment_id: string }>("POST", `/api/reviews/${id}/cls/${cl}/swarm/post`, { text, confirm_repeat }),
   ai: (id: number) => call<AiView>("GET", `/api/reviews/${id}/ai`),
   aiCalls: (id: number) => call<AiCall[]>("GET", `/api/reviews/${id}/ai/calls`),
   explain: (id: number, kind: AiKind, target: string) => call<AiJob>("POST", `/api/reviews/${id}/explain`, { kind, target }),
