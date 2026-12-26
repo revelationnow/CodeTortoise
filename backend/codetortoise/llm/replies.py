@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ValidationError
 
 from codetortoise.guided.blobs import REPLIES
-from codetortoise.llm.client import LlmClient, LlmUnreachable
+from codetortoise.llm.client import LlmClient, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger, Refused
-from codetortoise.llm.tiers import TiersFailed, Tried, try_tiers
+from codetortoise.llm.tiers import TiersFailed, Tried, failure_text, try_tiers
 from codetortoise.store import Store
 
 VERSION = 1                           # raised when a reply no longer means what it did: older ones are asked for again
@@ -60,7 +60,9 @@ class Asker:
             return None
 
     def _send[A: BaseModel](self, client: LlmClient, call: Call[A], text: str) -> A:
-        out = client.complete_json(call.system, text, call.schema)
+        return self._store(client, call, text, client.complete_json(call.system, text, call.schema))
+
+    def _store[A: BaseModel](self, client: LlmClient, call: Call[A], text: str, out: A) -> A:
         if self.store is not None:
             self.store.put_blob(self.rid, _key(client.model, call, text),
                                 {"purpose": call.purpose, "model": client.model, "reply": out.model_dump(mode="json")})
@@ -122,5 +124,42 @@ class Asker:
             raise
         except LlmUnreachable:
             if mine:
+                self._unreachable()
+            raise
+
+    def once[A: BaseModel](self, call: Call[A], text: str, save: Callable[[str], A | None]) -> tuple[A, str]:
+        """An answer for one reply at most, whatever comes back: no fresh try, no repair, no second model. It may be as long as
+        the model's cap allows, for it can't be asked for again. `save` reads what it can from a reply that is cut off or no
+        JSON; the second value says so then. The second model is asked only when the first is known to be down. Raises
+        TiersFailed when there is no model, Refused as `ask` does, and whatever keeps the model from answering."""
+        if self.first is None:
+            raise TiersFailed([], False)
+        old = self.kept(call, text)
+        if old is not None:
+            return old, ""
+        if self.stopped:
+            self.refused += 1
+            raise Refused(self.stopped)
+        model = self.fallback if self.down and self.fallback is not None else self.first
+
+        def send(client: LlmClient) -> tuple[A, str]:
+            try:
+                return self._store(client, call, text, client.complete_json(call.system, text, call.schema, once=True)), ""
+            except (LlmTruncated, LlmInvalid) as e:
+                out = save(e.text)
+                if out is None:
+                    raise
+                return self._store(client, call, text, out), failure_text(e)
+        client = model.with_start(model.cap)
+        try:
+            if self.ledger is None:
+                return send(client)
+            return self.ledger.call(client, self.rid, None, call.purpose, call.target, send)
+        except Refused as e:
+            self.stopped = f"AI budget: {e.reason}"
+            self.refused += 1
+            raise
+        except LlmUnreachable:
+            if model is self.first:
                 self._unreachable()
             raise

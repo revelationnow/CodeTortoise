@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from codetortoise.llm.client import LlmClient, LlmTruncated, LlmUnreachable
+from codetortoise.llm.client import LlmClient, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger, Refused
 
 Tier = Literal["strong", "fresh", "weak"]
@@ -36,6 +36,8 @@ def failure_text(e: Exception) -> str:
     s = str(e)
     if s.startswith("LLM returned invalid JSON twice"):
         return "invalid JSON twice"
+    if isinstance(e, LlmInvalid):
+        return "invalid JSON"
     if s.startswith("LLM HTTP "):
         return s[4:124]
     return f"{type(e).__name__}: {s}"[:120]

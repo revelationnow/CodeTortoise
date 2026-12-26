@@ -5,7 +5,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from codetortoise.llm.client import LlmClient, LlmError, LlmTruncated, LlmUnreachable
+from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
 
 
 class Out(BaseModel):
@@ -445,3 +445,37 @@ def test_a_refused_request_fails_at_once_without_a_repair(content):
     with pytest.raises(LlmError, match="^the model declined the request$"):
         c.complete_json("s", "u", Out)
     assert len(sent) == 1 and c.take_log()[0]["stop_reason"] == "refusal"
+
+
+# ------------------------------------------------------------------ one reply, whatever it is
+def _counted(answer):
+    sent = []
+
+    def handler(req):
+        sent.append(req)
+        return answer(req)
+    return sent, handler
+
+
+def test_once_a_reply_cut_off_is_not_asked_for_again_and_keeps_its_text():
+    sent, handler = _counted(lambda r: httpx.Response(200, json={"choices": [
+        {"message": {"content": '{"answer": "x'}, "finish_reason": "length"}]}))
+    with pytest.raises(LlmTruncated) as e:
+        client(handler, max_output_tokens=100).complete_json("s", "u", Out, once=True)
+    assert len(sent) == 1 and e.value.text == '{"answer": "x'
+
+
+def test_once_an_invalid_reply_is_not_repaired_and_keeps_its_text():
+    sent, handler = _counted(lambda r: reply("not json"))
+    with pytest.raises(LlmInvalid) as e:
+        client(handler).complete_json("s", "u", Out, once=True)
+    assert len(sent) == 1 and e.value.text == "not json"
+
+
+def test_once_a_reply_that_takes_too_long_is_not_asked_for_again():
+    def late(req):
+        raise httpx.ReadTimeout("late")
+    sent, handler = _counted(late)
+    with pytest.raises(LlmError, match="no reply in time"):
+        client(handler).complete_json("s", "u", Out, once=True)
+    assert len(sent) == 1

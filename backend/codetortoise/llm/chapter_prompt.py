@@ -282,15 +282,16 @@ def _missing(facts: ChapterFacts, listed: list[Place]) -> list[str]:
                                         else [])
 
 
-def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
+def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
     """What the model is asked, in at most `limit` characters (or as little as can be asked, when that is more), and what
     it may cite. What people wrote, the causes, the checks, the rewritten lines and what is known for certain have a fixed
     share each. The whole functions round places go first, the last listed first, then what completes a comment. Of the rest,
     values that come through another place are cut first, then places of a shape already listed, then the other places, then
     the lines round the batch's changes. Its changed lines go last, and are given out snippet by snippet; at the very end
     whole snippets are left out. Room that is left when lines round the changes are cut goes to places again, the most
-    telling first."""
-    room = max(0, limit - len(ASK) - FRAME)
+    telling first. `ask`: what to do with it all; anything but `ASK` is for another answer than a chapter's."""
+    explains = ask is ASK
+    room = max(0, limit - len(ask) - FRAME)
     blocks, texts, unread = _people(facts, room // 5)
     ranked = sorted(facts.causes, key=lambda c: not any(facts.joins(c, p) for p in facts.places))
     fit = {c.id for c in ranked[:fitting([_cause(c, facts) for c in ranked], room // 6)]}
@@ -349,7 +350,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
                 left.append(f"{k} more {what}{'s' * (k > 1)}{after}")
         unlisted = {p.about for p in facts.places if p.id not in {q.id for q in listed} and p.kind == "call"}
         covered = [a for a in certain if a.kind != "callers" or a.about not in unlisted]
-        out = [ASK]
+        out = [ask]
         if left or near is not None or any(t.endswith("…") for t in texts):
             out.append(CUT)
         out += ["", f"THE BATCH: {flat(facts.batch.title)}", "", "WHAT PEOPLE SAY OF IT (D):",
@@ -360,14 +361,14 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT) -> Asked:
         for s, (rows, _, _) in zip(code, cut, strict=True):
             out += [_code_head(s), *rows]
         out += ["", "EFFECTS OF THE CHANGE (E):", *([_cause(c, facts) for c in causes] or
-                                                    ["none is known, so there are no connections to write"])]
+                                                    ["none is known" + ", so there are no connections to write" * explains])]
         out += ["", "PLACES THAT MEET THEM (L):", *(places_shown(n, lines_at) or ["none is known"])]
         if left:
             out += ["", "LEFT OUT FOR LENGTH: " + "; ".join(left)]
         if rewritten:
             out += ["", "LINES REWRITTEN WITHIN THE REVIEW:", *rewritten]
         out += ["", "OPEN CHECKS (K):", *([_check(i, ids[i]) for i in checks] or
-                                         ['none: leave "checks" empty in what you ask'])]
+                                         ["none" + ': leave "checks" empty in what you ask' * explains])]
         if len(checks) < len(ids):
             out.append(f"({len(ids) - len(checks)} more, which the page lists)")
         if said:

@@ -22,7 +22,7 @@ class ScriptedLlm:
     def take_log(self):
         return []
 
-    def complete_json(self, system, user, schema):
+    def complete_json(self, system, user, schema, once=False):
         self.prompts.append(user)
         out = self.answer(system, user)
         if isinstance(out, Exception):

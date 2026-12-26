@@ -63,6 +63,8 @@ class ChapterFacts(BaseModel):
     offered: list[Check] = Field(default_factory=list)     # K1…: the open checks a connection or question may name
     unknown: list[Check] = Field(default_factory=list)     # those for "Not known", their text as the reader sees it
     covered: list[Coverage] = Field(default_factory=list)  # A1…
+    texts: dict[str, tuple[list[str], list[str]]] = Field(default_factory=dict)    # by path: every line of each file above, old and
+                                                           # new. For animated scenes, which number unchanged lines in both
 
     def place(self, pid: str | None) -> Place | None:
         return next((p for p in self.places if p.id == pid), None)
@@ -434,6 +436,7 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
     open_keys = {k.key for k in (*offered, *unknown)}
     code, whole, extra = _code(rows)
     around, fuller, more = _round(rows, places, whole)
+    texts = {s.path: (rows.text(s.path, "before"), rows.text(s.path, "after")) for s in (*code, *around, *fuller)}
     names = {i: x.label(i) if i in x.im.nodes else i.rsplit("#", 1)[-1] for i in _ids(causes, places)}
     return ChapterFacts(
         batch=batch, context=context, code=code, extra=extra | more, whole=whole,
@@ -441,7 +444,7 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
         places=[p.model_copy(update={"checks": [k for k in p.checks if k in open_keys]}) for p in places],
         around=around, fuller=fuller,
         rewritten=_rewritten(rows, batch, runs, lines), offered=offered, unknown=unknown,
-        covered=_covered(x, src, causes, complete, names))
+        covered=_covered(x, src, causes, complete, names), texts=texts)
 
 
 def _ids(causes: list[Cause], places: list[Place]) -> Iterable[str]:

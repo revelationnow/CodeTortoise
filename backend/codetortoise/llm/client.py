@@ -48,9 +48,17 @@ class LlmLimitRejected(LlmError):
 class LlmTruncated(LlmError):
     """The reply stopped at its output-token limit (spec 2026-10-08-llm-robustness §4.1)."""
 
-    def __init__(self, limit: int | None, completion: int | None):
+    def __init__(self, limit: int | None, completion: int | None, text: str = ""):
         super().__init__(f"reply cut off at {limit} tokens" if limit else "reply cut off at the server's limit")
-        self.limit, self.completion = limit, completion
+        self.limit, self.completion, self.text = limit, completion, text
+
+
+class LlmInvalid(LlmError):
+    """A complete reply that isn't the JSON asked for, when no other is asked for (`once`)."""
+
+    def __init__(self, text: str):
+        super().__init__("LLM returned invalid JSON")
+        self.text = text
 
 
 def _extract_json(text: str) -> str:
@@ -158,7 +166,7 @@ class LlmClient:
         return self._chat(system, user, schema, self.max_output_tokens)
 
     def _chat(self, system: str, user: str, schema: type[BaseModel] | None, limit: int | None,
-              repair: bool = False) -> str:
+              repair: bool = False, once: bool = False) -> str:
         last: Exception | None = None
         attempt = steps = 0                       # a step-down (format, limit field) costs no attempt
         while attempt <= self.retries:
@@ -172,6 +180,8 @@ class LlmClient:
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), error=f"{type(e).__name__}: {e}")
                 last = e
+                if once and isinstance(e, httpx.ReadTimeout):       # the model may be writing, and is paid for it
+                    raise LlmError("no reply in time") from e
             else:
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), status=r.status_code, response=r.text)
@@ -206,7 +216,7 @@ class LlmClient:
                     if refused:             # asking again, or for a repair, gets the same answer
                         raise LlmError("the model declined the request")
                     if cut:
-                        raise LlmTruncated(self._sent(body), tokens[1] if tokens else None)
+                        raise LlmTruncated(self._sent(body), tokens[1] if tokens else None, text)
                     return text
                 last = LlmError(f"LLM HTTP {r.status_code}")
             if attempt < self.retries:
@@ -225,21 +235,22 @@ class LlmClient:
         self._usage.tokens = (p + got[0], c + got[1])
         return got
 
-    def complete_json(self, system: str, user: str, schema: type[T]) -> T:
+    def complete_json(self, system: str, user: str, schema: type[T], once: bool = False) -> T:
         """One JSON answer. A reply cut off by the limit is sent again at double the limit (spec
-        2026-10-08-llm-robustness §4.3); a complete but invalid one gets one repair round, also at double the limit."""
+        2026-10-08-llm-robustness §4.3); a complete but invalid one gets one repair round, also at double the limit.
+        `once`: no second reply is paid for; LlmTruncated and LlmInvalid then hold the text of the first."""
         system = system + "\n\nReply with a single JSON object matching this JSON schema:\n" + \
             json.dumps(schema.model_json_schema())
         limit, prompt, repaired, raising = self.max_output_tokens, user, False, True
         while True:
             try:
-                text = self._chat(system, prompt, schema, limit, repaired)
+                text = self._chat(system, prompt, schema, limit, repaired, once)
             except LlmLimitRejected:
                 # the model allows no more: send it again at the client's own limit, and raise no further this call
                 limit, raising = self._own, False
                 continue
             except LlmTruncated:
-                nxt = self._raised(limit) if raising else None
+                nxt = self._raised(limit) if raising and not once else None
                 if nxt is None:
                     raise
                 limit = nxt
@@ -247,6 +258,8 @@ class LlmClient:
             try:
                 out = schema.model_validate_json(_extract_json(text))
             except ValidationError as e:
+                if once:
+                    raise LlmInvalid(text) from e
                 if repaired:
                     raise LlmError(f"LLM returned invalid JSON twice: {str(e)[:300]}") from e
                 log.debug("LLM JSON invalid, repairing: %s", e)

@@ -1,0 +1,235 @@
+"""Animated scenes for a chapter, from a model (spec 2026-12-25-animated-scenes §4, §5, §7): up to three ideas, and one more
+drawing of those that are wrong.
+
+A chapter may cost four calls at most, so nothing here asks in secret: `propose`, `mend` and `redraw` say how many calls they
+make, and a reply that is cut off or no JSON isn't asked for again; the scenes that stand whole in it are kept. Each scene is
+read alone, so a broken one costs no other. What goes wrong is told in notes and never raised: a review is whole without a
+scene."""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from typing import Annotated, Any
+
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError
+
+from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.model import Chapter
+from codetortoise.llm.batches import LIMIT
+from codetortoise.llm.chapter_answer import Text, statements
+from codetortoise.llm.chapter_prompt import flat
+from codetortoise.llm.ledger import Refused
+from codetortoise.llm.replies import Asker, Call
+from codetortoise.llm.scene_prompt import FAULT, IDEAS, SYSTEM, SYSTEM_AGAIN, files_of, prompt, prompt_again
+from codetortoise.llm.tiers import failure_text
+from codetortoise.scenes.check import Files, problems
+from codetortoise.scenes.model import Scene
+
+__all__ = ["Idea", "Ideas", "Proposal", "files_of", "mend", "propose", "redraw", "suggest"]
+
+PURPOSE = "draw_scenes"               # in the ledger
+TOLD = 12                             # things that make a scene no scene, told to the model
+
+
+@dataclass
+class Idea:
+    """One scene as a model gave it. `number` stays the same however often it is drawn again."""
+    number: int                       # its place in the first answer, from 0
+    raw: Any                          # its JSON, whatever it is
+    scene: Scene | None               # None: it is no scene
+    faults: list[str]                 # what has to change: code's problems, and a judge's objections; []: it can be shown
+    changed: str = ""                 # in the model's words, when it was drawn again
+
+    @property
+    def name(self) -> str:
+        name = self.scene.name if self.scene else self.raw.get("name") if isinstance(self.raw, dict) else None
+        return flat(name, 80) if isinstance(name, str) and name.strip() else f"scene {self.number + 1}"
+
+
+@dataclass
+class Ideas:
+    """What the creator is shown."""
+    scenes: list[Scene]
+    best: int                         # which of `scenes` is suggested, from 0
+    none_because: str                 # why the model gave none; "" when it gave some, also if none could be kept
+    notes: list[str]
+
+
+@dataclass
+class Proposal:
+    """A model's first answer."""
+    ideas: list[Idea] = field(default_factory=list)
+    best: int = 0                     # the number of the idea it thinks best
+    none_because: str = ""
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def right(self) -> list[Idea]:
+        return [i for i in self.ideas if not i.faults]
+
+    @property
+    def faulty(self) -> list[Idea]:
+        return [i for i in self.ideas if i.faults]
+
+    def keep(self, ideas: Sequence[Idea], notes: Sequence[str] = ()) -> Ideas:
+        """The answer with only these ideas left, drawn again or not, in the order they were given. The first of them is
+        suggested when the best one is gone."""
+        kept = sorted((i for i in ideas if i.scene), key=lambda i: i.number)
+        best = next((n for n, i in enumerate(kept) if i.number == self.best), 0)
+        return Ideas([i.scene for i in kept], best, self.none_because, [*self.notes, *notes])
+
+
+# ------------------------------------------------------------------ the answers
+class _Answer(BaseModel):             # a wrong type in any of these costs that value, not the answer
+    none_because: Text = ""
+    best: Annotated[int, BeforeValidator(lambda v: v if type(v) is int else 0)] = 0
+    scenes: Annotated[list[Any], BeforeValidator(lambda v: v if isinstance(v, list) else [v] if isinstance(v, dict) else [])] = \
+        Field(default_factory=list)
+
+
+class _Redrawn(BaseModel):
+    scenes: Annotated[list[Any], BeforeValidator(statements)] = Field(default_factory=list)
+
+
+_LIST = re.compile(r'"scenes"\s*:\s*\[')
+
+
+def _saved[A: BaseModel](schema: type[A]) -> Callable[[str], A | None]:
+    """Reads what stands whole in a reply that was cut off or is no JSON; None when no scene does."""
+    def save(text: str) -> A | None:
+        start = _LIST.search(text)
+        if not start:
+            return None
+        found = [*_whole(text, start.end())]
+        if not found:
+            return None
+        head = {m[1]: json.loads(m[2]) for m in re.finditer(r'"(best)"\s*:\s*(\d{1,3})\b', text[:start.start()])}
+        return schema.model_validate({**head, "scenes": found})
+    return save
+
+
+def _whole(text: str, at: int) -> Iterator[dict]:
+    """The scenes that can be read from here on. One that can't is passed over, up to the next that can."""
+    read = json.JSONDecoder()
+    while (at := text.find("{", at)) >= 0:
+        try:
+            value, end = read.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            at += 1
+            continue
+        if "scene" in value or {"layout", "now"} <= value.keys():
+            yield json.loads(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))      # half a character: "?"
+        at = end
+
+
+def _read(number: int, raw: Any, files: Files, changed: str = "") -> Idea:
+    try:
+        scene = Scene.model_validate(raw)
+    except ValidationError as e:
+        return Idea(number, raw, None, [*_no_scene(e)], changed)
+    except RecursionError:
+        return Idea(number, None, None, ["it is nested too deep to be a scene."], changed)
+    return Idea(number, raw, scene, problems(scene, files), changed)
+
+
+def _no_scene(e: ValidationError) -> Iterator[str]:
+    """What makes it no scene, in the words of the format: "now.steps.0.takes: Input should be greater than 0 (it is 0)"."""
+    errors = e.errors(include_url=False)
+    for one in errors[:TOLD]:
+        where = ".".join(map(str, one["loc"])) or "the scene"
+        what = one["input"]
+        yield f"{where}: {one['msg']}" + (f" (it is {flat(str(what), 60)})" if isinstance(what, str | int | float) else "")
+    if len(errors) > TOLD:
+        yield f"and {len(errors) - TOLD} more like these."
+
+
+# ------------------------------------------------------------------ the calls
+def _ask[A: BaseModel](asker: Asker, call: Call[A], text: str) -> tuple[A | None, list[str]]:
+    """The answer to one call, None when there is none, and notes."""
+    try:
+        answer, cut = asker.once(call, text, _saved(call.schema))
+        return answer, [f"{call.name}: {cut}; only the scenes that stand whole in it are used"] if cut else []
+    except Refused as e:
+        return None, [f"{call.name}: {asker.stopped or e.reason}"]
+    except Exception as e:  # a chapter is whole without a scene
+        return None, [f"{call.name}: {failure_text(e)}"]
+
+
+def propose(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LIMIT) -> Proposal:
+    """A model's scenes for a chapter, each with what code finds wrong with it. One call, whatever comes back. Never
+    raises."""
+    files = files_of(facts)
+    call = Call(PURPOSE, facts.batch.id, f"scenes of {facts.batch.id}", "drew scenes", SYSTEM, _Answer)
+    answer, notes = _ask(asker, call, prompt(facts, files, chapter, limit))
+    if answer is None:
+        return Proposal(notes=notes)
+    if len(answer.scenes) > IDEAS:
+        notes.append(f"{call.name}: only the first {IDEAS} of {len(answer.scenes)} are used")
+    ideas = [_read(n, raw, files) for n, raw in enumerate(answer.scenes[:IDEAS])]
+    if not ideas and not answer.none_because:
+        notes.append(f"{call.name}: the answer has none, and doesn't say why")
+    return Proposal(ideas, answer.best, "" if ideas else answer.none_because, notes)
+
+
+def mend(asker: Asker, facts: ChapterFacts, faulty: Sequence[Idea], limit: int = LIMIT) -> tuple[list[Idea], list[str]]:
+    """Those of the ideas that came back right, by what code can check, and notes on the others. All are asked for in one call,
+    each with its `faults`. Never raises."""
+    return _again(asker, facts, faulty, "", limit) if faulty else ([], [])
+
+
+def _again(asker: Asker, facts: ChapterFacts, ideas: Sequence[Idea], wish: str, limit: int) -> tuple[list[Idea], list[str]]:
+    files = files_of(facts)
+    out, notes = _drawn_again(asker, facts, files, ideas, wish, limit)
+    back = {i.number: i for i in out}
+    for old in ideas:
+        new = back.get(old.number)
+        if new is None or new.faults:
+            why = "; ".join(flat(f, FAULT) for f in (new.faults if new else old.faults))
+            notes.append(f'scenes of {facts.batch.id}: "{old.name}" couldn\'t be put right' + (f": {why}" if why else ""))
+    return [i for i in out if not i.faults], notes
+
+
+def _drawn_again(asker: Asker, facts: ChapterFacts, files: Files, ideas: Sequence[Idea], wish: str,
+                 limit: int) -> tuple[list[Idea], list[str]]:
+    """What one call makes of the ideas, right or not, each under its number."""
+    call = Call(PURPOSE, f"{facts.batch.id} ({'wish' if wish else 'again'})", f"scenes of {facts.batch.id}, drawn again",
+                "drew scenes again", SYSTEM_AGAIN, _Redrawn)
+    text = prompt_again(facts, files, [(i.number, i.raw, i.faults) for i in ideas], wish, limit)
+    answer, notes = _ask(asker, call, text)
+    numbers = [i.number for i in ideas]
+    out: dict[int, Idea] = {}
+    for n, entry in enumerate(answer.scenes if answer else []):
+        number = entry.get("scene_number")
+        if type(number) is not int:                        # it was forgotten: then their order tells
+            number = numbers[n] if len(answer.scenes) == len(numbers) else None
+        if number in numbers and number not in out:
+            changed = entry.get("changed")
+            out[number] = _read(number, entry.get("scene", entry), files, flat(changed) if isinstance(changed, str) else "")
+    return [out[n] for n in sorted(out)], notes
+
+
+def suggest(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LIMIT) -> Ideas:
+    """The scenes for a chapter that code finds nothing wrong with. Two calls at most. Never raises."""
+    first = propose(asker, facts, chapter, limit)
+    mended, notes = mend(asker, facts, first.faulty, limit)
+    return first.keep([*first.right, *mended], notes)
+
+
+def redraw(asker: Asker, facts: ChapterFacts, scene: Scene, wish: str = "",
+           objections: Sequence[str] = ()) -> tuple[Scene | None, str, list[str]]:
+    """The scene drawn again as its creator wishes, or without what a judge objects to; what changed, in a sentence; and notes.
+    None when it can't be had. One call, and a second when code finds something wrong with what came back. Never raises."""
+    files = files_of(facts)
+    old = Idea(0, scene.model_dump(mode="json", exclude_defaults=True), scene, list(objections))
+    out, notes = _drawn_again(asker, facts, files, [old], wish, LIMIT)
+    if out and out[0].faults:
+        changed = out[0].changed
+        out, more = _again(asker, facts, out, wish, LIMIT)
+        notes += more
+        if out:                                            # the second only tells what it put right in the first
+            out[0].changed = changed or out[0].changed
+    elif not out and not notes:
+        notes.append(f'scenes of {facts.batch.id}: "{old.name}" didn\'t come back')
+    return (out[0].scene, out[0].changed, notes) if out else (None, "", notes)
