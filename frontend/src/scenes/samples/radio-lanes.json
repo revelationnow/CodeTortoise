@@ -1,0 +1,326 @@
+{
+  "files": {
+    "old": {
+      "mac_tx.c": ["if (tries++ == MAX_TRIES)", "    return tx_give_up(p);", "", "wait_slots(FIXED_GAP);", "tx_start(p);"]
+    },
+    "new": {
+      "mac_tx.c": [
+        "if (tries++ == MAX_TRIES)",
+        "    return tx_give_up(p);",
+        "",
+        "win = min(win * 2, WIN_MAX);",
+        "wait_slots(random_below(win));",
+        "tx_start(p);"
+      ]
+    }
+  },
+  "scene": {
+    "name": "Two stations on one channel",
+    "pitch": "Time runs from left to right. See two stations clash again and again, then get out of each other's way.",
+    "layout": {
+      "kind": "lanes",
+      "slots": [{"id": "a", "name": "Station A"}, {"id": "ap", "name": "Access point"}, {"id": "b", "name": "Station B"}]
+    },
+    "code": [{"path": "mac_tx.c", "old": [1, 5], "new": [1, 6]}],
+    "before": {
+      "things": [
+        {"id": "a-data-1", "kind": "bar", "label": "data", "look": "new", "at": "a", "shown": false},
+        {"id": "b-data-1", "kind": "bar", "label": "data", "look": "new", "at": "b", "shown": false},
+        {"id": "noise-1", "kind": "bar", "label": "noise", "look": "bad", "at": "ap", "shown": false},
+        {"id": "a-data-2", "kind": "bar", "label": "data", "look": "new", "at": "a", "shown": false},
+        {"id": "b-data-2", "kind": "bar", "label": "data", "look": "new", "at": "b", "shown": false},
+        {"id": "noise-2", "kind": "bar", "label": "noise", "look": "bad", "at": "ap", "shown": false},
+        {"id": "a-data-3", "kind": "bar", "label": "data", "look": "new", "at": "a", "shown": false},
+        {"id": "b-data-3", "kind": "bar", "label": "data", "look": "new", "at": "b", "shown": false},
+        {"id": "noise-3", "kind": "bar", "label": "noise", "look": "bad", "at": "ap", "shown": false},
+        {"id": "a-data-4", "kind": "bar", "label": "data", "look": "new", "at": "a", "shown": false},
+        {"id": "b-data-4", "kind": "bar", "label": "data", "look": "new", "at": "b", "shown": false},
+        {"id": "noise-4", "kind": "bar", "label": "noise", "look": "bad", "at": "ap", "shown": false}
+      ],
+      "steps": [
+        {
+          "text": "Two stations have a packet for the same access point.",
+          "takes": 0.667,
+          "source": "field",
+          "values": [
+            {"after": 0, "actor": "A", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
+            {"after": 0, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "actor": "B", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
+            {"after": 0, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "name": "channel", "value": "free", "source": "field"}
+          ]
+        },
+        {
+          "text": "Both start at the same moment. Their signals mix, and the access point hears only noise.",
+          "takes": 2.166,
+          "source": "field",
+          "moves": [
+            {"thing": "a-data-1", "after": 0, "takes": 0, "do": "appear"},
+            {"thing": "a-data-1", "after": 0, "takes": 1.917, "do": "grow"},
+            {"thing": "b-data-1", "after": 0, "takes": 0, "do": "appear"},
+            {"thing": "b-data-1", "after": 0, "takes": 1.917, "do": "grow"},
+            {"thing": "noise-1", "after": 0, "takes": 0, "do": "appear"},
+            {"thing": "noise-1", "after": 0, "takes": 1.917, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0, "actor": "A", "line": 5, "thing": "a-data-1"},
+            {"after": 0, "actor": "B", "line": 5, "thing": "b-data-1"},
+            {"after": 1.916, "actor": "A", "line": 1},
+            {"after": 1.916, "actor": "B", "line": 1}
+          ],
+          "values": [
+            {"after": 0, "name": "channel", "value": "A sends", "source": "field"},
+            {"after": 0.041, "name": "channel", "value": "A and B at once", "source": "field"},
+            {"after": 1.916, "name": "channel", "value": "free", "source": "field"},
+            {"after": 1.916, "actor": "A", "name": "tries", "value": "1", "code": "tries", "source": "code"},
+            {"after": 1.916, "actor": "B", "name": "tries", "value": "1", "code": "tries", "source": "code"},
+            {"after": 1.916, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 1.916, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"}
+          ]
+        },
+        {
+          "text": "No reply comes, so each waits a fixed gap, the same for both, and sends again.",
+          "takes": 1.667,
+          "source": "code",
+          "moves": [
+            {"thing": "a-data-2", "after": 0.834, "takes": 0, "do": "appear"},
+            {"thing": "a-data-2", "after": 0.834, "takes": 0.833, "do": "grow"},
+            {"thing": "b-data-2", "after": 0.834, "takes": 0, "do": "appear"},
+            {"thing": "b-data-2", "after": 0.834, "takes": 0.833, "do": "grow"},
+            {"thing": "noise-2", "after": 0.834, "takes": 0, "do": "appear"},
+            {"thing": "noise-2", "after": 0.834, "takes": 0.833, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0, "actor": "A", "line": 4},
+            {"after": 0, "actor": "B", "line": 4},
+            {"after": 0.834, "actor": "A", "line": 5, "thing": "a-data-2"},
+            {"after": 0.834, "actor": "B", "line": 5, "thing": "b-data-2"}
+          ],
+          "values": [
+            {"after": 0.292, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 0.292, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 0.834, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0.834, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0.834, "name": "channel", "value": "A sends", "source": "field"},
+            {"after": 0.875, "name": "channel", "value": "A and B at once", "source": "field"}
+          ]
+        },
+        {
+          "text": "The same gap leads to the same clash.",
+          "takes": 6.417,
+          "source": "field",
+          "moves": [
+            {"thing": "a-data-2", "after": 0, "takes": 1.084, "do": "grow"},
+            {"thing": "b-data-2", "after": 0, "takes": 1.084, "do": "grow"},
+            {"thing": "noise-2", "after": 0, "takes": 1.084, "do": "grow"},
+            {"thing": "a-data-3", "after": 2.167, "takes": 0, "do": "appear"},
+            {"thing": "a-data-3", "after": 2.167, "takes": 1.917, "do": "grow"},
+            {"thing": "b-data-3", "after": 2.167, "takes": 0, "do": "appear"},
+            {"thing": "b-data-3", "after": 2.167, "takes": 1.917, "do": "grow"},
+            {"thing": "noise-3", "after": 2.167, "takes": 0, "do": "appear"},
+            {"thing": "noise-3", "after": 2.167, "takes": 1.917, "do": "grow"},
+            {"thing": "a-data-4", "after": 5.167, "takes": 0, "do": "appear"},
+            {"thing": "a-data-4", "after": 5.167, "takes": 1.25, "do": "grow"},
+            {"thing": "b-data-4", "after": 5.167, "takes": 0, "do": "appear"},
+            {"thing": "b-data-4", "after": 5.167, "takes": 1.25, "do": "grow"},
+            {"thing": "noise-4", "after": 5.167, "takes": 0, "do": "appear"},
+            {"thing": "noise-4", "after": 5.167, "takes": 1.25, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 1.083, "actor": "A", "line": 1},
+            {"after": 1.083, "actor": "B", "line": 1},
+            {"after": 1.333, "actor": "A", "line": 4},
+            {"after": 1.333, "actor": "B", "line": 4},
+            {"after": 2.167, "actor": "A", "line": 5, "thing": "a-data-3"},
+            {"after": 2.167, "actor": "B", "line": 5, "thing": "b-data-3"},
+            {"after": 4.083, "actor": "A", "line": 1},
+            {"after": 4.083, "actor": "B", "line": 1},
+            {"after": 4.333, "actor": "A", "line": 4},
+            {"after": 4.333, "actor": "B", "line": 4},
+            {"after": 5.167, "actor": "A", "line": 5, "thing": "a-data-4"},
+            {"after": 5.167, "actor": "B", "line": 5, "thing": "b-data-4"}
+          ],
+          "values": [
+            {"after": 1.083, "name": "channel", "value": "free", "source": "field"},
+            {"after": 1.083, "actor": "A", "name": "tries", "value": "2", "code": "tries", "source": "code"},
+            {"after": 1.083, "actor": "B", "name": "tries", "value": "2", "code": "tries", "source": "code"},
+            {"after": 1.083, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 1.083, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 1.625, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 1.625, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 2.167, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 2.167, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 2.167, "name": "channel", "value": "A sends", "source": "field"},
+            {"after": 2.208, "name": "channel", "value": "A and B at once", "source": "field"},
+            {"after": 4.083, "name": "channel", "value": "free", "source": "field"},
+            {"after": 4.083, "actor": "A", "name": "tries", "value": "3", "code": "tries", "source": "code"},
+            {"after": 4.083, "actor": "B", "name": "tries", "value": "3", "code": "tries", "source": "code"},
+            {"after": 4.083, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 4.083, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 4.625, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 4.625, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 5.167, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 5.167, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 5.167, "name": "channel", "value": "A sends", "source": "field"},
+            {"after": 5.208, "name": "channel", "value": "A and B at once", "source": "field"}
+          ]
+        },
+        {
+          "text": "Every try is spoiled in the same way. Neither packet arrives.",
+          "takes": 1.683,
+          "source": "field",
+          "moves": [
+            {"thing": "a-data-4", "after": 0, "takes": 0.667, "do": "grow"},
+            {"thing": "b-data-4", "after": 0, "takes": 0.667, "do": "grow"},
+            {"thing": "noise-4", "after": 0, "takes": 0.667, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0.666, "actor": "A", "line": 1},
+            {"after": 0.666, "actor": "B", "line": 1},
+            {"after": 1, "actor": "A", "line": 2},
+            {"after": 1, "actor": "B", "line": 2}
+          ],
+          "values": [
+            {"after": 0.666, "name": "channel", "value": "free", "source": "field"},
+            {"after": 0.666, "actor": "A", "name": "tries", "value": "4", "code": "tries", "source": "code"},
+            {"after": 0.666, "actor": "B", "name": "tries", "value": "4", "code": "tries", "source": "code"},
+            {"after": 1, "actor": "A", "name": "waits", "value": "gave up", "code": "tx_give_up", "source": "code"},
+            {"after": 1, "actor": "B", "name": "waits", "value": "gave up", "code": "tx_give_up", "source": "code"}
+          ]
+        }
+      ]
+    },
+    "now": {
+      "things": [
+        {"id": "a-data-1", "kind": "bar", "label": "data", "look": "new", "at": "a", "shown": false},
+        {"id": "b-data-1", "kind": "bar", "label": "data", "look": "new", "at": "b", "shown": false},
+        {"id": "noise-1", "kind": "bar", "label": "noise", "look": "bad", "at": "ap", "shown": false},
+        {"id": "a-wait-1", "kind": "bar", "look": "waiting", "at": "a", "shown": false},
+        {"id": "b-wait-1", "kind": "bar", "look": "waiting", "at": "b", "shown": false},
+        {"id": "a-data-2", "kind": "bar", "label": "data", "look": "new", "at": "a", "shown": false},
+        {"id": "got-1", "kind": "bar", "label": "A ✓", "look": "good", "at": "ap", "shown": false},
+        {"id": "reply-1", "kind": "bar", "look": "good", "at": "ap", "shown": false},
+        {"id": "b-data-2", "kind": "bar", "label": "data", "look": "new", "at": "b", "shown": false},
+        {"id": "got-2", "kind": "bar", "label": "B ✓", "look": "good", "at": "ap", "shown": false},
+        {"id": "reply-2", "kind": "bar", "look": "good", "at": "ap", "shown": false}
+      ],
+      "steps": [
+        {
+          "text": "The same two stations, and the same first clash.",
+          "takes": 2.833,
+          "source": "field",
+          "moves": [
+            {"thing": "a-data-1", "after": 0.667, "takes": 0, "do": "appear"},
+            {"thing": "a-data-1", "after": 0.667, "takes": 1.917, "do": "grow"},
+            {"thing": "b-data-1", "after": 0.667, "takes": 0, "do": "appear"},
+            {"thing": "b-data-1", "after": 0.667, "takes": 1.917, "do": "grow"},
+            {"thing": "noise-1", "after": 0.667, "takes": 0, "do": "appear"},
+            {"thing": "noise-1", "after": 0.667, "takes": 1.917, "do": "grow"},
+            {"thing": "a-wait-1", "after": 2.75, "takes": 0, "do": "appear"},
+            {"thing": "a-wait-1", "after": 2.75, "takes": 0.083, "do": "grow"},
+            {"thing": "b-wait-1", "after": 2.75, "takes": 0, "do": "appear"},
+            {"thing": "b-wait-1", "after": 2.75, "takes": 0.083, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0.667, "actor": "A", "line": 6, "thing": "a-data-1"},
+            {"after": 0.667, "actor": "B", "line": 6, "thing": "b-data-1"},
+            {"after": 2.583, "actor": "A", "line": 1},
+            {"after": 2.583, "actor": "B", "line": 1},
+            {"after": 2.75, "actor": "A", "line": 4},
+            {"after": 2.75, "actor": "B", "line": 4}
+          ],
+          "values": [
+            {"after": 0, "actor": "A", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
+            {"after": 0, "actor": "A", "name": "win", "value": "4 slots", "code": "win", "source": "illustration"},
+            {"after": 0, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "actor": "B", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
+            {"after": 0, "actor": "B", "name": "win", "value": "4 slots", "code": "win", "source": "illustration"},
+            {"after": 0, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "name": "channel", "value": "free", "source": "field"},
+            {"after": 0.667, "name": "channel", "value": "A sends", "source": "field"},
+            {"after": 0.708, "name": "channel", "value": "A and B at once", "source": "field"},
+            {"after": 2.583, "actor": "A", "name": "tries", "value": "1", "code": "tries", "source": "code"},
+            {"after": 2.583, "actor": "B", "name": "tries", "value": "1", "code": "tries", "source": "code"},
+            {"after": 2.583, "name": "channel", "value": "free", "source": "field"},
+            {"after": 2.583, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 2.625, "actor": "A", "name": "win", "value": "8 slots", "code": "win", "source": "code"},
+            {"after": 2.625, "actor": "B", "name": "win", "value": "8 slots", "code": "win", "source": "code"},
+            {"after": 2.625, "actor": "B", "name": "waits", "value": "7 slots", "source": "illustration"}
+          ]
+        },
+        {
+          "text": "Now each waits a random gap, and the range doubles after every loss.",
+          "takes": 0.917,
+          "source": "code",
+          "moves": [
+            {"thing": "a-wait-1", "after": 0, "takes": 0.667, "do": "grow"},
+            {"thing": "b-wait-1", "after": 0, "takes": 0.917, "do": "grow"},
+            {"thing": "a-data-2", "after": 0.834, "takes": 0, "do": "appear"},
+            {"thing": "a-data-2", "after": 0.834, "takes": 0.083, "do": "grow"},
+            {"thing": "got-1", "after": 0.834, "takes": 0, "do": "appear"},
+            {"thing": "got-1", "after": 0.834, "takes": 0.083, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0.25, "actor": "A", "line": 5, "thing": "a-wait-1"},
+            {"after": 0.25, "actor": "B", "line": 5, "thing": "b-wait-1"},
+            {"after": 0.834, "actor": "A", "line": 6, "thing": "a-data-2"}
+          ],
+          "values": [
+            {"after": 0.292, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 0.334, "actor": "B", "name": "waits", "value": "6 slots", "source": "illustration"},
+            {"after": 0.834, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0.834, "name": "channel", "value": "A sends", "source": "field"},
+            {"after": 0.875, "actor": "B", "name": "waits", "value": "5 slots", "source": "illustration"}
+          ]
+        },
+        {
+          "text": "A drew a short gap. B is still waiting, so the channel is free and A gets through.",
+          "takes": 2.75,
+          "source": "field",
+          "moves": [
+            {"thing": "b-wait-1", "after": 0, "takes": 2.5, "do": "grow"},
+            {"thing": "a-data-2", "after": 0, "takes": 1.834, "do": "grow"},
+            {"thing": "got-1", "after": 0, "takes": 1.834, "do": "grow"},
+            {"thing": "reply-1", "after": 1.917, "takes": 0, "do": "appear"},
+            {"thing": "reply-1", "after": 1.917, "takes": 0.5, "do": "grow"},
+            {"thing": "b-data-2", "after": 2.667, "takes": 0, "do": "appear"},
+            {"thing": "b-data-2", "after": 2.667, "takes": 0.083, "do": "grow"},
+            {"thing": "got-2", "after": 2.667, "takes": 0, "do": "appear"},
+            {"thing": "got-2", "after": 2.667, "takes": 0.083, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 1.917, "actor": "A", "line": null},
+            {"after": 2.667, "actor": "B", "line": 6, "thing": "b-data-2"}
+          ],
+          "values": [
+            {"after": 0.5, "actor": "B", "name": "waits", "value": "4 slots", "source": "illustration"},
+            {"after": 1.042, "actor": "B", "name": "waits", "value": "3 slots", "source": "illustration"},
+            {"after": 1.583, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 1.833, "name": "channel", "value": "free", "source": "field"},
+            {"after": 2.125, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 2.667, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 2.667, "name": "channel", "value": "B sends", "source": "field"}
+          ]
+        },
+        {
+          "text": "Then B's gap ends and it gets through as well.",
+          "takes": 4.5,
+          "source": "field",
+          "moves": [
+            {"thing": "b-data-2", "after": 0, "takes": 1.834, "do": "grow"},
+            {"thing": "got-2", "after": 0, "takes": 1.834, "do": "grow"},
+            {"thing": "reply-2", "after": 1.917, "takes": 0, "do": "appear"},
+            {"thing": "reply-2", "after": 1.917, "takes": 0.5, "do": "grow"}
+          ],
+          "runs": [{"after": 1.917, "actor": "B", "line": null}],
+          "values": [{"after": 1.833, "name": "channel", "value": "free", "source": "field"}]
+        },
+        {"text": "One clash instead of four.", "takes": 1.6, "source": "field"}
+      ]
+    },
+    "confirm": [
+      "Two signals at the same time spoil each other at the access point.",
+      "A station learns of a loss only because no reply comes."
+    ]
+  }
+}

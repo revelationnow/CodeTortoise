@@ -1,0 +1,232 @@
+{
+  "files": {
+    "old": {
+      "rebase.c": [
+        "for (i = 0; i < n; i++) {",
+        "    id = copy_commit(c[i], tip);",
+        "    tip = id;",
+        "    branch_set(b, id);",
+        "}",
+        ""
+      ]
+    },
+    "new": {
+      "rebase.c": [
+        "for (i = 0; i < n; i++) {",
+        "    id = copy_commit(c[i], tip);",
+        "    tip = id;",
+        "}",
+        "",
+        "branch_set(b, tip);"
+      ]
+    }
+  },
+  "scene": {
+    "name": "Files on disk",
+    "pitch": "The same moment as files: one small file names the branch, and it matters when it is written.",
+    "layout": {
+      "kind": "places",
+      "slots": [
+        {"id": "branch", "name": "refs/heads/topic", "col": 0, "row": 0},
+        {"id": "rebase", "name": "Rebase", "col": 5, "row": 0},
+        {"id": "objects", "name": "objects/", "col": 0, "row": 3},
+        {"id": "added", "name": "objects/, new", "col": 5, "row": 3}
+      ]
+    },
+    "code": [{"path": "rebase.c", "old": [1, 6], "new": [1, 6]}],
+    "before": {
+      "things": [
+        {"id": "names", "kind": "label", "label": "points to Z", "at": "branch"},
+        {"id": "X", "kind": "box", "label": "X", "look": "main", "at": "objects"},
+        {"id": "Y", "kind": "box", "label": "Y", "look": "main", "at": "objects"},
+        {"id": "Z", "kind": "box", "label": "Z", "look": "main", "at": "objects"},
+        {"id": "X2", "kind": "box", "label": "X′", "look": "new", "at": "rebase", "shown": false},
+        {"id": "Y2", "kind": "box", "label": "Y′", "look": "new", "at": "rebase", "shown": false},
+        {"id": "write", "kind": "box", "label": "write", "look": "new", "at": "rebase", "shown": false},
+        {"id": "cut", "kind": "box", "label": "Power fails", "look": "bad", "at": "rebase", "shown": false}
+      ],
+      "steps": [
+        {
+          "text": "A branch is a small file that names its newest commit.",
+          "takes": 2.4,
+          "source": "field",
+          "runs": [{"after": 1.8, "line": 1}],
+          "values": [
+            {"after": 0, "name": "i", "value": "–", "code": "i", "source": "illustration"},
+            {"after": 0, "name": "id", "value": "–", "code": "id", "source": "illustration"},
+            {"after": 0, "name": "tip", "value": "C", "code": "tip", "source": "illustration"},
+            {"after": 0, "name": "topic, on disk", "value": "Z", "source": "field"},
+            {"after": 1.8, "name": "i", "value": "0", "code": "i", "source": "code"}
+          ]
+        },
+        {
+          "text": "Rebase writes a new commit, then rewrites the branch file.",
+          "takes": 3,
+          "source": "code",
+          "moves": [
+            {"thing": "X2", "after": 0, "takes": 0.2, "do": "appear"},
+            {"thing": "X2", "after": 0, "takes": 1.1, "do": "go", "to": "added"},
+            {"thing": "write", "after": 1.4, "takes": 0.2, "do": "appear"},
+            {"thing": "write", "after": 1.4, "takes": 0.9, "do": "go", "to": "branch"},
+            {"thing": "names", "after": 2.3, "takes": 0, "do": "label", "to": "points to X′"},
+            {"thing": "write", "after": 2.3, "takes": 0.2, "do": "disappear"},
+            {"thing": "write", "after": 2.6, "takes": 0, "do": "go", "to": "rebase"}
+          ],
+          "runs": [
+            {"after": 0, "line": 2, "thing": "X2"},
+            {"after": 0.8, "line": 3, "thing": "X2"},
+            {"after": 1.4, "line": 4, "thing": "write"},
+            {"after": 2.4, "line": 1}
+          ],
+          "values": [
+            {"after": 0.75, "name": "id", "value": "X′", "code": "id", "source": "code"},
+            {"after": 0.85, "name": "tip", "value": "X′", "code": "tip", "source": "code"},
+            {"after": 2.3, "name": "topic, on disk", "value": "X′", "source": "field"},
+            {"after": 2.4, "name": "i", "value": "1", "code": "i", "source": "code"}
+          ]
+        },
+        {
+          "text": "And again for the next one: two writes that belong together, each on its own.",
+          "takes": 3,
+          "source": "code",
+          "moves": [
+            {"thing": "Y2", "after": 0, "takes": 0.2, "do": "appear"},
+            {"thing": "Y2", "after": 0, "takes": 1.1, "do": "go", "to": "added"},
+            {"thing": "write", "after": 1.4, "takes": 0.2, "do": "appear"},
+            {"thing": "write", "after": 1.4, "takes": 0.9, "do": "go", "to": "branch"},
+            {"thing": "names", "after": 2.3, "takes": 0, "do": "label", "to": "points to Y′"},
+            {"thing": "write", "after": 2.3, "takes": 0.2, "do": "disappear"},
+            {"thing": "write", "after": 2.6, "takes": 0, "do": "go", "to": "rebase"}
+          ],
+          "runs": [
+            {"after": 0, "line": 2, "thing": "Y2"},
+            {"after": 0.8, "line": 3, "thing": "Y2"},
+            {"after": 1.4, "line": 4, "thing": "write"}
+          ],
+          "values": [
+            {"after": 0.75, "name": "id", "value": "Y′", "code": "id", "source": "code"},
+            {"after": 0.85, "name": "tip", "value": "Y′", "code": "tip", "source": "code"},
+            {"after": 2.3, "name": "topic, on disk", "value": "Y′", "source": "field"}
+          ]
+        },
+        {
+          "text": "The power fails between the writes.",
+          "takes": 1.6,
+          "source": "field",
+          "moves": [{"thing": "cut", "after": 0, "takes": 0.3, "do": "appear"}],
+          "runs": [{"after": 0, "line": null}],
+          "values": [
+            {"after": 0, "name": "i", "value": "lost", "code": "i", "source": "field"},
+            {"after": 0, "name": "id", "value": "lost", "code": "id", "source": "field"},
+            {"after": 0, "name": "tip", "value": "lost", "code": "tip", "source": "field"}
+          ]
+        },
+        {
+          "text": "The branch file on disk now names a half-finished result.",
+          "takes": 2,
+          "source": "field",
+          "moves": [
+            {"thing": "names", "after": 0, "takes": 0, "do": "label", "to": "points to Y′ (Z is lost)"},
+            {"thing": "names", "after": 0, "takes": 0, "do": "look", "to": "bad"},
+            {"thing": "Z", "after": 0, "takes": 0, "do": "look", "to": "bad"}
+          ]
+        }
+      ]
+    },
+    "now": {
+      "things": [
+        {"id": "names", "kind": "label", "label": "points to Z", "at": "branch"},
+        {"id": "X", "kind": "box", "label": "X", "look": "main", "at": "objects"},
+        {"id": "Y", "kind": "box", "label": "Y", "look": "main", "at": "objects"},
+        {"id": "Z", "kind": "box", "label": "Z", "look": "main", "at": "objects"},
+        {"id": "X2", "kind": "box", "label": "X′", "look": "new", "at": "rebase", "shown": false},
+        {"id": "Y2", "kind": "box", "label": "Y′", "look": "new", "at": "rebase", "shown": false},
+        {"id": "Z2", "kind": "box", "label": "Z′", "look": "new", "at": "rebase", "shown": false},
+        {"id": "write", "kind": "box", "label": "write", "look": "new", "at": "rebase", "shown": false},
+        {"id": "cut", "kind": "box", "label": "Power fails", "look": "bad", "at": "rebase", "shown": false}
+      ],
+      "steps": [
+        {
+          "text": "The same files.",
+          "takes": 2.4,
+          "source": "field",
+          "runs": [{"after": 1.5, "line": 1}],
+          "values": [
+            {"after": 0, "name": "i", "value": "–", "code": "i", "source": "illustration"},
+            {"after": 0, "name": "id", "value": "–", "code": "id", "source": "illustration"},
+            {"after": 0, "name": "tip", "value": "C", "code": "tip", "source": "illustration"},
+            {"after": 0, "name": "topic, on disk", "value": "Z", "source": "field"},
+            {"after": 1.5, "name": "i", "value": "0", "code": "i", "source": "code"}
+          ]
+        },
+        {
+          "text": "New commits are added beside the old ones. The branch file isn't touched.",
+          "takes": 3.2,
+          "source": "code",
+          "moves": [
+            {"thing": "X2", "after": 0, "takes": 0.2, "do": "appear"},
+            {"thing": "X2", "after": 0, "takes": 1.1, "do": "go", "to": "added"},
+            {"thing": "Y2", "after": 1.8, "takes": 0.2, "do": "appear"},
+            {"thing": "Y2", "after": 1.8, "takes": 1.1, "do": "go", "to": "added"}
+          ],
+          "runs": [
+            {"after": 0, "line": 2, "thing": "X2"},
+            {"after": 0.8, "line": 3, "thing": "X2"},
+            {"after": 0.9, "line": 1},
+            {"after": 1.8, "line": 2, "thing": "Y2"},
+            {"after": 2.6, "line": 3, "thing": "Y2"}
+          ],
+          "values": [
+            {"after": 0.75, "name": "id", "value": "X′", "code": "id", "source": "code"},
+            {"after": 0.85, "name": "tip", "value": "X′", "code": "tip", "source": "code"},
+            {"after": 0.9, "name": "i", "value": "1", "code": "i", "source": "code"},
+            {"after": 2.55, "name": "id", "value": "Y′", "code": "id", "source": "code"},
+            {"after": 2.65, "name": "tip", "value": "Y′", "code": "tip", "source": "code"}
+          ]
+        },
+        {
+          "text": "If the power fails here, the file still names Z, and the new commits do no harm.",
+          "takes": 3,
+          "source": "field",
+          "moves": [{"thing": "cut", "after": 0, "takes": 0.3, "do": "appear"}],
+          "runs": [{"after": 0, "line": null}],
+          "values": [
+            {"after": 0, "name": "i", "value": "lost", "code": "i", "source": "field"},
+            {"after": 0, "name": "id", "value": "lost", "code": "id", "source": "field"},
+            {"after": 0, "name": "tip", "value": "lost", "code": "tip", "source": "field"}
+          ]
+        },
+        {
+          "text": "Once all are there, the branch file is rewritten a single time.",
+          "takes": 4.4,
+          "source": "code",
+          "moves": [
+            {"thing": "cut", "after": 0, "takes": 0.3, "do": "disappear"},
+            {"thing": "Z2", "after": 0.2, "takes": 0.2, "do": "appear"},
+            {"thing": "Z2", "after": 0.2, "takes": 1.1, "do": "go", "to": "added"},
+            {"thing": "write", "after": 1.8, "takes": 0.2, "do": "appear"},
+            {"thing": "write", "after": 1.8, "takes": 0.9, "do": "go", "to": "branch"},
+            {"thing": "names", "after": 2.7, "takes": 0, "do": "label", "to": "points to Z′"},
+            {"thing": "write", "after": 2.7, "takes": 0.2, "do": "disappear"},
+            {"thing": "write", "after": 3, "takes": 0, "do": "go", "to": "rebase"}
+          ],
+          "runs": [
+            {"after": 0, "line": 1},
+            {"after": 0.2, "line": 2, "thing": "Z2"},
+            {"after": 1, "line": 3, "thing": "Z2"},
+            {"after": 1.8, "line": 6, "thing": "write"}
+          ],
+          "values": [
+            {"after": 0, "name": "i", "value": "2", "code": "i", "source": "code"},
+            {"after": 0, "name": "id", "value": "Y′", "code": "id", "source": "code"},
+            {"after": 0, "name": "tip", "value": "Y′", "code": "tip", "source": "code"},
+            {"after": 0.95, "name": "id", "value": "Z′", "code": "id", "source": "code"},
+            {"after": 1.05, "name": "tip", "value": "Z′", "code": "tip", "source": "code"},
+            {"after": 2.7, "name": "topic, on disk", "value": "Z′", "source": "field"}
+          ]
+        }
+      ]
+    },
+    "confirm": ["A branch is stored as one small file that names a commit."]
+  }
+}

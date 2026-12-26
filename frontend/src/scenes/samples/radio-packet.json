@@ -1,0 +1,212 @@
+{
+  "files": {
+    "old": {
+      "mac_tx.c": ["if (tries++ == MAX_TRIES)", "    return tx_give_up(p);", "", "wait_slots(FIXED_GAP);", "tx_start(p);"]
+    },
+    "new": {
+      "mac_tx.c": [
+        "if (tries++ == MAX_TRIES)",
+        "    return tx_give_up(p);",
+        "",
+        "win = min(win * 2, WIN_MAX);",
+        "wait_slots(random_below(win));",
+        "tx_start(p);"
+      ]
+    }
+  },
+  "scene": {
+    "name": "One packet's life",
+    "pitch": "Follow a single packet from the queue to the receiver, and see what the new wait costs.",
+    "layout": {
+      "kind": "places",
+      "slots": [
+        {"id": "queue", "name": "Queue", "col": 0, "row": 1},
+        {"id": "air", "name": "On the air", "col": 3, "row": 1},
+        {"id": "received", "name": "Received", "col": 6, "row": 1},
+        {"id": "dropped", "name": "Given up", "col": 0, "row": 3},
+        {"id": "waiting", "name": "Waiting", "col": 3, "row": 3}
+      ],
+      "panel": "The packet"
+    },
+    "code": [{"path": "mac_tx.c", "old": [1, 5], "new": [1, 6]}],
+    "before": {
+      "things": [
+        {"id": "tries", "kind": "label", "label": "Tries: 0", "at": "panel"},
+        {"id": "packet", "kind": "dot", "look": "new", "at": "queue"}
+      ],
+      "steps": [
+        {
+          "text": "Follow one packet. It waits in the queue, then goes out.",
+          "takes": 2.5,
+          "source": "field",
+          "moves": [
+            {"thing": "packet", "after": 1.5, "takes": 0.8, "do": "go", "to": "air"},
+            {"thing": "tries", "after": 2.3, "takes": 0, "do": "label", "to": "Tries: 1"}
+          ],
+          "runs": [{"after": 1.5, "line": 5, "thing": "packet"}],
+          "values": [
+            {"after": 0, "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
+            {"after": 0, "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "name": "packet", "value": "in the queue", "source": "field"},
+            {"after": 1.5, "name": "packet", "value": "on the air", "source": "field"}
+          ]
+        },
+        {
+          "text": "It clashes and is lost. After a short fixed gap it is sent again.",
+          "takes": 5.4,
+          "source": "code",
+          "moves": [
+            {"thing": "packet", "after": 0, "takes": 0, "do": "look", "to": "bad"},
+            {"thing": "packet", "after": 0.5, "takes": 0.8, "do": "go", "to": "waiting"},
+            {"thing": "packet", "after": 2.2, "takes": 0, "do": "look", "to": "new"},
+            {"thing": "packet", "after": 2.2, "takes": 0.8, "do": "go", "to": "air"},
+            {"thing": "tries", "after": 3, "takes": 0, "do": "label", "to": "Tries: 2"},
+            {"thing": "packet", "after": 3.2, "takes": 0, "do": "look", "to": "bad"},
+            {"thing": "packet", "after": 3.7, "takes": 0.8, "do": "go", "to": "waiting"}
+          ],
+          "runs": [
+            {"after": 0.5, "line": 1, "thing": "packet"},
+            {"after": 1.3, "line": 4, "thing": "packet"},
+            {"after": 2.2, "line": 5, "thing": "packet"},
+            {"after": 3.7, "line": 1, "thing": "packet"},
+            {"after": 4.5, "line": 4, "thing": "packet"}
+          ],
+          "values": [
+            {"after": 0, "name": "packet", "value": "lost", "source": "field"},
+            {"after": 0.5, "name": "tries", "value": "1", "code": "tries", "source": "code"},
+            {"after": 1.31, "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 1.31, "name": "packet", "value": "waiting", "source": "field"},
+            {"after": 1.76, "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 2.2, "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 2.2, "name": "packet", "value": "on the air", "source": "field"},
+            {"after": 3.2, "name": "packet", "value": "lost", "source": "field"},
+            {"after": 3.7, "name": "tries", "value": "2", "code": "tries", "source": "code"},
+            {"after": 4.51, "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 4.51, "name": "packet", "value": "waiting", "source": "field"},
+            {"after": 4.96, "name": "waits", "value": "1 slot", "source": "illustration"}
+          ]
+        },
+        {
+          "text": "The other station waited just as long, so it clashes again.",
+          "takes": 5.2,
+          "source": "field",
+          "moves": [
+            {"thing": "packet", "after": 0, "takes": 0, "do": "look", "to": "new"},
+            {"thing": "packet", "after": 0, "takes": 0.8, "do": "go", "to": "air"},
+            {"thing": "tries", "after": 0.8, "takes": 0, "do": "label", "to": "Tries: 3"},
+            {"thing": "packet", "after": 1, "takes": 0, "do": "look", "to": "bad"},
+            {"thing": "packet", "after": 1.5, "takes": 0.8, "do": "go", "to": "waiting"},
+            {"thing": "packet", "after": 3.2, "takes": 0, "do": "look", "to": "new"},
+            {"thing": "packet", "after": 3.2, "takes": 0.8, "do": "go", "to": "air"},
+            {"thing": "tries", "after": 4, "takes": 0, "do": "label", "to": "Tries: 4"},
+            {"thing": "packet", "after": 4.2, "takes": 0, "do": "look", "to": "bad"}
+          ],
+          "runs": [
+            {"after": 0, "line": 5, "thing": "packet"},
+            {"after": 1.5, "line": 1, "thing": "packet"},
+            {"after": 2.3, "line": 4, "thing": "packet"},
+            {"after": 3.2, "line": 5, "thing": "packet"},
+            {"after": 4.7, "line": 1, "thing": "packet"}
+          ],
+          "values": [
+            {"after": 0, "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "name": "packet", "value": "on the air", "source": "field"},
+            {"after": 1, "name": "packet", "value": "lost", "source": "field"},
+            {"after": 1.5, "name": "tries", "value": "3", "code": "tries", "source": "code"},
+            {"after": 2.31, "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 2.31, "name": "packet", "value": "waiting", "source": "field"},
+            {"after": 2.76, "name": "waits", "value": "1 slot", "source": "illustration"},
+            {"after": 3.2, "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 3.2, "name": "packet", "value": "on the air", "source": "field"},
+            {"after": 4.2, "name": "packet", "value": "lost", "source": "field"},
+            {"after": 4.7, "name": "tries", "value": "4", "code": "tries", "source": "code"}
+          ]
+        },
+        {
+          "text": "After four tries the sender gives up. The packet is gone.",
+          "takes": 3.4,
+          "source": "code",
+          "moves": [{"thing": "packet", "after": 0, "takes": 1, "do": "go", "to": "dropped"}],
+          "runs": [{"after": 0, "line": 2, "thing": "packet"}],
+          "values": [{"after": 1, "name": "packet", "value": "given up", "source": "field"}]
+        }
+      ]
+    },
+    "now": {
+      "things": [
+        {"id": "tries", "kind": "label", "label": "Tries: 0", "at": "panel"},
+        {"id": "packet", "kind": "dot", "look": "new", "at": "queue"}
+      ],
+      "steps": [
+        {
+          "text": "The same packet.",
+          "takes": 2.5,
+          "source": "field",
+          "moves": [
+            {"thing": "packet", "after": 1.5, "takes": 0.8, "do": "go", "to": "air"},
+            {"thing": "tries", "after": 2.3, "takes": 0, "do": "label", "to": "Tries: 1"}
+          ],
+          "runs": [{"after": 1.5, "line": 6, "thing": "packet"}],
+          "values": [
+            {"after": 0, "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
+            {"after": 0, "name": "win", "value": "4 slots", "code": "win", "source": "illustration"},
+            {"after": 0, "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "name": "packet", "value": "in the queue", "source": "field"},
+            {"after": 1.5, "name": "packet", "value": "on the air", "source": "field"}
+          ]
+        },
+        {
+          "text": "It clashes once, then waits a random gap. This wait is the price: it can be longer than before.",
+          "takes": 4.5,
+          "source": "code",
+          "moves": [
+            {"thing": "packet", "after": 0, "takes": 0, "do": "look", "to": "bad"},
+            {"thing": "packet", "after": 0.5, "takes": 0.8, "do": "go", "to": "waiting"}
+          ],
+          "runs": [
+            {"after": 0.5, "line": 1, "thing": "packet"},
+            {"after": 1.3, "line": 4},
+            {"after": 1.8, "line": 5, "thing": "packet"}
+          ],
+          "values": [
+            {"after": 0, "name": "packet", "value": "lost", "source": "field"},
+            {"after": 0.5, "name": "tries", "value": "1", "code": "tries", "source": "code"},
+            {"after": 1.3, "name": "win", "value": "8 slots", "code": "win", "source": "code"},
+            {"after": 1.31, "name": "waits", "value": "7 slots", "source": "illustration"},
+            {"after": 1.31, "name": "packet", "value": "waiting", "source": "field"},
+            {"after": 1.767, "name": "waits", "value": "6 slots", "source": "illustration"},
+            {"after": 2.224, "name": "waits", "value": "5 slots", "source": "illustration"},
+            {"after": 2.681, "name": "waits", "value": "4 slots", "source": "illustration"},
+            {"after": 3.139, "name": "waits", "value": "3 slots", "source": "illustration"},
+            {"after": 3.596, "name": "waits", "value": "2 slots", "source": "illustration"},
+            {"after": 4.053, "name": "waits", "value": "1 slot", "source": "illustration"}
+          ]
+        },
+        {
+          "text": "The other station has moved on, so the air is free.",
+          "takes": 2.1,
+          "source": "field",
+          "moves": [
+            {"thing": "packet", "after": 0, "takes": 0, "do": "look", "to": "new"},
+            {"thing": "packet", "after": 0, "takes": 0.8, "do": "go", "to": "air"},
+            {"thing": "tries", "after": 0.8, "takes": 0, "do": "label", "to": "Tries: 2"},
+            {"thing": "packet", "after": 1.3, "takes": 0.8, "do": "go", "to": "received"}
+          ],
+          "runs": [{"after": 0, "line": 6, "thing": "packet"}, {"after": 1.3, "line": null}],
+          "values": [
+            {"after": 0, "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "name": "packet", "value": "on the air", "source": "field"}
+          ]
+        },
+        {
+          "text": "It arrives on the second try.",
+          "takes": 2.4,
+          "source": "field",
+          "moves": [{"thing": "packet", "after": 0, "takes": 0, "do": "look", "to": "good"}],
+          "values": [{"after": 0, "name": "packet", "value": "received", "source": "field"}]
+        }
+      ]
+    },
+    "confirm": ["The packet is given up after the fourth try."]
+  }
+}

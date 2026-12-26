@@ -1,0 +1,214 @@
+{
+  "files": {
+    "old": {
+      "rebase.c": [
+        "for (i = 0; i < n; i++) {",
+        "    id = copy_commit(c[i], tip);",
+        "    tip = id;",
+        "    branch_set(b, id);",
+        "}",
+        ""
+      ]
+    },
+    "new": {
+      "rebase.c": [
+        "for (i = 0; i < n; i++) {",
+        "    id = copy_commit(c[i], tip);",
+        "    tip = id;",
+        "}",
+        "",
+        "branch_set(b, tip);"
+      ]
+    }
+  },
+  "scene": {
+    "name": "A colleague fetches halfway",
+    "pitch": "Nothing crashes. Somebody else just reads the branch at the wrong moment.",
+    "layout": {"kind": "lanes", "slots": [{"id": "rebase", "name": "Rebase"}, {"id": "dana", "name": "Dana"}]},
+    "code": [{"path": "rebase.c", "old": [1, 6], "new": [1, 6]}],
+    "before": {
+      "things": [
+        {"id": "copy-x", "kind": "bar", "label": "copy X", "look": "new", "at": "rebase", "shown": false},
+        {"id": "copy-y", "kind": "bar", "label": "copy Y", "look": "new", "at": "rebase", "shown": false},
+        {"id": "copy-z", "kind": "bar", "label": "copy Z", "look": "new", "at": "rebase", "shown": false},
+        {"id": "ask", "kind": "box", "label": "fetch", "look": "main", "at": "dana", "shown": false},
+        {"id": "answer", "kind": "box", "label": "topic = Y′", "look": "bad", "at": "rebase", "shown": false},
+        {
+          "id": "got",
+          "kind": "label",
+          "label": "Dana gets 2 of 3 commits",
+          "look": "bad",
+          "at": "dana",
+          "shown": false
+        }
+      ],
+      "steps": [
+        {
+          "text": "Rebase copies three commits. It takes a while on a big branch.",
+          "takes": 4,
+          "source": "field",
+          "moves": [
+            {"thing": "copy-x", "after": 1, "takes": 0, "do": "appear"},
+            {"thing": "copy-x", "after": 1, "takes": 2.4, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0.5, "line": 1},
+            {"after": 1, "line": 2, "thing": "copy-x"},
+            {"after": 3.1, "line": 3, "thing": "copy-x"},
+            {"after": 3.5, "line": 4},
+            {"after": 3.8, "line": 1}
+          ],
+          "values": [
+            {"after": 0, "name": "i", "value": "–", "code": "i", "source": "illustration"},
+            {"after": 0, "name": "id", "value": "–", "code": "id", "source": "illustration"},
+            {"after": 0, "name": "tip", "value": "C", "code": "tip", "source": "illustration"},
+            {"after": 0, "name": "topic, on disk", "value": "Z", "source": "field"},
+            {"after": 0.5, "name": "i", "value": "0", "code": "i", "source": "code"},
+            {"after": 3.05, "name": "id", "value": "X′", "code": "id", "source": "code"},
+            {"after": 3.15, "name": "tip", "value": "X′", "code": "tip", "source": "code"},
+            {"after": 3.7, "name": "topic, on disk", "value": "X′", "source": "field"},
+            {"after": 3.8, "name": "i", "value": "1", "code": "i", "source": "code"}
+          ]
+        },
+        {
+          "text": "After each copy the branch label moves.",
+          "takes": 3,
+          "source": "code",
+          "moves": [
+            {"thing": "copy-y", "after": 0.3, "takes": 0, "do": "appear"},
+            {"thing": "copy-y", "after": 0.3, "takes": 2.4, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0.3, "line": 2, "thing": "copy-y"},
+            {"after": 2.4, "line": 3, "thing": "copy-y"},
+            {"after": 2.8, "line": 4}
+          ],
+          "values": [
+            {"after": 2.35, "name": "id", "value": "Y′", "code": "id", "source": "code"},
+            {"after": 2.45, "name": "tip", "value": "Y′", "code": "tip", "source": "code"}
+          ]
+        },
+        {
+          "text": "Dana fetches the branch while it is running.",
+          "takes": 1.8,
+          "source": "field",
+          "moves": [
+            {"thing": "ask", "after": 0, "takes": 0.4, "do": "appear"},
+            {"thing": "answer", "after": 0.4, "takes": 0.3, "do": "appear"},
+            {"thing": "answer", "after": 0.6, "takes": 1, "do": "go", "to": "dana"},
+            {"thing": "copy-z", "after": 1.6, "takes": 0, "do": "appear"},
+            {"thing": "copy-z", "after": 1.6, "takes": 0.2, "do": "grow"}
+          ],
+          "runs": [{"after": 1.1, "line": 1}, {"after": 1.6, "line": 2, "thing": "copy-z"}],
+          "values": [
+            {"after": 0, "name": "topic, on disk", "value": "Y′", "source": "field"},
+            {"after": 1.1, "name": "i", "value": "2", "code": "i", "source": "code"}
+          ]
+        },
+        {
+          "text": "She receives a branch that never really existed, with Z missing.",
+          "takes": 3.6,
+          "source": "field",
+          "moves": [
+            {"thing": "copy-z", "after": 0, "takes": 2.2, "do": "grow"},
+            {"thing": "got", "after": 0, "takes": 0.4, "do": "appear"}
+          ],
+          "runs": [{"after": 1.9, "line": 3, "thing": "copy-z"}, {"after": 2.3, "line": 4}],
+          "values": [
+            {"after": 1.85, "name": "id", "value": "Z′", "code": "id", "source": "code"},
+            {"after": 1.95, "name": "tip", "value": "Z′", "code": "tip", "source": "code"},
+            {"after": 2.5, "name": "topic, on disk", "value": "Z′", "source": "field"}
+          ]
+        }
+      ]
+    },
+    "now": {
+      "things": [
+        {"id": "copy-x", "kind": "bar", "label": "copy X", "look": "new", "at": "rebase", "shown": false},
+        {"id": "copy-y", "kind": "bar", "label": "copy Y", "look": "new", "at": "rebase", "shown": false},
+        {"id": "copy-z", "kind": "bar", "label": "copy Z", "look": "new", "at": "rebase", "shown": false},
+        {"id": "ask", "kind": "box", "label": "fetch", "look": "main", "at": "dana", "shown": false},
+        {"id": "answer", "kind": "box", "label": "topic = Z", "look": "good", "at": "rebase", "shown": false},
+        {
+          "id": "got",
+          "kind": "label",
+          "label": "Dana gets all 3 commits",
+          "look": "good",
+          "at": "dana",
+          "shown": false
+        }
+      ],
+      "steps": [
+        {
+          "text": "Rebase copies three commits. It takes a while on a big branch.",
+          "takes": 4,
+          "source": "field",
+          "moves": [
+            {"thing": "copy-x", "after": 1, "takes": 0, "do": "appear"},
+            {"thing": "copy-x", "after": 1, "takes": 2.4, "do": "grow"}
+          ],
+          "runs": [
+            {"after": 0.5, "line": 1},
+            {"after": 1, "line": 2, "thing": "copy-x"},
+            {"after": 3.1, "line": 3, "thing": "copy-x"},
+            {"after": 3.8, "line": 1}
+          ],
+          "values": [
+            {"after": 0, "name": "i", "value": "–", "code": "i", "source": "illustration"},
+            {"after": 0, "name": "id", "value": "–", "code": "id", "source": "illustration"},
+            {"after": 0, "name": "tip", "value": "C", "code": "tip", "source": "illustration"},
+            {"after": 0, "name": "topic, on disk", "value": "Z", "source": "field"},
+            {"after": 0.5, "name": "i", "value": "0", "code": "i", "source": "code"},
+            {"after": 3.05, "name": "id", "value": "X′", "code": "id", "source": "code"},
+            {"after": 3.15, "name": "tip", "value": "X′", "code": "tip", "source": "code"},
+            {"after": 3.8, "name": "i", "value": "1", "code": "i", "source": "code"}
+          ]
+        },
+        {
+          "text": "The branch label stays where it was.",
+          "takes": 3,
+          "source": "code",
+          "moves": [
+            {"thing": "copy-y", "after": 0.3, "takes": 0, "do": "appear"},
+            {"thing": "copy-y", "after": 0.3, "takes": 2.4, "do": "grow"}
+          ],
+          "runs": [{"after": 0.3, "line": 2, "thing": "copy-y"}, {"after": 2.4, "line": 3, "thing": "copy-y"}],
+          "values": [
+            {"after": 2.35, "name": "id", "value": "Y′", "code": "id", "source": "code"},
+            {"after": 2.45, "name": "tip", "value": "Y′", "code": "tip", "source": "code"}
+          ]
+        },
+        {
+          "text": "Dana fetches the branch while it is running.",
+          "takes": 1.8,
+          "source": "field",
+          "moves": [
+            {"thing": "ask", "after": 0, "takes": 0.4, "do": "appear"},
+            {"thing": "answer", "after": 0.4, "takes": 0.3, "do": "appear"},
+            {"thing": "answer", "after": 0.6, "takes": 1, "do": "go", "to": "dana"},
+            {"thing": "copy-z", "after": 1.6, "takes": 0, "do": "appear"},
+            {"thing": "copy-z", "after": 1.6, "takes": 0.2, "do": "grow"}
+          ],
+          "runs": [{"after": 1.1, "line": 1}, {"after": 1.6, "line": 2, "thing": "copy-z"}],
+          "values": [{"after": 1.1, "name": "i", "value": "2", "code": "i", "source": "code"}]
+        },
+        {
+          "text": "She receives the old branch, whole. Next time she gets the new one, whole.",
+          "takes": 3.6,
+          "source": "field",
+          "moves": [
+            {"thing": "copy-z", "after": 0, "takes": 2.2, "do": "grow"},
+            {"thing": "got", "after": 0, "takes": 0.4, "do": "appear"}
+          ],
+          "runs": [{"after": 1.9, "line": 3, "thing": "copy-z"}, {"after": 2.4, "line": 6}],
+          "values": [
+            {"after": 1.85, "name": "id", "value": "Z′", "code": "id", "source": "code"},
+            {"after": 1.95, "name": "tip", "value": "Z′", "code": "tip", "source": "code"},
+            {"after": 2.6, "name": "topic, on disk", "value": "Z′", "source": "field"}
+          ]
+        }
+      ]
+    },
+    "confirm": ["Others can read the branch while a rebase runs."]
+  }
+}

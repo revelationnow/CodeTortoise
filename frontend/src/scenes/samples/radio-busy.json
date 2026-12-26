@@ -1,0 +1,244 @@
+{
+  "files": {
+    "old": {
+      "mac_tx.c": ["if (tries++ == MAX_TRIES)", "    return tx_give_up(p);", "", "wait_slots(FIXED_GAP);", "tx_start(p);"]
+    },
+    "new": {
+      "mac_tx.c": [
+        "if (tries++ == MAX_TRIES)",
+        "    return tx_give_up(p);",
+        "",
+        "win = min(win * 2, WIN_MAX);",
+        "wait_slots(random_below(win));",
+        "tx_start(p);"
+      ]
+    }
+  },
+  "scene": {
+    "name": "A busy channel",
+    "pitch": "Many stations at once: how much of the air time is delivered, spoiled or silent.",
+    "layout": {"kind": "grid", "cells": 40, "counts": {"good": "Delivered", "bad": "Spoiled", "faded": "Silent"}},
+    "code": [{"path": "mac_tx.c", "old": [1, 5], "new": [1, 6]}],
+    "before": {
+      "things": [
+        {"id": "m0", "kind": "box", "look": "bad", "at": "0", "shown": false},
+        {"id": "m1", "kind": "box", "look": "bad", "at": "1", "shown": false},
+        {"id": "m2", "kind": "box", "look": "bad", "at": "2", "shown": false},
+        {"id": "m3", "kind": "box", "look": "good", "at": "3", "shown": false},
+        {"id": "m4", "kind": "box", "look": "bad", "at": "4", "shown": false},
+        {"id": "m5", "kind": "box", "look": "bad", "at": "5", "shown": false},
+        {"id": "m6", "kind": "box", "look": "bad", "at": "6", "shown": false},
+        {"id": "m7", "kind": "box", "look": "bad", "at": "7", "shown": false},
+        {"id": "m8", "kind": "box", "look": "good", "at": "8", "shown": false},
+        {"id": "m9", "kind": "box", "look": "bad", "at": "9", "shown": false},
+        {"id": "m10", "kind": "box", "look": "bad", "at": "10", "shown": false},
+        {"id": "m11", "kind": "box", "look": "bad", "at": "11", "shown": false},
+        {"id": "m12", "kind": "box", "look": "faded", "at": "12", "shown": false},
+        {"id": "m13", "kind": "box", "look": "bad", "at": "13", "shown": false},
+        {"id": "m14", "kind": "box", "look": "bad", "at": "14", "shown": false},
+        {"id": "m15", "kind": "box", "look": "bad", "at": "15", "shown": false},
+        {"id": "m16", "kind": "box", "look": "bad", "at": "16", "shown": false},
+        {"id": "m17", "kind": "box", "look": "good", "at": "17", "shown": false},
+        {"id": "m18", "kind": "box", "look": "bad", "at": "18", "shown": false},
+        {"id": "m19", "kind": "box", "look": "bad", "at": "19", "shown": false},
+        {"id": "m20", "kind": "box", "look": "bad", "at": "20", "shown": false},
+        {"id": "m21", "kind": "box", "look": "bad", "at": "21", "shown": false},
+        {"id": "m22", "kind": "box", "look": "bad", "at": "22", "shown": false},
+        {"id": "m23", "kind": "box", "look": "good", "at": "23", "shown": false},
+        {"id": "m24", "kind": "box", "look": "bad", "at": "24", "shown": false},
+        {"id": "m25", "kind": "box", "look": "bad", "at": "25", "shown": false},
+        {"id": "m26", "kind": "box", "look": "bad", "at": "26", "shown": false},
+        {"id": "m27", "kind": "box", "look": "bad", "at": "27", "shown": false},
+        {"id": "m28", "kind": "box", "look": "bad", "at": "28", "shown": false},
+        {"id": "m29", "kind": "box", "look": "bad", "at": "29", "shown": false},
+        {"id": "m30", "kind": "box", "look": "bad", "at": "30", "shown": false},
+        {"id": "m31", "kind": "box", "look": "good", "at": "31", "shown": false},
+        {"id": "m32", "kind": "box", "look": "bad", "at": "32", "shown": false},
+        {"id": "m33", "kind": "box", "look": "bad", "at": "33", "shown": false},
+        {"id": "m34", "kind": "box", "look": "bad", "at": "34", "shown": false},
+        {"id": "m35", "kind": "box", "look": "bad", "at": "35", "shown": false},
+        {"id": "m36", "kind": "box", "look": "good", "at": "36", "shown": false},
+        {"id": "m37", "kind": "box", "look": "bad", "at": "37", "shown": false},
+        {"id": "m38", "kind": "box", "look": "bad", "at": "38", "shown": false},
+        {"id": "m39", "kind": "box", "look": "bad", "at": "39", "shown": false}
+      ],
+      "steps": [
+        {
+          "text": "Twenty stations share a channel. Each square is a moment.",
+          "takes": 3.5,
+          "source": "illustration",
+          "moves": [
+            {"thing": "m0", "after": 0.8, "takes": 0.2, "do": "appear"},
+            {"thing": "m1", "after": 1.04, "takes": 0.2, "do": "appear"},
+            {"thing": "m2", "after": 1.28, "takes": 0.2, "do": "appear"},
+            {"thing": "m3", "after": 1.52, "takes": 0.2, "do": "appear"},
+            {"thing": "m4", "after": 1.76, "takes": 0.2, "do": "appear"},
+            {"thing": "m5", "after": 2, "takes": 0.2, "do": "appear"},
+            {"thing": "m6", "after": 2.24, "takes": 0.2, "do": "appear"},
+            {"thing": "m7", "after": 2.48, "takes": 0.2, "do": "appear"},
+            {"thing": "m8", "after": 2.72, "takes": 0.2, "do": "appear"},
+            {"thing": "m9", "after": 2.96, "takes": 0.2, "do": "appear"},
+            {"thing": "m10", "after": 3.2, "takes": 0.2, "do": "appear"},
+            {"thing": "m11", "after": 3.44, "takes": 0.06, "do": "appear"}
+          ],
+          "values": [
+            {"after": 0, "name": "stations", "value": "20", "source": "illustration"},
+            {"after": 0, "name": "gap", "value": "always 2 slots", "code": "FIXED_GAP", "source": "illustration"}
+          ]
+        },
+        {
+          "text": "With one fixed gap for all, they keep sending on top of each other.",
+          "takes": 7.1,
+          "source": "code",
+          "moves": [
+            {"thing": "m12", "after": 0.18, "takes": 0.2, "do": "appear"},
+            {"thing": "m13", "after": 0.42, "takes": 0.2, "do": "appear"},
+            {"thing": "m14", "after": 0.66, "takes": 0.2, "do": "appear"},
+            {"thing": "m15", "after": 0.9, "takes": 0.2, "do": "appear"},
+            {"thing": "m16", "after": 1.14, "takes": 0.2, "do": "appear"},
+            {"thing": "m17", "after": 1.38, "takes": 0.2, "do": "appear"},
+            {"thing": "m18", "after": 1.62, "takes": 0.2, "do": "appear"},
+            {"thing": "m19", "after": 1.86, "takes": 0.2, "do": "appear"},
+            {"thing": "m20", "after": 2.1, "takes": 0.2, "do": "appear"},
+            {"thing": "m21", "after": 2.34, "takes": 0.2, "do": "appear"},
+            {"thing": "m22", "after": 2.58, "takes": 0.2, "do": "appear"},
+            {"thing": "m23", "after": 2.82, "takes": 0.2, "do": "appear"},
+            {"thing": "m24", "after": 3.06, "takes": 0.2, "do": "appear"},
+            {"thing": "m25", "after": 3.3, "takes": 0.2, "do": "appear"},
+            {"thing": "m26", "after": 3.54, "takes": 0.2, "do": "appear"},
+            {"thing": "m27", "after": 3.78, "takes": 0.2, "do": "appear"},
+            {"thing": "m28", "after": 4.02, "takes": 0.2, "do": "appear"},
+            {"thing": "m29", "after": 4.26, "takes": 0.2, "do": "appear"},
+            {"thing": "m30", "after": 4.5, "takes": 0.2, "do": "appear"},
+            {"thing": "m31", "after": 4.74, "takes": 0.2, "do": "appear"},
+            {"thing": "m32", "after": 4.98, "takes": 0.2, "do": "appear"},
+            {"thing": "m33", "after": 5.22, "takes": 0.2, "do": "appear"},
+            {"thing": "m34", "after": 5.46, "takes": 0.2, "do": "appear"},
+            {"thing": "m35", "after": 5.7, "takes": 0.2, "do": "appear"},
+            {"thing": "m36", "after": 5.94, "takes": 0.2, "do": "appear"},
+            {"thing": "m37", "after": 6.18, "takes": 0.2, "do": "appear"},
+            {"thing": "m38", "after": 6.42, "takes": 0.2, "do": "appear"},
+            {"thing": "m39", "after": 6.66, "takes": 0.2, "do": "appear"}
+          ],
+          "runs": [{"after": 0, "line": 4}]
+        },
+        {"text": "Most of the air time is spoiled.", "takes": 2.4, "source": "illustration"}
+      ]
+    },
+    "now": {
+      "things": [
+        {"id": "m0", "kind": "box", "look": "bad", "at": "0", "shown": false},
+        {"id": "m1", "kind": "box", "look": "bad", "at": "1", "shown": false},
+        {"id": "m2", "kind": "box", "look": "faded", "at": "2", "shown": false},
+        {"id": "m3", "kind": "box", "look": "good", "at": "3", "shown": false},
+        {"id": "m4", "kind": "box", "look": "faded", "at": "4", "shown": false},
+        {"id": "m5", "kind": "box", "look": "faded", "at": "5", "shown": false},
+        {"id": "m6", "kind": "box", "look": "good", "at": "6", "shown": false},
+        {"id": "m7", "kind": "box", "look": "faded", "at": "7", "shown": false},
+        {"id": "m8", "kind": "box", "look": "bad", "at": "8", "shown": false},
+        {"id": "m9", "kind": "box", "look": "good", "at": "9", "shown": false},
+        {"id": "m10", "kind": "box", "look": "faded", "at": "10", "shown": false},
+        {"id": "m11", "kind": "box", "look": "good", "at": "11", "shown": false},
+        {"id": "m12", "kind": "box", "look": "faded", "at": "12", "shown": false},
+        {"id": "m13", "kind": "box", "look": "good", "at": "13", "shown": false},
+        {"id": "m14", "kind": "box", "look": "faded", "at": "14", "shown": false},
+        {"id": "m15", "kind": "box", "look": "faded", "at": "15", "shown": false},
+        {"id": "m16", "kind": "box", "look": "good", "at": "16", "shown": false},
+        {"id": "m17", "kind": "box", "look": "bad", "at": "17", "shown": false},
+        {"id": "m18", "kind": "box", "look": "faded", "at": "18", "shown": false},
+        {"id": "m19", "kind": "box", "look": "good", "at": "19", "shown": false},
+        {"id": "m20", "kind": "box", "look": "faded", "at": "20", "shown": false},
+        {"id": "m21", "kind": "box", "look": "good", "at": "21", "shown": false},
+        {"id": "m22", "kind": "box", "look": "faded", "at": "22", "shown": false},
+        {"id": "m23", "kind": "box", "look": "good", "at": "23", "shown": false},
+        {"id": "m24", "kind": "box", "look": "faded", "at": "24", "shown": false},
+        {"id": "m25", "kind": "box", "look": "faded", "at": "25", "shown": false},
+        {"id": "m26", "kind": "box", "look": "good", "at": "26", "shown": false},
+        {"id": "m27", "kind": "box", "look": "good", "at": "27", "shown": false},
+        {"id": "m28", "kind": "box", "look": "faded", "at": "28", "shown": false},
+        {"id": "m29", "kind": "box", "look": "good", "at": "29", "shown": false},
+        {"id": "m30", "kind": "box", "look": "faded", "at": "30", "shown": false},
+        {"id": "m31", "kind": "box", "look": "bad", "at": "31", "shown": false},
+        {"id": "m32", "kind": "box", "look": "good", "at": "32", "shown": false},
+        {"id": "m33", "kind": "box", "look": "faded", "at": "33", "shown": false},
+        {"id": "m34", "kind": "box", "look": "good", "at": "34", "shown": false},
+        {"id": "m35", "kind": "box", "look": "faded", "at": "35", "shown": false},
+        {"id": "m36", "kind": "box", "look": "faded", "at": "36", "shown": false},
+        {"id": "m37", "kind": "box", "look": "good", "at": "37", "shown": false},
+        {"id": "m38", "kind": "box", "look": "faded", "at": "38", "shown": false},
+        {"id": "m39", "kind": "box", "look": "good", "at": "39", "shown": false}
+      ],
+      "steps": [
+        {
+          "text": "The same twenty stations.",
+          "takes": 3.5,
+          "source": "illustration",
+          "moves": [
+            {"thing": "m0", "after": 0.8, "takes": 0.2, "do": "appear"},
+            {"thing": "m1", "after": 1.04, "takes": 0.2, "do": "appear"},
+            {"thing": "m2", "after": 1.28, "takes": 0.2, "do": "appear"},
+            {"thing": "m3", "after": 1.52, "takes": 0.2, "do": "appear"},
+            {"thing": "m4", "after": 1.76, "takes": 0.2, "do": "appear"},
+            {"thing": "m5", "after": 2, "takes": 0.2, "do": "appear"},
+            {"thing": "m6", "after": 2.24, "takes": 0.2, "do": "appear"},
+            {"thing": "m7", "after": 2.48, "takes": 0.2, "do": "appear"},
+            {"thing": "m8", "after": 2.72, "takes": 0.2, "do": "appear"},
+            {"thing": "m9", "after": 2.96, "takes": 0.2, "do": "appear"},
+            {"thing": "m10", "after": 3.2, "takes": 0.2, "do": "appear"},
+            {"thing": "m11", "after": 3.44, "takes": 0.06, "do": "appear"}
+          ],
+          "values": [
+            {"after": 0, "name": "stations", "value": "20", "source": "illustration"},
+            {"after": 0, "name": "gap", "value": "random, under win", "code": "random_below", "source": "code"}
+          ]
+        },
+        {
+          "text": "With random gaps there is more silence, and far fewer clashes.",
+          "takes": 7.1,
+          "source": "code",
+          "moves": [
+            {"thing": "m12", "after": 0.18, "takes": 0.2, "do": "appear"},
+            {"thing": "m13", "after": 0.42, "takes": 0.2, "do": "appear"},
+            {"thing": "m14", "after": 0.66, "takes": 0.2, "do": "appear"},
+            {"thing": "m15", "after": 0.9, "takes": 0.2, "do": "appear"},
+            {"thing": "m16", "after": 1.14, "takes": 0.2, "do": "appear"},
+            {"thing": "m17", "after": 1.38, "takes": 0.2, "do": "appear"},
+            {"thing": "m18", "after": 1.62, "takes": 0.2, "do": "appear"},
+            {"thing": "m19", "after": 1.86, "takes": 0.2, "do": "appear"},
+            {"thing": "m20", "after": 2.1, "takes": 0.2, "do": "appear"},
+            {"thing": "m21", "after": 2.34, "takes": 0.2, "do": "appear"},
+            {"thing": "m22", "after": 2.58, "takes": 0.2, "do": "appear"},
+            {"thing": "m23", "after": 2.82, "takes": 0.2, "do": "appear"},
+            {"thing": "m24", "after": 3.06, "takes": 0.2, "do": "appear"},
+            {"thing": "m25", "after": 3.3, "takes": 0.2, "do": "appear"},
+            {"thing": "m26", "after": 3.54, "takes": 0.2, "do": "appear"},
+            {"thing": "m27", "after": 3.78, "takes": 0.2, "do": "appear"},
+            {"thing": "m28", "after": 4.02, "takes": 0.2, "do": "appear"},
+            {"thing": "m29", "after": 4.26, "takes": 0.2, "do": "appear"},
+            {"thing": "m30", "after": 4.5, "takes": 0.2, "do": "appear"},
+            {"thing": "m31", "after": 4.74, "takes": 0.2, "do": "appear"},
+            {"thing": "m32", "after": 4.98, "takes": 0.2, "do": "appear"},
+            {"thing": "m33", "after": 5.22, "takes": 0.2, "do": "appear"},
+            {"thing": "m34", "after": 5.46, "takes": 0.2, "do": "appear"},
+            {"thing": "m35", "after": 5.7, "takes": 0.2, "do": "appear"},
+            {"thing": "m36", "after": 5.94, "takes": 0.2, "do": "appear"},
+            {"thing": "m37", "after": 6.18, "takes": 0.2, "do": "appear"},
+            {"thing": "m38", "after": 6.42, "takes": 0.2, "do": "appear"},
+            {"thing": "m39", "after": 6.66, "takes": 0.2, "do": "appear"}
+          ],
+          "runs": [{"after": 0, "line": 4}, {"after": 1.5, "line": 5}],
+          "values": [
+            {"after": 0, "name": "win, after 1 loss", "value": "8 slots", "code": "win", "source": "code"},
+            {"after": 1.5, "name": "win, after 2 losses", "value": "16 slots", "code": "win", "source": "code"}
+          ]
+        },
+        {
+          "text": "More silence, and still more delivered. The counts illustrate the idea: nobody measured them.",
+          "takes": 2.4,
+          "source": "illustration"
+        }
+      ]
+    },
+    "confirm": ["More silence can still mean more packets delivered."]
+  }
+}
