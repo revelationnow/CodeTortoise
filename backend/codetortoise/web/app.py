@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -156,7 +157,8 @@ class CommentPatch(BaseModel):
 
 
 class SwarmPostIn(BaseModel):
-    text: str                         # as `swarm_summary` gave it to the owner: nothing they didn't see is sent
+    text: str                         # this and the next as `swarm_summary` gave them to the owner: nothing they didn't see is
+    swarm: int | str                  # sent, nor to a Swarm review they didn't see
     confirm_repeat: bool = False
 
 
@@ -1179,13 +1181,13 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         store.record_swarm_post(rid, cl, "create", str(data.get("id")))
         return data
 
-    def swarm_of(rid: int, cl: int) -> tuple[int | str, bool]:
-        """A changelist's Swarm review, and whether a summary went there already, from whichever changelist it has."""
+    posting: dict[str, threading.Lock] = {}               # one for each Swarm review a summary was posted to
+
+    def swarm_of(rid: int, cl: int) -> dict:
         swarm = cl_row(rid, cl).get("swarm")
         if not swarm:
             raise HTTPException(409, "CL has no Swarm review")
-        same = [c["cl"] for c in store.list_cls(rid) if (c["swarm"] or {}).get("id") == swarm["id"]]
-        return swarm["id"], any(p["kind"] == "summary" for n in same for p in store.swarm_posts(rid, n))
+        return swarm
 
     def summary_text(rid: int, a: Access) -> str:
         """What "Post summary link" sends."""
@@ -1202,23 +1204,28 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.get("/api/reviews/{rid}/cls/{cl}/swarm/summary")
     def swarm_summary(rid: int, cl: int, a: Access = Depends(owner_in_review)):
-        """What `swarm_post` would send now, for the owner to read first, and whether that would be a second one."""
-        swarm, posted = swarm_of(rid, cl)
-        return {"text": summary_text(rid, a), "swarm": swarm, "posted": posted}
+        """What `swarm_post` would send now and where to, for the owner to read first, and whether a summary went there already,
+        from whichever changelist that Swarm review has."""
+        swarm = swarm_of(rid, cl)
+        same = [c["cl"] for c in store.list_cls(rid) if (c["swarm"] or {}).get("id") == swarm["id"]]
+        return {"text": summary_text(rid, a), "swarm": swarm["id"], "url": swarm["url"],
+                "posted": any(p["kind"] == "summary" for n in same for p in store.swarm_posts(rid, n))}
 
     @app.post("/api/reviews/{rid}/cls/{cl}/swarm/post")
     def swarm_post(rid: int, cl: int, body: SwarmPostIn, a: Access = Depends(owner_in_review)):
-        swarm, posted = swarm_of(rid, cl)
-        text = summary_text(rid, a)
-        if body.text != text:
-            raise HTTPException(409, "the summary has changed since it was shown")
-        if posted and not body.confirm_repeat:
-            raise HTTPException(409, "summary already posted; resend with confirm_repeat")
-        try:
-            cid = swarm_client(a).post_comment(swarm, text)
-        except SwarmError as e:
-            raise HTTPException(502, str(e)) from e
-        store.record_swarm_post(rid, cl, "summary", cid)
+        """Sends what was shown to where it was shown to go, or nothing: 409, with what `swarm_summary` says now."""
+        with posting.setdefault(f"{a.ws.id}:{swarm_of(rid, cl)['id']}", threading.Lock()):     # else two at once are both the first
+            now = swarm_summary(rid, cl, a)
+            why = ("it goes to another Swarm review now" if body.swarm != now["swarm"]
+                   else "the summary has changed since it was shown" if body.text != now["text"]
+                   else "summary already posted; resend with confirm_repeat" if now["posted"] and not body.confirm_repeat else "")
+            if why:
+                return JSONResponse({"detail": why, **now}, 409)
+            try:
+                cid = swarm_client(a).post_comment(now["swarm"], now["text"])
+            except SwarmError as e:
+                raise HTTPException(502, str(e)) from e
+            store.record_swarm_post(rid, cl, "summary", cid)
         return {"comment_id": cid}
 
     # ---- SPA -------------------------------------------------------------------

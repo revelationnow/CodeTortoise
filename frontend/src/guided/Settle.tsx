@@ -50,8 +50,8 @@ export function AtPlace({ ch, place: p }: { ch: ChapterView; place: PlaceRow }) 
     <>
       <div className="gd-asks">
         <Settle checks={p.checks} what={p.text} />
-        {open && <button type="button" onClick={() => ask(ch, p.text, p.text, row ? { path: p.path, row } : null, spotId(ch.n, p.at))}>Ask the author</button>}
-        <Waiting asked={asked} />
+        {open && <button type="button" onClick={() => ask(ch, p.text, `${p.text} Is that meant?`.trim(), row ? { path: p.path, row } : null, spotId(ch.n, p.at))}>Ask the author</button>}
+        {open && <Waiting asked={asked} />}
       </div>
       <SaidOn ch={ch} text={p.text} />
     </>
@@ -80,7 +80,7 @@ export function Asked({ ch, q }: { ch: ChapterView; q: QuestionRow }) {
             <button type="button" onClick={() => ask(ch, q.text, `${q.text}\n\nProblem: `, cited)}>Raise a problem</button>
           </>
         )}
-        <Waiting asked={asked} />
+        {open && <Waiting asked={asked} />}
         {at.map(({ c, n, where }) => <Link key={c.id} to={to(n, `comment-${c.id}`)}>{c.author} commented at {where}</Link>)}
       </div>
       <SaidOn ch={ch} text={q.text} />

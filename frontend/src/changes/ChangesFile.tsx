@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type Comment, errorText, type PerCl } from "../api";
 import CodeView from "../board/CodeView";
-import { lineKey, type Side, WINDOW, windowAround } from "../board/codeRows";
+import { type Line, lineKey, type Side, WINDOW, windowAround } from "../board/codeRows";
 import DiffModes, { type DiffMode } from "../board/DiffModes";
 import { expandRange, foldRuns, type Range } from "../board/fold";
 import { loadViewerView, type ViewerView } from "../board/prefs";
@@ -9,9 +9,11 @@ import type { Annotation } from "../board/types";
 import { isChange, useEnsureSource, useSources } from "../board/useSources";
 import Comments from "../components/Comments";
 import { OffDiff } from "../components/ListedThreads";
+import { sameLine } from "../lib/about";
 import { DraftsContext } from "../lib/drafts";
 import type { ReviewData } from "../workspace/useReview";
 import { actionOf, clDiff, commentsAt, type FileAt, offDiff, sharedFolder, threadRows, tickKey } from "./changes";
+import Unsent from "./Unsent";
 
 const NO_ANNS: Annotation[] = [];                          // one array, so the code view is not drawn again for it
 
@@ -45,6 +47,7 @@ export default function ChangesFile({ data, at, onNext }: { data: ReviewData; at
           <>
             <div className="bd-note error"><span role="alert">{error}</span>{" "}
               <button className="bd-ibtn" onClick={() => sources.reload(at.depot)}>Retry</button></div>
+            <Unsent data={data} lost={(b) => b.kind === "line" && onFile(b.anchor, at)} />
             <OffDiff threads={offDiff(comments, [], mode)} comments={comments} reviewId={data.id} onChange={data.loadComments} />
           </>
         ) : <div className="bd-note" role="status">Fetching {name}…</div>}
@@ -81,9 +84,9 @@ function Viewed({ data, tick, onNext }: { data: ReviewData; tick: string; onNext
 function Diff({ data, at, step, comments, view, mode }:
   { data: ReviewData; at: FileAt; step: PerCl; comments: Comment[]; view: ViewerView; mode: DiffMode }) {
   const [shown, setShown] = useState<Range[]>([]), drafts = useContext(DraftsContext);
-  const [kept] = useState(() => new Set(drafts?.here("line").filter((a) => a.path === at.depot && a.cl === at.cl)
-    .map((a) => lineKey(a.side as Side, a.line as number))));
   const { lines, note } = useMemo(() => clDiff(step.before, step.after), [step]);
+  const [kept] = useState(() => new Set(drafts?.here("line").filter((a) => onFile(a, at) && onItsLine(a, lines))
+    .map((a) => lineKey(a.side as Side, a.line as number))));
   const keep = useMemo(() => threadRows(comments, lines, kept), [comments, lines, kept]);
   const runs = useMemo(() => {
     if (view === "changes") return foldRuns(lines, shown, keep);
@@ -99,7 +102,13 @@ function Diff({ data, at, step, comments, view, mode }:
         <CodeView reviewId={data.id} path={at.depot} lines={lines} mode={mode} anns={NO_ANNS} comments={comments} onComments={data.loadComments}
                   cl={at.cl} keyboard kept={kept} runs={runs} onExpand={(run, how) => setShown((s) => [...s, expandRange(run, how)])} />
       )}
+      <Unsent data={data} lost={(b) => b.kind === "line" && onFile(b.anchor, at) && !onItsLine(b.anchor, lines)} />
       <OffDiff threads={off} comments={comments} reviewId={data.id} onChange={data.loadComments} />
     </>
   );
 }
+
+type Anchor = Record<string, unknown>;
+const onFile = (a: Anchor, at: FileAt) => a.path === at.depot && a.cl === at.cl;
+/** Whether the line a draft was written on is still that line. */
+const onItsLine = (a: Anchor, lines: Line[]) => sameLine(a.text, lines.find((l) => (a.side === "old" ? l.o : l.n) === a.line)?.text);

@@ -155,7 +155,7 @@ def test_swarm_actions(env):
     cls = owner.get(f"/api/reviews/{rid}").json()["cls"]
     assert cls[0]["swarm"]["id"] == 42  # swarm_read stage used the (fake) client
     assert owner.post(f"/api/reviews/{rid}/cls/101/swarm/create").status_code == 409  # submitted CL
-    shown = {"text": owner.get(f"/api/reviews/{rid}/cls/101/swarm/summary").json()["text"]}
+    shown = {"text": owner.get(f"/api/reviews/{rid}/cls/101/swarm/summary").json()["text"], "swarm": 42}
     r = owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json=shown)
     assert r.status_code == 200 and swarm.posts[0][0] == 42
     assert "http://tortoise.local:8765/r/" + str(rid) in swarm.posts[0][1]
@@ -1081,7 +1081,8 @@ def test_the_swarm_post_of_a_changes_review_names_its_changelists_and_a_full_one
 
     def post():
         text = owner.get(f"/api/reviews/{rid}/cls/101/swarm/summary").json()["text"]
-        return owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json={"text": text, "confirm_repeat": True}).status_code
+        body = {"text": text, "swarm": 42, "confirm_repeat": True}
+        return owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json=body).status_code
     assert post() == 200
     assert swarm.posts[-1] == (42, f"Review in CodeTortoise: UART stats\nChangelists: 101, 102\n\n{link}")
     run_review(rid, svc)

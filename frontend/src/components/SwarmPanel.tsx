@@ -1,12 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, type ClRow, errorText, type SwarmInfo } from "../api";
+import { api, type ApiError, type ClRow, errorText, type SwarmInfo, type SwarmSummary } from "../api";
 import { spell } from "../guided/text";
 
-/** "Post summary link" (R27): shows the text the server would send and where to, and sends that text and no other. When it changed in the
- * meantime the owner reads the new one; when a summary went there before, it asks in the same place. `children`: beside the button. */
+/** "Post summary link" (R27): shows the text the server would send and where to, both from its answer, and sends that text there or nothing.
+ * When either changed in the meantime the owner reads the new one; when a summary went there before, it asks in the same place. `swarm`: the review
+ * as the page knows it, which may be out of date; `children`: beside the button. */
 export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
   { reviewId: number; cl: number; swarm: SwarmInfo; onPosted: () => void; children?: ReactNode }) {
-  const [shown, setShown] = useState<{ text: string; posted: boolean; late: boolean } | null>(null), [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState<{ now: SwarmSummary; was?: SwarmSummary } | null>(null), [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; failed?: boolean } | null>(null);
   const start = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null), open = shown !== null;
   useEffect(() => { if (open) box.current!.focus(); }, [open]);
@@ -16,17 +17,21 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
     setBusy(true);
     act().catch((e) => setSaid({ text: errorText(e, failed), failed: true })).finally(() => setBusy(false));
   };
-  const show = async (was?: string) => {
-    const { text, posted } = await api.swarmSummary(reviewId, cl);
-    setShown({ text, posted, late: was !== undefined && was !== text });
+  const show = async () => setShown({ now: await api.swarmSummary(reviewId, cl) });
+  const close = () => {
+    if (shown && shown.now.swarm !== swarm.id) onPosted();                    // the page's own is out of date
+    setShown(null);
+    setSaid(null);
+    start.current?.focus();
   };
-  const close = () => { setShown(null); setSaid(null); start.current?.focus(); };
-  const post = async ({ text, posted }: { text: string; posted: boolean }) => {
+  const post = async (was: SwarmSummary) => {
     try {
-      await api.swarmPost(reviewId, cl, text, posted);
+      await api.swarmPost(reviewId, cl, was, was.posted);
     } catch (e) {
-      if ((e as { status?: number }).status !== 409) throw e;
-      return show(text);                                   // it says something else now, or somebody posted one
+      const now = (e as ApiError).body as SwarmSummary | null;
+      if ((e as ApiError).status !== 409 || typeof now?.text !== "string") throw e;
+      setShown({ now, was });                              // it says something else now, goes elsewhere, or somebody posted one
+      return;
     }
     close();
     setSaid({ text: "Summary link posted to Swarm" });
@@ -34,15 +39,16 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
   };
   return (
     <div className="sw-post">
-      <div className="sw-row"><button type="button" ref={start} aria-disabled={busy || undefined} onClick={() => run(() => show(), "The summary could not be loaded.")}>Post summary link</button>{children}</div>
+      <div className="sw-row"><button type="button" ref={start} aria-disabled={busy || undefined} onClick={() => run(show, "The summary could not be loaded.")}>Post summary link</button>{!shown && children}</div>
       {shown && (
-        <div ref={box} className="sw-box" role="group" tabIndex={-1} aria-label={`Summary for Swarm review #${swarm.id}`}>
-          <p>This will be posted to <a href={swarm.url} target="_blank" rel="noreferrer">Swarm review #{swarm.id}</a>:</p>
-          <pre>{spell(shown.text)}</pre>
-          {shown.late && <p role="status">It has changed since you read it. This is the new text.</p>}
-          {shown.posted && <p>A summary was already posted there. Post again?</p>}
+        <div ref={box} className="sw-box" role="group" tabIndex={-1} aria-label={`Summary for Swarm review #${shown.now.swarm}`}>
+          <p>This will be posted to <a href={shown.now.url} target="_blank" rel="noreferrer">Swarm review #{shown.now.swarm}</a>:</p>
+          <pre>{spell(shown.now.text)}</pre>
+          {shown.was && shown.was.swarm !== shown.now.swarm && <p role="status">It now goes to another Swarm review.</p>}
+          {shown.was && shown.was.text !== shown.now.text && <p role="status">It has changed since you read it. This is the new text.</p>}
+          {shown.now.posted && <p>A summary was already posted there. Post again?</p>}
           <div className="sw-row">
-            <button type="button" disabled={busy} onClick={() => run(() => post(shown), "The summary link could not be posted to Swarm.")}>{shown.posted ? "Post again" : "Post"}</button>
+            <button type="button" disabled={busy} onClick={() => run(() => post(shown.now), "The summary link could not be posted to Swarm.")}>{shown.now.posted ? "Post again" : "Post"}</button>
             <button type="button" className="link" disabled={busy} onClick={close}>Cancel</button>
           </div>
         </div>

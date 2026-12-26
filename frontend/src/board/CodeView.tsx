@@ -3,7 +3,7 @@ import type { Comment } from "../api";
 import Comments from "../components/Comments";
 import FoldButton from "../components/FoldButton";
 import SinkMark from "../components/SinkMark";
-import { lineAnchor, onLine } from "../lib/anchors";
+import { cut, lineAnchor, onLine } from "../lib/anchors";
 import { writtenAbout } from "../lib/about";
 import type { Tag } from "../reading/sequence";
 import { codeItems, lineKey, type Line, type Side, WINDOW, windowAround } from "./codeRows";
@@ -36,7 +36,8 @@ interface Props {
   onTag?: (cl: number) => void;
   /** Lines can be commented on from the keyboard too (useLineKeys.ts); left out, they take the pointer only. */
   keyboard?: boolean;
-  /** The lines (by lineKey) with a comment the reader hasn't sent, whose boxes are open from the start. */
+  /** The lines (by lineKey) with a comment the reader hasn't sent, whose boxes are open from the start. Given, a new comment keeps
+   * its line's text, by which its words find that line again. */
   kept?: ReadonlySet<string>;
 }
 
@@ -132,16 +133,18 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
               {it.ann.field && <> <SinkMark label={it.ann.field} /></>}
             </div>
           );
-        if (it.kind === "thread")
+        if (it.kind === "thread") {
+          const text = lines.find((l) => (it.side === "new" ? l.n : l.o) === it.no)?.text, anchor = lineAnchor(path, it.side, it.no, cl);
           return (
             <div key={`thread:${path}:${cl}:${lineKey(it.side, it.no)}`} className="bd-thread" data-thread={keyboard ? lineKey(it.side, it.no) : undefined} onPointerDown={(e) => e.stopPropagation()}>
               {it.beside && <p className="cm-about">on old line {it.no}</p>}
-              <Comments reviewId={reviewId} comments={comments} kind="line" anchor={lineAnchor(path, it.side, it.no, cl)}
+              <Comments reviewId={reviewId} comments={comments} kind="line" anchor={kept && text !== undefined ? { ...anchor, text: cut(text) } : anchor}
                         match={(c) => onLine(c, path, it.side, it.no, cl, cls)} onChange={onComments}
                         autoFocus={opened.has(lineKey(it.side, it.no)) && !quiet.has(lineKey(it.side, it.no))}
-                        about={(c) => writtenAbout(c, lines.find((l) => (it.side === "new" ? l.n : l.o) === it.no)?.text)} />
+                        about={(c) => writtenAbout(c, text)} />
             </div>
           );
+        }
         if (it.kind === "line") {
           const l = it.line, tag = tags?.get(lineKey(it.side, it.no));
           return (

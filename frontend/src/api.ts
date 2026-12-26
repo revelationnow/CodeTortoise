@@ -43,6 +43,8 @@ export interface ReviewRow {
 }
 export interface Stage { name: string; status: StageStatus; message: string; started_at: string | null; finished_at: string | null }
 export interface SwarmInfo { id: number; state: string; state_label?: string; url: string; votes: Record<string, number>; author?: string }
+/** The summary for Swarm: its text, the Swarm review it goes to, and whether one went there before. */
+export interface SwarmSummary { text: string; swarm: number | string; url: string; posted: boolean }
 export interface ClRow { review_id: number; cl: number; status: string; user: string | null; description: string | null; swarm: SwarmInfo | null }
 /** How far a review's guided read is (backend/codetortoise/guided/making.py). `read`: there is one to show, whatever `state`
  * says; it goes first. `kept`: that one is from before, a later try failed. `why`: why, or what is missing; "" for all but the review's owner. */
@@ -139,8 +141,8 @@ import type { FileLines, Headline, Mark, Reading } from "./reading/types";
 export type { Headline, Mark, Reading } from "./reading/types";
 
 export class ApiError extends Error {
-  /** `server`: the Perforce server to sign in to, on a 401 for a review there (spec 2026-10-31 §7). */
-  constructor(public status: number, message: string, public server: string | null = null) { super(message); }
+  /** `server`: the Perforce server to sign in to, on a 401 for a review there (spec 2026-10-31 §7). `body`: all the answer said. */
+  constructor(public status: number, message: string, public server: string | null = null, public body: unknown = null) { super(message); }
 }
 
 /** What to tell the reader of a call that failed: the error's own words, or `fallback` when it has none. A refusal can come
@@ -158,13 +160,14 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    let msg = res.statusText, server: string | null = null;
+    let msg = res.statusText, server: string | null = null, said: unknown = null;
     try {
       const body = await res.json();
+      said = body;
       msg = body.detail ?? msg;
       if (typeof body.server === "string") server = body.server;
     } catch { /* not json */ }
-    throw new ApiError(res.status, typeof msg === "string" ? msg : JSON.stringify(msg), server);
+    throw new ApiError(res.status, typeof msg === "string" ? msg : JSON.stringify(msg), server, said);
   }
   return res.json() as Promise<T>;
 }
@@ -243,11 +246,11 @@ export const api = {
   deleteComment: (cid: number) => call("DELETE", `/api/comments/${cid}`),
   swarmRefresh: (id: number, cl: number) => call<SwarmInfo | null>("POST", `/api/reviews/${id}/cls/${cl}/swarm/refresh`),
   swarmCreate: (id: number, cl: number) => call<SwarmInfo>("POST", `/api/reviews/${id}/cls/${cl}/swarm/create`),
-  /** What `swarmPost` would send now, and whether a summary went to that Swarm review before. */
-  swarmSummary: (id: number, cl: number) => call<{ text: string; swarm: number | string; posted: boolean }>("GET", `/api/reviews/${id}/cls/${cl}/swarm/summary`),
-  /** `text`: as `swarmSummary` gave it; the server refuses (409) when it would now send something else. */
-  swarmPost: (id: number, cl: number, text: string, confirm_repeat: boolean) =>
-    call<{ comment_id: string }>("POST", `/api/reviews/${id}/cls/${cl}/swarm/post`, { text, confirm_repeat }),
+  /** What `swarmPost` would send now, and where to. */
+  swarmSummary: (id: number, cl: number) => call<SwarmSummary>("GET", `/api/reviews/${id}/cls/${cl}/swarm/summary`),
+  /** Sends what `swarmSummary` gave; when that isn't what the server would send now, it answers 409 with a new `SwarmSummary`. */
+  swarmPost: (id: number, cl: number, { text, swarm }: SwarmSummary, confirm_repeat: boolean) =>
+    call<{ comment_id: string }>("POST", `/api/reviews/${id}/cls/${cl}/swarm/post`, { text, swarm, confirm_repeat }),
   ai: (id: number) => call<AiView>("GET", `/api/reviews/${id}/ai`),
   aiCalls: (id: number) => call<AiCall[]>("GET", `/api/reviews/${id}/ai/calls`),
   explain: (id: number, kind: AiKind, target: string) => call<AiJob>("POST", `/api/reviews/${id}/explain`, { kind, target }),

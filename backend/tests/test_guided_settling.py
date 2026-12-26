@@ -1,5 +1,7 @@
 """Settling questions, commenting and keeping track of reading in the guided read (spec 2026-12-24-guided-read §5.3, §5.4)."""
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 import pytest
@@ -248,7 +250,8 @@ def _shown(server, cl=101):
 
 
 def _post(server, text, cl=101, who=None, **kw):
-    return (who or server.owner).post(f"/api/reviews/1/cls/{cl}/swarm/post", json={"text": text, **kw})
+    row = next(c for c in server.store.list_cls(1) if c["cl"] == cl)
+    return (who or server.owner).post(f"/api/reviews/1/cls/{cl}/swarm/post", json={"text": text, "swarm": row["swarm"]["id"], **kw})
 
 
 def _posted(server):
@@ -313,6 +316,44 @@ def test_the_owner_sees_the_text_before_it_is_sent_and_what_is_sent_is_what_was_
     assert now != shown["text"] and _post(server, now).status_code == 200 and server.fake.posts == [(42, now)]
     unseen = server.owner.post("/api/reviews/1/cls/101/swarm/post", json={"confirm_repeat": True})
     assert unseen.status_code == 422 and len(server.fake.posts) == 1
+
+
+def test_the_summary_goes_to_the_swarm_review_that_was_shown_or_nowhere(server):
+    """The changelist's review becomes another one between showing and posting."""
+    shown = _shown(server)
+    assert shown["swarm"] == 42
+    server.store.set_cl_swarm(1, 101, {"id": 99, "state": "needsReview", "url": "https://swarm/reviews/99", "votes": {}})
+    late = _post(server, shown["text"], swarm=42)
+    assert server.fake.posts == [] and late.status_code == 409
+    assert {k: late.json()[k] for k in ("text", "swarm", "url", "posted")} == {
+        "text": shown["text"], "swarm": 99, "url": "https://swarm/reviews/99", "posted": False}
+    assert _post(server, shown["text"], swarm=99).status_code == 200 and server.fake.posts == [(99, shown["text"])]
+
+
+def test_of_two_summaries_posted_at_once_the_second_is_asked_about(server):
+    """Also from two changelists of one Swarm review, whose server takes its time."""
+    server.store.set_cl_swarm(1, 102, server.fake.get_review_for_change(102))
+    text, post = _shown(server)["text"], server.fake.post_comment
+
+    def slow(review, body):
+        time.sleep(0.6)
+        return post(review, body)
+    server.fake.post_comment = slow
+    with ThreadPoolExecutor(2) as pool:
+        got = list(pool.map(lambda cl: _post(server, text, cl), (101, 102)))
+    assert sorted(r.status_code for r in got) == [200, 409] and len(server.fake.posts) == 1
+    assert next(r for r in got if r.status_code == 409).json()["posted"] is True
+
+
+def test_the_page_counts_what_explore_shows_and_the_findings_no_model_judged(server):
+    """Explore hides every check to confirm; the page has those of them that no model judged ("Not judged"), and no judged one."""
+    listed = {k for r in server.owner.get("/api/reviews/1/guided").json()["checklist"] for k in r["checks"]}
+    reading = server.owner.get("/api/reviews/1/reading").json()
+    explore = {k for c in reading["causes"] if c["kind"] != "confirm" for k in c["places"]}
+    more = [c for c in reading["checks"] if c["key"] in listed - explore]
+    verdicts = {f["id"]: f["verdict"] for f in server.owner.get("/api/reviews/1/findings").json()}
+    assert explore <= listed and len(explore) == 4
+    assert [(c["kind"], verdicts[c["finding"]]) for c in more] == [("confirm", None)] * 2
 
 
 def test_a_second_summary_is_asked_for_by_swarm_review_not_by_changelist(server):

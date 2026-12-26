@@ -973,6 +973,87 @@ test("the owner reads the summary before it is sent, what is sent is what was sh
   await guest.context().close();
 });
 
+test("the summary's box names the Swarm review the server names, and the new one when that changes", async ({ page }) => {
+  const base = await readReview(page), posts: any[] = [];
+  let now = { text: "The text.", swarm: 55, url: "http://swarm.invalid/55", posted: false };
+  await page.route("**/swarm/summary", (r) => r.fulfill({ json: now }));
+  await page.route("**/swarm/post", (r) => {                 // never reaches a Swarm
+    posts.push(r.request().postDataJSON());
+    return posts.length === 1 ? r.fulfill({ status: 409, json: { detail: "it changed", ...(now = { ...now, swarm: 99, url: "http://swarm.invalid/99" }) } })
+      : r.fulfill({ json: { comment_id: "1" } });
+  });
+  await page.goto(base);
+  await page.getByRole("button", { name: "Post summary link" }).click();
+  const box = (n: number) => page.getByRole("group", { name: `Summary for Swarm review #${n}` });
+  await expect(box(55).getByRole("link", { name: "Swarm review #55" })).toHaveAttribute("href", "http://swarm.invalid/55");
+  await box(55).getByRole("button", { name: "Post", exact: true }).click();
+  await expect(box(99).getByRole("link", { name: "Swarm review #99" })).toHaveAttribute("href", "http://swarm.invalid/99");
+  await expect(box(99)).toContainText("It now goes to another Swarm review.");
+  await expect(page.getByText("Summary link posted to Swarm")).toHaveCount(0);
+  await box(99).getByRole("button", { name: "Post", exact: true }).click();
+  await expect(page.getByText("Summary link posted to Swarm")).toBeVisible();
+  expect(posts.map((p) => p.swarm)).toEqual([55, 99]);
+});
+
+test("the end lists what Explore counts by default, and the two findings no model has judged", async ({ page }) => {
+  const base = await readReview(page), rows = (await readOf(page, base)).checklist as any[];
+  await page.goto(`${base}/explore`);
+  await expect(page.locator(".ws-progress")).toContainText("5 checks open");                   // Explore's own words
+  const judged = Object.fromEntries((await (await page.request.get(api(base, "/findings"))).json()).map((f: any) => [f.id, f.verdict]));
+  const reading = await (await page.request.get(api(base, "/reading"))).json(), keys = new Set(rows.flatMap((r) => r.checks));
+  const hidden = reading.checks.filter((k: any) => k.kind === "confirm" && keys.has(k.key));
+  expect(hidden.map((k: any) => [k.function, judged[k.finding]])).toEqual([["uart_send", null], ["hal_write", null]]);
+  await page.goto(base);
+  await expect(end(page).getByRole("listitem")).toHaveCount(5 + hidden.length);
+});
+
+for (const [what, edit] of [["moved by one", (t: string) => `int early;\n${t}`], ["is gone", (t: string) => t.replace(/^.*return -2;\n/m, "")]] as const)
+  test(`a draft on the changes whose line ${what} is listed with what it was written about, under no other line`, async ({ page }) => {
+    const base = await readReview(page), at = `${base}?${new URLSearchParams({ file: "//fixture/driver/uart.c", cl: "101" })}`;
+    let changed = false;
+    await page.route(/\/api\/reviews\/\d+\/file\?/, async (r) => {
+      const res = await r.fetch(), j = await res.json();
+      if (changed) for (const p of j.per_cl) p.after = edit(p.after);
+      await r.fulfill({ response: res, json: j });
+    });
+    await page.goto(at);
+    await draft(page);
+    changed = true;
+    await page.reload();
+    const kept = page.getByRole("region", { name: "Comments you haven't sent" }), box = kept.getByPlaceholder("Leave a comment…");
+    await expect(box).toHaveValue("Why two?");
+    await expect(kept).toContainText("Written about: “return -2;”");
+    await expect(page.locator(".bd-thread")).toHaveCount(0);
+    await box.fill("");
+    await box.fill("Why minus two?");                        // cleared and typed on: still there
+    await kept.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(kept).toHaveCount(0);
+    const [c] = await (await page.request.get(api(base, "/comments"))).json();
+    expect(c).toMatchObject({ body: "Why minus two?", anchor: { path: "//fixture/driver/uart.c", cl: 101, side: "new", line: 18, text: "        return -2;" } });
+    changed = false;                                         // the line is back: the comment is on it
+    await page.reload();
+    await expect(thread(page.locator(".bd-thread"), "Why minus two?")).toBeVisible();
+    await expect(page.locator(".bd-thread")).not.toContainText("Written about");
+  });
+
+test("a draft on a file the review no longer has is still on the changes, and can be given up", async ({ page }) => {
+  const base = await readReview(page), at = `${base}?${new URLSearchParams({ file: "//fixture/driver/uart.c", cl: "101" })}`;
+  let gone = false;
+  await page.route(/\/api\/reviews\/\d+\/files$/, async (r) => {
+    const res = await r.fetch(), j = await res.json();
+    await r.fulfill({ response: res, json: gone ? j.filter((f: any) => !f.depot.endsWith("uart.c")) : j });
+  });
+  await page.goto(at);
+  await draft(page);
+  gone = true;
+  await page.goto(`${base}/changes`);
+  const kept = page.getByRole("region", { name: "Comments you haven't sent" });
+  await expect(kept.getByPlaceholder("Leave a comment…")).toHaveValue("Why two?");
+  await expect(kept).toContainText("Written about: “return -2;”");
+  await kept.getByRole("button", { name: "Discard" }).click();
+  await expect(kept).toHaveCount(0);
+});
+
 test("a kept draft that is cleared and typed on keeps its box, and what is typed", async ({ page }) => {
   const base = await readReview(page);
   let key = "";
@@ -1050,19 +1131,24 @@ test("the author is asked at the place a change does harm, and the page says it 
   await place.getByRole("button", { name: "Ask the author" }).click();
   const at = place.locator(".gd-thread");
   await expect(at.getByPlaceholder("Leave a comment…")).toBeFocused();
-  await expect(box).toHaveValue(told);
+  await expect(box).toHaveValue(`${told} Is that meant?`);
   await expect(at).toContainText("Everyone who opens this review can read it here. Nobody is sent a message.");
   await send(at, "Is the exit meant?");
   await expect(place.locator(".gd-say")).toContainText("Asked, waiting for an answer");
   await expect(place.getByRole("button", { name: /^Looks right/ })).toBeVisible();
   await expect(end(page).getByRole("link", { name: /Side effect\./ })).toBeVisible();
-  await thread(at, "Is the exit meant?").getByRole("button", { name: "Resolve" }).click();
+  await place.locator(".gd-say").getByRole("button", { name: /^Looks right/ }).click();
+  await expect(place.locator(".gd-say")).toContainText(/Looks right · demo · /);
   await expect(place.locator(".gd-say")).not.toContainText("waiting for an answer");
+  await expect(end(page).getByRole("link", { name: /demo: Is the exit meant\?/ })).toBeVisible();        // still unresolved
 
   const ask = settle(page).getByRole("listitem");
   await ask.getByRole("button", { name: "Ask the author" }).click();
   await send(page.locator("#batch-1"), "Is one line meant?");
   await expect(ask.locator(".gd-asks").first()).toContainText("Asked, waiting for an answer");
+  await ask.getByRole("button", { name: /^Looks right/ }).click();
+  await expect(ask).toContainText(/Looks right · demo · /);
+  await expect(ask).not.toContainText("waiting for an answer");
 });
 
 for (const width of [390, 1280])

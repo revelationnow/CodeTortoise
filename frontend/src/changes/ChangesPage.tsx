@@ -9,6 +9,7 @@ import type { ReviewData } from "../workspace/useReview";
 import { clGroups, elsewhere, type FileAt, firstFile, namedFile, nextFile, sharedFolder, talk, talkAt, tickKey, viewedText } from "./changes";
 import ChangesFile from "./ChangesFile";
 import FileList from "./FileList";
+import Unsent from "./Unsent";
 import "./changes.css";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
@@ -73,6 +74,7 @@ export default function ChangesPage({ data, above, explore, rerun = true }: {
             {at ? <ChangesFile data={data} at={at} onNext={next ? () => navigate(to(next)) : null} />
               : files === undefined ? !reading && <p className="muted">Loading…</p>
               : !reading && !failed(d.stages) && <p className="muted">No files changed.</p>}
+            {files && <Unsent data={data} lost={(b) => !files.some((f) => f.depot === b.anchor.path && f.cls.includes(b.anchor.cl as number))} />}
             <section className="ch-whole" aria-labelledby="ch-whole">
               <h2 id="ch-whole">Comments on the whole review</h2>
               <Comments reviewId={data.id} comments={comments} kind="review" anchor={{}} onChange={data.loadComments} />

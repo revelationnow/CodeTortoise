@@ -129,7 +129,8 @@ shows on that changelist's diff too. On unchanged code, it belongs to the file's
 is shown. A comment keeps the words it was about; when its line, batch or drawing is gone, or the line says something else
 now, it is listed at the end of the page under "Comments on other things" with those words. What a reader is writing is
 kept for the session, here and on the Changes page: over folds, other pages, a reload and a new read. When its place here is
-gone, it waits at the end under "Comments you haven't sent", until it is sent or discarded.
+gone, it waits at the end under "Comments you haven't sent", until it is sent or discarded. The Changes page has the same list
+for a line or a file that is gone; a line that says something else now never takes over what was written on it.
 
 **The end of the page** lists every row of the page with an open check, each a link to it: side effects and unclear places
 first, then questions, "Also affected", and the rest. Comments awaiting an answer follow. "Nothing is left open." stands there
@@ -137,7 +138,7 @@ only when no check on the page is open, no question is, and no comment awaits an
 
 The owner also gets the existing Swarm "Post summary link" action, whose text becomes the headline and what is still open, by
 the same rule. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
-shown: if it changed in between, the owner sees the new text instead. A second summary for the same Swarm review is asked about
+shown, and only there: if either changed in between, the owner sees the new one instead. A second summary for the same Swarm review is asked about
 in the same place (R27). It records no verdict: approval stays in Swarm.
 
 ### 5.4 Questions and checks
@@ -149,8 +150,9 @@ author" and "Raise a problem" open a comment at the snippet. Resolving it (anyon
 doesn't press it. They open at the line the question cites, or on the batch when it cites none the chapter shows. A model
 question that rests on no check has no "Looks right"; it is settled once it was asked about and all of that is resolved.
 "Why this change exists", or the line saying no reason is given, has "Ask the author" too, and so has a place judged *side
-effect* or *unclear*, at its marked line (R25). While a comment that asks about something is unresolved, "Asked, waiting for
-an answer" stands beside its buttons, and it stays open. The box says what posting does: everyone who opens the review can read
+effect* or *unclear*, at its marked line (R25): there the box begins with the verdict's words and "Is that meant?" (R29). While a
+comment that asks about something open is unresolved, "Asked, waiting for an answer" stands beside its buttons, and it stays
+open. After "Looks right" that goes, and the comment is still listed as awaiting an answer (R30). The box says what posting does: everyone who opens the review can read
 the comment there, and nobody is sent a message (R26). Checks a model judged Confirm stay hidden and never reach a prompt.
 
 ### 5.5 What happens to today's workspace
