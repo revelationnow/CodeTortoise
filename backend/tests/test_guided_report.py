@@ -28,8 +28,9 @@ from codetortoise.guided.model import (
 )
 from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Place
-from codetortoise.guided.report import _kept, _Row, render
+from codetortoise.guided.report import render
 from codetortoise.guided.source import Expr
+from codetortoise.guided.view import CodeRow, _kept
 
 EVIL = '<script>alert("x")</script><img src=x onerror=alert(1)>'
 VOID = {"meta", "input", "br", "link", "img", "hr"}
@@ -495,7 +496,7 @@ def test_functions_without_a_test_take_one_line():
 
 def test_a_long_comment_above_a_function_leaves_its_name_in_sight():
     rows = ["/*", *(f" * word {i}" for i in range(12)), " */", *SEND, *(f"    x{i};" for i in range(20))]
-    lines = [_Row(i, r, "+" if r == SEND[4] else " ") for i, r in enumerate(rows, 1)]
+    lines = [CodeRow(old=None, new=i, text=r, mark="add" if r == SEND[4] else "") for i, r in enumerate(rows, 1)]
     kept = _kept(lines)
     assert 14 in kept and 1 not in kept and 13 not in kept
 
@@ -882,7 +883,7 @@ def test_two_places_of_one_function_show_how_they_differ():
     assert "line 60" in heads[1] and "result not used" in heads[1]
 
 
-def _unconnected(n):
+def _unconnected_read(n):
     """A chapter with no open connection: `n` places meet its first effect, one its second."""
     places = [_place(f"L{i}", i, 0, f"send({i})", label=f"user{i}") for i in range(1, n + 1)]
     places.append(_place("L99", 99, 0, "errors", label="reader").model_copy(update={"about": "N3", "kind": "reads"}))
@@ -891,7 +892,11 @@ def _unconnected(n):
                      update={"node": "N2", "field": "N3", "kind": "writes"})],
                  snippets=[_snip("C1", "a.c", 1, SEND, [3, 4, 5, 6], label="send"),
                            *(_snip(p.id, "b.c", p.at.line, [p.at.text + ";"]) for p in places)])
-    return _chapter(render(_read(chapters=[ch], batches=_read().batches[:1]), "t"))
+    return _read(chapters=[ch], batches=_read().batches[:1])
+
+
+def _unconnected(n):
+    return _chapter(render(_unconnected_read(n), "t"))
 
 
 def _open(el):

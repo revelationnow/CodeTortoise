@@ -274,6 +274,11 @@ class Store:
         rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))
         return json.loads(rows[0]["json"]) if rows else None
 
+    def get_blobs(self, rid: int, keys: list[str]) -> dict[str, Any]:
+        """Those of the blobs that the review has, read at one moment, for blobs that belong together."""
+        rows = self._all(f"SELECT key, json FROM blobs WHERE review_id=? AND key IN ({','.join('?' * len(keys))})", (rid, *keys))
+        return {r["key"]: json.loads(r["json"]) for r in rows}
+
     def has_blob(self, rid: int, key: str) -> bool:
         """Whether the review has the blob, without reading it."""
         return bool(self._all("SELECT 1 FROM blobs WHERE review_id=? AND key=?", (rid, key)))

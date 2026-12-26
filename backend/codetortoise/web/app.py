@@ -21,6 +21,10 @@ from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
 from codetortoise.guided import making
+from codetortoise.guided.blobs import BLOB, SCENES
+from codetortoise.guided.model import GuidedRead
+from codetortoise.guided.scenes import ChapterScene
+from codetortoise.guided.view import ReadView, view
 from codetortoise.health import HealthReport
 from codetortoise.impact import ImpactModel, Node
 from codetortoise.init_config import scan
@@ -437,6 +441,15 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             ready(a.ws, wait=False)
             a.ws.runner.submit_review(rid, fresh=fresh)
         return {"queued": True}
+
+    @app.get("/api/reviews/{rid}/guided")
+    def get_guided(rid: int, a: Access = Depends(in_review)) -> ReadView:
+        """The review's guided read with the scenes there are, as data for its page (guided/view.py). 404 when none of its last
+        run is stored; one that is made anew meanwhile changes nothing until it is there."""
+        found = store.get_blobs(rid, [BLOB, SCENES]) if making.state_in(store, rid, a.ws.cfg, a.ws.svc).read else {}
+        if BLOB not in found:
+            raise HTTPException(404, "this review has no explanation")
+        return view(GuidedRead.model_validate(found[BLOB]), [ChapterScene.model_validate(s) for s in found.get(SCENES) or []])
 
     @app.post("/api/reviews/{rid}/guided", status_code=202)
     def make_guided(rid: int, request: Request, a: Access = Depends(owner_in_review)):
