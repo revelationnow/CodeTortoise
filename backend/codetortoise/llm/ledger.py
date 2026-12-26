@@ -22,7 +22,12 @@ PIPELINE = "pipeline"
 # strong-model calls: their own budget (spec 2026-10-05 §9)
 TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design", "read_reasons", "check_reasons", "read_batches",
          "read_chapter", "read_opening")
-_T1 = "(" + ",".join(f"'{p}'" for p in TIER1) + ")"
+# animated scenes: another of their own, so that they never take a call from the chapters (spec 2026-12-25-animated-scenes §7)
+SCENES = ("draw_scenes", "check_scenes")
+
+
+def _sql(purposes: tuple[str, ...]) -> str:
+    return "(" + ",".join(f"'{p}'" for p in purposes) + ")"
 
 
 class Refused(Exception):
@@ -60,12 +65,18 @@ class Ledger:
 
     def used(self, rid: int) -> int:
         """Tier-2 calls on the review: everyone's and the pipeline's, not the strong model's."""
-        return self.store._all("SELECT COUNT(*) AS n FROM llm_calls WHERE review_id=? AND outcome != 'refused' "
-                               f"AND purpose NOT IN {_T1}", (rid,))[0]["n"]
+        return self._count(rid, f"NOT IN {_sql(TIER1 + SCENES)}")
 
     def tier1_used(self, rid: int) -> int:
+        return self._count(rid, f"IN {_sql(TIER1)}")
+
+    def scenes_left(self, rid: int) -> int:
+        """How many more calls the review's animated scenes may take."""
+        return max(0, self.limits.scenes_per_review - self._count(rid, f"IN {_sql(SCENES)}"))
+
+    def _count(self, rid: int, purposes: str) -> int:
         return self.store._all("SELECT COUNT(*) AS n FROM llm_calls WHERE review_id=? AND outcome != 'refused' "
-                               f"AND purpose IN {_T1}", (rid,))[0]["n"]
+                               f"AND purpose {purposes}", (rid,))[0]["n"]
 
     def person_today(self, user: str) -> int:
         day = datetime.now(UTC).date().isoformat()
@@ -77,6 +88,9 @@ class Ledger:
         if rid is not None and purpose in TIER1:
             n = self.limits.tier1_per_review
             return f"this review has used its {n} AI calls for analysis" if self.tier1_used(rid) >= n else None
+        if rid is not None and purpose in SCENES:
+            n = self.limits.scenes_per_review
+            return f"this review has used its {n} AI calls for animated scenes" if not self.scenes_left(rid) else None
         if rid is not None:
             budget = self.budget(rid)
             if self.used(rid) >= budget:
@@ -150,8 +164,10 @@ class Ledger:
                                 "ORDER BY id", (rid,))
         counted = [c for c in calls if c["outcome"] != "refused"]
         tier1 = [c for c in counted if c["purpose"] in TIER1]
-        return {"used": len(counted) - len(tier1), "budget": self.budget(rid),
+        scenes = [c for c in counted if c["purpose"] in SCENES]
+        return {"used": len(counted) - len(tier1) - len(scenes), "budget": self.budget(rid),
                 "tier1": {"used": len(tier1), "budget": self.limits.tier1_per_review},
+                "scenes": {"used": len(scenes), "budget": self.limits.scenes_per_review},
                 "by_person": dict(Counter(c["user"] for c in counted)),
                 "by_purpose": dict(Counter(c["purpose"] for c in counted)), "calls": calls}
 

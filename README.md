@@ -262,6 +262,7 @@ llm:                                # optional; without an AI a review is its ch
     per_review: 200                 # per review, everyone and the pipeline together; the owner can raise it
     per_person_daily: 100           # calls one person can trigger per day (UTC), across reviews
     per_mention: 10                 # rounds one @tortoise answer may take (the answer is 1 call); owners change it per review
+    scenes_per_review: 12           # the strong model's calls per review for animated scenes, apart from the others; 0: none
 auth:
   mode: p4                          # sign in with Perforce credentials ("dev" accepts any name: demos only)
 analysis:
@@ -278,6 +279,7 @@ analysis:
   walk_depth: 2                     # unchanged calls a walk-through shows either side of a changed function
   max_walks: 6                      # walk-throughs per review
   design: true                      # false: no design overview (no walk-throughs, no condition fold)
+  guided_read: true                 # false: no guided read and no animated scenes after a review's analysis with AI
   without_ai: changes               # full: with no AI configured, still run the analysis (built-in text, no AI's)
 ```
 
@@ -573,8 +575,12 @@ limits and today's total.
 chapter for each batch (why the change exists, what the code did, what it does now, and what that means for the code
 around it), and an opening for the whole. Each reason stands with the exact words of the changelist's description, or of
 a comment, that it rests on. What the description leaves open (what triggered the change, or who noticed) the chapter
-says too, with what the change's creator would be asked. It is a trial: the command stores the result with the review
-and prints a summary, and no page of the web app shows it yet. `--out FILE` writes it as one HTML file, to read on any
+says too, with what the change's creator would be asked. It is a trial: no page of the web app shows it yet.
+
+The server makes one in the background after each run of a review with AI, then animated scenes for up to three chapters,
+which need `llm.strong`. Scenes have calls of their own, `llm.budget.scenes_per_review` (12 by default; 0 turns them off),
+and `analysis.guided_read: false` turns off both. The command makes a read without a server, stores it with the review and
+prints a summary. `--out FILE` writes it as one HTML file, to read on any
 device, a phone too, and to judge: each chapter ends with Right, Thin or Wrong, two short questions and a note, and a
 button copies all the answers as text. The file holds the code it speaks of, so share it only with people who may see
 that code. The review must have run with its analysis, not as changes only.

@@ -1,0 +1,243 @@
+"""Making a review's guided read, then its animated scenes, in the background after each full run (spec 2026-12-24-guided-read §3,
+§7, 2026-12-25-animated-scenes §7), and the state the page shows meanwhile.
+
+The state is a blob of the review, so it outlives the server. Each making has a key, kept with the state: a run that starts, or
+is queued, takes the key away, and whatever is still being made for the run before then stops and is never stored. A review has
+one job at most (`AiPool.reads`); one that is overtaken goes on with the read asked for last."""
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from codetortoise.config import Config
+from codetortoise.guided.blobs import BLOB, SCENES, STATE
+from codetortoise.guided.build import ReadFailed, make_read
+from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.model import GuidedRead
+from codetortoise.guided.scenes import CALLS, make_scenes
+from codetortoise.llm.ledger import PIPELINE
+from codetortoise.llm.replies import Asker
+from codetortoise.pipeline import JobRunner, read_follows
+from codetortoise.services import Services
+from codetortoise.store import Store
+
+log = logging.getLogger(__name__)
+RESTARTED = "interrupted by a restart"
+
+
+class State(BaseModel):
+    """How far a review's guided read is. "off": its runs get none; "old": it was last run before they did."""
+    state: Literal["off", "old", "waiting", "making", "ready", "failed"]
+    why: str = ""                     # why it failed; of a ready one, what couldn't be made after it
+    scenes: Literal["none", "making", "ready"] = "none"    # "ready": at least one chapter has a scene
+
+
+class _Stored(State):
+    key: str = ""                     # of the making it tells of; "": of none
+
+
+class _Overtaken(Exception):
+    """The review was run or queued again, or its read replaced: this work is for nobody."""
+
+
+@dataclass
+class Making:
+    """The read a review's job makes, or goes on with next."""
+    svc: Services
+    key: str
+
+
+# ------------------------------------------------------------------ the state
+def _stored(store: Store, rid: int) -> _Stored | None:
+    raw = store.get_blob(rid, STATE)
+    return _Stored.model_validate(raw) if raw else None
+
+
+def state_of(svc: Services, rid: int) -> State:
+    return state_in(svc.store, rid, svc.cfg, svc)
+
+
+def state_in(store: Store, rid: int, cfg: Config, svc: Services | None) -> State:
+    """`state_of` for a workspace whose bundle may not be built yet (`svc` None)."""
+    if store.review_mode(rid) == "changes":
+        return State(state="off")
+    s = _stored(store, rid)
+    if s is not None and s.state != "failed":
+        return State(state=s.state, why=s.why, scenes=s.scenes if s.scenes != "ready" or store.has_blob(rid, SCENES) else "none")
+    if store.has_blob(rid, BLOB):                          # the command line made it
+        return State(state="ready")
+    if s is not None:
+        return State(state="failed", why=s.why)
+    if not read_follows(cfg, svc):
+        return State(state="off")
+    review = store.get_review(rid)
+    return State(state="waiting" if review is not None and review["status"] in ("queued", "running") else "old")
+
+
+def _check(store: Store, rid: int, key: str) -> None:
+    s = _stored(store, rid)
+    if s is None or s.key != key:
+        raise _Overtaken
+
+
+def _put(store: Store, rid: int, s: _Stored, puts: dict[str, Any] | None = None, check: Callable[[], None] | None = None) -> bool:
+    """Stores a making's new state, with `puts`, unless it was overtaken. Whether it did; never raises, for a state that can't be
+    stored changes nothing else."""
+    def still() -> None:
+        _check(store, rid, s.key)
+        if check is not None:
+            check()
+    try:
+        store.replace_blobs(rid, [], [], {**(puts or {}), STATE: s}, check=still)
+        return True
+    except _Overtaken:
+        return False
+    except Exception:
+        log.exception("the state of review %s's guided read couldn't be stored", rid)
+        return False
+
+
+def _ended(store: Store, rid: int, key: str, why: str) -> _Stored:
+    """What is left when a making ends without a new read: the read and scenes made before it for the same run, if any."""
+    if not store.has_blob(rid, BLOB):
+        return _Stored(state="failed", why=why, key=key)
+    drawn = any(c["scenes"] for c in store.get_blob(rid, SCENES) or [])
+    return _Stored(state="ready", why=why, scenes="ready" if drawn else "none", key=key)
+
+
+# ------------------------------------------------------------------ starting one
+def start(runner: JobRunner, rid: int, user: str) -> bool:
+    """Makes the read of a finished review, and then its scenes, in the AI pool. False when one is being made. Raises when its
+    state can't be stored, or no job can be started; nothing is made then."""
+    store, pool = runner.svc.store, runner.pool
+    if store.get_review(rid) is None:
+        return False
+    mine = Making(runner.svc, secrets.token_hex(8))
+    with pool.lock:
+        under_way = pool.reads.get(rid)
+        if under_way is not None and (s := _stored(store, rid)) is not None and s.key == under_way.key:
+            return False
+        store.put_blob(rid, STATE, _Stored(state="making", key=mine.key))
+        pool.reads[rid] = mine
+    if under_way is not None:                              # its job was overtaken, and goes on with this one
+        return True
+    try:
+        runner.submit_ai(rid, user, "guided", "read", lambda: _work(runner, rid))
+    except Exception as e:
+        with pool.lock:
+            pool.reads.pop(rid, None)
+        _put(store, rid, _ended(store, rid, mine.key, f"it couldn't be started: {type(e).__name__}: {e}"[:300]))
+        raise
+    return True
+
+
+def after_run(runner: JobRunner, rid: int) -> None:
+    """What follows a full run. Never raises: the review stands whatever becomes of its read."""
+    store = runner.svc.store
+    try:
+        status = store.get_review(rid)["status"]
+        if status == "failed":
+            store.put_blob(rid, STATE, _Stored(state="failed", why="the review's run failed"))
+        elif status != "queued":                           # else the run that waits has its own read
+            start(runner, rid, PIPELINE)
+    except Exception as e:
+        log.exception("the guided read of review %s couldn't be started", rid)
+        try:                                               # it must not read as waiting for good
+            s = _stored(store, rid)
+            if s is None or s.state == "waiting":
+                store.put_blob(rid, STATE, _Stored(state="failed", why=f"it couldn't be started: {type(e).__name__}: {e}"[:300]))
+        except Exception:
+            log.exception("the state of review %s's guided read couldn't be stored", rid)
+
+
+def after_restart(store: Store) -> int:
+    """At startup: what a stopped server left waiting or being made is lost with its queue, so it ends here, and the owner can
+    try again. Returns how many there were."""
+    n = 0
+    for rid, raw in store.blobs_named(STATE).items():
+        s = _Stored.model_validate(raw)
+        if s.state in ("waiting", "making"):
+            store.put_blob(rid, STATE, _ended(store, rid, "", RESTARTED))
+        elif s.scenes == "making":
+            store.put_blob(rid, STATE, _Stored(state="ready", why=f"the animated scenes: {RESTARTED}"))
+        else:
+            continue
+        n += 1
+    return n
+
+
+# ------------------------------------------------------------------ the job
+def _work(runner: JobRunner, rid: int) -> None:
+    """Makes the read asked for last, until no other was asked for meanwhile."""
+    pool = runner.pool
+    while True:
+        with pool.lock:
+            m = pool.reads[rid]
+        try:
+            _make(m.svc, rid, m.key)
+        except Exception:
+            log.exception("the guided read of review %s broke off", rid)
+        _leave_nothing_open(m.svc.store, rid, m.key)
+        with pool.lock:
+            if pool.reads[rid] is m:
+                del pool.reads[rid]
+                return
+
+
+def _leave_nothing_open(store: Store, rid: int, key: str) -> None:
+    """Whatever ended the work, nobody waits for it any longer."""
+    try:
+        s = _stored(store, rid)
+        if s is not None and s.key == key and "making" in (s.state, s.scenes):
+            _put(store, rid, _ended(store, rid, key, "it broke off; the server's log says why"))
+    except Exception:
+        log.exception("the state of review %s's guided read couldn't be read", rid)
+
+
+def _make(svc: Services, rid: int, key: str) -> None:
+    store = svc.store
+
+    def step(said: str = "") -> None:
+        _check(store, rid, key)
+    try:
+        read, facts = make_read(svc, rid, say=step)
+    except _Overtaken:
+        return
+    except Exception as e:
+        if not isinstance(e, ReadFailed):
+            log.exception("the guided read of review %s failed", rid)
+        why = str(e) if isinstance(e, ReadFailed) else f"{type(e).__name__}: {e}"[:300]
+        _put(store, rid, _ended(store, rid, key, why))
+        return
+    draws = svc.strong is not None and svc.cfg.llm.budget.scenes_per_review >= CALLS and any(
+        c.source == "model" for c in read.chapters)
+    if _put(store, rid, _Stored(state="ready", scenes="making" if draws else "none", key=key)) and draws:
+        _draw(svc, rid, key, read, facts, step)
+
+
+def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, ChapterFacts], step: Callable[[], None]) -> None:
+    """The scenes of the read just stored; whatever goes wrong, it stays ready."""
+    store, asker = svc.store, Asker(svc.strong, svc.ledger, rid, store=svc.store)
+
+    def same_read() -> None:
+        if store.get_blob(rid, BLOB) != json.loads(read.model_dump_json()):          # the command line made another
+            raise _Overtaken
+    try:
+        drawn = make_scenes(asker, read, facts, step)
+    except _Overtaken:
+        return
+    except Exception as e:
+        log.exception("the scenes of review %s failed", rid)
+        _put(store, rid, _Stored(state="ready", why=f"the animated scenes: {type(e).__name__}: {e}"[:300], key=key))
+        return
+    some = any(c.scenes for c in drawn)
+    why = f"the animated scenes: {asker.stopped}" if asker.stopped and not some else ""
+    done = _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)
+    if not _put(store, rid, done, {SCENES: drawn}, same_read):
+        _put(store, rid, _Stored(state="ready", key=key))

@@ -20,6 +20,7 @@ from codetortoise.config import program_settings
 from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
+from codetortoise.guided import making
 from codetortoise.health import HealthReport
 from codetortoise.impact import ImpactModel, Node
 from codetortoise.init_config import scan
@@ -27,7 +28,7 @@ from codetortoise.llm import ondemand, request_log, tortoise
 from codetortoise.llm.design import MAX_INSTRUCTION
 from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
-from codetortoise.pipeline import end_design_reruns
+from codetortoise.pipeline import end_design_reruns, read_follows
 from codetortoise.provenance import tag_board
 from codetortoise.reading import Check, Reading, headline_from, with_marks
 from codetortoise.services import Services
@@ -206,6 +207,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     # work a stopped server left unfinished: answers can't resume, so end them (spec 2026-10-03 §5); once per server
     store.end_pending_ai_replies("I couldn't answer: CodeTortoise restarted before the answer was finished. Ask again.")
     end_design_reruns(store)                   # a design re-run the stopped queue held (final review I3)
+    making.after_restart(store)                # and the guided reads that waited or were being made
     reg.ledger.fail_running()
     reg.ledger.prune()                         # logged requests past llm.request_log_days
 
@@ -417,8 +419,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.get("/api/reviews/{rid}")
     def get_review(rid: int, a: Access = Depends(in_review)):
         """The review, what its run was asked for, its CLs and stages, its workspace, and who the session is inside it
-        (§8). The workspace comes with whether a run would analyse the review now (`ai`) and has a model (`model`)."""
+        (§8). The workspace comes with whether a run would analyse the review now (`ai`) and has a model (`model`).
+        `guided`: how far its guided read is (guided/making.py)."""
         return {"review": a.review, "mode": store.review_mode(rid), "cls": store.list_cls(rid), "stages": store.list_stages(rid),
+                "guided": making.state_in(store, rid, a.ws.cfg, a.ws.svc),
                 "workspace": {**ws_ref(a.ws), "ai": a.ws.ai, "model": a.ws.model},
                 "viewer": {"user": a.user, "is_owner": a.is_owner}}
 
@@ -432,6 +436,22 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             ready(a.ws, wait=False)
             a.ws.runner.submit_review(rid, fresh=fresh)
         return {"queued": True}
+
+    @app.post("/api/reviews/{rid}/guided", status_code=202)
+    def make_guided(rid: int, request: Request, a: Access = Depends(owner_in_review)):
+        """Make the review's guided read again, and then its scenes (spec 2026-12-24-guided-read §3), in the background; what
+        was answered before is used again. Refused while one is being made or the review runs."""
+        reg.settle(a.ws)                             # waited for without its guard, as a re-run is
+        with reg.guard(a.ws.id):                     # no run is queued between the checks and the start
+            a = owner_in_review(in_review(rid, request))
+            svc = bundle(a.ws, wait=False)
+            if a.review["status"] not in TERMINAL:
+                raise HTTPException(409, RERUNNING)
+            if store.review_mode(rid) == "changes" or not read_follows(svc.cfg, svc):
+                raise HTTPException(409, "this review gets no explanation: it needs its analysis, a model and analysis.guided_read")
+            if not making.start(a.ws.runner, rid, a.user):
+                raise HTTPException(409, "the explanation is being written; try again when it is done")
+        return making.state_of(svc, rid)
 
     @app.get("/api/reviews/{rid}/design-context")
     def get_design_context(rid: int, a: Access = Depends(in_review)):

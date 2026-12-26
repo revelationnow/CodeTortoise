@@ -237,17 +237,18 @@ class Store:
     def put_blob_if(self, rid: int, key: str, obj: Any, check: Callable[[], None]) -> None:
         """Stores a blob unless `check` raises. Nothing, in another process either, is written between the two. `check` only
         reads."""
-        text = _dump(obj)
-        with self._lock, self._db:
-            self._db.execute("BEGIN IMMEDIATE")
-            check()
-            self._db.execute("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", (rid, key, text))
+        self.replace_blobs(rid, [], [], {key: obj}, check)
 
-    def replace_blobs(self, rid: int, keys: list[str], prefixes: list[str], puts: dict[str, Any]) -> None:
+    def replace_blobs(self, rid: int, keys: list[str], prefixes: list[str], puts: dict[str, Any],
+                      check: Callable[[], None] | None = None) -> None:
         """In one transaction: remove the review's blobs named in `keys` or starting with one of `prefixes`, then store
-        `puts`. Every value is serialised first, so a value that can't be stored changes nothing."""
+        `puts`. Every value is serialised first, so a value that can't be stored changes nothing. `check`: as in
+        `put_blob_if`."""
         rows = [(rid, k, _dump(v)) for k, v in puts.items()]
         with self._lock, self._db:
+            if check is not None:
+                self._db.execute("BEGIN IMMEDIATE")
+                check()
             for k in keys:
                 self._db.execute("DELETE FROM blobs WHERE review_id=? AND key=?", (rid, k))
             for p in prefixes:
@@ -257,6 +258,11 @@ class Store:
     def blob_keys(self, rid: int, prefix: str) -> list[str]:
         return [r["key"] for r in self._all("SELECT key FROM blobs WHERE review_id=? AND substr(key, 1, ?)=? ORDER BY key",
                                             (rid, len(prefix), prefix))]
+
+    def blobs_named(self, key: str) -> dict[int, Any]:
+        """The blob of this name of every review that has one."""
+        return {r["review_id"]: json.loads(r["json"]) for r in
+                self._all("SELECT review_id, json FROM blobs WHERE key=? ORDER BY review_id", (key,))}
 
     def get_blob(self, rid: int, key: str) -> Any:
         rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))

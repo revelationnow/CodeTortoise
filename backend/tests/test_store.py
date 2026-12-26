@@ -261,3 +261,12 @@ def test_a_blob_stored_under_a_condition_is_one_step(tmp_path):
         store.put_blob_if(rid, "a", 2, lambda: 1 / 0)
     other.set_review_status(rid, "running")
     assert store.get_blob(rid, "a") == 1
+
+
+def test_blobs_are_found_by_name_across_reviews(tmp_path):
+    store = Store(tmp_path / "t.db")
+    a, b, c = (store.create_review(t, "owner", [1]) for t in "abc")
+    store.put_blob(a, "x", 1)
+    store.put_blob(c, "x", {"y": 2})
+    store.put_blob(b, "xx", 3)
+    assert store.blobs_named("x") == {a: 1, c: {"y": 2}}

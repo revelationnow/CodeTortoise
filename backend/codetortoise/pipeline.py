@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from codetortoise import boardstore, filestore
 from codetortoise.attribution import changed_functions, unparsed
@@ -32,6 +32,8 @@ from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
 from codetortoise.guided.blobs import BLOB as GUIDED_READ
 from codetortoise.guided.blobs import REPLIES as READ_REPLIES
+from codetortoise.guided.blobs import SCENES as READ_SCENES
+from codetortoise.guided.blobs import STATE as READ_STATE
 from codetortoise.impact import ImpactModel, build_impact
 from codetortoise.layers import LayerModel
 from codetortoise.llm.account import write_accounts
@@ -68,6 +70,9 @@ from codetortoise.swarm import SwarmError
 from codetortoise.targets import resolve_targets
 from codetortoise.tu_select import TuSelection, field_follow_up, select_tus
 from codetortoise.vcs.model import ChangeSet
+
+if TYPE_CHECKING:
+    from codetortoise.guided.making import Making
 
 log = logging.getLogger(__name__)
 
@@ -252,6 +257,11 @@ def has_model(cfg: Config, svc: Services | None) -> bool:
     return bool(cfg.llm.base_url) or cfg.llm.strong is not None
 
 
+def read_follows(cfg: Config, svc: Services | None) -> bool:
+    """Whether a full run in a workspace of this configuration is followed by a guided read (guided/making.py)."""
+    return cfg.analysis.guided_read and has_model(cfg, svc)
+
+
 def run_mode(svc: Services) -> Mode:
     return mode_of(svc.cfg, svc)
 
@@ -274,7 +284,9 @@ def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full"
     if mode == "full":
         store.clear_ticks(rid)                 # a re-run starts every reader's reading plan over
     store.set_review_status(rid, "running")
-    store.replace_blobs(rid, [GUIDED_READ], [], {})        # it explains the last run's facts; none is stored from here on
+    # the guided read explains the last run's facts; none is stored from here on. The queue has said that one waits for this run
+    waits = mode == "full" and (store.get_blob(rid, READ_STATE) or {}).get("state") == "waiting"
+    store.replace_blobs(rid, [GUIDED_READ, READ_SCENES] + [READ_STATE] * (not waits), [], {})
     status: dict[str, str] = {}
     ctx: dict = {}
     cls = store.get_review(rid)["cls"]
@@ -890,6 +902,7 @@ class AiPool:
         self.executor = ThreadPoolExecutor(max(1, workers), thread_name_prefix="tortoise-ai")
         self.jobs: dict[int, list[dict]] = {}
         self.ids: dict[int, int] = {}
+        self.reads: dict[int, Making] = {}               # the guided read each review's job makes, or goes on with next
         self.lock = threading.Lock()
 
 
@@ -964,9 +977,22 @@ class JobRunner:
     def submit_review(self, rid: int, fresh: bool = False) -> None:
         mode = run_mode(self.svc)
         self.svc.store.put_blob(rid, "mode", mode)      # before it runs, so a queued review opens on the right page
+        if mode == "full":
+            self._read_waits(rid)
         self.svc.store.set_review_status(rid, "queued")
         self._count("review", 1)
         self._q.put(("review", (rid, fresh, mode)))
+
+    def _read_waits(self, rid: int) -> bool:
+        """Says that review `rid` gets a guided read once its run ends, so that it never looks as if it had none, and that
+        whatever is made for the run before is for nobody. Whether it gets one; a state that can't be stored stops no run."""
+        if not read_follows(self.svc.cfg, self.svc):
+            return False
+        try:
+            self.svc.store.put_blob(rid, READ_STATE, {"state": "waiting"})
+        except Exception:
+            log.exception("the state of review %s's guided read couldn't be stored", rid)
+        return True
 
     def submit_design(self, rid: int) -> bool:
         """Queue a re-run of review `rid`'s design stage alone (spec 2026-11-02 §8): its design context changed. The
@@ -1013,7 +1039,11 @@ class JobRunner:
         """Run one job the queue took."""
         try:
             if kind == "review":
+                reads = arg[2] == "full" and self._read_waits(arg[0])    # said again: the run before may have ended since
                 run_review(arg[0], self.svc, fresh=arg[1], mode=arg[2])
+                if reads:
+                    from codetortoise.guided.making import after_run  # it imports this module
+                    after_run(self, arg[0])
             elif kind == "design":
                 with self._pending_lock:
                     self._designs[arg] -= 1

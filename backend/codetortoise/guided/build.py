@@ -18,7 +18,7 @@ from codetortoise.components import build_components
 from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
 from codetortoise.guided.background import Analysed, with_background
-from codetortoise.guided.blobs import BLOB
+from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.gaps import gaps
 from codetortoise.guided.lookup import Look
@@ -284,6 +284,12 @@ def build_read(svc: Services, rid: int, fresh: bool = False, say: Callable[[str]
     before. `say` is told of each step. A chapter that fails, or that no call is left for, is a plain one, the smallest
     reach first. Raises ReadFailed, and stores no read, when there is nothing to read, no model, no batches, or when another
     read of the review is being made."""
+    return make_read(svc, rid, fresh, say)[0]
+
+
+def make_read(svc: Services, rid: int, fresh: bool = False,
+              say: Callable[[str], None] = print) -> tuple[GuidedRead, dict[str, ChapterFacts]]:
+    """`build_read`, with the facts of each batch, by its id, for whoever goes on from there. What `say` raises ends it."""
     if svc.strong is None and svc.llm is None:
         raise ReadFailed("no model is configured (llm, or llm.strong)")
     with alone(svc.store, rid) as mine:
@@ -292,7 +298,7 @@ def build_read(svc: Services, rid: int, fresh: bool = False, say: Callable[[str]
         return _build(svc, rid, fresh, say)
 
 
-def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> GuidedRead:
+def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> tuple[GuidedRead, dict[str, ChapterFacts]]:
     r = _Reader(svc, rid, fresh, say)
     reasons = r.told("reasons", r.reasons) if r.c.parts else []
     batches = r.told("batches", r.batches)
@@ -311,8 +317,8 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     def same_run() -> None:
         if _ready(svc, rid) != r.c.ran:
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
-    svc.store.put_blob_if(rid, BLOB, read, same_run)
-    return read
+    svc.store.replace_blobs(rid, [SCENES], [], {BLOB: read}, same_run)       # scenes are of the read they were drawn for
+    return read, {f.batch.id: f for f in facts}
 
 
 # ------------------------------------------------------------------ what is printed

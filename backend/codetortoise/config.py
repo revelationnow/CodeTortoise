@@ -82,6 +82,7 @@ class LlmBudget(BaseModel):
     per_person_daily: int = 100    # AI calls one person can trigger per day (UTC), across reviews
     per_mention: int = 10          # rounds one @tortoise answer may take (one AI call however many); the owner sets it per review
     tier1_per_review: int = 40     # strong-model calls per review: stories, merge and risk passes (spec 2026-10-05 §9)
+    scenes_per_review: int = 12    # strong-model calls per review for animated scenes (spec 2026-12-25-animated-scenes §7); 0: none
 
 
 class StrongLlmConfig(BaseModel):
@@ -149,6 +150,7 @@ class AnalysisConfig(BaseModel):
     walk_depth: int = 2             # unchanged calls a walk-through keeps either side of a changed function (§4.2)
     max_walks: int = 6              # walk-throughs per review (§4.2)
     design: bool = True             # false: no design stage, the overview as before it (§13)
+    guided_read: bool = True        # false: no guided read, nor its scenes, after a full run with a model
     # what a review is with no model configured (neither llm nor llm.strong): its changelists, diffs and comments, or
     # with "full" the analysis by rules alone (spec 2026-12-24-guided-read)
     without_ai: Literal["changes", "full"] = "changes"

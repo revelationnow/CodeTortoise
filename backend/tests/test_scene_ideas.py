@@ -278,7 +278,7 @@ def test_a_second_model_is_asked_only_when_the_first_is_down():
 def test_a_reply_is_kept_and_each_call_is_on_the_ledger(tmp_path):
     store = Store(tmp_path / "s.db")
     rid = store.create_review("t", "u", [1])
-    ledger = Ledger(store, LlmBudget(per_review=2))
+    ledger = Ledger(store, LlmBudget(scenes_per_review=2))
     answers = (cut(three(idea("One"), idea("Two", ACTOR), idea("Three")), 0.9), again((1, idea("Two"))))
     first = asked(scripted(*answers), ledger=ledger, rid=rid, store=store)
     assert names(first) == ["One", "Two"]

@@ -126,6 +126,19 @@ def test_tier_1_calls_count_against_their_own_budget_not_the_review_s(tmp_path):
     assert u["by_purpose"] == {"stories": 1, "review": 1, "flow": 1}
 
 
+def test_animated_scenes_count_against_neither_other_budget(tmp_path):
+    ledger, _, rid = _ledger(tmp_path, per_review=1, tier1_per_review=1, scenes_per_review=2)
+    for purpose in ("draw_scenes", "check_scenes"):
+        ledger.call(_llm(), rid, None, purpose, "B1", _ask)
+    assert ledger.scenes_left(rid) == 0
+    with pytest.raises(Refused, match="this review has used its 2 AI calls for animated scenes"):
+        ledger.call(_llm(), rid, None, "draw_scenes", "B2", _ask)
+    ledger.call(_llm(), rid, None, "read_chapter", "B1", _ask)
+    ledger.call(_llm(), rid, "bob", "flow", "FL1", _ask)
+    u = ledger.usage(rid)
+    assert (u["used"], u["tier1"]["used"], u["scenes"]) == (1, 1, {"used": 2, "budget": 2})
+
+
 def _logged(tmp_path, mode="all"):
     store = Store(tmp_path / "t.db")
     rid = store.create_review("t", "owner", [1])
