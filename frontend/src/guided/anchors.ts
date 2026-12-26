@@ -117,7 +117,7 @@ export const WHY = "Why this change exists";
 /** The words of a chapter under which the page draws comments, as those keep them: what isn't here is listed at its foot. */
 export function spoken(ch: ChapterView): Set<string> {
   const { reasons, open, disputes } = ch.why, asked = open.flatMap((g) => g.asked.map((a) => a.text));
-  const why = asked.length ? asked : reasons.length ? [WHY] : [noReason(ch)];
+  const why = asked.length ? asked : open.some((g) => g.asked_in.length) ? [] : reasons.length ? [WHY] : [noReason(ch)];
   const places = ch.groups.flatMap((g) => g.sets).flatMap((s) => s.places).filter(asksAt).map((p) => p.text);
   return new Set([...why, ...disputes.map((d) => d.text), ...ch.questions.map((q) => q.text), ...places].filter(Boolean).map((t) => cut(t)));
 }

@@ -136,6 +136,15 @@ describe("texts", () => {
     expect(firstLines("one\r\n")).toEqual({ text: "one", more: false });
     expect(firstLines("x".repeat(300))).toEqual({ text: `${"x".repeat(199)}…`, more: true });
   });
+  it("introduce a merge by its next line that says something", () => {
+    const merge = "Merge pull request #12 from ana/fix-length (upstream 0a1b2c3)";
+    expect(firstLines(`${merge}\n\nAna: refuse long writes\n\nMore.`)).toEqual({ text: "Ana: refuse long writes", more: true });
+    for (const t of ["Merge branch 'main' into fix", "Merge branch 'fix' of https://example.org/a.git", "Merge remote-tracking branch 'origin/main'"])
+      expect(firstLines(`${t}\n\nRefuse long writes`), t).toEqual({ text: "Refuse long writes", more: true });
+    expect(firstLines(merge)).toEqual({ text: merge, more: false });                                    // nothing else is said
+    expect(firstLines("Merge branch 'a' and keep its limit\n\nb").text).toBe("Merge branch 'a' and keep its limit");
+    expect(firstLines("Merge sort for the log\n\nb").text).toBe("Merge sort for the log");
+  });
   it("stress how many functions a batch reaches", () => {
     expect(reachParts("Reaches 3 functions that it leaves unchanged")).toEqual(["Reaches 3 functions", " that it leaves unchanged"]);
     expect(reachParts("Reaches 200 or more functions that it leaves unchanged")).toEqual(["Reaches 200 or more functions", " that it leaves unchanged"]);

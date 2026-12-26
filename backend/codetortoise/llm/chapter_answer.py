@@ -40,7 +40,7 @@ from codetortoise.llm.chapter_words import (
     speaks_of_handling,
     ties,
 )
-from codetortoise.llm.style import check_style, internal_words, is_about_prompt
+from codetortoise.llm.style import LONG_SENTENCE, check_style, internal_words, is_about_prompt
 from codetortoise.reading import Check
 
 MAX_CONNECTIONS = 4
@@ -138,6 +138,7 @@ class Problem:
     style: bool = False
     absolute: bool = False
     theirs: bool = False              # it tells a person's claim as a fact, which code can mend too
+    length: bool = False              # of style, and only that a sentence is long: no reason to ask again (R38)
     too_wide: int | None = None       # the sentence whose claim about all code the listed places or facts go against
 
     @property
@@ -399,11 +400,11 @@ class Checker:
         if made_up := self.shown.uncounted(text):
             self.wrong(p, f"says {', '.join(made_up[:5])}, a number the facts don't show")
         for slip in check_style(text, "explanation"):
-            self.wrong(p, slip, style=True)
+            self.wrong(p, slip, style=True, length=slip == LONG_SENTENCE)
         if len(sentences(text)) > SENTENCES[p.slot]:
             self.wrong(p, f"has more than {SENTENCES[p.slot]} sentences", style=True)
         if p.slot == "now" and any(len(mask(s).split()) > NOW_WORDS for s in sentences(text)):
-            self.wrong(p, f"has a sentence of more than {NOW_WORDS} words: tell one fact in each", style=True)
+            self.wrong(p, f"has a sentence of more than {NOW_WORDS} words: tell one fact in each", style=True, length=True)
         if p.slot == "question" and "?" not in mask(text):
             self.wrong(p, "asks nothing", style=True)
 

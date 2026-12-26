@@ -223,7 +223,7 @@ def _changed_code(c: ChangedCode) -> str:
 def _place_code(p: PlaceRow) -> str:
     """The lines round a place; what isn't found in them is told."""
     lost = f'<p class="lost">{"".join(map(_number, p.numbers))} {_prose(p.missing)}</p>' if p.missing else ""
-    return (_code(p.rows) if p.rows else "") + lost
+    return (_code(p.rows, folds=p.folds) if p.rows else "") + lost
 
 
 def _header(p: PlaceRow, tag: str) -> str:
@@ -346,8 +346,8 @@ def _told(ch: ChapterView) -> str:
     if ch.source == "none":
         out += '<p class="none"><b>This batch has no explanation.</b> All its changes are below.</p>'
     if ch.left_out:
-        out += '<p class="s muted"><b>Written without seeing everything.</b> Left out for length: ' + \
-               "; ".join(map(_prose, ch.left_out)) + ".</p>"
+        out += '<p class="s muted"><b>Written without seeing everything.</b></p>' + \
+               _fold("fold", "What was left out for length", _items(map(_prose, ch.left_out), "rows"))
     return out + (_items(map(_prose, ch.rewritten), "aside") if ch.rewritten else "")
 
 

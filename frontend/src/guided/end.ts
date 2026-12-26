@@ -1,10 +1,10 @@
 /** What a reader finds open at the end of the guided read (spec 2026-12-24-guided-read §5.3). Pure; `summary` of
  * backend/codetortoise/guided/settling.py says the same to Swarm. */
-import type { Comment } from "../api";
+import type { Comment, Finding } from "../api";
 import { placeOpen } from "../reading/causes";
 import type { Mark } from "../reading/types";
 import { aboutBatch, cut, indexRows, placeOf } from "./anchors";
-import type { ChapterView, OpenRow, QuestionRow, ReadView } from "./types";
+import type { ChapterView, OpenRow, QuestionRow, ReadView, UnjudgedRow } from "./types";
 
 export type Marks = Record<string, Mark>;
 
@@ -23,16 +23,25 @@ export function questionOpen(ch: ChapterView, q: Pick<QuestionRow, "text" | "che
   return !asked.length || asked.some((c) => !c.resolved);
 }
 
+/** How many of a row's checks are done, where that is some of them. */
+export const doneOf = (r: Pick<OpenRow, "checks">, marks: Marks): number => r.checks.filter((k) => !placeOpen(k, marks)).length;
+
 export interface Left {
   rows: OpenRow[];
   /** `n`: the batch it is shown in; null: at the end of the page. */
   comments: { root: Comment; n: number | null }[];
 }
 
-export function leftOpen(v: ReadView, marks: Marks, comments: Comment[]): Left {
+/** Whether a finding nobody judged is open; `now`: the findings as the page has them, once Explore was opened. */
+export function findingOpen(f: UnjudgedRow, marks: Marks, now: Pick<Finding, "id" | "state">[] = []): boolean {
+  return f.checks.length ? f.checks.some((k) => placeOpen(k, marks)) : (now.find((x) => x.id === f.finding)?.state ?? f.state) === "open";
+}
+
+export function leftOpen(v: ReadView, marks: Marks, comments: Comment[], findings?: Pick<Finding, "id" | "state">[]): Left {
   const index = indexRows(v), chapterOf = (n: number) => (n < 0 ? v.unlisted[-1 - n] : v.chapters.find((c) => c.n === n)!);
   return {
-    rows: v.checklist.filter((r) => questionOpen(chapterOf(r.n), r, marks, comments)),
+    rows: v.checklist.filter((r) => (r.n === 0 ? findingOpen(v.unjudged.find((f) => f.at === r.at)!, marks, findings)
+      : questionOpen(chapterOf(r.n), r, marks, comments))),
     comments: comments.filter((c) => c.parent_id === null && !c.resolved).map((root) => ({ root, n: placeOf(root, v, index)?.n ?? null })),
   };
 }

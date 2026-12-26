@@ -48,7 +48,7 @@ from codetortoise.stories import StoryDetail, StorySet
 VERSION = 1                           # of the stored read's form
 STORED = ("reading", "stories", "changeset", "pieces", "diffmap", "impact", "facts_before", "facts_after")
 NAMED = 5                             # files named in a note
-TOKEN_CHARS = 3.5                     # characters to a token, roughly
+TOKEN_CHARS = 2.2                     # characters to a token of code and JSON, roughly: 2.05 to 2.3 where it was counted
 CHAPTER_CHARS = 1500                  # what a chapter adds to the opening's prompt, roughly
 
 
@@ -336,7 +336,7 @@ def summary(read: GuidedRead) -> list[str]:
     for b in read.batches:
         cls = ", ".join(f"CL {c.cl}" + " part" * c.part for c in b.cls) or "no changelist"
         out.append(f"{b.id}  {b.title}  ({cls}): {_outcome(by[b.id])}")
-        out += [f"    {why}"] if (why := by[b.id].reason()) else []
+        out += [f"    {why}"] if (why := by[b.id].reason(read.mostly(b))) else []
         out += [f"    {g.text}" for g in gaps(b, read.reasons) if g.text]
     out += ["", *(f"CL {c.cl}  why: {c.found()}" + "".join(f'; would ask: "{q.text}"' for q in c.questions)
                   for c in read.reasons)]
@@ -370,5 +370,5 @@ def dry_run(svc: Services, rid: int, say: Callable[[str], None] = print) -> None
     total = asked + checked + first + sum(each) + last + sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
     say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 4} calls; the "
         f"{len(each)} chapter prompts have {sum(each)} characters ({min(each)} to {max(each)}), the opening's about {last}")
-    say(f"about {round(total / TOKEN_CHARS, -2):.0f} input tokens with instructions, if every answer is right at once; answers are "
-        "not counted")
+    say(f"about {round(total / TOKEN_CHARS, -2):.0f} input tokens with instructions, an estimate at "
+        f"{TOKEN_CHARS} characters a token, if every answer is right at once; answers are not counted")

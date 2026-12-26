@@ -35,7 +35,7 @@ from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
 from codetortoise.pipeline import end_design_reruns, end_lost_runs, read_follows
 from codetortoise.provenance import tag_board
-from codetortoise.reading import Check, Reading, headline_from, marks_seen, with_marks
+from codetortoise.reading import Check, Reading, headline_from, with_marks
 from codetortoise.services import Services
 from codetortoise.sinks import marks, set_mark
 from codetortoise.swarm import SwarmError, SwarmNoAnswer
@@ -505,7 +505,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if (read := making.shown(found.get(BLOB))) is None:
             raise HTTPException(404, "this review has no explanation that can be shown")
         v = view(read, stored_scenes(found.get(SCENES) or [], rid))
-        v.files = settling.files_of(store, rid, canon(str(a.ws.cfg.workspace.root)), v)
+        root = canon(str(a.ws.cfg.workspace.root))
+        v.files = settling.files_of(store, rid, root, v)
+        settling.list_unjudged(store, rid, root, v)
         return v
 
     @app.post("/api/reviews/{rid}/guided", status_code=202)
@@ -651,32 +653,33 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             raise HTTPException(404, NO_CHECK)
         return k
 
-    def known_checks_or_404(rid: int, keys: list[str]) -> dict[str, Check]:
-        """The reading's checks by key, once every key given is one of them: else 404 NO_CHECK, before anything is changed."""
+    def known_lines_or_404(rid: int, keys: list[str]) -> dict[str, str]:
+        """The line of code each key's check is at, once every key is of the reading's checks or of a place of the guided read
+        that has none, which goes by no line (R34): else 404 NO_CHECK, before anything is changed."""
         by_key = checks_or_404(rid)
-        if any(key not in by_key for key in keys):
+        own = settling.own_marks(store, rid) if any(key not in by_key for key in keys) else frozenset()
+        if any(key not in by_key and key not in own for key in keys):
             raise HTTPException(404, NO_CHECK)
-        return by_key
+        return {key: by_key[key].source_line if key in by_key else "" for key in keys}
 
     @app.get("/api/reviews/{rid}/checks/marks")
     def check_marks(rid: int, a: Access = Depends(in_review)):
-        """The reading's marks alone, for a page that shows checks without it (spec 2026-12-24-guided-read §5.4)."""
+        """The marks alone, for a page that shows checks without the reading (spec 2026-12-24-guided-read §5.4)."""
         raw = store.get_blob(rid, "reading")
         if not raw:
             raise HTTPException(404, NO_READING)
-        return marks_seen(Reading.model_validate(raw), store.list_marks(rid))
+        return settling.marks_on(store, rid, Reading.model_validate(raw))
 
     @app.post("/api/reviews/{rid}/checks/marks")
     def mark_checks(rid: int, body: KeysIn, a: Access = Depends(in_review)):
         """All look fine (spec 2026-10-16 §4.3): every key or none."""
         keys = list(dict.fromkeys(body.keys))                # a key given twice is marked once
-        by_key = known_checks_or_404(rid, keys)
-        return {"marked": store.set_marks(rid, a.user, [(key, by_key[key].source_line) for key in keys])}
+        return {"marked": store.set_marks(rid, a.user, list(known_lines_or_404(rid, keys).items()))}
 
     @app.post("/api/reviews/{rid}/checks/unmarks")
     def unmark_checks(rid: int, body: KeysIn, a: Access = Depends(in_review)):
         """Reopen several places at once, as a Flows row's Reopen does: every key or none."""
-        known_checks_or_404(rid, body.keys)
+        known_lines_or_404(rid, body.keys)
         store.clear_marks(rid, body.keys)
         return {"ok": True}
 
@@ -1199,9 +1202,11 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
             return f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
         if (read := making.shown(store.get_blob(rid, BLOB))) is not None and making.state_in(store, rid, a.ws.cfg, a.ws.svc).read:
-            marks = marks_seen(Reading.model_validate(store.get_blob(rid, "reading") or {}), store.list_marks(rid))
+            marks = settling.marks_on(store, rid, Reading.model_validate(store.get_blob(rid, "reading") or {}))
             settled = {key for key, m in marks.items() if not m["changed"]}
-            return f"{settling.summary(view(read, []), settled, store.list_comments(rid))}\n\n{link}"
+            v = view(read, [])
+            settling.list_unjudged(store, rid, canon(str(a.ws.cfg.workspace.root)), v)
+            return f"{settling.summary(v, settled, store.list_comments(rid))}\n\n{link}"
         sb = store.get_blob(rid, "storyboard") or {}
         return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"
 

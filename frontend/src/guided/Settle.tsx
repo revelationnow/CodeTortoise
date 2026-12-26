@@ -14,14 +14,16 @@ import { spell } from "./text";
 import type { ChapterView, PlaceRow, QuestionRow } from "./types";
 
 /** Settles checks with the mark everyone shares, which Explore shows too (§5.4). `what`: the words they stand under, for a button's
- * name. Nothing without checks, or until the marks are in. */
-export function Settle({ checks, what }: { checks: string[]; what: string }) {
+ * name; `all`: they are of several rows, each with a button of its own, so this one says how many it settles. Nothing without checks,
+ * or until the marks are in. */
+export function Settle({ checks, what, all = false }: { checks: string[]; what: string; all?: boolean }) {
   const { marks } = useWs().data, { error, fine, reopen } = useMarks(), me = useViewer()?.user;
   if (!checks.length || !marks) return null;
   const left = checks.filter((k) => placeOpen(k, marks)), changed = left.map((k) => marks[k]).find(Boolean);
   const settled = !left.length, done = checks.filter((k) => !left.includes(k)).map((k) => marks[k]);
   const who = [...new Set(done.map((m) => m.user))], last = done.map((m) => m.at).sort().at(-1), others = who.filter((u) => u !== me);
-  const press = !settled ? "Looks right" : others.length ? `Reopen, also for ${others.join(", ")}` : "Reopen";
+  const many = !all ? "" : done.length ? ` (the other ${left.length})` : ` (all ${checks.length})`;
+  const press = !settled ? `Looks right${many}` : others.length ? `Reopen, also for ${others.join(", ")}` : "Reopen";
   const partly = done.length ? `${done.length} of ${checks.length} checked` : "";
   return (
     <span className="gd-settle">

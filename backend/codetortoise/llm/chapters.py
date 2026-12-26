@@ -51,7 +51,8 @@ def ask_twice[A: BaseModel](asker: Asker, call: Call[A], make: Callable[[int], A
     """The parts of an answer, each checked; the first prompt; and notes. An answer with problems is asked for once more, of
     the model that gave it, within `limit` too. `make`: the prompt in at most so many characters. Raises as `Asker.ask`
     does. A kept reply goes through the same checks, and is used only if it, or its kept second one, has something right. A
-    text that still claims too much after both is cut short, when the rest can stand (R49)."""
+    text that still claims too much after both is cut short, when the rest can stand (R49). A long sentence alone is no
+    reason to ask again (R38)."""
     asked = make(limit)
 
     def more(answer: A, pieces: list[Piece]) -> tuple[Asked, str]:
@@ -70,7 +71,7 @@ def ask_twice[A: BaseModel](asker: Asker, call: Call[A], make: Callable[[int], A
     client, answer = tried.value
     notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
     pieces = check(answer, asked)
-    if any(p.problems for p in pieces):
+    if any(not q.length for p in pieces for q in p.problems):
         again, text = more(answer, pieces)
         new: list[Piece] = []
         try:                                               # a kept one is asked for again only if neither gives anything right

@@ -125,7 +125,7 @@ function Place({ place: p, here, ch }: { place: PlaceRow; here: ReadonlySet<numb
       {p.effect && (
         <p className={`gd-from${p.effect.n && here.has(p.effect.n) ? " beside" : ""}`}>From <Num n={p.effect.n} /><Prose text={p.effect.text} /></p>
       )}
-      {p.rows.length > 0 && <Code path={p.path} rows={p.rows} label={`Code of ${p.label}`} />}
+      {p.rows.length > 0 && <Code path={p.path} rows={p.rows} folds={p.folds} label={`Code of ${p.label}`} />}
       {p.missing && <p className="gd-from">{p.numbers.map((n) => <Num key={n} n={n} />)}<Prose text={p.missing} /></p>}
       {p.verdict && (
         <div className="gd-say">

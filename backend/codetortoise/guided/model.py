@@ -1,6 +1,7 @@
 """The guided read's stored shapes (spec 2026-12-24-guided-read §5). The parts of a change are in `parts.py`."""
 from __future__ import annotations
 
+from collections import Counter
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -180,12 +181,15 @@ class Chapter(BaseModel):
     lost: list[Literal["before", "now"]] = Field(default_factory=list)       # those that were cut short, or dropped whole
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
 
-    def reason(self) -> str:
-        """Why the change was made, in a line; "" when nobody says. A person's words go before those read from the code."""
-        for source, name in (("description", "Why"), ("code", "Why, inferred from the code")):
-            mine = [r for kind in ("trigger", "problem", "origin") for r in self.why if (r.source, r.kind) == (source, kind)]
-            if mine:
-                return f"{name}: " + next((r.text for r in mine if r.text), f"“{mine[0].quote}”")
+    def reason(self, main: int | None = None) -> str:
+        """Why the change was made, in a line; "" when nobody says. A person's words go before those read from the code. `main`:
+        the changelist whose change this mostly is. Its reason goes before any other's, whose changelist is then named."""
+        for of, some in (("", [r for r in self.why if main in (None, r.cl)]), (" (CL {})", self.why)):
+            for source, name in (("description", "Why"), ("code", "Why, inferred from the code")):
+                mine = [r for kind in ("trigger", "problem", "origin") for r in some if (r.source, r.kind) == (source, kind)]
+                if mine:
+                    best = next((r for r in mine if r.text), mine[0])
+                    return f"{name}{of.format(best.cl)}: " + (best.text or f"“{best.quote}”")
         return ""
 
 
@@ -220,3 +224,11 @@ class GuidedRead(BaseModel):
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way
     calls: int = 0                    # spent on this read; an answer kept from an earlier one costs nothing
     tokens: tuple[int, int] = (0, 0)  # sent and got
+
+    def mostly(self, b: Batch) -> int | None:
+        """The changelist that wrote or removed most of a batch's changed lines; of equals the first it lists."""
+        wrote: Counter[int | None] = Counter()
+        for r in self.runs:
+            if r.part in b.parts:
+                wrote[r.cl] += r.last - r.first + 1
+        return max((c.cl for c in b.cls), key=lambda cl: wrote[cl], default=None)

@@ -9,7 +9,7 @@ export const useBatchLink = () => {
   return (n: number | null, spot?: string) => ws.link(at({ kind: "guided", ...(n === null ? {} : { batch: n }), spot }));
 };
 
-/** The element an address of a chapter's place, question or row leads to. */
+/** The element an address of a chapter's place, question or row leads to; batch 0: the end of the page. */
 export const spotId = (n: number, at: string) => `batch-${n}-${at}`;
 
 /** "batch 2", "batches 2, 4", each a link to it. */

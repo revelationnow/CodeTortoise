@@ -19,9 +19,13 @@ export const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : 
 export const clName = (c: ClRow) => `CL ${c.cl}${c.part ? ", part" : ""}`;
 
 const LONG = 200;
-/** The first line of an author's words, without its markup; `more`: they say more than that. */
+/** What a merge writes by itself: it says nothing of the change. Whatever else such a line says makes it the author's. */
+const MERGE = /^Merge (?:pull request #\d+ from \S+|(?:remote-tracking )?branch(?:es)? ['"\u2018].*?['"\u2019](?: of \S+)?(?: into \S+)?)(?: \([^)]*\))?$/;
+/** The first line of an author's words that says something of the change, without its markup; `more`: they say more than that. */
 export function firstLines(text: string): { text: string; more: boolean } {
-  const { title, body } = descriptionParts(text), line = plainTitle(title), long = line.length > LONG;
+  const { title, body } = descriptionParts(text), merge = MERGE.test(plainTitle(title).trim()) && !!body.trim();
+  if (merge) { const next = firstLines(body.trim()); return { text: next.text || spell(plainTitle(title)), more: true }; }
+  const line = plainTitle(title), long = line.length > LONG;
   return { text: spell(long ? `${line.slice(0, LONG - 1)}…` : line), more: long || !!body.trim() };
 }
 

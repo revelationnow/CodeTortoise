@@ -992,6 +992,8 @@ def test_a_dry_run_sends_nothing(open_, command, capsys):
     calls, batches = re.search(r"(\d+) calls; the (\d+) chapter prompts", out).groups()
     assert int(calls) == int(batches) + 4
     assert "batching prompt" in out and "estimate" in out and "tokens" in out
+    sent = int(re.search(r"about (\d+) input tokens", out)[1])
+    assert "an estimate at 2.2 characters a token" in out and sent * 2.2 > int(re.search(r"chapter prompts have (\d+)", out)[1])
     none = open_(None, copy=False)                         # no model is needed to look
     assert dry_run(none, 1, say=lambda line: None) is None
 

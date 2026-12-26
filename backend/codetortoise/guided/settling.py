@@ -5,18 +5,20 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Collection
+from collections.abc import Set
 
 from codetortoise import filestore
 from codetortoise.boardstore import PREFIX
-from codetortoise.guided.blobs import BLOB, SCENES
+from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
 from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, OpenRow, QuestionRow, ReadView
+from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, OpenRow, QuestionRow, ReadView, UnjudgedRow
 from codetortoise.guided.view import view, where
+from codetortoise.reading import Reading, marks_seen
 from codetortoise.sequence import line_maps
 from codetortoise.store import Store
+from codetortoise.tidy import tidy
 from codetortoise.vcs.model import FileChange
 
 KNOWN = 200                           # reads whose chapters are remembered
@@ -25,26 +27,45 @@ VERDICT = {"copes": "Copes", "ignores": "Ignores it", "side_effect": "Side effec
 _HIDDEN = re.compile(HIDDEN)
 
 Steps = dict[tuple[str, int], str]    # of a chapter's scene: ("before" or "now", the step from 0) -> its sentence
-_known: dict[bytes, dict[str, Steps]] = {}                 # by the hash of a stored read and its scenes
+_known: dict[bytes, tuple[dict[str, Steps], frozenset[str]]] = {}            # by the hash of a stored read and its scenes
 
 
 def kept_in(store: Store, rid: int) -> dict[str, Steps]:
     """The chapters of the review's stored read by their key, each with the steps of its scene: what a tick or a comment finds
-    again. Remembered, since every look at the comments may ask."""
+    again."""
+    return _kept(store, rid)[0]
+
+
+def own_marks(store: Store, rid: int) -> frozenset[str]:
+    """The keys of the marks that settle the places of the review's stored read that have no check (R34)."""
+    return _kept(store, rid)[1]
+
+
+def _kept(store: Store, rid: int) -> tuple[dict[str, Steps], frozenset[str]]:
+    """`kept_in` and `own_marks`. Remembered, since every look at the comments or the marks may ask."""
     read, scenes = store.blob_text(rid, BLOB), store.blob_text(rid, SCENES)
     if read is None:
-        return {}
+        return {}, frozenset()
     digest = hashlib.sha256(json.dumps([read, scenes]).encode()).digest()
     if (known := _known.get(digest)) is None:
-        known = {}
+        chapters, own = {}, frozenset()
         if (made := shown(json.loads(read))) is not None:
-            for ch in view(made, stored_scenes(json.loads(scenes or "[]"), rid)).chapters:
+            v = view(made, stored_scenes(json.loads(scenes or "[]"), rid))
+            own = frozenset(k for r in v.checklist for k in r.checks if k.startswith(OWN_MARK))
+            for ch in v.chapters:
                 acts = {a: getattr(ch.scene.scene, a) for a in ("before", "now")} if ch.scene is not None else {}
-                known[ch.key] = {(a, i): s.text for a, act in acts.items() if act for i, s in enumerate(act.steps)}
+                chapters[ch.key] = {(a, i): s.text for a, act in acts.items() if act for i, s in enumerate(act.steps)}
         if len(_known) >= KNOWN:
             _known.clear()
-        _known[digest] = known
+        known = _known[digest] = chapters, own
     return known
+
+
+def marks_on(store: Store, rid: int, r: Reading) -> dict[str, dict]:
+    """The marks as the page sees them: of the reading's checks, and of the places without one, which go by what is said and not
+    by a line of code: none has changed."""
+    marks, own = store.list_marks(rid), own_marks(store, rid)
+    return {**marks_seen(r, marks), **{k: {**m, "changed": False} for k, m in marks.items() if k in own}}
 
 
 def with_gone(store: Store, rid: int, comments: list[dict]) -> list[dict]:
@@ -89,6 +110,24 @@ def files_of(store: Store, rid: int, root: str, v: ReadView) -> dict[str, FileAt
 
 
 # ------------------------------------------------------------------ what is still open
+def list_unjudged(store: Store, rid: int, root: str, v: ReadView) -> None:
+    """Lists the high and medium findings that no model has judged and no chapter holds (§5.3). How far a changed header reaches is
+    one that has no check at all, so no chapter gets it."""
+    root, held = root.rstrip("/") + "/", {k for r in v.checklist for k in r.checks}
+    checks = {k["finding"]: k["key"] for k in (store.get_blob(rid, "reading") or {}).get("checks", []) if k.get("finding")}
+    for f in store.list_findings(rid):
+        key = checks.get(f.id)
+        if f.verdict is None and f.severity in ("high", "medium") and not f.sink and key not in held:
+            at = next((e for e in f.evidence if e.file and e.line), None) or next((e for e in f.evidence if e.file), None)
+            v.unjudged.append(UnjudgedRow(
+                at=f"unjudged-{len(v.unjudged) + 1}", finding=f.id, text=tidy(f.title),
+                path=at.file.removeprefix(root) if at else "", line=at.line if at else None,
+                checks=[key] if key else [], state=f.state))
+    first = sum(r.kind == "place" for r in v.checklist)
+    v.checklist[first:first] = [OpenRow(n=0, kind="unjudged", **u.model_dump(include={"at", "text", "path", "line", "checks"}))
+                                for u in v.unjudged]
+
+
 def _asked_and_answered(ch: ChapterView, q: QuestionRow, roots: list[dict]) -> bool:
     """Whether people talked about a question and every such comment is resolved: all that can settle one without checks."""
     on = [c for c in roots if (c["anchor_kind"], c["anchor"].get("key"), c["anchor"].get("text")) == ("batch", ch.key, q.text)
@@ -96,7 +135,7 @@ def _asked_and_answered(ch: ChapterView, q: QuestionRow, roots: list[dict]) -> b
     return bool(on) and all(c["resolved"] for c in on)
 
 
-def summary(v: ReadView, settled: Collection[str], comments: list[dict]) -> str:
+def summary(v: ReadView, settled: Set[str], comments: list[dict]) -> str:
     """The headline and what is still open, as the end of the page lists it; `settled`: the checks somebody marked. Of comments
     only their number: what people wrote here stays here."""
     def told(text: str) -> str:
@@ -107,9 +146,16 @@ def summary(v: ReadView, settled: Collection[str], comments: list[dict]) -> str:
     def is_open(r: OpenRow) -> bool:
         if r.checks:
             return not settled >= set(r.checks)
+        if r.kind == "unjudged":
+            return next(u for u in v.unjudged if u.at == r.at).state == "open"
         return not _asked_and_answered(ch_of[r.n], next(q for q in ch_of[r.n].questions if q.at == r.at), roots)
-    rows = [f"{VERDICT[r.verdict] + ': ' if r.verdict else ''}{told(r.text)}{f' ({told(where(r.path, r.line))})' if r.path else ''}"
-            for r in v.checklist if is_open(r)]
+
+    def line(r: OpenRow) -> str:
+        name = f"{VERDICT[r.verdict]}: " if r.verdict else "Not judged: " if r.kind == "unjudged" else ""
+        done = len(settled & set(r.checks)) if r.kind == "also" else 0
+        return name + told(r.text) + (f" ({told(where(r.path, r.line))})" if r.path else "") + \
+            (f" ({done} of {len(r.checks)} checked)" if done else "")
+    rows = [line(r) for r in v.checklist if is_open(r)]
     more, waiting = len(rows) - LISTED, sum(not c["resolved"] for c in roots)
     rows = rows[:LISTED] + ([f"and {more} more"] if more > 0 else [])
     if waiting:

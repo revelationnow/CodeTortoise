@@ -85,6 +85,7 @@ class PlaceRow(BaseModel):
     others: list[int] = Field(default_factory=list)
     numbers: list[int] = Field(default_factory=list)       # of the effects it meets
     rows: list[CodeRow] = Field(default_factory=list)
+    folds: list[Fold] = Field(default_factory=list)        # long comments
     missing: str = ""                 # its expression in words, where that isn't found in `rows`
     # of a connection, which a model explained; one of a place without a verdict isn't drawn open (R20):
     at: str = ""                      # what an address calls it: "place-1"
@@ -92,7 +93,7 @@ class PlaceRow(BaseModel):
     text: str = ""
     cut: bool = False                 # the end of the text was left out: it couldn't be confirmed
     effect: Effect | None = None      # what reaches it; None: the read doesn't describe that
-    checks: list[str] = Field(default_factory=list)
+    checks: list[str] = Field(default_factory=list)        # without any, one that may do harm has a key of its own
 
 
 class PlaceSet(BaseModel):
@@ -131,6 +132,7 @@ class ReasonRow(BaseModel):
 class GapRow(BaseModel):
     text: str                         # what isn't said; "": only the questions
     asked: list[Ask]                  # what the creator would be asked
+    asked_in: list[int] = Field(default_factory=list)      # the batches above that ask the rest; none in the report
 
 
 class DisputeRow(BaseModel):
@@ -162,6 +164,8 @@ class AlsoRows(BaseModel):
     label: str
     rows: list[CheckRow]
     shown: int
+    at: str = ""                      # what an address calls the line below: "also-group-1"
+    text: str = ""                    # what they all say, in one line (R35); "": few, or not alike
 
 
 class About(BaseModel):
@@ -220,7 +224,7 @@ class ClRow(BaseModel):
 class Risk(BaseModel):
     """What is most worth knowing of a batch (R19): its first side effect, else how many questions it leaves."""
     kind: Literal["side_effect", "question"]
-    text: str                         # a side effect's by a model
+    text: str                         # a side effect's by a model: its first sentence, the place has the rest
     at: str                           # where that stands in the chapter: a place's or a question's `at`
     more: int = 0                     # side effects past the first
 
@@ -260,7 +264,7 @@ class ChapterView(BaseModel):
     before: str | None
     now: str | None
     lost: list[Literal["before", "now"]]                   # those with something left out: it couldn't be confirmed
-    left_out: list[str]               # what the text was written without
+    left_out: list[str]               # what the text was written without, each said once
     rewritten: list[str]
     numbers: int                      # how many effects have a number
     groups: list[Group]               # connected code: the open ones, then folded places, those unlike the open ones first
@@ -280,14 +284,25 @@ class ChapterView(BaseModel):
 
 class OpenRow(BaseModel):
     """A row of the page that stays open until its checks are marked, or, without any, until what was asked on it is resolved."""
-    n: int                            # its batch; -1, -2…: of the chapters in `unlisted`, which have no address
+    n: int                            # its batch; 0: a row of `unjudged`; -1, -2…: of `unlisted` chapters, without an address
     at: str
-    kind: Literal["place", "question", "also", "other"]    # "place": a side effect or an unclear one
+    kind: Literal["place", "unjudged", "question", "also", "other"]     # "place": a side effect or an unclear one
     verdict: Verdict | None = None    # of a place
     text: str
     path: str = ""
     line: int | None = None
     checks: list[str]
+
+
+class UnjudgedRow(BaseModel):
+    """A high or medium finding no model has judged, which no chapter holds: the end of the page lists it."""
+    at: str                           # what an address calls it: "unjudged-1"
+    finding: str                      # its id, for the way to it in Explore
+    text: str
+    path: str
+    line: int | None
+    checks: list[str]                 # none: it has no check, and is settled in Explore, by its state
+    state: Literal["open", "ack", "dismissed"]
 
 
 class FileAt(BaseModel):
@@ -309,6 +324,7 @@ class ReadView(BaseModel):
     chapters: list[ChapterView]       # one for each batch, in their order
     stray: list[FileRow]              # changed lines of no batch
     unlisted: list[ChapterView]       # chapters of batches that aren't listed
+    unjudged: list[UnjudgedRow] = Field(default_factory=list)       # filled in by the route (settling.py), as `files` is
     checklist: list[OpenRow]          # what the end of the page and the summary for Swarm go by (R24), in their order
     notes: list[str]                  # what went wrong on the way, without a server's or a model's own words
     files: dict[str, FileAt] = Field(default_factory=dict)  # by the path used above; filled in by the route (settling.py)

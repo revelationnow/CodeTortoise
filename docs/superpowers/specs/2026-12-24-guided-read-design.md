@@ -79,10 +79,13 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
 
 1. A headline saying what the whole change does, and a paragraph of two to four sentences.
 2. **The batches.** "Five changelists, in four batches." Each row has a plain title, its changelists with the author's
-   words, its files, and its reach in one line. Code adds one line "Why: …" from the batch's confirmed reasons (§5.6:
-   its first trigger, else what went wrong, else how it came about), when it has one. The model that writes the opening is given no reasons and tells none (R58).
+   words, its files, and its reach in one line; a changelist whose first line only names a merge is introduced by its next
+   line that says something (R37). Code adds one line "Why: …" from the batch's confirmed reasons, when it has one (§5.6:
+   its first trigger, else what went wrong, else how it came about). The changelist that wrote most of the batch's changed
+   lines gives it; when that one has none, the line names the changelist it comes from. The model that writes the opening
+   is given no reasons and tells none (R58).
    When no batch has a reason, one line above the rows says so for all of them; a row's most prominent line is its first
-   side effect, or how many questions it leaves, as a link to it (R18, R19).
+   side effect, or how many questions it leaves, as a link to it (R18, R19). Of a side effect it shows the first sentence.
 3. **How this code works, and where the batches land.** Three to six parts of the system, what each does, what passes
    between them, and which batches change them.
 
@@ -106,13 +109,18 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
    highlights replace the lines. Under each snippet, one or two sentences open with a verdict: *copes*, *ignores it*,
    *side effect* or *unclear*. *Ignores it* is only for a caller that discards a result which could tell of the effect.
    Places about which nothing was said are never open: they fold, one row for each cause, under the changed code (R20).
+   Where a change only removed lines, the lines that are gone are marked and joined. A long comment in a snippet is cut
+   like any other long stretch ("20 more lines").
 4. At most four connected snippets are open. The rest fold into "27 more like this", with any that behave differently
    shown first.
 5. **Also affected.** Every open check of this batch that no question or snippet covers, one line each with a Looks right
    button, folded by shape when many are alike. This holds for every kind the reader sees today (hazards, callers not
    updated, results, readers, other targets, code not analysed). The model can't hide a check by not mentioning it.
    A high or medium finding that no model has judged appears here as "Not judged", instead of hidden as Confirm.
-   "No test" and "ask the author" checks go under item 7.
+   When no chapter holds it, it is listed at the end of the page. "No test" and "ask the author" checks go under item 7.
+   Rows alike stand under one line that says what they have in common and settles them all with one press, saying how many
+   (R35). The analysis knows that a place reads a field the change now writes, not that it is the same object's; the rows
+   and their line say only that.
 6. **To settle.** At most three questions, each with Looks right, Ask the author, and Raise a problem.
    **Worth checking**, under it: at most two pointers to code the model wasn't shown and that decides something here. They
    say where to look, never that something isn't there.
@@ -132,9 +140,15 @@ kept for the session, here and on the Changes page: over folds, other pages, a r
 gone, it waits at the end under "Comments you haven't sent", until it is sent or discarded. The Changes page has the same list
 for a line or a file that is gone; a line that says something else now never takes over what was written on it.
 
-**The end of the page** lists every row of the page with an open check, each a link to it: side effects and unclear places
-first, then questions, "Also affected", and the rest. Comments awaiting an answer follow. "Nothing is left open." stands there
-only when no check on the page is open, no question is, and no comment awaits an answer (R24).
+A chapter whose prompt was cut says "Written without seeing everything."; what was left out is in a fold under it, each said
+once (R36).
+
+**The end of the page** first has "Not judged": the high and medium findings that no model has judged and no chapter holds. One
+with a check has Looks right there; one without is settled in Explore. Then it lists every row of the page with an open check,
+each a link to it: side effects and unclear places first, with a check or without (R34), then what wasn't judged, questions,
+"Also affected", and the rest. Rows alike are one line, linked to their group in the chapter (R35). Comments awaiting an answer
+follow. "Nothing is left open." stands there only when no check on the page is open, no question, side effect or unclear place
+is, and no comment awaits an answer (R24).
 
 The owner also gets the existing Swarm "Post summary link" action, whose text becomes the headline and what is still open, by
 the same rule. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
@@ -149,6 +163,10 @@ who marked one; while some are open it says how many are done; "Reopen" says whe
 author" and "Raise a problem" open a comment at the snippet. Resolving it (anyone can, as today) offers "Looks right" but
 doesn't press it. They open at the line the question cites, or on the batch when it cites none the chapter shows. A model
 question that rests on no check has no "Looks right"; it is settled once it was asked about and all of that is resolved.
+A place judged *side effect* or *unclear* that rests on no check has a mark of its own, with the same buttons, shared by
+everyone (R34). It goes by what the read says of the place: a new read that says the same keeps it, one that says something
+else opens the place again. Explore has no such marks, so it doesn't list these places. *Copes* and *ignores it* without a
+check are not open.
 "Why this change exists", or the line saying no reason is given, has "Ask the author" too, and so has a place judged *side
 effect* or *unclear*, at its marked line (R25): there the box begins with the verdict's words and "Is that meant?" (R29). While a
 comment that asks about something open is unresolved, "Asked, waiting for an answer" stands beside its buttons, and it stays
@@ -185,13 +203,15 @@ creator's answer. A reason read only from the change itself (a comment, a new te
 the code". Nothing else is a reason: what the code does is never offered as why somebody wanted it.
 
 Under the reasons, code says what a description leaves open about the chapter's own parts, unless the change explains
-itself: "Not said: what triggered it, or who noticed.", then what the creator would be asked. It says only what is known
-to be unsaid. A trigger for some of those parts leaves "what triggered the rest of it", and "who noticed" isn't missing
-when a confirmed passage of any kind names them. With several changelists, each has its own line that names it. A
-chapter without any reason from a person's words says "No reason given."; a line can also say that a description gives
-one only for other changes in it, or that it may give one that couldn't be confirmed. The list of what the creator would be
-asked marks a reason that is "for part of the change" only. Later a chapter has an "Ask the author" button there, which
-opens a comment.
+itself: "Not said: what triggered it, or who noticed.", then what the creator would be asked. It says only what is
+known to be unsaid. A trigger for some of those parts leaves "what triggered the rest of it", and "who noticed" isn't
+missing when a confirmed passage of any kind names them. With several changelists, each has its own line that names
+it. A question to the same author that an earlier batch asks already isn't asked again: the chapter says "Asked in
+batch 1", a link. A chapter without any reason from a person's words says "No reason given."; a line can also say
+that a description gives one only for other changes in it, or that it may give one that couldn't be confirmed. The
+list of what the creator would be asked marks a reason that is "for part of the change" only. Later a chapter has an
+"Ask the author" button there, which opens a comment. A quote that begins in the middle of a sentence starts with
+"...".
 
 ## 6. The creator
 
@@ -260,8 +280,8 @@ Rules:
 - With no strong model, the weak one does all three steps.
 
 **Cost:** one call per batch plus four, and at most one retry each (the check of the reasons is asked again only for the
-entries it left out), so 40 calls at worst for 6 batches, on the strong model's own per-review limit (40 calls today,
-shared with grouping and risk review). The owner can raise that limit per review, which isn't possible today. At most 12
+entries it left out; a sentence that is only too long is kept, and is no reason to ask again, R38), so 40 calls at worst
+for 6 batches, on the strong model's own per-review limit (40 calls today, shared with grouping and risk review). The owner can raise that limit per review, which isn't possible today. At most 12
 batches; smaller ones join "Other changes". Chapters are written widest reach first, so if calls run out, the least
 important batches are the ones showing plain changes. Story accounts, thread names, the introduction and the design text
 are no longer generated on a new run, since the read replaces them; Explore shows its existing fixed text there.

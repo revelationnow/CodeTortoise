@@ -591,6 +591,15 @@ def test_a_style_slip_is_retried_then_kept(uart):
     assert ch.now.text == "It returns `-2`."
 
 
+def test_a_long_sentence_alone_is_kept_and_nothing_is_asked_again(uart):
+    long = "A write longer than 64 bytes sends nothing " + "and then it goes on " * 5 + "up to the end."
+    ch, notes, llm = _write(uart, _now(uart, long))
+    assert (ch.now.text, len(llm.prompts), ch.dropped, notes) == (long, 1, [], [])
+    both = _now(uart, f"{long} It simply returns `-2`.")   # something else is wrong too
+    _, _, llm = _write(uart, both, both)
+    assert len(llm.prompts) == 2 and "25 words" in llm.prompts[1]
+
+
 def test_a_retry_replaces_only_the_failed_parts(uart):
     conns = _good(uart)["connections"]
     conns[1]["place"] = "L99"

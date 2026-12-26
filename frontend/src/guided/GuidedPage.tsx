@@ -47,7 +47,7 @@ function Page({ view, line, asked }: { view: ReadView; line: ReactNode; asked: b
            text: c?.anchor_kind === "batch" ? String(c.anchor.text) : undefined, n,
            find: () => seen(`[data-comment="${id}"]`, n), then: show, lost: toBatch });
     } else                                                 // a place, a question or a row, in the middle of what is around it
-      go({ id: spot, n: batch, lost: toBatch, find: () => seen(`#${spotId(batch!, spot)}`, batch),
+      go({ id: spot, n: batch, lost: toBatch, find: () => seen(`#${spotId(batch ?? 0, spot)}`, batch),
            then: (el) => { el.scrollIntoView({ block: "center" }); (el.querySelector<HTMLElement>("h4[tabindex]") ?? el).focus({ preventScroll: true }); } });
     was.current = batch;
   }, [batch, spot, key, waits, go, view]);

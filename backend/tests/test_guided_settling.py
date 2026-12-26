@@ -267,17 +267,29 @@ def _open_checks(server):
     return sum(any(k not in r["marks"] or r["marks"][k]["changed"] for k in c["places"]) for c in r["causes"])
 
 
+def _wide_headers_seen(server):
+    """The demo's changed headers that many files include: findings without a check, which people settle in Explore."""
+    fans = [f["id"] for f in server.owner.get("/api/reviews/1/findings").json() if f["kind"] == "header_fanout"]
+    for f in fans:
+        assert server.owner.patch(f"/api/reviews/1/findings/{f}", json={"state": "ack"}).status_code == 200
+    return len(fans)
+
+
 def test_nothing_is_said_to_be_settled_while_a_check_on_the_page_is_open(server):
-    """R24: every row with an open check is listed, side effects first; the text for Swarm, the page's list and Explore agree."""
+    """R24: every row with an open check is listed, side effects first; the text for Swarm, the page's list and Explore agree, but
+    for what Explore has no check for: some findings nobody judged, and some places (test_guided_real_change)."""
     v = server.owner.get("/api/reviews/1/guided").json()
     rows = v["checklist"]
     assert [(r["n"], r["at"], r["kind"], r["verdict"]) for r in rows] == [
-        (1, "place-3", "place", "side_effect"), (1, "question-1", "question", None),
+        (1, "place-3", "place", "side_effect"),
+        *((0, f"unjudged-{i}", "unjudged", None) for i in (1, 2, 3)), (1, "question-1", "question", None),
         (3, "also-1", "also", None), (3, "also-2", "also", None), (1, "place-2", "other", "ignores"),
         (4, "unknown-1", "other", None)]
     said = _posted(server)
     assert "- Side effect: A refused write now makes the program exit with an error. (app/main.c, line 13)" in said
-    assert said.count("\n- ") == len(rows) == _open_checks(server) == 6
+    assert said.count("\n- ") == len(rows) == _open_checks(server) + 3 == 9
+    assert _wide_headers_seen(server) == 3
+    assert _posted(server).count("\n- ") == _open_checks(server) == 6
     asked = [k for r in rows if r["kind"] in ("question", "also") for k in r["checks"]]
     server.owner.post("/api/reviews/1/checks/marks", json={"keys": asked})
     said = _posted(server)
@@ -412,10 +424,11 @@ def test_a_long_list_of_what_is_open_is_cut_and_hidden_characters_are_spelled_ou
     read = built(server)
     read.headline = "It\u202e turns\nround"
     ch = read.chapters[2]
-    ch.also = [ch.also[0].model_copy(update={"check": f"k{i}", "text": f"place {i}"}) for i in range(30)]
+    ch.also = [ch.also[0].model_copy(update={"check": f"k{i}", "text": f"place {i}"}) for i in range(30)]    # in place of one
     server.store.put_blob(1, BLOB, read)
+    _wide_headers_seen(server)
     said = _posted(server)
-    assert said.startswith("It‹U+202E› turns round\n") and "\n- and 24 more\n" in said and said.count("\n- ") == 11
+    assert said.startswith("It‹U+202E› turns round\n") and "\n- and 25 more\n" in said and said.count("\n- ") == 11
 
 
 def test_a_question_without_checks_is_open_until_what_was_asked_on_it_is_resolved(server):

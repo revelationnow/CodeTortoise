@@ -31,6 +31,7 @@ from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
 from codetortoise.guided.blobs import BLOB as GUIDED_READ
+from codetortoise.guided.blobs import OWN_MARK
 from codetortoise.guided.blobs import REPLIES as READ_REPLIES
 from codetortoise.guided.blobs import SCENES as READ_SCENES
 from codetortoise.guided.blobs import STATE as READ_STATE
@@ -729,7 +730,8 @@ def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
                              **{f"story_reading:{sid}": sr for sid, sr in per.items()}})
         ctx["reading_stored"] = True
         ctx["reading"], ctx["story_readings"], ctx["lines"], ctx["read_text"] = r, per, lines, read_text
-        store.prune_marks(rid, {k.key for k in r.checks + r.cleared})
+        store.prune_marks(rid, {k.key for k in r.checks + r.cleared} |
+                          {k for k in store.list_marks(rid) if k.startswith(OWN_MARK)})    # those go by the read, which comes later
         msg = (f"{len(r.threads)} thread(s), {sum(k.shown for k in r.connections)} connection(s) shown, "
                f"{len(r.checks)} check(s); {told}")
         if notes:

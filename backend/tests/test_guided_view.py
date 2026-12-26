@@ -197,7 +197,7 @@ def test_a_batch_whose_reason_nobody_gives_says_so():
     v = _of(_explained([], none))
     assert v.batches[0].why == "" and v.why == "No changelist says why it was made."       # said once, for all
     assert [g.text for g in v.chapters[0].why.open] == [NO_REASON]
-    assert _of(_explained([HANG], none)).batches[0].why == "Why: A customer reported a hang."
+    assert _of(_explained([HANG], none)).batches[0].why == "Why (CL 7): A customer reported a hang."
 
 
 def test_a_batch_whose_reason_is_not_known_to_be_missing_does_not_say_so():
@@ -312,7 +312,7 @@ def test_only_a_batch_without_a_reason_says_so_where_another_has_one():
     read = _explained([HANG], list(none))
     read.chapters[1].why = []
     v = _of(read)
-    assert (v.why, [b.why for b in v.batches]) == ("", ["Why: A customer reported a hang.", NO_REASON])
+    assert (v.why, [b.why for b in v.batches]) == ("", ["Why (CL 7): A customer reported a hang.", NO_REASON])
     v = _of(_unsure())                                     # it may give one: nobody can say that none does
     assert v.why == "" and "couldn't be confirmed" in v.batches[0].why
     assert _of(_explained([], [])).why == ""               # nobody looked
@@ -430,7 +430,9 @@ def test_the_read_is_served_whenever_there_is_one(open_):  # noqa: F811
     assert GuidedRead.model_validate(svc.store.get_blob(1, BLOB)) == read
     got = c.get("/api/reviews/1/guided")
     assert got.status_code == 200
-    assert {**got.json(), "files": {}} == _of(read).model_dump(mode="json", by_alias=True)       # `files`: test_guided_settling
+    served = got.json()                                    # what the route adds to it is in test_guided_settling
+    served["checklist"] = [r for r in served["checklist"] if r["kind"] != "unjudged"]
+    assert {**served, "files": {}, "unjudged": []} == _of(read).model_dump(mode="json", by_alias=True)
     svc.store.put_blob(1, STATE, {"state": "making", "key": "k"})             # a retry keeps the read there is
     assert c.get("/api/reviews/1/guided").json() == got.json()
     svc.store.put_blob(1, SCENES, [_scene("B1")])

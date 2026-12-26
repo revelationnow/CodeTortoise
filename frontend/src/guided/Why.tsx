@@ -4,21 +4,23 @@ import Code from "./Code";
 import Fold from "./Fold";
 import Prose from "./Prose";
 import { cut, noReason, WHY } from "./anchors";
+import { BatchLinks } from "./links";
 import { AskAuthor } from "./Settle";
 import { count, spell } from "./text";
 import type { ChapterView, DisputeRow, ReasonRow } from "./types";
 
 /** What a chapter without any reason says of that: what isn't given and what the author would be asked; only a model's question has the edge. */
 export function NoReason({ ch }: { ch: ChapterView }) {
-  const { disputes, open, asked_more } = ch.why, [first, ...rest] = open.flatMap((g) => g.asked);
+  const { disputes, open, asked_more } = ch.why, [first, ...rest] = open.flatMap((g) => g.asked), above = askedIn(ch);
   const told = noReason(ch);
   return (
     <>
-      {(told || first) && (
+      {(told || first || above.length > 0) && (
         <div className="gd-noreason">
-          <p>{told && `${spell(told)} `}{first && "Worth asking the author:"}{first && !first.ai && <> <Prose text={first.text} /></>}</p>
+          {(told || first) && <p>{told && `${spell(told)} `}{first && "Worth asking the author:"}{first && !first.ai && <> <Prose text={first.text} /></>}</p>}
           {first?.ai && <AiText><Prose text={first.text} /></AiText>}
-          <AskAuthor ch={ch} text={first?.text ?? told} start={first?.text ?? ""} />
+          <AskedIn ns={above} />
+          {(first || !above.length) && <AskAuthor ch={ch} text={first?.text ?? told} start={first?.text ?? ""} />}
         </div>
       )}
       {(rest.length > 0 || asked_more > 0) && (
@@ -31,6 +33,10 @@ export function NoReason({ ch }: { ch: ChapterView }) {
     </>
   );
 }
+
+const askedIn = (ch: ChapterView) => [...new Set(ch.why.open.flatMap((g) => g.asked_in))].sort((a, b) => a - b);
+/** Where the author is asked what this chapter would ask them too. */
+const AskedIn = ({ ns }: { ns: number[] }) => (ns.length ? <p className="muted">Asked in <BatchLinks ns={ns} /></p> : null);
 
 /** Why the change exists (§5.6): a person's words, what the descriptions leave open, then what was read from the code. */
 export default function Why({ ch }: { ch: ChapterView }) {
@@ -49,11 +55,12 @@ export default function Why({ ch }: { ch: ChapterView }) {
               <AskAuthor ch={ch} text={q.text} />
             </Fragment>
           ))}
+          <AskedIn ns={g.asked_in} />
         </Fragment>
       ))}
       {asked_more > 0 && <p className="muted">And {count(asked_more, "more question")} like this.</p>}
       {code.length > 0 && <><h4>Inferred from the code</h4><Reasons rows={code} /></>}
-      {!open.some((g) => g.asked.length) && <AskAuthor ch={ch} text={WHY} start="" />}
+      {!open.some((g) => g.asked.length || g.asked_in.length) && <AskAuthor ch={ch} text={WHY} start="" />}
       {disputes.map((d, i) => <Dispute key={i} ch={ch} dispute={d} />)}
     </section>
   );

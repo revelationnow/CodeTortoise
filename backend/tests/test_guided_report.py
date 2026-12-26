@@ -351,7 +351,7 @@ def test_only_what_is_true_of_every_changelist_is_said_of_all():
 
 def test_a_changelist_that_was_looked_at_keeps_its_row_beside_one_that_was_not():
     b = Batch(id="B1", title="t", parts=["P1"], cls=[BatchCl(cl=7), BatchCl(cl=8)])
-    assert gaps(b, [ClReasons(cl=7, questions=[ASK_7])]) == [Gap("CL 7: no reason given.", [ASK_7])]
+    assert gaps(b, [ClReasons(cl=7, questions=[ASK_7])]) == [Gap("CL 7: no reason given.", [ASK_7], [7])]
     assert gaps(b, []) == []
 
 
@@ -381,13 +381,15 @@ def test_a_reason_of_other_parts_only_is_told_as_that():
     ([HANG, LOST_IT], "Why: A customer reported a hang."), ([FOUND, _why("problem", "It lost lines.")], "Why: It lost lines."),
     ([_why("trigger", "", "a hang came up"), _why("problem", "It lost lines.")], "Why: It lost lines."),
     ([_why("trigger", "", "a hang came up"), _why("problem", "", "lost")], "Why: “a hang came up”"),
-    ([LOST_IT], "Why, inferred from the code: The end of the line was lost."),
+    ([LOST_IT], "Why, inferred from the code (CL 8): The end of the line was lost."),
     ([_why("problem", "It lost lines."), _why("trigger", "A comment.", source="code")], "Why: It lost lines."),
     ([_why("origin", "An old change left it out."), _why("problem", "It lost lines.")], "Why: It lost lines."),
     ([_why("origin", "An old change left it out.")], "Why: An old change left it out."),
     ([FOUND], ""), ([], "")])
 def test_a_batch_in_the_list_says_why(why, line):
-    row, other = _tree(render(_explained(why, []), "t")).one("ol", "batches").all("li")
+    read = _explained(why, [])
+    read.runs = []                                         # of two changelists that change as much, the first goes first
+    row, other = _tree(render(read, "t")).one("ol", "batches").all("li")
     assert line in _flat(row.text) and ("Why" in row.text) == bool(line) and "Why" not in other.text
 
 
@@ -459,7 +461,7 @@ def test_reasons_and_questions_are_shown_as_data():
     bad = _why("trigger", EVIL, EVIL)
     found = [ClReasons(cl=7, reasons=[bad], questions=[Ask(text=EVIL, about="noticed")]), ClReasons(cl=8)]
     read = _explained([bad, _why("problem", EVIL, EVIL, "code")], found)
-    assert f"Why: {EVIL}" in _tree(render(read, "t")).one("ol", "batches").text
+    assert f"Why (CL 7): {EVIL}" in _tree(render(read, "t")).one("ol", "batches").text
     root = _tree(render(read, "t"))
     assert len(list(root.all("script"))) == 1 and not list(root.all("img")) and _chapter(render(read, "t")).text.count(EVIL) == 5
 

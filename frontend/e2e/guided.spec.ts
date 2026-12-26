@@ -676,7 +676,7 @@ test("a change of one new file has no empty headings and no broken columns", asy
     const c = v.chapters[3];
     Object.assign(c, { n: 1, key: "one", source: "none", before: null, now: null, groups: [], also: [], questions: [], to_check: [], unknown: [],
       untested: null, why: { reasons: [], disputes: [], open: [], asked_more: 0 } });
-    Object.assign(v, { chapters: [c], batches: [{ ...v.batches[3], n: 1, why: "" }], systems: [], passes: [], count: "One batch", notes: [], checklist: [] });
+    Object.assign(v, { chapters: [c], batches: [{ ...v.batches[3], n: 1, why: "" }], systems: [], passes: [], count: "One batch", notes: [], checklist: [], unjudged: [] });
   });
   await page.goto(base);
   await expect(page.locator("main").getByRole("heading")).toHaveText([`Written by AI: ${HEADLINE}`, "One batch", `1. Written by AI: ${TITLES[3]}`,
@@ -874,8 +874,15 @@ test("Mark as read is the reader's own, and goes to the next batch they haven't 
   await expect(page.locator(".gd-bar")).toContainText("3 of 4 batches read");
 });
 
+/** The demo's changed headers that many files include: findings without a check, which Explore settles. */
+async function headersSeen(page: Page, base: string) {
+  const found = (await (await page.request.get(api(base, "/findings"))).json()).filter((f: any) => f.kind === "header_fanout");
+  for (const f of found) expect((await page.request.patch(api(base, `/findings/${f.id}`), { data: { state: "ack" } })).ok()).toBe(true);
+}
+
 test("the end lists what is open, each a link to it, and says when nothing is", async ({ page }) => {
   const base = await readReview(page);
+  await headersSeen(page, base);
   await page.goto(base);
   await expect(end(page).getByRole("heading")).toHaveText(["Still open", "Side effects and unclear places", "Questions", "Also affected", "Other checks"]);
   await end(page).getByRole("link", { name: QUESTION }).click();
@@ -903,6 +910,7 @@ test("the end lists what is open, each a link to it, and says when nothing is", 
 
 test("with every question and Also affected row settled the side effect is still listed, on the page and in the text for Swarm", async ({ page }) => {
   const base = await readReview(page);
+  await headersSeen(page, base);
   await page.goto(base);
   await expect(headline(page)).toBeVisible();
   for (const n of [1, 3])
@@ -1031,6 +1039,7 @@ for (const at of ["opened", "posted"])
 
 test("the end lists what Explore counts by default, and the two findings no model has judged", async ({ page }) => {
   const base = await readReview(page), rows = (await readOf(page, base)).checklist as any[];
+  await headersSeen(page, base);
   await page.goto(`${base}/explore`);
   await expect(page.locator(".ws-progress")).toContainText("5 checks open");                   // Explore's own words
   const judged = Object.fromEntries((await (await page.request.get(api(base, "/findings"))).json()).map((f: any) => [f.id, f.verdict]));
@@ -1107,6 +1116,100 @@ test("a kept draft that is cleared and typed on keeps its box, and what is typed
   await expect(box).toHaveValue("Better words");
 });
 
+test("a finding no model has judged and no batch holds is listed at the end, and open until Explore settles it", async ({ page, browser }) => {
+  const base = await readReview(page), all = (await readOf(page, base)).unjudged as any[];
+  expect(all.map((f) => f.checks)).toEqual([[], [], []]);
+  await page.goto(base);
+  const list = page.getByRole("region", { name: "Not judged" }), first = list.getByRole("listitem").first();
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(first).toContainText(all[0].text);
+  await end(page).getByRole("link", { name: all[0].text }).click();
+  await expect(page.locator("#batch-0-unjudged-1")).toBeFocused();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await page.reload();
+  await expect(page.locator("#batch-0-unjudged-1")).toBeInViewport();
+
+  const guest = await (await browser.newContext({ baseURL: GUIDED })).newPage();        // only the owner can settle it
+  await login(guest, "guest");
+  await guest.goto(base);
+  await expect(guest.getByRole("region", { name: "Not judged" }).getByRole("link", { name: "See it in Explore" })).toHaveCount(3);
+  await guest.context().close();
+
+  await first.getByRole("link", { name: "Settle it in Explore" }).click();
+  await page.getByRole("button", { name: "mark acknowledged" }).first().click();
+  await expect(page.locator(".state-ack").first()).toBeVisible();
+  await page.goBack();
+  await expect(first).toContainText("Acknowledged");
+  await expect(first.getByRole("link", { name: "See it in Explore" })).toBeVisible();
+  await expect(end(page).getByRole("link", { name: all[0].text })).toHaveCount(0);
+});
+
+test("rows alike are one line at the end, and one press settles them all", async ({ page }) => {
+  const base = await readReview(page), said = "6 places call `log_init` and were not updated for its new signature.";
+  const keys = [...new Set((await readOf(page, base)).checklist.flatMap((r: any) => r.checks))].slice(0, 6) as string[];
+  expect(keys).toHaveLength(6);
+  await readWith(page, (v) => {
+    v.chapters[1].also = [{ label: "Caller not updated", shown: 3, at: "also-group-1", text: said,
+      rows: keys.map((check, i) => ({ at: `also-${i + 1}`, check, text: `Row ${i + 1}`, path: "a.c", line: i + 1 })) }];
+    v.checklist = [{ n: 2, at: "also-group-1", kind: "also", verdict: null, text: said, path: "", line: null, checks: keys }];
+  });
+  await markAll(page, base, [keys[0]]);
+  await page.goto(base);
+  const row = end(page).getByRole("listitem").filter({ hasText: "6 places call log_init" });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("(1 of 6 checked)");
+  await row.getByRole("link").click();
+  const group = page.locator("#batch-2-also-group-1");
+  await expect(group).toBeFocused();
+  await expect(group).toBeInViewport({ ratio: 1 });
+  await group.getByRole("button", { name: /^Looks right \(the other 5\)/ }).click();
+  await expect(group).toContainText("Looks right · demo · ");
+  await expect(row).toHaveCount(0);
+  await expect(page.locator("#batch-2-also-2").getByRole("button", { name: /^Reopen/ })).toBeVisible();
+  expect(Object.keys(await (await page.request.get(api(base, "/checks/marks"))).json()).sort()).toEqual([...keys].sort());
+  await group.getByRole("button", { name: /^Reopen/ }).click();
+  await expect(group.getByRole("button", { name: /^Looks right \(all 6\)/ })).toBeVisible();
+});
+
+test("a question asked in an earlier batch is a link to it, and what was left out is in a fold", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => {
+    const [, two, three] = v.chapters;
+    two.why = { reasons: [], disputes: [], open: [{ text: "No reason given.", asked: [], asked_in: [1] }], asked_more: 0 };
+    three.why = { reasons: [{ kind: "problem", told: "What went wrong", text: "It lost lines.", quote: "lost lines", cl: 103, source: "description" }],
+      disputes: [], open: [{ text: "Not said: who noticed.", asked: [], asked_in: [1] }], asked_more: 0 };
+    two.left_out = ["12 or more places that write `ptr`", "3 places that use an `error` of another type"];
+  });
+  await page.goto(base);
+  for (const n of [2, 3]) {
+    await expect(chapter(page, n)).toContainText("Asked in batch 1");
+    await expect(chapter(page, n).getByRole("button", { name: "Ask the author" })).toHaveCount(await settle(page, n).getByRole("button", { name: "Ask the author" }).count());
+  }
+  const two = chapter(page, 2), item = two.getByText("12 or more places that write ptr");
+  await expect(two.getByText("Written without seeing everything.", { exact: true })).toBeVisible();
+  await expect(item).toBeHidden();
+  await fold(two, "What was left out for length").click();
+  await expect(item).toBeVisible();
+  await two.getByRole("link", { name: "batch 1" }).first().click();
+  await expect(page.locator("#batch-1")).toBeInViewport();
+});
+
+for (const width of [390, 1280]) {
+  test(`at ${width} px parts of the code without an arrow between them don't touch`, async ({ page }) => {
+    const base = await readReview(page);
+    await readWith(page, (v) => {
+      v.systems = ["One", "Two", "Three", "Four", "Five"].map((name) => ({ name, does: "It does one thing.", batches: [] }));
+      v.passes = [{ src: "One", dst: "Two", text: "a value" }];
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(base);
+    const box = page.locator(".gd-systems .box");
+    await expect(box).toHaveCount(5);
+    const at = await box.evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).map((b) => [b.top, b.bottom]));
+    for (let i = 1; i < at.length; i++) expect(at[i][0] - at[i - 1][1]).toBeGreaterThanOrEqual(12);
+  });
+}
+
 test("a comment on why a change exists stays listed when the next read asks about it, also a resolved one", async ({ page }) => {
   const base = await readReview(page);
   let asked: object[] = [];
@@ -1118,7 +1221,7 @@ test("a comment on why a change exists stays listed when the next read asks abou
   const why = page.getByRole("region", { name: "Why this change exists" }).first();
   await why.getByRole("button", { name: "Ask the author" }).click();
   await send(why, "Which crash?");
-  asked = [{ text: "It doesn't say when.", asked: [{ text: "When did it happen?", ai: true }] }];
+  asked = [{ text: "It doesn't say when.", asked: [{ text: "When did it happen?", ai: true }], asked_in: [] }];
   await page.reload();
   const foot = page.locator("#batch-1 .gd-foot");
   await expect(foot.locator(".cm-about")).toHaveText("on “Why this change exists”");

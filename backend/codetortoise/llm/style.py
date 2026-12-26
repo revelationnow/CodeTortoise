@@ -20,6 +20,7 @@ MODES = {
     "headline": "Headline: 8 words or fewer, sentence case, no final period.",
 }
 
+LONG_SENTENCE = "sentence over 30 words"
 _CODE = re.compile(r"`[^`]*`")
 _BANNED = re.compile(r"\b(please|simply|just|easy|easily)\b|\be\.g\.|\bi\.e\.|\betc\.|(?<=\w)!(?=\s|$)", re.I)
 _SENTENCE = re.compile(r"(?<=[.?!])\s+")
@@ -65,7 +66,7 @@ def check_style(text: str, mode: str) -> list[str]:
     prose = _CODE.sub("code", text)
     problems = [f"avoid {m.group(0)!r}" for m in _BANNED.finditer(prose)]
     if any(len(s.split()) > 30 for s in _SENTENCE.split(prose.strip())):
-        problems.append("sentence over 30 words")
+        problems.append(LONG_SENTENCE)
     if mode == "headline":
         if prose.rstrip().endswith("."):
             problems.append("headline ends with a period")

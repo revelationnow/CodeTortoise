@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AnchorKind, Comment } from "../api";
 import { Drafts, hereKey, type Shelf } from "../lib/drafts";
 import type { Mark } from "../reading/types";
-import { aboutBatch, aboutHere, batchAnchor, cut, findRow, indexRows, lineOf, placeOf, rowAnchor, rowKey } from "./anchors";
-import { askedOn, leftOpen, nothingLeft } from "./end";
+import { aboutBatch, aboutHere, batchAnchor, cut, findRow, indexRows, lineOf, placeOf, rowAnchor, rowKey, spoken } from "./anchors";
+import { askedOn, doneOf, leftOpen, nothingLeft } from "./end";
 import type { ChapterView, CodeRow, FileAt, OpenRow, QuestionRow, ReadView } from "./types";
 
 const LOG = "//d/logger.c", UART = "//d/uart.c", MAIN = "//d/main.c";
@@ -58,7 +58,7 @@ const chapter = (n: number, more: Partial<ChapterView> = {}) => ({
   n, key: `k${n}`, title: `Batch ${n}`, why: { reasons: [], disputes: [], open: [], asked_more: 0 }, groups: [], also: [], questions: [], loose: [],
   changes: [], ...more }) as unknown as ChapterView;
 const code = (path: string, ...rows: CodeRow[]) => ({ title: "", sets: [], code: [{ path, label: "", side: "after", cls: [], others: [], rows, folds: [], missing: [] }] }) as never;
-const read = (...chapters: ChapterView[]) => ({ chapters, unlisted: [], stray: [], files, checklist: [] }) as unknown as ReadView;
+const read = (...chapters: ChapterView[]) => ({ chapters, unlisted: [], unjudged: [], stray: [], files, checklist: [] }) as unknown as ReadView;
 const mark = (more: Partial<Mark> = {}): Mark => ({ key: "", user: "ana", at: "2026-01-01T00:00:00Z", source_line: "", changed: false, ...more });
 
 describe("where a comment stands on the page", () => {
@@ -101,6 +101,16 @@ describe("where a comment stands on the page", () => {
   });
 });
 
+describe("the words of a chapter that comments stand under", () => {
+  const why = (asked: string[], asked_in: number[]) => ({ reasons: [{}], disputes: [], asked_more: 0,
+    open: [{ text: "Not said: who noticed.", asked: asked.map((text) => ({ text, ai: true })), asked_in }] }) as unknown as ChapterView["why"];
+  it("aren't those of a question that is asked in another batch", () => {
+    expect([...spoken(chapter(1, { why: why(["Why now?"], []) }))]).toEqual(["Why now?"]);
+    expect([...spoken(chapter(2, { why: why([], [1]) }))]).toEqual([]);                  // what was said there is listed at its foot
+    expect([...spoken(chapter(2, { why: why([], []) }))]).toEqual(["Why this change exists"]);
+  });
+});
+
 describe("what is left open", () => {
   const list: OpenRow[] = [
     { n: 1, at: "place-1", kind: "place", verdict: "side_effect", text: "It exits.", path: "m.c", line: 3, checks: ["p"] },
@@ -131,6 +141,18 @@ describe("what is left open", () => {
     const line = comment("line", { path: MAIN, question: "Enough?", batch: "k2" }, { resolved: true });
     expect([askedOn(v.chapters[0], "Enough?", [line]).length, askedOn(v.chapters[1], "Enough?", [line]).length]).toEqual([0, 1]);
     expect(rows(settled, [line])).toContain("question-2");
+  });
+  it("counts what is done of rows alike", () => {
+    expect(doneOf({ checks: ["a", "b", "c"] }, { a: mark(), b: mark({ changed: true }) })).toBe(1);
+  });
+  it("has a finding nobody judged, until its check or, without one, Explore settles it", () => {
+    const f = { finding: "F1", text: "It fans out.", path: "a.h", line: null, state: "open" as const };
+    const w = { ...v, unjudged: [{ ...f, at: "unjudged-1", checks: [] }, { ...f, finding: "F2", at: "unjudged-2", checks: ["u"] }], checklist: [1, 2].map((i) => (
+      { n: 0, at: `unjudged-${i}`, kind: "unjudged", verdict: null, text: f.text, path: f.path, line: null, checks: i > 1 ? ["u"] : [] }) as OpenRow) };
+    const ats = (marks: Record<string, Mark>, now?: { id: string; state: "open" | "ack" }[]) => leftOpen(w, marks, [], now).rows.map((r) => r.at);
+    expect(ats({})).toEqual(["unjudged-1", "unjudged-2"]);
+    expect(ats({ u: mark() })).toEqual(["unjudged-1"]);
+    expect(ats({}, [{ id: "F1", state: "ack" }, { id: "F2", state: "ack" }])).toEqual(["unjudged-2"]);
   });
   it("is every comment nobody resolved, with the batch it is in", () => {
     const open = comment("batch", { key: "k2", title: "", text: "" }), lost = comment("batch", { key: "gone", title: "", text: "" });

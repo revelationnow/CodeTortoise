@@ -631,12 +631,14 @@ when the strong model fails. Comments made in the review aren't sent.
 There is one step for the reasons, one that checks them, one for the batches, one for each batch's chapter, and one for
 the opening. A step usually takes one call, and two when its answer has to be put right or completed. At worst it takes
 four: the strong model, the strong model again from the start, then `llm`, and one more for the same reason (three with
-only one model). So a change in 6 batches takes 10 calls, or 40 at worst. Each call counts against
-`llm.budget.tier1_per_review`. That limit (40 by default) is shared with the review's own analysis, and the count never
-starts again, so raise it for large changes or repeated runs. When it is reached, or the only model can't be reached,
-the batches that reach least stay unexplained. The model's replies are kept with the review as they arrive, so running
-it again, also after Ctrl-C, asks only about what changed; `--fresh` asks for everything again. A review can have only
-one guided read in the making at a time. With the Anthropic Messages API:
+only one model). So a change in 6 batches takes 10 calls, or 40 at worst. One real change of four changelists, in seven
+batches, took 22 calls, about 490,000 tokens in and 39,000 out, and about four minutes after the analysis; `--dry-run`
+estimates what a change of yours sends. Each call counts against `llm.budget.tier1_per_review`. That limit (40 by
+default) is shared with the review's own analysis, and the count never starts again, so raise it for large changes or
+repeated runs. When it is reached, or the only model can't be reached, the batches that reach least stay unexplained.
+The model's replies are kept with the review as they arrive, so running it again, also after Ctrl-C, asks only about
+what changed; `--fresh` asks for everything again. A review can have only one guided read in the making at a time. With
+the Anthropic Messages API:
 
 ```yaml
 llm:

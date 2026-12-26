@@ -20,7 +20,7 @@ export interface ChangedCode {
 export interface CitedCode { path: string; line: number; side: Side; rows: CodeRow[] }
 export interface PlaceRow {
   label: string; path: string; line: number | null; changed: boolean; how: string; via: string; others: number[];
-  numbers: number[]; rows: CodeRow[]; missing: string;
+  numbers: number[]; rows: CodeRow[]; folds: CodeFold[]; missing: string;
   /** Of a connection, which a model explained. */
   /** What an address calls it, on this page. */
   at: string;
@@ -39,12 +39,14 @@ export interface ReasonRow {
   kind: "trigger" | "noticed" | "origin" | "problem"; told: string; text: string; quote: string; cl: number;
   source: "description" | "code";
 }
-export interface GapRow { text: string; asked: Ask[] }
+/** `asked_in`: the batches above where its other questions stand. */
+export interface GapRow { text: string; asked: Ask[]; asked_in: number[] }
 export interface DisputeRow { quote: string; text: string; asks: string; code: CitedCode[] }
 export interface Why { reasons: ReasonRow[]; disputes: DisputeRow[]; open: GapRow[]; asked_more: number }
 /** `at`: what an address calls it, where it is a row of its own. */
 export interface CheckRow { at: string; check: string; text: string; path: string; line: number | null }
-export interface AlsoRows { label: string; rows: CheckRow[]; shown: number }
+/** `text`: what all its rows say, in one line, and `at` what an address calls that line; "": each says something else. */
+export interface AlsoRows { label: string; rows: CheckRow[]; shown: number; at: string; text: string }
 export interface QuestionRow { at: string; text: string; checks: string[]; about: { name: string; path: string }[]; cites: Cite | null }
 /** The line a question rests on, by its number in the version `side`. */
 export interface Cite { path: string; side: Side; line: number }
@@ -71,14 +73,18 @@ export interface ChapterView {
 }
 /** Where a file is, and with several changelists where the lines of each one's own diff are: [its line, the line here, how many]. */
 export interface FileAt { depot: string; cls: number[]; maps: Record<number, { new: [number, number, number][]; old: [number, number, number][] }> }
-/** A row people settle. `n`: its batch; -1, -2…: of `unlisted`, whose rows have no address. "place": it may do harm. */
+/** A finding no model has judged and no chapter holds. Without `checks` it is settled in Explore, by its `state`. */
+export interface UnjudgedRow {
+  at: string; finding: string; text: string; path: string; line: number | null; checks: string[]; state: "open" | "ack" | "dismissed";
+}
+/** A row people settle. `n`: its batch; 0: a row of `unjudged`; -1, -2…: of `unlisted`, whose rows have no address. "place": it may do harm. */
 export interface OpenRow {
-  n: number; at: string; kind: "place" | "question" | "also" | "other"; verdict: Verdict | null; text: string; path: string; line: number | null;
+  n: number; at: string; kind: "place" | "unjudged" | "question" | "also" | "other"; verdict: Verdict | null; text: string; path: string; line: number | null;
   checks: string[];
 }
 export interface ReadView {
   headline: string; whole: string; whole_cut: boolean; count: string; why: string; systems: SystemRow[]; passes: Passes[];
-  batches: BatchRow[]; chapters: ChapterView[]; stray: FileRow[]; unlisted: ChapterView[]; notes: string[]; files: Record<string, FileAt>;
+  batches: BatchRow[]; chapters: ChapterView[]; stray: FileRow[]; unlisted: ChapterView[]; unjudged: UnjudgedRow[]; notes: string[]; files: Record<string, FileAt>;
   /** Every row people settle, in the order in which the end of the page lists those that are open. */
   checklist: OpenRow[];
 }

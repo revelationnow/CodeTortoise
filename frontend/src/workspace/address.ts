@@ -61,14 +61,15 @@ export interface Address {
 const EXPLORE_QUERY = ["view", "open", "node", "flow", "story", "check", "tab", "x"];
 const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files", "stories"]);
 
-/** A place, a question or another row of a chapter that has checks, as `at` of the read names it, or a comment by its number. */
-const SPOT = /^(place|question|also|unknown|untested|comment)-\d+$/, COMMENT = /^comment-\d+$/;
+/** A place, a question or another row of a chapter that has checks, as `at` of the read names it, or a comment by its number; and what the
+ * end of the page has: a finding nobody judged, or a comment. */
+const SPOT = /^(place|question|also|also-group|unknown|untested|comment)-\d+$/, AT_END = /^(comment|unjudged)-\d+$/;
 
 function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);
   const [kind, id, ...rest] = parts;
   if (!kind && home === "guided" && !EXPLORE_HASH.has(hash) && !EXPLORE_QUERY.some((k) => q.has(k)) && (!q.has("file") || q.has("cl")))
-    return q.has("file") ? { kind: "guided", changes: true } : { kind: "guided", ...(COMMENT.test(hash) ? { spot: hash } : {}) };     // the Changes page's address of a file
+    return q.has("file") ? { kind: "guided", changes: true } : { kind: "guided", ...(AT_END.test(hash) ? { spot: hash } : {}) };     // the Changes page's address of a file
   if (kind === "changes" && !id) return home === "guided" ? { kind: "guided", changes: true } : { kind: "whole" };
   if (!kind || (kind === "explore" && !id)) return q.get("view") === "graph" ? { kind: "whole", view: "graph" } : { kind: "whole" };
   if (kind === "b" && !rest.length && /^\d+$/.test(id ?? ""))

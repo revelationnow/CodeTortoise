@@ -62,6 +62,9 @@ function Also({ rows: a, n }: { rows: AlsoRows; n: number }) {
   return (
     <>
       <h4>{a.label}</h4>
+      {a.text && (
+        <div className="gd-alike" id={spotId(n, a.at)} tabIndex={-1}><Prose text={a.text} /><Settle checks={a.rows.map((r) => r.check)} what={a.text} all /></div>
+      )}
       {list(a.rows.slice(0, a.shown))}
       {rest.length > 0 && <Fold summary={`${rest.length} more like this`} has={(s) => rest.some((r) => r.at === s.id)}>{list(rest)}</Fold>}
     </>

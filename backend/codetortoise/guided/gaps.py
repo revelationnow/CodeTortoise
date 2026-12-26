@@ -11,6 +11,7 @@ class Gap:
     """What one changelist leaves open, in a sentence, and what its creator would be asked. "": only the questions."""
     text: str
     questions: list[Ask]
+    cls: list[int]                    # whose creator each of the questions is for
 
 
 def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
@@ -20,8 +21,8 @@ def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
     found = {c.cl: c for c in reasons}
     mine = [found[c.cl] for c in b.cls if c.cl in found]
     if len(mine) == len(b.cls) > 0 and not any(c.given() or c.unsure or c.told_by_owner for c in mine):
-        return [Gap("No reason given.", [q for c in mine for q in c.questions])]
-    rows = [Gap(_unsaid(c, set(b.parts), len(b.cls) > 1), c.questions) for c in mine if not c.plain]
+        return [Gap("No reason given.", [q for c in mine for q in c.questions], [c.cl for c in mine for _ in c.questions])]
+    rows = [Gap(_unsaid(c, set(b.parts), len(b.cls) > 1), c.questions, [c.cl] * len(c.questions)) for c in mine if not c.plain]
     return [g for g in rows if g.text or g.questions]
 
 
