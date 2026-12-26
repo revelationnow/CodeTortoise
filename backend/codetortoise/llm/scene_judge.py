@@ -298,11 +298,15 @@ def judge(asker: Asker, facts: ChapterFacts, scenes: list[Scene], sheets: list[b
         return [], []
     files = files_of(facts)
     laid = [_laid_out(n, s, files) for n, s in enumerate(scenes, 1)]
+
+    def read(answer: _Answer) -> list[Verdict]:
+        return [_verdict(n, ids, answer, len(laid)) for n, (_, ids) in enumerate(laid, 1)]
     call = Call(PURPOSE, facts.batch.id + (" (again)" if missed is not None else ""), f"second look at scenes of {facts.batch.id}",
-                "checked scenes", SYSTEM_SEEING if sheets else SYSTEM, _AnswerSeeing if sheets else _Answer, tuple(sheets or ()))
+                "checked scenes", SYSTEM_SEEING if sheets else SYSTEM, _AnswerSeeing if sheets else _Answer, tuple(sheets or ()),
+                usable=lambda a: any(v.judged for v in read(a)))
     answer, notes = ask_once(asker, call, prompt(facts, files, laid, bool(sheets), missed or (), limit), _bare_list(call.schema),
                              "its verdicts are read all the same")
-    return [_verdict(n, ids, answer or _Answer(), len(laid)) for n, (_, ids) in enumerate(laid, 1)], notes
+    return read(answer or _Answer()), notes
 
 
 def _drawn(stills: Stills | None, scenes: list[Scene], name: str) -> tuple[list[bytes] | None, list[str]]:
@@ -422,6 +426,8 @@ def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: S
     again = [i for old in left if (i := _to_look_at(old, looks.get(old.number), new.get(old.number)))]
     failed = bool(looks) and not any(v.judged for v in looks.values())     # perhaps the model can't see: the code matters more
     last = look_at(again, None if failed else stills, [() if new.get(i.number) is i else looks[i.number].missing for i in again])
+    if failed and any(v.judged for v in last.values()):                    # the last look made up for it
+        asker.unanswered.remove(f"second look at {name}")
     shown = []
     for old in left:
         end = _becomes(old, looks.get(old.number), new.get(old.number), last.get(old.number))

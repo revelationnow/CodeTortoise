@@ -99,7 +99,7 @@ class _Answer(BaseModel):             # a wrong type in any of these costs that 
 
 
 class _Redrawn(BaseModel):
-    scenes: Annotated[list[Any], BeforeValidator(statements)] = Field(default_factory=list)
+    scenes: Annotated[list[Any] | None, BeforeValidator(lambda v: None if v is None else statements(v))] = None     # None: not said
 
 
 _LIST = re.compile(r'"scenes"\s*:\s*\[')
@@ -173,9 +173,12 @@ def ask_once[A: BaseModel](asker: Asker, call: Call[A], text: str,
                           save: Callable[[str], A | None],
                           used: str = "only the scenes that stand whole in it are used") -> tuple[A | None, list[str]]:
     """The answer to one call, None when there is none, and notes. `save` as in `Asker.once`; `used` tells
-    what that means."""
+    what that means. The asker remembers a call that brought nothing usable (`unanswered`)."""
+    asker.unanswered.append(call.name)
     try:
         answer, cut = asker.once(call, text, save)
+        if call.usable(answer):
+            asker.unanswered.remove(call.name)
         return answer, [f"{call.name}: {cut}; {used}"] if cut else []
     except Refused as e:
         return None, [f"{call.name}: {asker.stopped or e.reason}"]
@@ -187,7 +190,8 @@ def propose(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LI
     """A model's scenes for a chapter, each with what code finds wrong with it. One call, whatever comes back. Never
     raises."""
     files = files_of(facts)
-    call = Call(PURPOSE, facts.batch.id, f"scenes of {facts.batch.id}", "drew scenes", SYSTEM, _Answer)
+    call = Call(PURPOSE, facts.batch.id, f"scenes of {facts.batch.id}", "drew scenes", SYSTEM, _Answer,
+                usable=lambda a: bool(a.scenes or a.none_because))
     answer, notes = ask_once(asker, call, prompt(facts, files, chapter, limit), _saved(_Answer))
     if answer is None:
         return Proposal(notes=notes)
@@ -232,15 +236,16 @@ def drawn_again(asker: Asker, facts: ChapterFacts, ideas: Sequence[Idea], wish: 
     Never raises."""
     files = files_of(facts)
     call = Call(PURPOSE, f"{facts.batch.id} ({'wish' if wish else 'again'})", f"scenes of {facts.batch.id}, drawn again",
-                "drew scenes again", SYSTEM_AGAIN, _Redrawn)
+                "drew scenes again", SYSTEM_AGAIN, _Redrawn, usable=lambda a: a.scenes is not None)
     text = prompt_again(facts, files, [(i.number, i.raw, i.faults, i.earlier) for i in ideas], wish, limit)
     answer, notes = ask_once(asker, call, text, _saved(_Redrawn))
     numbers = [i.number for i in ideas]
     out: dict[int, Idea] = {}
-    for n, entry in enumerate(answer.scenes if answer else []):
+    entries = answer.scenes or [] if answer else []
+    for n, entry in enumerate(entries):
         number, changed, raw = _unwrapped(entry)
         if number is None:                                 # it was forgotten: then their order tells
-            number = numbers[n] if len(answer.scenes) == len(numbers) else None
+            number = numbers[n] if len(entries) == len(numbers) else None
         if number in numbers and number not in out:
             out[number] = _read(number, raw, files, changed)
     return [out[n] for n in sorted(out)], notes

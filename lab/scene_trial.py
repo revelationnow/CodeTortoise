@@ -14,6 +14,7 @@ import argparse
 import base64
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -21,10 +22,10 @@ import socket
 import subprocess
 import sys
 import threading
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -36,7 +37,7 @@ import yaml  # noqa: E402
 
 from codetortoise.board import is_test_path  # noqa: E402
 from codetortoise.config import ConfigError, LlmBudget, StrongLlmConfig, load_config  # noqa: E402
-from codetortoise.cparse import FuncDef, ParsedFile, parse_source  # noqa: E402
+from codetortoise.cparse import CallSite, FuncDef, ParsedFile, parse_source  # noqa: E402
 from codetortoise.guided.facts import ChapterFacts  # noqa: E402
 from codetortoise.guided.model import Batch, BatchCl, Chapter, Snippet  # noqa: E402
 from codetortoise.linediff import edits, lines, matched_opcodes  # noqa: E402
@@ -48,6 +49,7 @@ from codetortoise.llm.ledger import Ledger, Refused  # noqa: E402
 from codetortoise.llm.replies import Asker  # noqa: E402
 from codetortoise.llm.scene_ideas import files_of, redraw  # noqa: E402
 from codetortoise.llm.scene_judge import checked_ideas, judge  # noqa: E402
+from codetortoise.llm.tiers import TiersFailed  # noqa: E402
 from codetortoise.scenes.check import rows  # noqa: E402
 from codetortoise.scenes.model import Scene  # noqa: E402
 from codetortoise.store import Store  # noqa: E402
@@ -56,6 +58,7 @@ PROJECTS = ["git/git", "lwip-tcpip/lwip", "facebook/zstd", "facebook/rocksdb", "
 TYPO_IN = "git/git"
 CHOSEN, SPARES = 2, 5                 # of each project
 CODE = (".c", ".h", ".cc", ".cpp")
+TESTS = "t/"                          # where git keeps its tests, which `is_test_path` doesn't know
 CHANGED, FILES, SENTENCES, TYPO_LINES = (5, 150), 4, 2, (1, 3)
 WHOLE, AROUND, HEAD, NEAR = 120, 200, 3, 3       # lines: of a changed function; of all the functions round it; of a long one's
                                                  # start; and round a change outside functions
@@ -67,6 +70,10 @@ OVERHEAD = 2000                       # tokens a request may have beyond its tex
 LIMIT_USD = 15.0
 TIMEOUT = 900.0                       # seconds: replies don't stream, and one that times out is paid for and lost
 JOBS = 3
+OVERLOADED = (503, 529)               # answers that say that nothing was done; after another 5xx nobody knows
+
+BY_HAND = "it was stopped by hand"
+FAILING = "the server can't be reached or keeps failing"
 
 SCRIPT = ROOT / "frontend" / "dist-scenes" / "scenes.js"
 BUILD = "cd frontend && npx vite build --config vite.scenes.config.ts"
@@ -189,7 +196,7 @@ def changed_files(git: Git, c: Commit) -> list[Changed]:
             path = next(left)
             if status[0] in "RC":
                 path = next(left)
-            if PurePosixPath(path).suffix in CODE and not is_test_path(path) and count.get(path):
+            if PurePosixPath(path).suffix in CODE and not is_test_path(path) and not path.startswith(TESTS) and count.get(path):
                 out.append(Changed(path, *("" if set(i) == {"0"} else i for i in (old, new)), count[path]))
     return out
 
@@ -348,6 +355,18 @@ def _near(at: Iterable[int], first: int, last: int, most: int) -> set[int]:
     return keep
 
 
+def name_only(parsed: ParsedFile) -> None:
+    """Behind a macro, a function may be read with its type before its name, on a line of its own. The type is dropped."""
+    def last(name: str) -> str:
+        return (name.split() or [""])[-1]
+    parsed.functions = [replace(f, qualname=last(f.qualname), name=last(f.name)) for f in parsed.functions]
+    parsed.calls = [replace(c, caller=last(c.caller) if c.caller else c.caller) for c in parsed.calls]
+
+
+def _scope(qualname: str) -> str:
+    return qualname.rpartition("::")[0]
+
+
 class _File:
     """Both versions of a file, and its functions."""
 
@@ -355,6 +374,8 @@ class _File:
         self.path = path
         self.rows = {"before": lines(old), "after": lines(new)}
         self.parsed: dict[str, ParsedFile] = {"before": parse_source(path, old, "auto"), "after": parse_source(path, new, "auto")}
+        for parsed in self.parsed.values():
+            name_only(parsed)
         ops = [o for o in matched_opcodes(self.rows["before"], self.rows["after"]) if o[0] != "equal"]
         self.changed = {"before": {n + 1 for _, a, b, _, _ in ops for n in range(a, b)},
                         "after": {n + 1 for _, _, _, a, b in ops for n in range(a, b)}}
@@ -364,6 +385,13 @@ class _File:
         """The innermost function a line is in."""
         return min((f for f in self.parsed[side].functions if f.start_line <= n <= f.end_line),
                    key=lambda f: f.end_line - f.start_line, default=None)
+
+    def names(self) -> set[str]:
+        """The changed functions. One that reads the same in both versions is none, whatever the diff takes its end for."""
+        def bodies(side: str, name: str) -> list[list[str]]:
+            return [self.rows[side][d.start_line - 1:d.end_line] for d in self.parsed[side].functions if d.qualname == name]
+        held = {h.qualname for side in ("before", "after") for n in self.changed[side] if (h := self.holder(side, n))}
+        return {name for name in held if bodies("before", name) != bodies("after", name)}
 
     def snippet(self, sid: str, side: str, first: int, last: int, label: str) -> Snippet:
         got = self.rows[side][first - 1:last]
@@ -378,11 +406,12 @@ def facts_of(git: Git, c: Commit) -> ChapterFacts:
     whole: list[str] = []
     names: dict[str, set[str]] = {}                        # by path: the changed functions
     for f in files:
-        names[f.path] = {h.qualname for side in ("before", "after") for n in f.changed[side] if (h := f.holder(side, n))}
+        names[f.path] = f.names()
         for side in ("before", "after"):
             count = len(f.rows[side])
             mine = [d for d in f.parsed[side].functions if d.qualname in names[f.path]]
-            keep = {m for n in f.changed[side] if not f.holder(side, n) for m in range(max(1, n - NEAR), min(count, n + NEAR) + 1)}
+            loose = [n for n in f.changed[side] if (h := f.holder(side, n)) is None or h.qualname not in names[f.path]]
+            keep = {m for n in loose for m in range(max(1, n - NEAR), min(count, n + NEAR) + 1)}
             for d in mine:
                 got = _near(f.edited[side], d.start_line, d.end_line, WHOLE)
                 keep |= got
@@ -395,22 +424,62 @@ def facts_of(git: Git, c: Commit) -> ChapterFacts:
                         texts={f.path: (f.rows["before"], f.rows["after"]) for f in files})
 
 
+def _called(files: list[_File], f: _File, caller: FuncDef, call: CallSite) -> tuple[_File, FuncDef] | None:
+    """The function of these files, as they are now, that a call means. None when that isn't sure: a neighbour that is missing
+    does less harm than a false one, which the model is given as a fact."""
+    rows, name = f.rows["after"], re.escape(call.callee)
+    before: list[str] = []
+    for row in rows[call.line - 1:call.line + 4]:          # the name may stand some lines below the start of the call
+        before = [row[:m.start()].rstrip() for m in re.finditer(rf"(?<!\w){name}\s*(?:<[^;()]*>\s*)?(?:\(|$)", row)]
+        if before:
+            break
+    body = "\n".join(rows[caller.start_line - 1:caller.end_line])
+    own = caller.signature.partition("(")[2]
+    if not before or re.search(rf"\b{name}\b", own) or re.search(rf"\b{name}\s*=[^=]|\(\s*\*\s*{name}\s*\)", body) \
+            or any(m.name == call.callee for g in files for m in g.parsed["after"].macros):
+        return None                                        # a parameter, a variable or a macro has the name
+    all_ = [(g, d) for g in files for d in g.parsed["after"].functions if d.name == call.callee]
+    found = []
+    for text in before:                                    # of each call by this name on the line
+        inside = [_scope(caller.qualname)]
+        if m := re.search(r"([\w:]*)::$", text):
+            fits = [(g, d) for g, d in all_ if _scope(d.qualname) == m[1] or m[1] and _scope(d.qualname).endswith(f"::{m[1]}")]
+        elif re.search(r"(?:\.|->)$", text) and not re.search(r"\bthis\s*->$", text):
+            return None                                    # on an object, whose class only a compiler knows
+        else:
+            fits = [(g, d) for g, d in all_ if _scope(d.qualname) == inside[0]]
+            while not fits and inside[-1]:                 # outside its class, only when no other class has the name
+                inside.append(_scope(inside[-1]))
+                fits = [(g, d) for g, d in all_ if _scope(d.qualname) == inside[-1]]
+                if any(_scope(d.qualname) not in inside for _, d in all_):
+                    return None
+        fits = [(g, d) for g, d in fits if g is f or not d.is_static]
+        found.append([(g, d) for g, d in fits if g is f] or fits)
+    if any(len(fits) != 1 for fits in found) or len({id(fits[0][1]) for fits in found}) != 1:
+        return None                                        # overloads, or versions under #if
+    return found[0][0]
+
+
 def _around(files: list[_File], names: dict[str, set[str]]) -> list[Snippet]:
     """The unchanged functions of the same files that call the changed ones, then those they call, as they are now."""
-    short = {n.split("::")[-1] for of in names.values() for n in of}
-    found: list[tuple[_File, FuncDef, str, list[int]]] = []
-    for calls in (True, False):                            # those that call first: they show what the change means to others
-        for f in files:
-            now = f.parsed["after"]
-            called = {s.callee for g in files for s in g.parsed["after"].calls if s.caller in names[g.path]}
-            for d in now.functions:
-                at = [s for s in now.calls if s.caller == d.qualname and s.callee in short]
-                if d.qualname in names[f.path] or any(d is seen for _, seen, *_ in found):
-                    continue
-                if calls and at:
-                    found.append((f, d, f"calls {', '.join(dict.fromkeys(s.callee for s in at))}", [s.line for s in at]))
-                elif not calls and d.name in called:
-                    found.append((f, d, "is called by the changed code", []))
+    callers: dict[int, dict[str, list[int]]] = defaultdict(dict)           # by the id of a function: whom it calls, and where
+    callees: dict[int, list[str]] = defaultdict(list)                      # and who calls it
+    for f in files:
+        for call in f.parsed["after"].calls:
+            caller = f.holder("after", call.line)
+            if caller is None or not (got := _called(files, f, caller, call)):
+                continue
+            g, d = got
+            mine, its = caller.qualname in names[f.path], d.qualname in names[g.path]
+            if its and not mine:
+                callers[id(caller)].setdefault(d.qualname, []).append(call.line)
+            elif mine and not its:
+                callees[id(d)].append(caller.qualname)
+    every = [(f, d) for f in files for d in f.parsed["after"].functions]
+    found = [(f, d, f"calls {', '.join(callers[id(d)])}", [n for at in callers[id(d)].values() for n in at])
+             for f, d in every if id(d) in callers]        # those that call first: they show what the change means to others
+    found += [(f, d, f"is called by {', '.join(dict.fromkeys(callees[id(d)]))}", [])
+              for f, d in every if id(d) in callees and id(d) not in callers]
     out: list[Snippet] = []
     room = AROUND
     for f, d, how, at in found:
@@ -471,11 +540,27 @@ class Budget:
         self.room = threading.Condition()
         self.largest: dict[int, float] = {}                # of those on their way
         self.rows: dict[int, dict] = {}
-        for row in map(json.loads, path.read_text().splitlines() if path.exists() else ()):
-            self.rows.setdefault(row["request"], {}).update(row)
+        text = path.read_text() if path.exists() else ""
+        self.torn = bool(text) and not text.endswith("\n")     # the next row starts on a new line
+        for line in text.splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = self._torn(line)
+            if row:
+                self.rows.setdefault(row["request"], {}).update(row)
         for row in self.rows.values():
             if "cost" not in row:
                 row |= {"cost": row["largest"], "how": "largest: the run ended before the reply"}
+
+    def _torn(self, line: str) -> dict | None:
+        """What a half-written row counts as. The end of a request is nothing: its start counts with its largest cost. A start
+        counts as much as the largest so far, for its own can't be read."""
+        n = re.match(r'\{"request": (\d+),', line)
+        if int(n[1]) in self.rows if n else any("cost" not in r for r in self.rows.values()):
+            return None
+        return {"request": int(n[1]) if n else max(self.rows, default=0) + 1, "change": "", "what": "",
+                "largest": max((r["largest"] for r in self.rows.values()), default=1.0)}
 
     @property
     def spent(self) -> float:
@@ -487,9 +572,10 @@ class Budget:
     def _write(self, row: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a") as f:
-            f.write(json.dumps(row) + "\n")
+            f.write("\n" * self.torn + json.dumps(row) + "\n")
             f.flush()
             os.fsync(f.fileno())
+        self.torn = False
         self.rows.setdefault(row["request"], {}).update(row)
 
     def reserve(self, change: str, what: str, largest: float) -> int:
@@ -509,6 +595,12 @@ class Budget:
                          "largest": round(largest, 6)})
             self.largest[n] = largest
             return n
+
+    def stop(self, why: str) -> None:
+        """No more requests are sent, for whatever change."""
+        with self.room:
+            self.refused = self.refused or why
+            self.room.notify_all()
 
     def book(self, n: int, cost: float | None, how: str, **more: object) -> None:
         """`cost` None: nobody knows, so it is the largest."""
@@ -538,7 +630,7 @@ class Metered(httpx.BaseTransport):
             raise
         if got := _reported(answer):
             self.budget.book(n, got[0], "reported", status=r.status_code, **got[1])
-        elif 400 <= r.status_code < 500:                   # turned away before any model saw it
+        elif 400 <= r.status_code < 500 or r.status_code in OVERLOADED:         # turned away before any model saw it
             self.budget.book(n, 0, "turned away", status=r.status_code)
         else:
             self.budget.book(n, None, "largest: the reply reports no tokens", status=r.status_code)
@@ -590,6 +682,7 @@ class Browser:
                 self.tmp.mkdir(parents=True, exist_ok=True)
                 self.process = subprocess.Popen(["node", str(ROOT / "lab" / "scene_stills.mjs"), str(SCRIPT)], text=True,
                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                start_new_session=True,        # Ctrl-C is for this script alone
                                                 env=os.environ | {"TMPDIR": str(self.tmp.resolve())})
             self.process.stdin.write(json.dumps(page_data("Sheets", [{"heading": "", "scenes": drawings}])) + "\n")
             self.process.stdin.flush()
@@ -626,6 +719,7 @@ class Trial:
         self.store = Store(out / "trial.db")
         self.rids = {r["title"]: r["id"] for r in self.store.list_reviews()}
         self.lock = threading.Lock()
+        self.failing = False                               # the server: no other change is started
 
     def asker(self, change: str) -> tuple[Asker, int]:
         with self.lock:
@@ -664,8 +758,32 @@ class Trial:
         write_json(folder / "facts.json", facts.model_dump(mode="json"))
         return facts
 
-    def ended(self, asker: Asker) -> str:
-        return "done" if not asker.stopped else "stopped" if self.budget.refused else "failed"
+    def ended(self, asker: Asker) -> dict:
+        """How the work of one change came out, and what in it brought no usable answer."""
+        self.failing |= asker.down
+        if asker.stopped and self.budget.refused:
+            return {"state": "stopped", "why": self.budget.refused}
+        return {"state": "failed" if asker.stopped or asker.unanswered else "done", "unanswered": asker.unanswered}
+
+    def each(self, todo: list[dict], work: Callable[[dict], None], jobs: int = 1) -> None:
+        """Does the work side by side. Ctrl-C waits for the replies on their way, which are paid for, and sends no more."""
+        begun: list[str] = []
+
+        def one(it: dict) -> None:
+            if not self.budget.refused and not self.failing:
+                begun.append(it["id"])
+                work(it)
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            all_ = [pool.submit(one, it) for it in todo]
+            try:
+                for f in all_:
+                    f.result()
+            except KeyboardInterrupt:
+                self.budget.stop(BY_HAND)
+                pool.shutdown(wait=False, cancel_futures=True)
+                print("Stopping. Replies on their way are paid for, so they are waited for", flush=True)
+        if self.failing and (left := len(todo) - len(begun)):
+            print(f"Stopped: {FAILING}, so {left} {'change was' if left == 1 else 'changes were'} not started")
 
     def keep_calls(self, change: str) -> None:
         """Each request and its reply as files, to be read."""
@@ -686,10 +804,13 @@ class Trial:
                 chapter, notes = write_chapter(asker, facts)
                 result |= {"chapter": chapter.model_dump(mode="json"), "notes": notes}
                 ideas = checked_ideas(asker, facts, chapter, self.stills(cid, facts, "ideas"))
-                result |= {"state": self.ended(asker), "best": ideas.best, "none_because": ideas.none_because,
+                result |= self.ended(asker) | {"best": ideas.best, "none_because": ideas.none_because,
                            "scenes": [s.model_dump(mode="json") for s in ideas.scenes], "notes": [*notes, *ideas.notes]}
             except Refused as e:
-                result |= {"state": "stopped", "notes": [e.reason]}
+                result |= {"state": "stopped", "why": self.budget.refused, "notes": [e.reason]}
+            except TiersFailed:
+                self.failing |= asker.down
+                raise
         except Exception as e:
             result["notes"].append(self.safe(e))
         result["cost"] = round(self.budget.of(cid), 4)
@@ -697,14 +818,6 @@ class Trial:
         write_json(self.out / cid / "result.json", result)
         why = f": {'; '.join(result['notes'])}" if result["state"] != "done" else ""
         print(f"{cid}: {result['state']}, {len(result.get('scenes', []))} scenes, ${result['cost']:.2f}{why}", flush=True)
-
-    def run(self, todo: list[dict], jobs: int) -> None:
-        def one(change: dict) -> None:
-            if not self.budget.refused:
-                self.one(change)
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
-            for _ in pool.map(one, todo):
-                pass
 
     def wish(self, w: dict) -> None:
         """One scene drawn again as somebody wishes, and checked. It is shown whatever the check says, with what it says."""
@@ -727,7 +840,7 @@ class Trial:
                 if v.missing:
                     notes.append(f"A second look said nothing of: {'; '.join(v.missing.values())}")
                 w["again"] = new.model_dump(mode="json")
-            w["state"] = self.ended(asker)
+            w |= self.ended(asker)
         except Exception as e:
             w |= {"state": "failed", "notes": [*w.get("notes", []), self.safe(e)]}
         self.keep_calls(cid)
@@ -751,10 +864,11 @@ def wishes(trial: Trial, only: str | None, text: str | None, scene: int | None) 
         if not any(w["id"] == only and w["wish"] == text and w["scene"] == scenes[n] for w in all_):
             all_.append({"number": len(all_) + 1, "id": only, "wish": text, "scene": scenes[n], "state": "new", "notes": []})
         write_json(path, all_)
-    for w in all_:
-        if w["state"] != "done" and only in (None, w["id"]) and not trial.budget.refused:
-            trial.wish(w)
-            write_json(path, all_)
+
+    def one(w: dict) -> None:
+        trial.wish(w)
+        write_json(path, all_)
+    trial.each([w for w in all_ if w["state"] != "done" and only in (None, w["id"])], one)
 
 
 # ------------------------------------------------------------------ before anything is sent
@@ -792,21 +906,38 @@ ABOUT = ["Bug fixes from public projects, each explained in words and in animate
          "clearer than the text.",
          "The texts and scenes were made by AI{by} from public code. The projects have not reviewed them.",
          "The AI was given each author's message, the changed functions, and functions in the same files that call them or are "
-         "called by them. It was not told of effects on other files, and no checks were run."]
+         f"called by them. Of a function longer than {WHOLE} lines it was given {WHOLE} at most, those round the changes. "
+         "It was not told of effects on other files, and no checks were run."]
 
 
 def page_data(title: str, items: list[dict], about: Iterable[str] = (), key: str = "") -> dict:
     return {"title": title, "items": [{"paragraphs": [], **i} for i in items], "about": list(about), "key": key}
 
 
-def unwrapped(text: str) -> list[str]:
-    """Paragraphs, whose lines are joined unless they are a list, a table or code."""
-    out = []
-    for p in re.split(r"\n[ \t]*\n", text.strip("\n")):
-        own = p.split("\n")
-        listed = any(re.match(r"\s+|[-*+•>|] ?|\d+[.)] ", row) for row in own)
-        if p.strip():
-            out.append("\n".join(r.rstrip() for r in own) if listed else " ".join(r.strip() for r in own))
+def unwrapped(text: str) -> list[str | dict]:
+    """Paragraphs, whose lines are joined unless they are a list, a table or code. {"code"}: what stood between fences."""
+    out: list[str | dict] = []
+    held: list[str] = []
+    fence = ""                                             # the one that is open
+
+    def end() -> None:
+        code = "\n".join(held).strip("\n")
+        if fence and code:
+            out.append({"code": code})
+        elif code.strip():
+            listed = any(re.match(r"\s+|[-*+•>|] ?|\d+[.)] ", row) for row in held)
+            out.append("\n".join(r.rstrip() for r in held) if listed else " ".join(r.strip() for r in held))
+        held.clear()
+    for row in text.split("\n"):
+        mark = re.match(r"\s*(```|~~~)[^`]*$", row)
+        if mark and (not fence or row.strip() == fence):
+            end()
+            fence = "" if fence else mark[1]
+        elif fence or row.strip():
+            held.append(row)
+        else:
+            end()
+    end()
     return out
 
 
@@ -814,12 +945,42 @@ _FROM = re.compile(r"^(?:second look at )?(?:scenes|chapter)(?: of)? B1(?:, draw
 _LEFT = re.compile(r'^".*" (?:is left out|couldn\'t be put right|came twice)', re.S)
 
 
-def item(out: Path, change: dict, wished: list[dict]) -> dict:
+def status(result: dict) -> str:
+    """Why the work on a change, or on a wish, isn't whole; "" when it is."""
+    if result["state"] == "done":
+        return ""
+    if result["state"] == "stopped":
+        by = "by hand" if result.get("why") == BY_HAND else "by the spending limit"
+        return f"This one was stopped {by}. What was done until then is shown."
+    said = []
+    for name in dict.fromkeys(result.get("unanswered", [])):
+        said.append("The scenes could not be checked. What was not checked is marked or left out." if name.startswith("second look")
+                    else "Scenes that needed another drawing could not be drawn again." if name.endswith("drawn again")
+                    else "The AI was asked for scenes in vain.")
+    if not said:
+        return "Something went wrong here. What was done until then is shown."
+    return f"{' '.join(said)} No usable answer came."
+
+
+def places_taken(all_: list[dict]) -> dict[str, str]:
+    """What the page says of spares, by id. The first of each project were chosen by the rule, whatever their state is now."""
+    out: dict[str, str] = {}
+    for project in dict.fromkeys(c["project"] for c in all_):
+        mine = [c for c in all_ if c["project"] == project and c["state"] != "typo"]
+        gone = [c["id"] for c in mine[:CHOSEN] if c["state"] == "spare"]
+        came = [c["id"] for c in mine[CHOSEN:] if c["state"] == "chosen"]
+        out |= {c["id"]: "This is a spare, shown beside the chosen ones." for c in mine[CHOSEN:]}
+        for old, new in zip(gone, came, strict=False):
+            out |= {old: f"{new} took its place.", new: f"This was a spare. It took the place of {old}."}
+    return out
+
+
+def item(out: Path, change: dict, wished: list[dict], mark: str = "") -> dict:
     """What the page tells of one change, from what is kept of it."""
     folder = out / change["id"]
     about = read_json(folder / "change.json")
     result = read_json(folder / "result.json")
-    base = {"id": change["id"], "link": link(change["project"], change["sha"]), "project": change["project"]}
+    base = {"id": change["id"], "link": link(change["project"], change["sha"]), "project": change["project"], "mark": mark}
     if about is None or result is None:
         return base | {"heading": (about or {}).get("subject", change["id"]), "status": "Not run yet.", "scenes": []}
     facts = ChapterFacts.model_validate(read_json(folder / "facts.json"))
@@ -834,20 +995,22 @@ def item(out: Path, change: dict, wished: list[dict]) -> dict:
     left = [n for n in notes if _LEFT.match(n)]
     scenes = [Scene.model_validate(s) for s in result.get("scenes", [])]
     of = [[n for n in notes if n not in left and n.startswith(f'"{s.name}"')] for s in scenes]
-    status = {"done": "", "stopped": "This one was stopped by the spending limit. What was done until then is shown.",
-              "failed": "Something went wrong here. What was done until then is shown."}[result["state"]]
     none = result.get("none_because", "")
     if not scenes and result["state"] == "done" and not none:
         none = "None of the scenes held up when they were checked." if left else "No scene came back."
+    redrawn = [w for w in wished if w["state"] != "new"]
+    # an answer belongs to what was judged: another text or drawing asks for another
+    judged = json.dumps([told, none, result.get("scenes"), [w.get("again") for w in redrawn]], sort_keys=True)
     return base | {
-        "heading": about["subject"], "message": unwrapped(about["body"]), "told": told, "status": status, "none": none,
+        "shown": hashlib.sha256(judged.encode("utf-8", "replace")).hexdigest()[:12],
+        "heading": about["subject"], "message": unwrapped(about["body"]), "told": told, "status": status(result), "none": none,
         "left": left,
         "more": [n for n in notes if n not in left and not any(n in own for own in of)],
         "scenes": [drawing(s, facts, own, n == result["best"]) for n, (s, own) in enumerate(zip(scenes, of, strict=True))],
         "wishes": [{"wish": w["wish"], "changed": w.get("changed", ""), "notes": [_FROM.sub("", n) for n in w["notes"]],
-                    "first": drawing(Scene.model_validate(w["scene"]), facts),
+                    "status": status(w), "first": drawing(Scene.model_validate(w["scene"]), facts),
                     "again": drawing(Scene.model_validate(w["again"]), facts) if w.get("again") else None}
-                   for w in wished if w["state"] != "new"]}
+                   for w in redrawn]}
 
 
 def html(data: dict) -> str:
@@ -869,7 +1032,8 @@ def make_page(out: Path) -> Path:
     shown = [c for c in all_ if c["state"] != "spare" or (out / c["id"] / "result.json").exists()]
     models = sorted({r["model"] for c in shown if (r := read_json(out / c["id"] / "result.json"))})
     by = f" ({', '.join(models)})" if models else ""
-    items = [item(out, c, [w for w in wished if w["id"] == c["id"]]) for c in shown]
+    marks = places_taken(all_)
+    items = [item(out, c, [w for w in wished if w["id"] == c["id"]], marks.get(c["id"], "")) for c in shown]
     key = f"{len(all_)}-{all_[0]['sha'][:12]}" if all_ else "none"
     path = out / "page.html"
     path.write_text(html(page_data("Animated scenes for public bug fixes", items, [a.format(by=by) for a in ABOUT], key)))
@@ -928,7 +1092,7 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
     ap.add_argument("--only", metavar="ID", help="one change of changes.json, a spare too")
     ap.add_argument("--limit-usd", type=float, help=f"for all runs in this folder together (default {LIMIT_USD:g})")
     ap.add_argument("--jobs", type=int, choices=range(1, JOBS + 1), default=1, help="changes side by side")
-    ap.add_argument("--again", action="store_true", help="run: also what is done; replies to unchanged prompts are used again")
+    ap.add_argument("--again", action="store_true", help="run: also what is done; usable replies to unchanged prompts are kept")
     ap.add_argument("--text", help="wish: what to change, in plain words; without it, the wishes with no answer yet are sent")
     ap.add_argument("--scene", type=int, help="wish: which scene, from 1 (default: the suggested one)")
     args = ap.parse_args(argv)
@@ -951,8 +1115,8 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
             wishes(trial, args.only, args.text, args.scene)
         else:
             todo = [c for c in changes(args.out, args.only) if args.only or c["state"] != "spare"]
-            trial.run([c for c in todo if args.again
-                       or (read_json(args.out / c["id"] / "result.json") or {}).get("state") != "done"], args.jobs)
+            trial.each([c for c in todo if args.again
+                       or (read_json(args.out / c["id"] / "result.json") or {}).get("state") != "done"], trial.one, args.jobs)
         spent = trial.budget
         unknown = sum(r.get("how", "").startswith("largest") for r in spent.rows.values())
         print(f"Spent in all ${spent.spent:.2f} of ${limit:.2f}, in {len(spent.rows)} requests"
@@ -960,6 +1124,8 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
         if spent.refused:
             print(f"Stopped: {spent.refused}")
         print(make_page(args.out))
+        if spent.refused == BY_HAND:
+            sys.exit(130)
 
 
 if __name__ == "__main__":

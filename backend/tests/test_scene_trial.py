@@ -2,7 +2,9 @@
 is given, what it may cost, and what stays on the page. No network, no key, no browser."""
 import importlib.util
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -111,6 +113,11 @@ def test_the_rule_passes_over_what_it_names(repo):
     assert repo.why(sha(ok, tests__b_c=many(400), y_cpp=many(9))) == ""                    # the tests aren't counted
 
 
+def test_tests_under_t_are_no_code(repo):
+    assert repo.why(repo.commit(f"a: fix it\n\n{WHY}", t__helper__x_c=many(9))) == "changes no code outside tests"
+    assert repo.why(repo.commit(f"a: fix it\n\n{WHY}", src__t__x_c=many(9))) == ""
+
+
 def test_merges_and_commits_whose_parent_is_missing_are_passed_over(repo, tmp_path):
     repo.git("switch", "-qc", "side")
     repo.commit(f"a: fix it\n\n{WHY}", a_c=many(6))
@@ -169,7 +176,7 @@ def test_both_versions_of_a_changed_function_are_given_and_what_calls_it(repo):
     f = repo.facts()
     assert [(s.id, s.side, s.first, len(s.rows), s.changed, s.label) for s in f.code] == [
         ("C1", "before", 1, 4, [3], "a_"), ("C2", "after", 1, 4, [3], "a_")]
-    assert [(s.id, s.label) for s in f.around] == [("L1", "user, calls a_"), ("L2", "helper, is called by the changed code")]
+    assert [(s.id, s.label) for s in f.around] == [("L1", "user, calls a_"), ("L2", "helper, is called by a_")]
     assert f.whole == ["a_"] and f.causes == f.places == f.offered == f.covered == []
     old, new = f.texts["a.c"]
     assert "\treturn helper(a);" in old and "\treturn helper(a) + 1;" in new and len(new) == 20
@@ -179,6 +186,65 @@ def test_both_versions_of_a_changed_function_are_given_and_what_calls_it(repo):
     assert "far" not in asked.text
     assert {"C1", "C2", "L1", "L2", "D1"} <= asked.ids
     assert "the unchanged functions round them" in chapter_prompt.prompt(f, 1000).text
+
+
+def neighbours(repo, before, after, **more):
+    """What is said of the functions round a change of a.cc."""
+    repo.commit("base2", a_cc=before, **more)
+    repo.commit("fix", a_cc=after)
+    return [s.label for s in repo.facts().around]
+
+
+def test_a_function_that_reads_as_before_is_not_changed(repo):
+    """A diff may take the end of the function before a new one for new."""
+    old, new = "int old(int a)\n{\n\treturn a;\n}\n", "\nint fresh(int a)\n{\n\ta = old(a);\n\treturn a;\n}\n"
+    repo.commit("base2", a_c=old)
+    repo.commit("fix", a_c=old + new)
+    file = trial._File("a.c", old, old + new)
+    file.changed["after"] = {4, *range(5, 10)}              # as such a diff would have it
+    assert file.names() == {"fresh"}
+    f = repo.facts()
+    assert f.whole == ["fresh"] and [s.label for s in f.around] == ["old, is called by fresh"]
+
+
+def test_a_call_on_another_object_makes_no_neighbour(repo):
+    def code(n):
+        return (f"int Log::Recover(Status s) {{\n  s.status();\n  s->status();\n  this->Own();\n  Free();\n  return {n};\n}}\n\n"
+                "int Cursor::status() {\n  return 1;\n}\n\nint Log::Own() {\n  return 2;\n}\n\nint Free() {\n  return 3;\n}\n\n"
+                "int Set::Shrink() {\n  versions.Recover(1);\n  versions->Recover(1);\n}\n\n"
+                "int Log::Open() {\n  return Recover(1);\n}\n\nint main() {\n  Log::Recover(1);\n  Set::Recover(1);\n}\n")
+    assert neighbours(repo, code(1), code(2)) == [
+        "Log::Open, calls Log::Recover", "main, calls Log::Recover", "Log::Own, is called by Log::Recover",
+        "Free, is called by Log::Recover"]
+
+
+def test_a_name_with_several_owners_makes_no_neighbour(repo):
+    def code(n):
+        return (f"int New::Go() {{\n  Reset();\n  Old::Go();\n  Twice();\n  return {n};\n}}\n\n"
+                "int Old::Go() {\n  return 1;\n}\n\nint Old::Run() {\n  return Go();\n}\n\n"
+                "int Other::Run() {\n  return Go();\n}\n\n"
+                "int Old::Reset() {\n  return 1;\n}\n\nint Reset() {\n  return 1;\n}\n\n"
+                "int Twice(int a) {\n  return 1;\n}\n\nint Twice() {\n  return 1;\n}\n")
+    assert neighbours(repo, code(1), code(2)) == ["Old::Go, is called by New::Go"]
+
+
+def test_a_parameter_a_macro_or_another_file_s_static_is_no_neighbour(repo):
+    def code(n):
+        return (f"#define wrap(x) (x)\nstatic int go(int (*hash)(int)) {{\n  hash(1);\n  wrap(1);\n  "
+                f"hidden();\n  open_();\n  return {n};\n}}\n\nint hash(int a) {{\n  return 1;\n}}\n\n"
+                f"int wrap(int a) {{\n  return 1;\n}}\n")
+    other = "static int hidden() {\n  return 1;\n}\n\nint open_() {\n  return go(0);\n}\n\nint z = %d;\n"
+    repo.commit("base2", a_cc=code(1), b_cc=other % 1)
+    repo.commit("fix", a_cc=code(2), b_cc=other % 2)
+    assert [s.label for s in repo.facts().around] == ["open_, is called by go"]            # it calls the static go of its own file
+
+
+def test_a_name_that_is_read_with_its_type_loses_the_type():
+    pf = trial.parse_source("a.h", "", "auto")
+    pf.functions = [trial.FuncDef("XXH_errorcode\nupdate", "XXH_errorcode\nupdate", 1, 2, "", "")]
+    pf.calls = [trial.CallSite("XXH_errorcode\nupdate", "x", 1)]
+    trial.name_only(pf)
+    assert (pf.functions[0].qualname, pf.functions[0].name, pf.calls[0].caller) == ("update", "update", "update")
 
 
 def test_a_function_that_only_gains_lines_is_given_in_both_versions(repo):
@@ -387,6 +453,141 @@ def test_a_reply_that_never_came_counts_with_its_largest_cost(lab, capsys):
     assert "1 of them reported no tokens" in capsys.readouterr().out
 
 
+def reply(text, stop="end_turn"):
+    return lambda user: httpx.Response(200, json={"content": [{"type": "text", "text": text}], "stop_reason": stop,
+                                                  "usage": {"input_tokens": 10_000, "output_tokens": 5_000}})
+
+
+BAD = {"timeout": lambda user: httpx.ReadTimeout("late"), "cut off": reply('{"scenes": [{"na', "max_tokens"),
+       "refusal": reply("", "refusal"), "no JSON": reply("I would rather not."), "nothing": reply("{}"),
+       "400": lambda user: httpx.Response(400, json={"error": {"message": "nope"}})}
+
+
+@pytest.mark.parametrize("bad", BAD)
+@pytest.mark.parametrize("kind", ["scenes", "judge", "again"])
+def test_a_call_with_no_usable_answer_is_a_failure_and_goes_again(lab, kind, bad):
+    lab(scripted(**{kind: BAD[bad]})[0], "--only", lab.ids[0])
+    item = lab.data()["items"][0]
+    assert lab.result(0)["state"] == "failed" and not item["none"] and item["told"]
+    said = {"scenes": "asked for scenes", "judge": "could not be checked", "again": "could not be drawn again"}[kind]
+    assert said in item["status"]
+    assert len(item["scenes"]) == (2 if kind == "again" else 0)                # what was usable is kept
+    sender, asked = scripted()
+    lab(sender, "--only", lab.ids[0])
+    missing = {"scenes": ["scenes", "judge", "again"], "judge": ["judge"], "again": ["again"]}[kind]
+    assert [k for k, _ in asked] == missing
+    assert lab.result(0)["state"] == "done" and len(lab.data()["items"][0]["scenes"]) == 2
+
+
+def test_a_first_look_that_fails_is_made_good_by_the_second(lab):
+    looks = iter([httpx.ReadTimeout("late")])
+
+    def judge(user):
+        for bad in looks:
+            return bad
+        return {"verdicts": [{"id": i, "why": "", "right": True} for i in re.findall(r"^ *(\d+\.[A-Z]\S*) \| ", user, re.M)]}
+    lab(scripted(judge=judge)[0], "--only", lab.ids[0])
+    assert lab.result(0)["state"] == "done" and len(lab.result(0)["scenes"]) == 2
+
+
+def test_scenes_that_stand_whole_in_a_cut_off_reply_are_kept(lab):
+    text = json.dumps({"best": 0, "scenes": [idea("One"), idea("Two")]})
+    lab(scripted(scenes=reply(text[:-40], "max_tokens"))[0], "--only", lab.ids[0])
+    result = lab.result(0)
+    assert (result["state"], [s["name"] for s in result["scenes"]]) == ("done", ["One"])
+    assert any("only the scenes that stand whole" in n for n in result["notes"])
+
+
+SLOW = {"scenes": [{"scene_number": 0, "changed": "It is slower.", "scene": idea("Slow", ("now.steps.0.takes", 3.8))}]}
+
+
+@pytest.mark.parametrize("bad", BAD)
+@pytest.mark.parametrize("kind", ["again", "judge"])
+def test_a_wish_with_no_usable_answer_goes_again(lab, kind, bad):
+    lab(scripted()[0])
+    lab(scripted(**{"again": SLOW, kind: BAD[bad]})[0], "--only", lab.ids[0], "--text", "Slower.", command="wish")
+    [w] = json.loads((lab.folder / "wishes.json").read_text())
+    [shown] = lab.data()["items"][0]["wishes"]
+    assert w["state"] == "failed" and bool(shown["again"]) == (kind == "judge")
+    assert ("could not be checked" if kind == "judge" else "could not be drawn again") in shown["status"]
+    sender, asked = scripted(again=SLOW)
+    lab(sender, command="wish")
+    assert [k for k, _ in asked] == (["judge"] if kind == "judge" else ["again", "judge"])
+    [shown] = lab.data()["items"][0]["wishes"]
+    assert shown["again"] and not shown["status"] and not shown["notes"]
+
+
+def test_no_other_change_is_started_when_the_server_keeps_failing(lab, capsys):
+    sender, asked = scripted(chapter=httpx.Response(529, json={"error": {"message": "Overloaded"}}))
+    lab(sender)
+    assert {k for k, _ in asked} == {"chapter"} and not (lab.folder / lab.ids[1] / "result.json").exists()
+    assert sum(r.get("cost", 0) for r in lab.costs()) == 0                      # it said that it did nothing
+    said = capsys.readouterr().out
+    assert "the server can't be reached or keeps failing" in said and "1 change was not started" in said
+    lab(scripted()[0])
+    assert [lab.result(n)["state"] for n in (0, 1)] == ["done", "done"]
+
+
+@pytest.mark.parametrize("status, cost", [(503, 0), (529, 0), (429, 0), (500, None), (502, None)])
+def test_only_an_answer_that_says_overloaded_costs_nothing(status, cost, tmp_path):
+    budget = trial.Budget(tmp_path / "costs.jsonl", 5)
+    sender = trial.Metered(httpx.MockTransport(lambda r: httpx.Response(status, text="no")), budget, "a", KEY)
+    sender.handle_request(httpx.Request("POST", "https://model.test", json=body()))
+    assert budget.spent == (budget.rows[1]["largest"] if cost is None else 0)
+
+
+def test_ctrl_c_ends_the_calls_of_the_running_change(lab, capsys):
+    def interrupt(user):
+        os.kill(os.getpid(), signal.SIGINT)     # as from a terminal: to the process, not to this thread
+        time_to_stop.wait(5)                                # the main thread has said stop before this reply is there
+        return {"before": {"text": "It took the oldest call.", "cites": ["C1"]}, "now": {"text": "The nearest.", "cites": ["C2"]}}
+    time_to_stop, stop = threading.Event(), trial.Budget.stop
+
+    def told(self, why):
+        stop(self, why)
+        time_to_stop.set()
+    trial.Budget.stop = told
+    try:
+        sender, asked = scripted(chapter=interrupt)
+        with pytest.raises(SystemExit) as e:
+            lab(sender)
+    finally:
+        trial.Budget.stop = stop
+    assert e.value.code == 130 and asked == [("chapter", False)]
+    assert lab.costs()[-1]["how"] == "reported" and "by hand" in lab.data()["items"][0]["status"]
+    sender, asked = scripted()
+    lab(sender)
+    assert [k for k, _ in asked].count("chapter") == 1       # the reply that was on its way was kept
+
+
+def test_again_asks_only_for_replies_with_nothing_usable(lab):
+    lab(scripted(judge=reply("{}"))[0], "--only", lab.ids[0])
+    sender, asked = scripted()
+    lab(sender, "--only", lab.ids[0], "--again")
+    assert asked == [("judge", True)]
+    lab(sender, "--only", lab.ids[0], "--again")
+    assert len(asked) == 1
+
+
+def test_an_answer_belongs_to_the_scenes_that_were_shown(lab):
+    lab(scripted()[0])
+    first = [i["shown"] for i in lab.data()["items"]]
+    trial.make_page(lab.folder)
+    assert [i["shown"] for i in lab.data()["items"]] == first and first[0]
+    lab(scripted(again=SLOW)[0], "--only", lab.ids[0], "--text", "Slower.", command="wish")
+    now = [i["shown"] for i in lab.data()["items"]]
+    assert now[0] != first[0] and now[1] == first[1]
+
+
+def test_a_spare_that_took_a_place_is_marked():
+    def c(i, state, project="x/a"):
+        return {"id": i, "project": project, "sha": i, "state": state}
+    marks = trial.places_taken([c("a1", "chosen"), c("a2", "spare"), c("a3", "spare"), c("a4", "chosen"), c("a5", "spare"),
+                               c("b1", "chosen", "x/b"), c("b2", "chosen", "x/b"), c("t", "typo")])
+    assert marks == {"a2": "a4 took its place.", "a4": "This was a spare. It took the place of a2.",
+                     "a3": "This is a spare, shown beside the chosen ones.", "a5": "This is a spare, shown beside the chosen ones."}
+
+
 def test_none_is_shown_with_its_reason(lab):
     lab(scripted(scenes={"none_because": "It only renames a variable.", "scenes": []})[0])
     assert [(i["none"], i["scenes"], i["status"]) for i in lab.data()["items"]] == [("It only renames a variable.", [], "")] * 2
@@ -490,6 +691,30 @@ def test_what_was_sent_before_a_crash_is_counted(tmp_path):
         again.reserve("b", "x", 0.6)
     with pytest.raises(Refused):                            # and none after it, however small
         again.reserve("b", "x", 0.01)
+
+
+@pytest.mark.parametrize("torn, spent", [
+    ('{"request": 3, "at": "2026", "change": "b", "what": "x", "largest": 0.7}', 1.3),       # whole but for the line's end
+    ('{"request": 3, "at": "2026", "change": "b", "what": "x", "larg', 1.1),                 # a start: as the largest so far
+    ('{"request": 2, "cost": 0.0', 0.6),                                                     # an end: its start counts
+    ('{"requ', 0.6)])
+def test_a_half_written_last_row_stops_nothing(tmp_path, torn, spent):
+    path = tmp_path / "costs.jsonl"
+    first = trial.Budget(path, 5.0)
+    first.book(first.reserve("a", "x", 0.5), 0.1, "reported")
+    first.reserve("a", "x", 0.5)
+    with path.open("a") as f:
+        f.write(torn)
+    for _ in range(2):
+        assert trial.Budget(path, 5.0).spent == pytest.approx(spent)
+    again = trial.Budget(path, 5.0)
+    again.book(again.reserve("a", "x", 0.5), 0.2, "reported")
+    assert trial.Budget(path, 5.0).spent == pytest.approx(spent + 0.2)
+
+
+def test_code_between_fences_stays_whole_and_loses_its_marks():
+    assert trial.unwrapped("See\nthis:\n```c\nint a;\n\nint b;\n```\nAnd\nthat.\n\n~~~\nopen") == [
+        "See this:", {"code": "int a;\n\nint b;"}, "And that.", {"code": "open"}]
 
 
 def test_only_one_run_at_a_time_uses_a_folder(tmp_path, capsys):

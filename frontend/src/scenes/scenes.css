@@ -120,6 +120,7 @@
 .sc-page .sc-status { padding: 10px 14px; border: 1px solid var(--sc-edge); border-radius: 8px; }
 .sc-page article > h3, .sc-page article > section > h3 { margin: 22px 0 6px; } .sc-page article > .sc-open > h3:first-of-type { margin: 0; } .sc-page .sc-open > .sc-from { margin: 0; }
 .sc-page blockquote { margin: 0; padding: 0 0 0 16px; border-left: 3px solid var(--sc-edge); }
+.sc-page blockquote pre { margin: 0 0 12px; overflow-x: auto; font: 14px/1.5 var(--mono); }
 .sc-page dl { margin: 0; max-width: 66ch; } .sc-page dt { font-weight: 650; margin-top: 8px; } .sc-page dd { margin: 0; }
 .sc-page dd, .sc-page dt { overflow-wrap: anywhere; } .sc-page dd code { font: .9em var(--mono); }
 .sc-page article > details { margin-top: 14px; } .sc-page summary { cursor: pointer; font-weight: 600; font-size: 15px; padding: 8px 0; }

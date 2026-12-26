@@ -31,6 +31,7 @@ class Call[A: BaseModel]:
     system: str
     schema: type[A]
     images: tuple[bytes, ...] = ()    # PNGs, shown with the text
+    usable: Callable[[A], bool] = lambda answer: True      # `once`: whether there is anything in it to go on with
 
 
 def _key(model: str, call: Call, text: str) -> str:
@@ -50,6 +51,7 @@ class Asker:
         self.down = False                                  # the first model couldn't be reached: it is asked no more
         self.stopped = ""                                  # why nothing more is asked
         self.refused = 0                                   # how many calls weren't made for that
+        self.unanswered: list[str] = []                    # the names of those `once` calls that brought nothing usable
 
     def kept[A: BaseModel](self, call: Call[A], text: str) -> A | None:
         """The first model's reply to this very prompt, from an earlier read."""
@@ -134,12 +136,13 @@ class Asker:
     def once[A: BaseModel](self, call: Call[A], text: str, save: Callable[[str], A | None]) -> tuple[A, str]:
         """An answer for one reply at most, whatever comes back: no fresh try, no repair, no second model. It may be as long as
         the model's cap allows, for it can't be asked for again. `save` reads what it can from a reply that is cut off or no
-        JSON; the second value says so then. The second model is asked only when the first is known to be down. Raises
-        TiersFailed when there is no model, Refused as `ask` does, and whatever keeps the model from answering."""
+        JSON; the second value says so then. A kept reply is used when it is `usable`. The second model is asked only when the
+        first is known to be down. Raises TiersFailed when there is no model, Refused as `ask` does, and whatever keeps the
+        model from answering."""
         if self.first is None:
             raise TiersFailed([], False)
         old = self.kept(call, text)
-        if old is not None:
+        if old is not None and call.usable(old):
             return old, self.store.get_blob(self.rid, _key(self.first.model, call, text)).get("cut", "")
         if self.stopped:
             self.refused += 1

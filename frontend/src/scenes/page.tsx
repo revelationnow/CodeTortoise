@@ -12,12 +12,15 @@ import { ScenePlayer, SceneStill, type Side } from "./ScenePlayer";
 import sceneStyles from "./scenes.css?inline";
 
 interface Drawing { scene: Scene; rows: Row[]; notes: string[]; marked: boolean }      // marked: the one suggested
-interface Wish { wish: string; changed: string; notes: string[]; first: Drawing; again: Drawing | null }
+interface Wish { wish: string; changed: string; status?: string; notes: string[]; first: Drawing; again: Drawing | null }
+type Words = string | { code: string };           // a paragraph, or code
 interface Item {
   heading: string; paragraphs: string[]; scenes: Drawing[];
   // what lab/scene_trial.py tells of a change
   id?: string; project?: string; link?: string;
-  message?: string[];                            // the author's words
+  shown?: string;                                // stands for the text and scenes shown: an answer belongs to these
+  mark?: string;                                 // how it came to be here, for a spare
+  message?: Words[];                             // the author's words
   told?: { name: string; text: string }[];       // the text the scenes are compared with
   status?: string;                               // why it isn't whole
   none?: string;                                 // why there is no scene
@@ -39,6 +42,7 @@ declare global {
 function Page({ data }: { data: Data }) {
   useTheme();
   const { key } = data, [answers, setAnswers] = useState<Answers>(() => (key ? readAnswers(load<unknown>(KEPT + key, {})) : {}));
+  const under = (i: Item) => `${i.id ?? ""} ${i.shown ?? ""}`;
   const answer = (id: string, a: Answer) => {
     const all = { ...answers, [id]: { ...answers[id], ...a } };
     setAnswers(all);
@@ -48,9 +52,9 @@ function Page({ data }: { data: Data }) {
     <main className="sc-page">
       <h1>{data.title}</h1>
       {data.about?.map((p, n) => <p key={n} className="sc-about">{p}</p>)}
-      {data.items.map((item, n) => <Chapter key={n} item={item} answer={key && item.id ? answers[item.id] ?? {} : null} onAnswer={(a) => answer(item.id!, a)} />)}
-      {key && <Copy text={asText(data.title, data.items.map((i) => ({ id: i.id ?? "", heading: i.heading })), answers)}
-        kept={readAnswers(load<unknown>(KEPT + key, {}))} answers={answers} count={`${answered(data.items.map((i) => i.id ?? ""), answers)} of ${data.items.length} answered`} />}
+      {data.items.map((item, n) => <Chapter key={n} item={item} answer={key && item.id ? answers[under(item)] ?? {} : null} onAnswer={(a) => answer(under(item), a)} />)}
+      {key && <Copy text={asText(data.title, data.items.map((i) => ({ id: i.id ?? "", key: under(i), heading: i.heading })), answers)}
+        kept={readAnswers(load<unknown>(KEPT + key, {}))} answers={answers} count={`${answered(data.items.map(under), answers)} of ${data.items.length} answered`} />}
     </main>
   );
 }
@@ -60,10 +64,12 @@ const Coded = ({ text }: { text: string }) => <>{text.split(/`([^`]+)`/).map((s,
 
 const SHOWN = 700;                               // letters of an author's message shown at once
 
-/** The author's words. A long message is folded after a paragraph. */
-function Message({ all }: { all: string[] }) {
+/** The author's words. A long message is folded, but never before its first real paragraph: a title or an address is none. */
+function Message({ all }: { all: Words[] }) {
   let size = 0;
-  const first = Math.max(1, all.filter((p) => (size += p.length) <= SHOWN).length), put = (p: string, n: number) => <p key={n}>{p}</p>;
+  const real = all.findIndex((p) => typeof p === "string" && p.split(/\s+/).length > 11);
+  const first = Math.max(1, real + 1, all.filter((p) => (size += (typeof p === "string" ? p : p.code).length) <= SHOWN).length);
+  const put = (p: Words, n: number) => (typeof p === "string" ? <p key={n}>{p}</p> : <pre key={n}>{p.code}</pre>);
   return (
     <blockquote>
       {all.slice(0, first).map(put)}
@@ -86,6 +92,7 @@ function Chapter({ item, answer, onAnswer }: { item: Item; answer: Answer | null
     <article>
       <h2>{item.heading}</h2>
       {item.link && <p className="sc-from">{item.project}, <a href={item.link} target="_blank" rel="noreferrer">the change itself</a></p>}
+      {item.mark && <p className="sc-from">{item.mark}</p>}
       {item.status && <p className="sc-status">{item.status}</p>}
       {item.paragraphs.map((p, n) => <p key={n}>{p}</p>)}
       {!!item.message?.length && <><h3>What it fixes, in the author’s words</h3><Message all={item.message} /></>}
@@ -128,13 +135,13 @@ function Chapter({ item, answer, onAnswer }: { item: Item; answer: Answer | null
 }
 
 /** A wish for a scene, with the scene before and after it. */
-function Redrawn({ wish, changed, notes, first, again }: Wish) {
+function Redrawn({ wish, changed, status, notes, first, again }: Wish) {
   return (
     <section className="sc-wish" aria-label="Drawn again">
       <h3>Drawn again, as somebody asked</h3>
       <p>They asked: “{wish}”</p>
       {changed && <p>What the AI says it changed: {changed}</p>}
-      {!again && <p>No new drawing came of it.</p>}
+      {status ? <p className="sc-status">{status}</p> : !again && <p>No new drawing came of it.</p>}
       {notes.length > 0 && <ul>{notes.map((t, n) => <li key={n}><Coded text={t} /></li>)}</ul>}
       {again && (
         <div>

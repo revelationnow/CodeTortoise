@@ -11,13 +11,13 @@ export function readAnswers(kept: unknown): Answers {
     ...(CHOICES.includes(a.clearer) && { clearer: a.clearer }), ...(typeof a.note === "string" && { note: a.note }) }]] : [])));
 }
 
-export const answered = (ids: string[], answers: Answers) => ids.filter((id) => answers[id]?.clearer).length;
+export const answered = (keys: string[], answers: Answers) => keys.filter((key) => answers[key]?.clearer).length;
 
-/** All answers as text, those not given too, so that none is missed. */
-export function asText(title: string, items: { id: string; heading: string }[], answers: Answers): string {
-  const each = items.map(({ id, heading }) => {
-    const note = answers[id]?.note?.trim();
-    return `${id}: ${heading}\nClearer than the text? ${answers[id]?.clearer ?? "not answered"}${note ? `\nNote: ${note}` : ""}`;
+/** All answers as text, those not given too, so that none is missed. `key`: what an answer is kept under. */
+export function asText(title: string, items: { id: string; key: string; heading: string }[], answers: Answers): string {
+  const each = items.map(({ id, key, heading }) => {
+    const note = answers[key]?.note?.trim();
+    return `${id}: ${heading}\nClearer than the text? ${answers[key]?.clearer ?? "not answered"}${note ? `\nNote: ${note}` : ""}`;
   });
-  return `${title}: answers (${answered(items.map((i) => i.id), answers)} of ${items.length})\n\n${each.join("\n\n")}\n`;
+  return `${title}: answers (${answered(items.map((i) => i.key), answers)} of ${items.length})\n\n${each.join("\n\n")}\n`;
 }

@@ -137,12 +137,24 @@ T="backend/.venv/bin/python lab/scene_trial.py"; O="--out $LAB/scene-trial --con
 $T pick $O                        # the list with links; edit states in changes.json to swap in a spare
 $T dry-run $O                     # sizes and a guess at the cost; writes the prompts to ID/dry-run/
 $T run $O --only ID               # one change; then dry-run again shows what it really cost
-$T run $O --jobs 3                # the rest: what is done isn't paid for again
+$T run $O --jobs 3                # the rest: what is done isn't paid for again, and what failed goes again
 $T wish $O --only ID --text "..." # draws a scene again as asked, and checks it
 $T page $O                        # makes page.html again, which run and wish do too
 ```
 
-`--limit-usd` (default 15) holds for all runs in one `--out` folder together. Before each request the script sets aside the most it
-could cost, and stops when that would pass the limit. A request that ended without a report of its tokens counts with that largest
-cost. `costs.jsonl` has every request, and `ID/calls/` each prompt and raw reply. `ID/sheets/` has the pictures as the second look
-saw them. Keep the folder out of the repository.
+The rule: on the default branch, newest first, a commit with one parent that says "fix" and has at least two sentences below its
+subject; 5 to 150 changed lines of C or C++ in at most 4 files, tests left out (git's `t/` too). Merges and reverts are passed over:
+a revert has no fix of its own to show. The first two of each project are chosen, the next five are spares, and one is a typo. To swap
+in a spare, exchange the two `state`s in `changes.json` and leave the order alone: the page then says which one took whose place.
+
+A call that brings nothing usable (a timeout, a refusal, a cut-off or empty reply) makes its change `failed`: the page says what
+didn't happen, and the next `run` or `wish` asks for just that again. `run --again` takes finished changes too: it uses every kept
+reply again and asks only where the prompt has changed or the kept reply has nothing usable. When the server can't be reached or
+keeps failing, no other change is started. Ctrl-C waits for the replies on their way, which are paid for, and sends no more. An
+answer on the page belongs to the text and scenes it was given for: after a new drawing, that change asks again.
+
+`--limit-usd` (default 15) holds for all runs in one `--out` folder together. Before each request the script sets aside the most
+it could cost, and stops when that would pass the limit. A request that ended without a report of its tokens counts with that
+largest cost, except when it never left, was turned away (4xx), or was answered "overloaded" (503, 529). `costs.jsonl` has every
+request, and `ID/calls/` each prompt and raw reply. `ID/sheets/` has the pictures as the second look saw them. Keep the folder out
+of the repository.

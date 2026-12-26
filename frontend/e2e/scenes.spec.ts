@@ -345,11 +345,11 @@ test.describe("with reduced motion", () => {
 /** What lab/scene_trial.py makes: two changes to be judged. */
 const trial = () => ({
   title: "Fixes", key: "k1", about: ["Made by AI."], items: [
-    { id: "a-1", project: "x/lift", link: "https://example.com/1", heading: "lift: </script><b>go on</b>", paragraphs: [], message: ["It <i>stopped</i>.", "L".repeat(800), "The end."],
+    { id: "a-1", shown: "s1", project: "x/lift", link: "https://example.com/1", heading: "lift: </script><b>go on</b>", paragraphs: [], message: ["It <i>stopped</i>.", "L".repeat(800), "The end."],
       told: [{ name: "Before", text: "It called `stop()`." }], scenes: [drawing(read("radio-lanes"), false), drawing(read("rebase-graph"))],
       left: ['"Other" is left out: it is wrong'], more: ["A note."],
       wishes: [{ wish: "Slower", changed: "The speed.", notes: [], first: drawing(read("rebase-graph")), again: drawing(read("rebase-disk")) }] },
-    { id: "a-2", project: "x/lift", link: "https://example.com/2", heading: "lift: a word", paragraphs: [], message: [], told: [], scenes: [], none: "Only a word changed." }],
+    { id: "a-2", shown: "s2", project: "x/lift", link: "https://example.com/2", heading: "lift: a word", paragraphs: [], message: [], told: [], scenes: [], none: "Only a word changed." }],
 });
 
 for (const width of WIDTHS) test(`a change to be judged shows its text, scenes, what was left out and a wish at ${width}`, async ({ page }, info) => {
@@ -394,6 +394,37 @@ test("answers are kept and copied as text, also where the clipboard can't be use
   const box = page.getByLabel("All answers as text");
   await expect(box).toHaveValue(copied);
   await expect(box).toBeFocused();
+});
+
+test("the first real paragraph of a message is in sight, and code in it is code", async ({ page }, info) => {
+  const data = trial();
+  Object.assign(data.items[0], { message: ["Summary: Pull Request resolved: https://example.com/1", `The lift ${"went on and on ".repeat(60)}`, { code: "int a;\n\nint b;" }, "The end."] });
+  await open(page, info, data);
+  const words = page.locator("blockquote");
+  await expect(words.getByText("The lift went on")).toBeVisible();
+  await expect(words.getByText("The end.")).toBeHidden();
+  await words.getByText("The rest of the message").click();
+  await expect(words.locator("pre")).toHaveText("int a;\n\nint b;");
+});
+
+test("an answer to older drawings isn't taken for one to the new", async ({ page }, info) => {
+  const data = trial(), first = page.locator("article").first(), second = page.locator("article").nth(1);
+  await open(page, info, data);
+  for (const a of [first, second]) await a.getByRole("radio", { name: "Yes" }).check();
+  data.items[0].shown = "new";
+  await open(page, info, data);
+  await expect(first.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(second.getByRole("radio", { name: "Yes" })).toBeChecked();
+});
+
+test("a wish that failed and a spare that took a place are marked", async ({ page }, info) => {
+  const data = trial();
+  Object.assign(data.items[0], { mark: "This was a spare. It took the place of a-0." });
+  Object.assign(data.items[0].wishes![0], { again: null, status: "It could not be drawn again." });
+  await open(page, info, data);
+  await expect(page.getByText("It took the place of a-0.")).toBeVisible();
+  await expect(page.getByLabel("Drawn again")).toContainText("It could not be drawn again.");
+  await expect(page.getByLabel("Drawn again")).not.toContainText("No new drawing came of it.");
 });
 
 test("answers that can't be kept are said to be lost with the page", async ({ page }, info) => {
