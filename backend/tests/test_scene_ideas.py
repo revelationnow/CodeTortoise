@@ -304,18 +304,25 @@ def test_a_wish_reaches_the_model_as_data():
 
 
 def test_objections_alone_ask_for_a_redraw():
-    llm = scripted(again((0, idea("One"))))
+    llm = scripted(again((0, idea("1st"))))
     scene, _, notes = redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), objections=["Now, step 3: that is\nfalse."])
     assert scene and notes == [] and "- Now, step 3: that is false." in sent_back(llm.prompts[0])
     assert "CREATOR WANTS" not in llm.prompts[0]
 
 
+def test_a_scene_that_comes_back_unchanged_is_no_new_drawing():
+    one = Scene.model_validate(idea("One"))
+    for answers in ([again((0, idea("One")))], [again((0, idea("One", ACTOR))), again((0, idea("One")))]):
+        scene, changed, notes = redraw(Asker(scripted(*answers)), lift(), one, wish="Show it from above.")
+        assert (scene, changed) == (None, "") and notes == ['scenes of B1: "One" came back unchanged']
+
+
 def test_a_redraw_that_code_refuses_goes_back_once_with_the_wish():
-    llm = scripted(again((0, idea("One", ACTOR)), changed="Slower."), again((0, idea("One")), changed="Line 21 runs."))
+    llm = scripted(again((0, idea("One", ACTOR)), changed="Slower."), again((0, idea("1st")), changed="Line 21 runs."))
     scene, changed, notes = redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), "Slower")
     assert scene and (changed, notes) == ("Slower.", []) and len(llm.prompts) == 2
     assert "\n> Slower\n" in llm.prompts[1] and SAYS in llm.prompts[1]
-    llm = scripted(again((0, idea("One", ACTOR))), again((0, idea("One"))))
+    llm = scripted(again((0, idea("One", ACTOR))), again((0, idea("1st"))))
     redraw(Asker(llm), lift(), Scene.model_validate(idea("One")), objections=["Now, step 3: that is false."])
     assert SAYS in sent_back(llm.prompts[1]) and "Now, step 3: that is false." in sent_back(llm.prompts[1])
     said = "Now, step 3: " + "x" * (scene_prompt.FAULT - 13)               # as long as a fault may be
@@ -392,6 +399,10 @@ def test_the_prompt_allows_what_its_example_does():
     assert "reckoned from the inputs that the scene chose" in ASK
     assert "Floor 5 called first, so the lift climbs past floors 2 and 4" in ASK
     assert "the first step, which may only set the scene, and a closing step from the field" in ASK
+
+
+def test_a_check_that_the_change_repairs_may_stand_in_the_way():
+    assert "keeps it from getting there, unless that check is what the change repairs." in " ".join(ASK.split())
 
 
 def test_the_prompt_tells_every_limit():

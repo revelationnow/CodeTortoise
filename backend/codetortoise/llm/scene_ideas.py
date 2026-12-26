@@ -42,6 +42,7 @@ class Idea:
     faults: list[str]                 # what has to change: code's problems, and a judge's objections; []: it can be shown
     changed: str = ""                 # in the model's words, when it was drawn again
     earlier: list[str] = field(default_factory=list)       # objections to the drawing before this one
+    repeats: str = ""                 # drawn again as a scene that was refused: how to say so
 
     @property
     def name(self) -> str:
@@ -272,7 +273,8 @@ def suggest(asker: Asker, facts: ChapterFacts, chapter: Chapter, limit: int = LI
 def redraw(asker: Asker, facts: ChapterFacts, scene: Scene, wish: str = "",
            objections: Sequence[str] = ()) -> tuple[Scene | None, str, list[str]]:
     """The scene drawn again as its creator wishes, or without what a judge objects to; what changed, in a sentence; and notes.
-    None when it can't be had. One call, and a second when code finds something wrong with what came back. Never raises."""
+    None when it can't be had, or came back as it was. One call, and a second when code finds something wrong with what came
+    back. Never raises."""
     old = Idea(0, scene.model_dump(mode="json", exclude_defaults=True), scene, list(objections))
     out, notes = drawn_again(asker, facts, [old], wish)
     if out and out[0].faults:
@@ -284,4 +286,6 @@ def redraw(asker: Asker, facts: ChapterFacts, scene: Scene, wish: str = "",
             out[0].changed = changed or out[0].changed
     elif not out and not notes:
         notes.append(f'scenes of {facts.batch.id}: "{old.name}" didn\'t come back')
+    if out and out[0].scene == scene:
+        return None, "", [*notes, f'scenes of {facts.batch.id}: "{old.name}" came back unchanged']
     return (out[0].scene, out[0].changed, notes) if out else (None, "", notes)

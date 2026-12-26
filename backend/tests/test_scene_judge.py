@@ -19,6 +19,12 @@ from codetortoise.llm.scene_judge import Verdict, _becomes, _to_look_at, checked
 from codetortoise.scenes.model import Scene
 from codetortoise.store import Store
 
+
+def redone(name):
+    """A right scene that isn't the others under another name."""
+    return idea(name, ("now.steps.0.takes", 3.8))
+
+
 WHY = "Line 21 takes the nearest call, not the oldest."
 
 
@@ -76,7 +82,7 @@ def test_what_the_second_look_confirms_is_kept_in_two_calls():
 
 
 def test_a_wrong_value_sends_the_scene_back_then_drops_it():
-    llm = scripted(three(idea("One"), idea("Two")), says(["1.B2.V1"]), again((0, idea("One, mended"))), says(["1.B2.V1"]))
+    llm = scripted(three(idea("One"), idea("Two")), says(["1.B2.V1"]), again((0, redone("One, mended"))), says(["1.B2.V1"]))
     out = checked(llm)
     assert (names(out), len(llm.prompts)) == (["Two"], 4)
     back = sent_back(llm.prompts[2])
@@ -86,7 +92,7 @@ def test_a_wrong_value_sends_the_scene_back_then_drops_it():
 
 
 def test_a_mended_scene_that_is_confirmed_is_kept():
-    llm = scripted(three(idea("One"), idea("Two", ACTOR)), says(["1.BL"]), again((0, idea("1st")), (1, idea("2nd"))), says())
+    llm = scripted(three(idea("One"), idea("Two", ACTOR)), says(["1.BL"]), again((0, redone("1st")), (1, redone("2nd"))), says())
     out = checked(llm)
     assert (names(out), len(llm.prompts)) == (["1st", "2nd"], 4)
     back = sent_back(llm.prompts[2])                                          # code's problems and the judge's, in one call
@@ -146,7 +152,7 @@ def test_a_wrong_scene_that_can_t_be_drawn_again_is_dropped():
 
 
 def test_a_mended_scene_that_equals_one_already_confirmed_is_not_judged_again():
-    llm = scripted(three(idea("One"), idea("Two"), best=0), says(["1.B2"]), again((0, idea("Two"))))
+    llm = scripted(three(idea("One"), redone("Two"), best=0), says(["1.B2"]), again((0, redone("Two"))))
     out = checked(llm)
     assert (names(out), out.best, len(llm.prompts)) == (["Two"], 0, 3) and '"Two" came twice' in told(out)
 
@@ -278,7 +284,7 @@ def broken(scenes):
 
 @pytest.mark.parametrize("stills", [blind, broken, lambda scenes: [], lambda scenes: [b"x"] * 9])
 def test_without_stills_the_code_is_still_judged(stills):
-    llm = scripted(three(idea("One"), idea("Two")), says(["2.N2"], **unclear()), again((1, idea("2nd"))), says())
+    llm = scripted(three(idea("One"), idea("Two")), says(["2.N2"], **unclear()), again((1, redone("2nd"))), says())
     out = checked(llm, stills)
     assert names(out) == ["One", "2nd"] and llm.images == [()] * 4
     assert told(out).count("nobody looked at the pictures") == 1
@@ -501,3 +507,32 @@ def test_the_judge_s_prompt_names_no_tested_field():
                  "station", "network", "kernel", "git", "video"):
         assert not re.search(rf"\b{word}(?:s|es|e?d|ing|ion|or)?\b", ours), word
     assert not re.search(r"\b(?:drawn by|a model|an ai|redraw)\b", ours)       # it isn't told how they were made
+
+
+# ------------------------------------------------------------------ a refused scene can't come back by another door
+def test_a_refused_scene_doesn_t_pass_under_another_s_number():
+    """One was refused; Two comes back as One, and nobody asks of it again."""
+    ideas = three(idea("One"), idea("Two"))
+    for second in (says(["1.B2"], **unclear(2)), says(["1.B2", "2.N2"])):
+        llm = scripted(ideas, second, again((1, idea("One, renamed"))))
+        out = checked(llm, png)
+        assert len(llm.prompts) == 3 and "One" not in names(out) and "One, renamed" not in names(out)
+
+
+@pytest.mark.parametrize("objected", ["1.B2", "1.B2.V1", "1.BL"])
+def test_another_name_or_pitch_answers_no_objection_to_a_step(objected):
+    llm = scripted(three(idea("One")), says([objected]), again((0, idea("1st", ("pitch", "Look.")))))
+    out = checked(llm)
+    assert (out.scenes, len(llm.prompts)) == ([], 3) and '"One" is left out: it came back unchanged: ' in told(out)
+
+
+def test_another_name_may_answer_an_objection_to_the_whole_scene():
+    llm = scripted(three(idea("One")), says(["1.W"]), again((0, idea("1st"))), says())
+    assert (names(checked(llm)), len(llm.prompts)) == (["1st"], 4)
+
+
+def test_a_scene_number_of_any_length_does_no_harm():
+    for odd in ("9" * 5000 + ".B2", "scene " + "9" * 5000 + ".W"):
+        out, notes = judge(Asker(scripted(says(verdicts=[{"id": odd, "why": "x", "right": False}]))), lift(),
+                           [Scene.model_validate(idea("One"))], None)
+        assert not out[0].judged and out[0].wrong == [] and notes == []

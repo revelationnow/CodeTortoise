@@ -27,6 +27,7 @@ from codetortoise.scenes.model import Act, Layout, Move, Run, Scene
 
 PURPOSE = "check_scenes"              # in the ledger
 LONG = 2000                           # characters shown of a sentence or label: more than any that can be read
+WHOLE = "The scene"                   # the place of what is said of all of it
 NAMED = 3                             # things nothing was said of, named in a note
 
 # One PNG for each scene, with a still of the end of each step, labeled "Before 1", "Now 3"; None: there is nothing to draw
@@ -143,7 +144,7 @@ def _laid_out(n: int, scene: Scene, files: Files) -> tuple[list[str], dict[str, 
         ids[key] = place
         return f"{n}.{key} | {text}"
     out = [f"SCENE {n}", f"name: {_said(scene.name)}", f"pitch: {_said(scene.pitch)}", f"layout: {_board(scene.layout)}",
-           row("W", "The scene", "the whole scene" + ("" if scene.before else ", which has no Before"))]
+           row("W", WHOLE, "the whole scene" + ("" if scene.before else ", which has no Before"))]
     out += [row(f"C{k}", f"To confirm, sentence {k}", f"to confirm | {_said(text)}") for k, text in enumerate(scene.confirm, 1)]
     for mark, title, act, lines in (("B", "Before", scene.before, files.old), ("N", "Now", scene.now, files.new)):
         if act is None:
@@ -230,7 +231,7 @@ def _bare_list[A: _Answer](schema: type[A]) -> Callable[[str], A | None]:
     return save
 
 
-_ID = re.compile(r"[\W_]*(?:scene\s*)?(?:(\d+)\s*[.,:]\s*)?(W|C\d+|[BN]L|[BN]\d+(?:\.?V\d+)?)[\W_]*(?:\|.*)?", re.I | re.S)
+_ID = re.compile(r"[\W_]*(?:scene\s*)?(?:(\d{1,3})\s*[.,:]\s*)?(W|C\d+|[BN]L|[BN]\d+(?:\.?V\d+)?)[\W_]*(?:\|.*)?", re.I | re.S)
 
 
 def _meant(text: str, scenes: int) -> tuple[int, str] | None:
@@ -327,7 +328,20 @@ class _Outcome:
 
 def _put_right(old: Idea, new: Idea | None) -> bool:
     """Whether there is a new drawing to look at. One that came back as it was isn't: asked twice, a judge may say yes once."""
-    return new is not None and not new.faults and new.scene != old.scene
+    return new is not None and not new.faults and not new.repeats and new.scene != old.scene
+
+
+def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int, Verdict]) -> None:
+    """Marks each new drawing that is a scene the first look refused, whichever number it came back under. Another name or
+    pitch makes it no other scene, unless all that was wrong was said of the whole scene, which they belong to."""
+    for old in first:
+        if not (look := looks.get(old.number)) or not look.wrong:
+            continue
+        named = {"name", "pitch"} if any(not w.startswith(f"{WHOLE}:") for w in look.wrong) else set()
+        for new in drawn:
+            if new.scene and new.scene.model_dump(exclude=named) == old.scene.model_dump(exclude=named):
+                new.repeats = "it came back unchanged" if new.number == old.number else \
+                    f'it came back as "{old.name}", which was found wrong'
 
 
 def _to_look_at(old: Idea, look: Verdict | None, new: Idea | None) -> Idea | None:
@@ -351,7 +365,7 @@ def _becomes(old: Idea, look: Verdict | None, new: Idea | None, last: Verdict | 
         return _left_out(new, last, last.missing)
     came = new.faults if new and new.faults else []
     if look is None or look.wrong:
-        why = "it came back unchanged" if new and not came else "it couldn't be put right"
+        why = "it couldn't be put right" if new is None or came else new.repeats or "it came back unchanged"
         return _Outcome(None, note=f'"{old.name}" is left out: {why}: {"; ".join(flat(f, FAULT) for f in came or old.faults)}')
     unclear = look.unclear
     if look.missing:
@@ -396,6 +410,7 @@ def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: S
     drawn, more = drawn_again(asker, facts, first.faulty, limit=limit) if first.faulty else ([], [])
     notes += more
 
+    _mark_repeats(drawn, first.ideas, looks)
     sent, best = {i.number: i for i in first.ideas}, first.best
     fresh = [i for i in drawn if _put_right(sent[i.number], i)]
     apart, more = without_twins(first, [i for i in first.ideas if i.number in looks and not looks[i.number].wrong], fresh, name)

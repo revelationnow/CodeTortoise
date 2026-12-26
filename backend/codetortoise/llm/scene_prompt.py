@@ -168,9 +168,9 @@ SCENE = f"""WHAT TO DRAW
 to explain the fault to a colleague. Those are your things, with the names that field uses. Don't draw functions that call each \
 other, boxes named after files, or a diagram of its ifs and loops: the code already runs beside your picture.
 2. Find one situation in which the change matters, the smallest that shows it: 3 items, not 20. It must be able to happen: in \
-the old code, no check in a caller shown below keeps it from getting there. Go through it in the old code, \
-line by line, with real values, until it goes wrong; then in the new code. If nothing goes wrong in the old code, take another \
-situation. If the change repairs nothing, show what one had to do without.
+the old code, no check in a caller shown below keeps it from getting there, unless that check is what the change repairs. Go \
+through it in the old code, line by line, with real values, until it goes wrong; then in the new code. If nothing goes wrong in \
+the old code, take another situation. If the change repairs nothing, show what one had to do without.
 3. Both acts, Before and Now, show that same situation: the same things with the same ids in the same places, the same start, the \
 same events from outside. So the only difference on the screen is the one the change makes. Before ends where the harm can be \
 seen. Now ends at the same moment, gone right. If the new way costs something, show that too.
