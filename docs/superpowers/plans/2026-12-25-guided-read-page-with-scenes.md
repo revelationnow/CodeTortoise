@@ -99,6 +99,15 @@ and `docs/design/scene-prototype.html`.
 - [ ] **Step 4: One fresh reviewer** who hasn't seen the prompts judges every step, value and field sentence as in the first test (true, misleading, false, wrong label), and says of each scene whether its picture is clear.
 - [ ] **Step 5: The bar.** No false claim. No queued or started thing told as done. Wrong labels at most 2 in 100 (first test: 26 of 742). Every shown scene but at most one is clear without the check having seen it. Otherwise stop, report to the owner and wait.
 
+### Task 2b: an author's claim is held against the code (added 2026-12-26, approved by the owner)
+
+The first retest failed: 22 of 346 claims were false. In one change the author's message was wrong and the code that shows it wasn't given to the AI; in another a tally left out an entry without saying so.
+
+- [ ] Facts gain "background code": functions that the author names, and every place that writes or reads what the change touches, from the whole code base.
+- [ ] The chapter prompt, the scene prompt and the judge treat what an author says about the code as a claim, and hold it against that code. A tally names exactly what it counts.
+- [ ] A chapter can hold up to 2 `disputes`, where message and code disagree. The reader sees each as an open question. Tasks 4 and 5 show them on the page.
+- [ ] Second paid retest: lwIP, RocksDB and two changes never tried, for at most $2.55. Task 2's bar holds.
+
 ### Task 3: A read is made after each run
 
 **Files:** Create `guided/making.py`, `guided/scenes.py`; modify `pipeline.py`, `services.py` where the server starts, `config.py`, `llm/ledger.py`, `web/app.py`, `guided/blobs.py`; test `test_guided_making.py`, `test_guided_scenes.py`.
