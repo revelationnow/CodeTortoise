@@ -153,7 +153,11 @@ reply again and asks only where the prompt has changed or the kept reply has not
 keeps failing, no other change is started. Ctrl-C waits for the replies on their way, which are paid for, and sends no more. An
 answer on the page belongs to the text and scenes it was given for: after a new drawing, that change asks again.
 
-`--limit-usd` (default 15) holds for all runs in one `--out` folder together. Before each request the script sets aside the most
+`run` and `wish` take `--no-stills`: the second look then gets no pictures, and no browser starts. In a new `--out` folder (copy
+`changes.json` into it), `run --texts-from OLDER` uses the chapter texts of an older folder again where today's prompt is the same,
+and says so for each change. The older folder is only read.
+
+`--limit DOLLARS` (or `limit_usd` in the config; default 15) holds for all runs in one `--out` folder together. Before each request the script sets aside the most
 it could cost, and stops when that would pass the limit. A request that ended without a report of its tokens counts with that
 largest cost, except when it never left, was turned away (4xx), or was answered "overloaded" (503, 529). `costs.jsonl` has every
 request, and `ID/calls/` each prompt and raw reply. `ID/sheets/` has the pictures as the second look saw them. Keep the folder out

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -455,6 +456,83 @@ def test_the_limit_stops_before_the_call_that_could_pass_it(lab, capsys):
     assert [k for k, _ in asked].count("chapter") == 2 and [i["status"] for i in lab.data()["items"]] == ["", ""]
 
 
+def test_the_limit_in_force_is_said_before_anything_is_sent(lab, tmp_path, capsys):
+    config = tmp_path / "config.yaml"
+    config.write_text(config.read_text().replace("scene_trial: {", "scene_trial: {limit_usd: 9, "))
+    for args, limit in (((), "9.00"), (("--limit", "2.5"), "2.50"), (("--limit", "20"), "20.00")):
+        lab(scripted()[0], *args)
+        assert capsys.readouterr().out.startswith(f"The limit is ${limit} for all runs in this folder; $")
+    assert "$1.12 of it is spent" in [lab(scripted()[0]), capsys.readouterr().out][1]
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "0", "-1"])
+@pytest.mark.parametrize("where", ["command", "config"])
+def test_a_limit_that_limits_nothing_is_refused(bad, where, lab, tmp_path, capsys):
+    config = tmp_path / "config.yaml"
+    if where == "config":
+        config.write_text(config.read_text().replace("scene_trial: {", f"scene_trial: {{limit_usd: '{bad}', "))
+    sender, asked = scripted()
+    with pytest.raises(SystemExit):
+        lab(sender, *([f"--limit={bad}"] if where == "command" else []))
+    assert not asked and "limit" in capsys.readouterr().err
+
+
+def test_chapter_texts_of_an_older_folder_are_used_again(lab, tmp_path, capsys):
+    lab(scripted()[0])
+    old = lab.folder
+
+    def there():
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in old.rglob("*") if p.is_file()}
+    before, new = there(), tmp_path / "new"
+    new.mkdir()
+    shutil.copy(old / "changes.json", new)
+    capsys.readouterr()
+    args = ("--out", str(new), "--texts-from", str(old))
+    sender, asked = scripted()
+    lab(sender, *args)
+    said = capsys.readouterr().out
+    assert [k for k, _ in asked] == ["scenes", "judge", "again"] * 2            # the scenes are asked for anew
+    assert all(f"{i}: its chapter text is used again" in said for i in lab.ids)
+    assert there() == before
+    first = json.loads((new / lab.ids[0] / "result.json").read_text())
+    assert first["chapter"] == lab.result(0)["chapter"] and first["state"] == "done"
+    assert sum(r.get("cost", 0) for r in map(json.loads, (new / "costs.jsonl").read_text().splitlines())) == pytest.approx(0.84)
+
+
+def test_a_chapter_text_for_another_prompt_or_none_is_written_anew(lab, tmp_path, monkeypatch, capsys):
+    lab(scripted()[0], "--only", lab.ids[0])
+    new = tmp_path / "new"
+    new.mkdir()
+    shutil.copy(lab.folder / "changes.json", new)
+    monkeypatch.setattr("codetortoise.llm.chapters.SYSTEM", "You are a senior engineer.")
+    capsys.readouterr()
+    sender, asked = scripted()
+    lab(sender, "--out", str(new), "--texts-from", str(lab.folder))
+    said = capsys.readouterr().out
+    assert [k for k, _ in asked].count("chapter") == 2
+    assert f"{lab.ids[0]}: its chapter text is written anew: the older one doesn't answer today's prompt" in said
+    assert f"{lab.ids[1]}: its chapter text is written anew: the older folder has none" in said
+
+
+def test_texts_can_t_come_from_a_folder_without_any(lab, tmp_path, capsys):
+    sender, asked = scripted()
+    for folder in (tmp_path / "none", lab.folder):
+        with pytest.raises(SystemExit):
+            lab(sender, "--texts-from", str(folder))
+    assert not asked and not (tmp_path / "none").exists()
+
+
+def test_a_spare_runs_only_by_its_id(lab):
+    path = lab.folder / "changes.json"
+    found = json.loads(path.read_text())
+    found[1]["state"] = "spare"
+    path.write_text(json.dumps(found))
+    lab(scripted()[0])
+    assert not (lab.folder / lab.ids[1] / "result.json").exists()
+    lab(scripted()[0], "--only", lab.ids[1])
+    assert lab.result(1)["state"] == "done" and len(lab.data()["items"]) == 2
+
+
 def test_one_failing_change_leaves_the_others(lab):
     def chapter(user):
         return httpx.ReadTimeout("late") if "<b>one" in user else {"before": {"text": "It took the oldest call.", "cites": ["C1"]},
@@ -641,6 +719,52 @@ def test_without_a_browser_the_code_is_still_judged(lab, monkeypatch):
     lab(sender)
     assert ("judge", False) in asked and ("judge", True) not in asked
     assert "nobody looked at the pictures (RuntimeError: no browser)" in lab.data()["items"][0]["more"][0]
+
+
+def form(v):
+    """What a JSON value is made of, whatever it says."""
+    return {k: form(x) for k, x in v.items()} if isinstance(v, dict) else [form(x) for x in v] if isinstance(v, list) else type(v)
+
+
+def test_without_pictures_no_browser_starts_and_all_else_is_as_before(lab, monkeypatch, capsys):
+    def all_of():
+        lab(*with_, "--only", lab.ids[0])
+        lab(scripted(again=SLOW)[0], *with_[1:], "--only", lab.ids[0], "--text", "Slower.", command="wish")
+        return lab.result(0), lab.data()["items"][0], json.loads((lab.folder / "wishes.json").read_text())
+    with_ = [scripted()[0]]
+    seen = all_of()
+    shutil.rmtree(lab.folder / lab.ids[0])
+    for name in ("trial.db", "wishes.json", "costs.jsonl"):
+        (lab.folder / name).unlink()
+
+    def never(*_, **__):
+        raise AssertionError("a browser started")
+    monkeypatch.setattr(trial.Browser, "sheets", never)
+    sender, asked = scripted()
+    with_ = [sender, "--no-stills"]
+    blind = all_of()
+    assert ("judge", False) in asked and ("judge", True) not in asked
+    assert form(blind) == form(seen) and "pictures" not in json.dumps(blind)
+    assert not (lab.folder / lab.ids[0] / "sheets").exists() and "checked without pictures" in capsys.readouterr().out
+
+
+def test_a_wish_s_judge_gets_no_picture_either(lab):
+    lab(scripted()[0], "--no-stills")
+    sender, asked = scripted(again=SLOW)
+    lab(sender, "--no-stills", "--only", lab.ids[0], "--text", "Slower.", command="wish")
+    assert asked == [("again", False), ("judge", False)]
+
+
+def test_a_wish_takes_the_sources_that_the_judge_puts_right(lab):
+    def judge(user):
+        ids = re.findall(r"^ *(\d+\.[A-Z]\S*) \| ", user, re.M)
+        return {"verdicts": [{"id": i, "why": "", "right": True} for i in ids], "sources": [{"id": "1.N2", "source": "field"}]}
+    lab(scripted()[0])
+    lab(scripted(again=SLOW, judge=judge)[0], "--only", lab.ids[0], "--text", "Slower.", command="wish")
+    [w] = json.loads((lab.folder / "wishes.json").read_text())
+    before = SLOW["scenes"][0]["scene"]["now"]["steps"]
+    assert before[1]["source"] == "code" and [s["source"] for s in w["again"]["now"]["steps"]] == [
+        "field" if n == 1 else s["source"] for n, s in enumerate(before)]
 
 
 def test_a_wish_is_sent_once_and_shown_beside_the_first_drawing(lab):

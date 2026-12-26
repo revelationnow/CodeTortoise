@@ -3,7 +3,8 @@
 2026-12-25-animated-scenes §8). Picks the changes by rule, asks the model as the product would, and makes one page to judge
 them by. See lab/README.md, "Animated scenes on public changes".
 
-  lab/scene_trial.py pick|dry-run|run|wish|page --out DIR [--config FILE] [--repos DIR] [--only ID] [--limit-usd 15]
+  lab/scene_trial.py pick|dry-run|run|wish|page --out DIR [--config FILE] [--repos DIR] [--only ID] [--limit 15]
+                     [--no-stills] [--texts-from DIR]
 
 Only `run` and `wish` send anything. The key comes from the environment variable that the config names, and is never written
 anywhere. Everything the page is made of stays in DIR, which is no place for commits.
@@ -16,11 +17,15 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
+import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
@@ -38,17 +43,19 @@ import yaml  # noqa: E402
 from codetortoise.board import is_test_path  # noqa: E402
 from codetortoise.config import ConfigError, LlmBudget, StrongLlmConfig, load_config  # noqa: E402
 from codetortoise.cparse import CallSite, FuncDef, ParsedFile, parse_source  # noqa: E402
+from codetortoise.guided.blobs import REPLIES  # noqa: E402
 from codetortoise.guided.facts import ChapterFacts  # noqa: E402
 from codetortoise.guided.model import Batch, BatchCl, Chapter, Snippet  # noqa: E402
 from codetortoise.linediff import edits, lines, matched_opcodes  # noqa: E402
 from codetortoise.llm import chapter_prompt, request_log, scene_prompt  # noqa: E402
 from codetortoise.llm.chapter_words import sentences  # noqa: E402
+from codetortoise.llm.chapters import PURPOSE as CHAPTER  # noqa: E402
 from codetortoise.llm.chapters import write_chapter  # noqa: E402
 from codetortoise.llm.client import LlmClient  # noqa: E402
 from codetortoise.llm.ledger import Ledger, Refused  # noqa: E402
 from codetortoise.llm.replies import Asker  # noqa: E402
 from codetortoise.llm.scene_ideas import files_of, redraw  # noqa: E402
-from codetortoise.llm.scene_judge import checked_ideas, judge  # noqa: E402
+from codetortoise.llm.scene_judge import checked_ideas, judge, with_sources  # noqa: E402
 from codetortoise.llm.tiers import TiersFailed  # noqa: E402
 from codetortoise.scenes.check import rows  # noqa: E402
 from codetortoise.scenes.model import Scene  # noqa: E402
@@ -720,11 +727,30 @@ def send(_: str) -> httpx.BaseTransport:
     return httpx.HTTPTransport(socket_options=alive)
 
 
+def older_texts(folder: Path) -> dict[str, dict[str, dict]]:
+    """The replies to chapter prompts that a folder of earlier runs kept, by change and then by key. Read from a copy: even a
+    reader of the database would write beside it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("trial.db", "trial.db-wal"):
+            if (folder / name).exists():
+                shutil.copy(folder / name, tmp)
+        with contextlib.closing(sqlite3.connect(Path(tmp) / "trial.db")) as db:
+            found = db.execute("SELECT r.title, b.key, b.json FROM blobs b JOIN reviews r ON r.id = b.review_id "
+                               "WHERE substr(b.key, 1, ?) = ?", (len(REPLIES), REPLIES)).fetchall()
+    out: dict[str, dict[str, dict]] = defaultdict(dict)
+    for change, key, text in found:
+        if (reply := json.loads(text)).get("purpose") == CHAPTER:
+            out[change][key] = reply
+    return out
+
+
 class Trial:
-    """What `run` and `wish` share. `sender`: for tests."""
+    """What `run` and `wish` share. `looks`: the judge sees pictures. `texts`: chapter replies of an older folder
+    (`older_texts`), None when none was named. `sender`: for tests."""
 
     def __init__(self, out: Path, model: StrongLlmConfig, cap: int, key: str, limit: float, browser: Browser,
-                 clones: Clones, sender: Sender = send):
+                 clones: Clones, sender: Sender = send, looks: bool = True, texts: dict[str, dict[str, dict]] | None = None):
+        self.looks, self.texts = looks, texts
         self.out, self.model, self.cap, self.key, self.browser, self.clones, self.sender = \
             out, model, cap, key, browser, clones, sender
         self.budget = Budget(out / "costs.jsonl", limit)
@@ -742,8 +768,19 @@ class Trial:
                            max_output_tokens=m.max_output_tokens or 16384, cap=self.cap, transport=metered)
         return Asker(client, _Calls(self.store, metered), self.rids[change], store=self.store), self.rids[change]
 
-    def stills(self, change: str, facts: ChapterFacts, name: str) -> Callable[[list[Scene]], list[bytes]]:
-        """Draws the sheets, and keeps them as the judge sees them."""
+    def take_over(self, change: str, rid: int) -> None:
+        """Puts the older folder's chapter replies where `Asker` looks for them. It uses one only for the very same prompt."""
+        for key, reply in (self.texts or {}).get(change, {}).items():
+            if not self.store.has_blob(rid, key):
+                self.store.put_blob(rid, key, reply)
+
+    def chapter_requests(self, change: str) -> int:
+        return sum(r["change"] == change and r["what"].startswith(f"{CHAPTER} ") for r in list(self.budget.rows.values()))
+
+    def stills(self, change: str, facts: ChapterFacts, name: str) -> Callable[[list[Scene]], list[bytes]] | None:
+        """Draws the sheets, and keeps them as the judge sees them. None when it is to see none."""
+        if not self.looks:
+            return None
         looks = iter(range(1, 100))
 
         def draw(scenes: list[Scene]) -> list[bytes]:
@@ -811,9 +848,16 @@ class Trial:
         result: dict = {"state": "failed", "model": self.model.model, "notes": []}
         try:
             facts = self.facts(change)
-            asker, _ = self.asker(cid)
+            asker, rid = self.asker(cid)
+            self.take_over(cid, rid)
+            before = self.chapter_requests(cid)
             try:
                 chapter, notes = write_chapter(asker, facts)
+                if self.texts is not None:
+                    print(f"{cid}: its chapter text is " + (
+                        "used again" if self.chapter_requests(cid) == before else "written anew: "
+                        + ("the older one doesn't answer today's prompt" if cid in self.texts else "the older folder has none")
+                    ), flush=True)
                 result |= {"chapter": chapter.model_dump(mode="json"), "notes": notes}
                 ideas = checked_ideas(asker, facts, chapter, self.stills(cid, facts, "ideas"))
                 result |= self.ended(asker) | {"best": ideas.best, "none_because": ideas.none_because,
@@ -843,7 +887,8 @@ class Trial:
             if new:
                 sheets = None
                 try:
-                    sheets = self.stills(cid, facts, f"wish{w['number']}")([new])
+                    if draw := self.stills(cid, facts, f"wish{w['number']}"):
+                        sheets = draw([new])
                 except Exception as e:
                     notes.append(f"nobody looked at the pictures ({self.safe(e)}), only at what the scenes say of the code")
                 [v], more = judge(asker, facts, [new], sheets)
@@ -851,7 +896,7 @@ class Trial:
                           *(f"Hard to follow: {x}" for x in v.unclear)]
                 if v.missing:
                     notes.append(f"A second look said nothing of: {'; '.join(v.missing.values())}")
-                w["again"] = new.model_dump(mode="json")
+                w["again"] = with_sources(new, v.sources, files_of(facts)).model_dump(mode="json")
             w |= self.ended(asker)
         except Exception as e:
             w |= {"state": "failed", "notes": [*w.get("notes", []), self.safe(e)]}
@@ -1103,7 +1148,11 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
     ap.add_argument("--config", type=Path, help="a tortoise.yaml with llm.strong; lab/scene-trial.yaml.template")
     ap.add_argument("--repos", type=Path, help="the folder with a clone of each project")
     ap.add_argument("--only", metavar="ID", help="one change of changes.json, a spare too")
-    ap.add_argument("--limit-usd", type=float, help=f"for all runs in this folder together (default {LIMIT_USD:g})")
+    ap.add_argument("--limit", "--limit-usd", dest="limit", type=float, metavar="DOLLARS",
+                    help=f"for all runs in this folder together, instead of the config's limit_usd (default {LIMIT_USD:g})")
+    ap.add_argument("--no-stills", action="store_true", help="run, wish: the scenes are checked without pictures of them")
+    ap.add_argument("--texts-from", type=Path, metavar="DIR",
+                    help="run: an older --out folder, whose chapter texts are used again where the prompt is the same")
     ap.add_argument("--jobs", type=int, choices=range(1, JOBS + 1), default=1, help="changes side by side")
     ap.add_argument("--again", action="store_true", help="run: also what is done; usable replies to unchanged prompts are kept")
     ap.add_argument("--text", help="wish: what to change, in plain words; without it, the wishes with no answer yet are sent")
@@ -1121,9 +1170,18 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
     if not SCRIPT.exists():
         die(f"the player isn't built yet: {BUILD}")
     model, cap, key = model_of(args.config)
-    limit = args.limit_usd if args.limit_usd is not None else float(own.get("limit_usd", LIMIT_USD))
+    limit = args.limit if args.limit is not None else float(own.get("limit_usd", LIMIT_USD))
+    if not (math.isfinite(limit) and limit > 0):           # nothing is ever more than "nan"
+        die(f"{limit:g} is no limit: give an amount in dollars")
+    texts = None
+    if args.texts_from:
+        if not (args.texts_from / "trial.db").exists() or args.texts_from.resolve() == args.out.resolve():
+            die(f"{args.texts_from} is no older folder of this script")
+        texts = older_texts(args.texts_from)
     with alone(args.out), Browser(args.out / "tmp") as browser:
-        trial = Trial(args.out, model, cap, key, limit, browser, clones, sender)
+        trial = Trial(args.out, model, cap, key, limit, browser, clones, sender, not args.no_stills, texts)
+        print(f"The limit is ${limit:.2f} for all runs in this folder; ${trial.budget.spent:.2f} of it is spent"
+              + ("; scenes are checked without pictures" if args.no_stills else ""), flush=True)
         if args.command == "wish":
             wishes(trial, args.only, args.text, args.scene)
         else:
