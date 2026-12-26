@@ -77,7 +77,8 @@ style: a true sentence that simplifies is right. One that misleads a reviewer ab
 Every scene has to keep this rule: {ASKED_FOR} A sentence that breaks it is false. {NO_LINE}
 - "from the field": {FIELD_SAYS}. Check only that it is really about that. Whether it is true out there isn't yours to say: \
 the change's creator is asked. When it tells what this code does, or something that the code below settles, it has the wrong source.
-- "illustration": {CHOSEN}. {COUNTS} Check only that it hides no claim about the code or the world that a reviewer would take as \
+- "illustration": {CHOSEN}. {COUNTS} Count again: a wrong count is false. \
+Check only that it hides no claim about the code or the world that a reviewer would take as \
 known. When it makes one, it has the wrong source.
 "sources": what has the wrong source is first checked as the source it should have asks. If it is false by that, say false, and no \
 more. A step whose claim is true but whose source is wrong: give the right source, and say true in its verdict. The same goes for \
@@ -354,13 +355,13 @@ def _correct(scene: Scene, sources: dict[str, str], files: Files) -> _Corrected:
         was, at.source = at.source, source
         place, settled = _place(new, i), None
         if source == "field" and source != was:
-            ask = f'{place}: its source should be "field", so what it claims has to stand under "confirm"'
+            ask = f'{place}: give it the source "field", and put its claim under "confirm" if no sentence there says it yet'
             if isinstance(at, Value):
-                out.faults.append(f"{ask}, as a sentence.")
+                out.faults.append(f"{ask}.")
                 continue
             if _plain(at.text) not in map(_plain, new.confirm):
                 if len(new.confirm) >= CONFIRM[1]:
-                    out.faults.append(f"{ask}, which has no room: leave out or join others.")
+                    out.faults.append(f"{ask}. There is no room for another: leave out or join some.")
                     continue
                 new.confirm.append(at.text)
         elif (was, source) == ("field", "code") and isinstance(at, Step):
@@ -368,7 +369,8 @@ def _correct(scene: Scene, sources: dict[str, str], files: Files) -> _Corrected:
             said = _plain(at.text)
             k = next((k for k, c in enumerate(new.confirm, 1) if _plain(c) == said and said not in resting), None)
             if k:
-                settled = k, len(new.confirm) > 1
+                act = new.before if i[0] == "B" else new.now     # a value has no sentence of its own, so it may rest on this one
+                settled = k, len(new.confirm) > 1 and not any(v.source == "field" for s in act.steps for v in s.values)
                 if settled[1]:
                     del new.confirm[k - 1]
         if found := problems(new, files):
@@ -469,11 +471,11 @@ class _Outcome:
 
 def _put_right(old: Idea, new: Idea | None) -> bool:
     """Whether there is a new drawing to look at. One that came back as it was isn't: asked twice, a judge may say yes once.
-    Only for code, which refused a scene that nobody judged, may another source be all that had to change."""
+    Another source makes a new drawing only where that may be all that had to change (`Idea.by_source`)."""
     if new is None or new.faults or new.repeats:
         return False
     came = new.forms[0]                                    # whatever a last look put right in it since
-    return drawing(came) not in map(drawing, old.forms) if old.judged else came not in old.forms
+    return came not in old.forms if old.by_source else drawing(came) not in map(drawing, old.forms)
 
 
 def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int, Verdict]) -> None:
@@ -483,9 +485,12 @@ def _mark_repeats(drawn: Sequence[Idea], first: Sequence[Idea], looks: dict[int,
         if not (look := looks.get(old.number)) or not look.wrong:
             continue
         named = {"name", "pitch"} if any(not w.startswith(f"{WHOLE}:") for w in look.wrong) else set()
-        was = [drawing(s, *named) for s in old.forms]
+
+        def shows(scene: Scene, old: Idea = old, named: set[str] = named) -> dict:
+            return scene.model_dump(exclude=named) if old.by_source else drawing(scene, *named)
+        was = [*map(shows, old.forms)]
         for new in drawn:
-            if new.scene and drawing(new.scene, *named) in was:
+            if new.scene and shows(new.scene) in was:
                 new.repeats = "it came back unchanged" if new.number == old.number else \
                     f'it came back as "{old.name}", which was found wrong'
 
@@ -549,13 +554,14 @@ def checked_ideas(asker: Asker, facts: ChapterFacts, chapter: Chapter, stills: S
         found, more = judge(asker, facts, scenes, sheets, missed, limit)
         notes.extend([*blind, *more])
         for i, v in zip(ideas, found, strict=True):
-            i.judged |= v.judged
             to = _correct(i.scene, v.sources, files)
             notes.extend(f'{name}: "{i.name}", {r}' for r in to.refused)
             for k, gone in to.settled:
                 _settle(v, k, gone)
                 if missed and i is sent[i.number]:         # what the first look left out is known by its number too
                     _settle(looks[i.number], k, gone)
+            if missed is None:                             # what comes back is held against the first look alone
+                i.by_source = not v.judged or bool(to.faults) and not v.wrong
             v.wrong += [flat(f, FAULT) for f in to.faults]
             if to.scene != i.scene:
                 i.was.append(i.scene)

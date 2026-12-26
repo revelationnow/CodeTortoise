@@ -301,15 +301,29 @@ def test_a_step_moved_to_the_field_is_put_to_the_creator():
 def test_a_step_moved_to_the_field_without_room_to_ask_goes_back():
     llm = scripted(three(idea("One", ("confirm", FULL))), sourced(("1.N5", "field")), again((0, redone("1st"))), says())
     assert names(checked(llm)) == ["1st"]
-    assert re.search(r"- Now, step 5: its source should be \"field\".*room", sent_back(llm.prompts[2]))
+    assert re.search(r"- Now, step 5: give it the source \"field\".*room", sent_back(llm.prompts[2]))
 
 
 def test_a_value_moved_to_the_field_goes_back():
     llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field")), again((0, redone("1st"))), says())
     assert names(checked(llm)) == ["1st"]
-    assert '- Now, step 2, value "floors traveled": its source should be "field"' in sent_back(llm.prompts[2])
+    assert '- Now, step 2, value "floors traveled": give it the source "field"' in sent_back(llm.prompts[2])
     out = checked(scripted(three(idea("One")), sourced(("1.N2.V2", "field")), LlmUnreachable("down")))
-    assert out.scenes == [] and 'its source should be "field"' in told(out)
+    assert out.scenes == [] and 'give it the source "field"' in told(out)
+
+
+def test_a_source_may_be_all_that_had_to_change_when_the_judge_objects_to_nothing_else():
+    """`confirm` may say already what the value claims."""
+    mended = idea("One", ("now.steps.1.values.1.source", "field"))
+    llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field")), again((0, mended)), says())
+    out = checked(llm, None)
+    assert (out.scenes, out.notes, len(llm.prompts)) == ([Scene.model_validate(mended)], [], 4)
+    assert 'give it the source "field", and put its claim under "confirm" if no sentence there says it yet' in \
+        sent_back(llm.prompts[2])
+    for back, false in ((idea("One"), []), (mended, ["1.B2"])):               # really unchanged; and another objection stands
+        llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field"), false=false), again((0, back)))
+        out = checked(llm)
+        assert (out.scenes, len(llm.prompts)) == ([], 3) and "it came back unchanged" in told(out)
 
 
 FIELD = ("now.steps.4.source", "field")
@@ -334,6 +348,13 @@ def test_a_sentence_that_another_step_rests_on_stays():
     both = idea("One", FIELD, ("now.steps.4.text", WAIT), ("confirm", [WAIT, "Doors open."]))     # Before closes on it too
     [scene] = checked(scripted(three(both), sourced(("1.N5", "code")))).scenes
     assert scene.confirm == [WAIT, "Doors open."]
+
+
+@pytest.mark.parametrize(("act", "left"), [("now", [SAID, WAIT]), ("before", [WAIT])])
+def test_a_sentence_that_a_value_of_the_same_act_may_rest_on_stays(act, left):
+    scene = idea("One", FIELD, ("confirm", [SAID, WAIT]), (f"{act}.steps.1.values.1.source", "field"))
+    for false in ([], ["1.C1"]):
+        assert [s.confirm for s in checked(scripted(three(scene), sourced(("1.N5", "code"), false=false))).scenes] == [left]
 
 
 def test_a_correction_that_code_refuses_is_noted():
@@ -626,6 +647,10 @@ def test_the_judge_knows_the_rules_of_the_one_who_draws():
         assert rule in text and rule in scene_prompt.ASK
     for said in ("early return", "caller", "same situation", "when in doubt, say false"):
         assert said in text
+
+
+def test_the_judge_counts_again():
+    assert f"{scene_prompt.COUNTS} Count again: a wrong count is false." in shown()
 
 
 def test_the_judge_is_asked_for_the_right_source():

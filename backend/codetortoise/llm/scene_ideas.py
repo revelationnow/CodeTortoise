@@ -44,7 +44,8 @@ class Idea:
     earlier: list[str] = field(default_factory=list)       # objections to the drawing before this one
     repeats: str = ""                 # drawn again as a scene that was refused: how to say so
     was: list[Scene] = field(default_factory=list)         # as it came, and after each correction of its sources but the last
-    judged: bool = False              # a second look said something of it, so code had nothing against it
+    # whether another source alone may put it right: code refused it, or the judge objected to nothing but a source
+    by_source: bool = True
 
     @property
     def name(self) -> str:

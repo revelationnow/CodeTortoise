@@ -214,7 +214,10 @@ def test_each_claim_of_a_sentence_is_held_against_its_own_places(facts, text):
     "Nobody calls `uart_send` and some other function is new.", "Nobody calls `uart_send`, which the other function replaced.",
     "Nobody calls `uart_send` when the other flag is set.", "Nobody calls `uart_send`, as other code does the work.",
     "Nobody calls `uart_send` (the other function replaced it).", "Nobody calls `uart_send` — the other function does the work.",
-    "Nobody calls `uart_send` so the other function runs.", "Among other things, nobody calls `uart_send`.",
+    "Nobody calls `uart_send` so the other function runs.",
+    "Nobody calls `uart_send` now that code in other files does the work.",
+    "Nobody calls `uart_send` from the other file.", "Nobody calls `uart_send`, and `tx` is set in other files.",
+    "Among other things, nobody calls `uart_send`.",
     "Nobody calls `uart_send` (the loop copies everything except the tail).",
     "Nobody calls `uart_send`, and nobody reads `tx`, except `main`.",
     # these may be true, but who is left out at the end isn't everyone listed: refusing them is the cheaper fault
@@ -235,6 +238,8 @@ def test_else_other_and_except_limit_only_the_claim_of_their_own_clause(facts, t
     "Besides `logger_write`, `logger_flush`, and `main`, nobody calls `uart_send`.",
     "Nobody else calls `uart_send`, and nobody calls `uart_errors` except `main`.",
     "Nobody calls `uart_send` (except `logger_write` and `logger_flush`).",
+    "`main` reads `errors`; it is never read anywhere else.", "Nobody calls `uart_send` from any other file.",
+    "Nobody reads `errors` in other files.", "Nobody calls it from other places, though `uart_send` is public.",
     "Nobody calls `uart_send`, and nobody reads `errors`, except `logger_write`, `logger_flush` and `main`."])
 def test_a_limit_of_a_claim_s_own_clause_still_counts(facts, text):
     got, why = _say(facts, 1, "now", text)

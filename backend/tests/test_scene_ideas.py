@@ -427,6 +427,10 @@ def test_what_came_of_the_lines_is_no_illustration():
         assert scene_prompt.CODE_SAYS in text and scene_prompt.CHOSEN in text
 
 
+def test_only_the_judge_is_told_to_count_again():
+    assert "Count again" not in ASK + scene_prompt.AGAIN
+
+
 def test_a_count_of_the_picture_and_a_step_without_a_line_have_a_rule():
     assert scene_prompt.COUNTS == ('A value that only keeps count of what the picture shows, and has no name in the code, is '
                                    '"illustration".')
