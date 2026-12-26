@@ -424,13 +424,18 @@ def facts_of(git: Git, c: Commit) -> ChapterFacts:
                         texts={f.path: (f.rows["before"], f.rows["after"]) for f in files})
 
 
+_COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*")|//[^\n]*|/\*.*?\*/', re.S)
+
+
 def _called(files: list[_File], f: _File, caller: FuncDef, call: CallSite) -> tuple[_File, FuncDef] | None:
     """The function of these files, as they are now, that a call means. None when that isn't sure: a neighbour that is missing
     does less harm than a false one, which the model is given as a fact."""
     rows, name = f.rows["after"], re.escape(call.callee)
     before: list[str] = []
-    for row in rows[call.line - 1:call.line + 4]:          # the name may stand some lines below the start of the call
-        before = [row[:m.start()].rstrip() for m in re.finditer(rf"(?<!\w){name}\s*(?:<[^;()]*>\s*)?(?:\(|$)", row)]
+    for n, row in enumerate(rows[call.line - 1:call.line + 4], call.line):         # the name may stand below the call's start,
+        above = "".join(f"{r}\n" for r in rows[caller.start_line - 1:n - 1])       # and what it is called on, above the name
+        before = [_COMMENT.sub(lambda c: c[1] or " ", above + row[:m.start()]).rstrip()
+                  for m in re.finditer(rf"(?<!\w){name}\s*(?:<[^;()]*>\s*)?(?:\(|$)", row)]
         if before:
             break
     body = "\n".join(rows[caller.start_line - 1:caller.end_line])
@@ -442,8 +447,11 @@ def _called(files: list[_File], f: _File, caller: FuncDef, call: CallSite) -> tu
     found = []
     for text in before:                                    # of each call by this name on the line
         inside = [_scope(caller.qualname)]
-        if m := re.search(r"([\w:]*)::$", text):
-            fits = [(g, d) for g, d in all_ if _scope(d.qualname) == m[1] or m[1] and _scope(d.qualname).endswith(f"::{m[1]}")]
+        if re.search(r">\s*::$", text):                    # of a template
+            return None
+        if m := re.search(r"((?:\w+\s*::\s*)*\w+)?\s*::$", text):
+            of = re.sub(r"\s", "", m[1] or "")
+            fits = [(g, d) for g, d in all_ if _scope(d.qualname) == of or of and _scope(d.qualname).endswith(f"::{of}")]
         elif re.search(r"(?:\.|->)$", text) and not re.search(r"\bthis\s*->$", text):
             return None                                    # on an object, whose class only a compiler knows
         else:
@@ -1000,7 +1008,7 @@ def item(out: Path, change: dict, wished: list[dict], mark: str = "") -> dict:
         none = "None of the scenes held up when they were checked." if left else "No scene came back."
     redrawn = [w for w in wished if w["state"] != "new"]
     # an answer belongs to what was judged: another text or drawing asks for another
-    judged = json.dumps([told, none, result.get("scenes"), [w.get("again") for w in redrawn]], sort_keys=True)
+    judged = json.dumps([told, none, result.get("scenes"), [w["again"] for w in redrawn if w.get("again")]], sort_keys=True)
     return base | {
         "shown": hashlib.sha256(judged.encode("utf-8", "replace")).hexdigest()[:12],
         "heading": about["subject"], "message": unwrapped(about["body"]), "told": told, "status": status(result), "none": none,

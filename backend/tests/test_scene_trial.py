@@ -218,6 +218,17 @@ def test_a_call_on_another_object_makes_no_neighbour(repo):
         "Free, is called by Log::Recover"]
 
 
+@pytest.mark.parametrize("call, own", [
+    ("x->\n      Own();", False), ("x.  // the other\n      Own();", False), ("x-> /* the\n other */\n\n  Own();", False),
+    ('at("http://x")->Own();', False), ("Set<int>::Own();", False), ("Set ::Own();", False),
+    ("this->\n      Own();", True), ("Log ::Own();", True), ("x = 1;  // x->\n  Own();", True)])
+def test_what_a_call_is_on_may_stand_on_the_line_before(repo, call, own):
+    def code(n):
+        return (f"int Log::Go() {{\n  {call}\n  return {n};\n}}\n\n"
+                "int Log::Own() {\n  return 2;\n}\n\nint Own() {\n  return 3;\n}\n")
+    assert neighbours(repo, code(1), code(2)) == ["Log::Own, is called by Log::Go"] * own
+
+
 def test_a_name_with_several_owners_makes_no_neighbour(repo):
     def code(n):
         return (f"int New::Go() {{\n  Reset();\n  Old::Go();\n  Twice();\n  return {n};\n}}\n\n"
@@ -577,6 +588,14 @@ def test_an_answer_belongs_to_the_scenes_that_were_shown(lab):
     lab(scripted(again=SLOW)[0], "--only", lab.ids[0], "--text", "Slower.", command="wish")
     now = [i["shown"] for i in lab.data()["items"]]
     assert now[0] != first[0] and now[1] == first[1]
+
+
+def test_a_wish_without_a_drawing_leaves_the_answer(lab):
+    lab(scripted()[0])
+    first = lab.data()["items"][0]["shown"]
+    lab(scripted(again=BAD["timeout"])[0], "--only", lab.ids[0], "--text", "Slower.", command="wish")
+    item = lab.data()["items"][0]
+    assert item["wishes"][0]["again"] is None and item["shown"] == first
 
 
 def test_a_spare_that_took_a_place_is_marked():
