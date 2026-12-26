@@ -1,32 +1,51 @@
 /** How much room words take on a scene's stage, and where they break. Layouts are worked out without a browser, so a
- * width here is an estimate for the widest of the usual system fonts: words may take less room, not more. */
+ * width here is reckoned from the letters of common system fonts; the page squeezes a line that its own font makes wider.
+ * backend scenes/check.py reckons with the same table (a test compares the two), to refuse words that must be torn. */
 
 /** Words broken into lines, in pixels of the 400 wide stage. `torn`: a word was broken where it has no joint. */
 export interface Fit { lines: string[]; size: number; w: number; h: number; torn: boolean }
 
 export const LINE = 1.2;                       // the height of a line, of its letters' size
+export const SMALLEST = 10;
 
-const WIDTHS: [string, number][] = [[" ijl.,:;'|!`′″", 0.37], ["ftrI()[]{}/\\-", 0.47], ["mw", 0.98], ["MW@%", 1.08]];
+const WIDTHS: [string, number][] = [
+  [" ijl.,:;'!`′", 0.28],
+  ["fI()[]-", 0.36],
+  ["rt/|{}\"″", 0.42],
+  ["cszkvxyJ_*", 0.53],
+  ["aeFL?$+=<>^~0123456789", 0.57],
+  ["bdghnopqu#", 0.62],
+  ["ABEKPRSTVXYZ", 0.68],
+  ["wCDGHNOQU&", 0.79],
+  ["mMW%", 0.94],
+];
 const EM = new Map(WIDTHS.flatMap(([letters, em]) => [...letters].map((c) => [c, em] as const)));
 
 function em(letter: string): number {
   const known = EM.get(letter), code = letter.codePointAt(0)!;
   if (known) return known;
-  if (code >= 0x1f000) return 1.4;              // pictures
-  if (code >= 0x1100) return 1.02;              // letters as wide as they are high
-  return /[\p{Lu}]|[^\x20-\x7f]/u.test(letter) ? 0.82 : 0.65;
+  return code >= 0x1f000 ? 1.4 : code >= 0x1100 ? 1.02 : 0.8;      // pictures; letters as wide as they are high; the rest
 }
 
 const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** What a reader takes for one letter each, whatever it is made of. */
 const letters = (text: string) => [...segments.segment(text)].map((s) => s.segment);
 
-const wide = (text: string, size: number, bold: boolean) => letters(text).reduce((sum, c) => sum + em(c), 0) * size * (bold ? 1.1 : 1);
+export const reckon = (text: string, size: number, bold: boolean) => letters(text).reduce((sum, c) => sum + em(c), 0) * size * (bold ? 1.1 : 1);
+
+const EAST = "[\\u2e80-\\u9fff\\uac00-\\ud7a3\\uff00-\\uffef\\u{20000}-\\u{3ffff}]";       // scripts written without spaces
+const JOINT = new RegExp(`(?<=[/_\\-.,:(=])(?![/_\\-.,:(=])|(?<=[a-z0-9])(?=[A-Z])|(?<=${EAST})|(?=${EAST})`, "u");
+/** What a word can be broken into without tearing it: refs/heads/topic, tx_give_up, giveUp. */
+const pieces = (word: string): string[] => word.split(JOINT);
+
+/** How wide the words must be at least for none of them to be torn, in the smallest letters. */
+export const whole = (text: string, bold = false): number =>
+  Math.max(0, ...text.split(/\s+/).filter(Boolean).flatMap(pieces).map((p) => reckon(p, SMALLEST, bold)));
 
 function wrap(text: string, max: number, size: number, bold: boolean): Omit<Fit, "size" | "h"> {
   const lines: string[] = [];
   let line = "", torn = false;
-  const fits = (s: string) => wide(s, size, bold) <= max;
+  const fits = (s: string) => reckon(s, size, bold) <= max + 1e-6;
   const add = (piece: string, gap: string) => {
     if (fits(line + gap + piece)) { line += gap + piece; return true; }
     return false;
@@ -34,8 +53,7 @@ function wrap(text: string, max: number, size: number, bold: boolean): Omit<Fit,
   for (const word of text.split(/\s+/).filter(Boolean)) {
     let gap = line ? " " : "";
     if (add(word, gap)) continue;
-    // a path or a name breaks after a joint before it is torn: refs/heads/topic, tx_give_up
-    for (const piece of fits(word) ? [word] : word.match(/[^/_\-.,:]*[/_\-.,:]*/g)!.filter(Boolean)) {
+    for (const piece of fits(word) ? [word] : pieces(word)) {
       if (add(piece, gap)) { gap = ""; continue; }
       if (line) lines.push(line);
       line = gap = "";
@@ -45,11 +63,11 @@ function wrap(text: string, max: number, size: number, bold: boolean): Omit<Fit,
     }
   }
   if (line) lines.push(line);
-  return { lines, torn, w: Math.max(0, ...lines.map((l) => wide(l, size, bold))) };
+  return { lines, torn, w: Math.max(0, ...lines.map((l) => reckon(l, size, bold))) };
 }
 
-/** The words within `max`, in the largest of the sizes that tears none of them. */
-export function fit(text: string, max: number, { bold = false, sizes = [13, 11] } = {}): Fit {
+/** The words within `max`, in the largest letters that tear none of them. */
+export function fit(text: string, max: number, { bold = false, sizes = [13, 11, SMALLEST] } = {}): Fit {
   let out: Fit | undefined;
   for (const size of sizes) {
     const wrapped = wrap(text, max, size, bold);

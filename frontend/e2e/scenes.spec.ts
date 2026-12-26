@@ -1,10 +1,10 @@
 // @ts-expect-error: nothing here has types for node
 import { execFileSync } from "node:child_process";
 // @ts-expect-error: nothing here has types for node
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { rowsOf, type Sample, SAMPLES } from "../src/scenes/samples";
-import type { Row, Scene, Thing } from "../src/scenes/scene";
+import { length, type Row, running, type Scene, type Thing } from "../src/scenes/scene";
 import { sideways, test } from "./helpers";
 
 /** The page of animated scenes by itself (spec 2026-12-25-animated-scenes §6): no server, only a file with its data. */
@@ -39,13 +39,13 @@ const player = (page: Page, sample: string) => page.locator("article").nth(SAMPL
 const press = (p: Locator, name: string) => p.getByRole("button", { name, exact: true }).click();
 /** Goes to a moment as a finger on the slider does. */
 const seek = (p: Locator, t: number) => p.getByRole("slider").fill(String(t));
-const lit = (p: Locator) => p.locator(".line.on code").allTextContents();
-const hot = (p: Locator) => p.locator(".stage .hot").evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.id).sort());
+const lit = (p: Locator) => p.locator(".sc-line.sc-on code").allTextContents();
+const hot = (p: Locator) => p.locator(".sc-stage .sc-hot").evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.id).sort());
 const value = async (p: Locator, name: string) => (await p.getByRole("row", { name }).getByRole("cell").first().textContent())!;
 
 /** Words that stick out of their box, their area or the stage, as this browser draws them. A line's box is a little higher
  * than its letters, so up and down two units of the stage are let through. */
-const sticking = (page: Page) => page.locator(".stage").evaluateAll((stages) => stages.flatMap((stage) => {
+const sticking = (page: Page) => page.locator(".sc-stage").evaluateAll((stages) => stages.flatMap((stage) => {
   const out: string[] = [], all = stage.getBoundingClientRect(), high = (2 * all.width) / 400;
   for (const text of stage.querySelectorAll("text")) {
     const box = text.parentElement!.querySelector("rect"), a = text.getBoundingClientRect(), b = box && +box.getAttribute("width")! ? box.getBoundingClientRect() : all;
@@ -54,18 +54,30 @@ const sticking = (page: Page) => page.locator(".stage").evaluateAll((stages) => 
   return out;
 }));
 
+/** Every svg must be as high for its width as its viewBox says: no rule of the app's own may reach it. */
+const outOfShape = (page: Page) => page.locator(".sc-stage").evaluateAll((all) => all.flatMap((svg) => {
+  const { width, height } = svg.getBoundingClientRect(), view = (svg as SVGSVGElement).viewBox.baseVal;
+  return Math.abs(height / width - view.height / view.width) < 0.02 ? [] : [`${width} x ${height}, not ${view.width} x ${view.height}`];
+}));
+
 for (const width of WIDTHS) test.describe(`${width} px wide`, () => {
   test.use({ viewport: { width, height: 900 } });
 
   test("the six samples are there, still, and nothing is too wide", async ({ page }, info) => {
     await show(page, info, samples());
     await expect(page).toHaveTitle("Six samples");
-    await expect(page.locator(".player .stage")).toHaveCount(6);
+    await expect(page.locator(".sc-player .sc-stage")).toHaveCount(6);
     await page.waitForTimeout(300);
     for (const slider of await page.getByRole("slider").all()) await expect(slider).toHaveValue("0");
     expect(await sideways(page)).toBeLessThanOrEqual(0);
+    expect(await outOfShape(page)).toEqual([]);
     for (const p of await page.locator("article").all()) { await press(p, "Side by side"); await press(p, "Both"); await press(p, "Pause"); }
     expect(await sideways(page)).toBeLessThanOrEqual(0);
+    expect(await outOfShape(page)).toEqual([]);
+    for (let i = 0; i < SAMPLES.length; i++) {
+      await page.evaluate((n) => window.sceneStill(n, 0, "now", 0), i);
+      expect(await outOfShape(page), SAMPLES[i]).toEqual([]);
+    }
   });
 
   test("play, pause, steps, seek, speed and version", async ({ page }, info) => {
@@ -78,11 +90,11 @@ for (const width of WIDTHS) test.describe(`${width} px wide`, () => {
     await page.waitForTimeout(200);
     expect(await at()).toBe(stopped);
     await press(p, "Next step");
-    expect(await at()).toBeCloseTo(2.6);
-    await expect(p.locator(".told")).toContainText("Step 2 of 5. From the code");
+    expect(await at()).toBeCloseTo(2.8);
+    await expect(p.locator(".sc-told")).toContainText("Step 2 of 5. From the code");
     await press(p, "Next step");
     await press(p, "Back a step");
-    expect(await at()).toBeCloseTo(2.6);
+    expect(await at()).toBeCloseTo(2.8);
     await press(p, "Speed: normal");
     await expect(p.getByRole("button", { name: "Speed: half" })).toBeVisible();
     // Before plays on into Now
@@ -97,7 +109,7 @@ for (const width of WIDTHS) test.describe(`${width} px wide`, () => {
     await press(p, "Play again");
     await expect.poll(at).toBeLessThan(5);
     await press(p, "Both");
-    await expect(p.locator(".stage")).toHaveCount(2);
+    await expect(p.locator(".sc-stage")).toHaveCount(2);
   });
 
   // [act, moment, lit lines, yellow things, a value and what it says with its source]
@@ -130,15 +142,15 @@ for (const width of WIDTHS) test.describe(`${width} px wide`, () => {
     await show(page, info, samples());
     const p = player(page, "radio-lanes");
     await seek(p, 1.5);
-    await expect(p.locator(".line.on b")).toHaveText("A, B");
-    await expect(p.locator("td.fresh")).toHaveText("A and B at onceFrom the field");
+    await expect(p.locator(".sc-line.sc-on b")).toHaveText("A, B");
+    await expect(p.locator("td.sc-fresh")).toHaveText("A and B at onceFrom the field");
     await seek(p, 2.55);
-    await expect(p.locator("td.fresh")).toHaveCount(0);
+    await expect(p.locator("td.sc-fresh")).toHaveCount(0);
   });
 
   test("a line goes to its moment, in the other act too", async ({ page }, info) => {
     await show(page, info, samples());
-    const p = player(page, "rebase-graph"), line = (code: string) => p.locator(".line", { hasText: code });
+    const p = player(page, "rebase-graph"), line = (code: string) => p.locator(".sc-line", { hasText: code });
     await line("branch_set(b, id);").click();
     expect(await lit(p)).toEqual(["    branch_set(b, id);"]);
     expect(await hot(p)).toEqual(["topic"]);
@@ -149,7 +161,7 @@ for (const width of WIDTHS) test.describe(`${width} px wide`, () => {
     await expect(p.getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true");
     expect(await lit(p)).toEqual(["branch_set(b, tip);"]);
     await press(p, "Side by side");
-    await p.locator(".split > .line:nth-child(odd)", { hasText: "id = copy_commit" }).click();
+    await p.locator(".sc-split > .sc-line:nth-child(odd)", { hasText: "id = copy_commit" }).click();
     await expect(p.getByRole("button", { name: "Before", exact: true })).toHaveAttribute("aria-pressed", "true");
     expect(await lit(p)).toEqual(["    id = copy_commit(c[i], tip);"]);
   });
@@ -178,13 +190,13 @@ test("Side by side is kept after a reload", async ({ page }, info) => {
   await press(page.locator("article"), "Side by side");
   await page.reload();
   await expect(page.getByRole("button", { name: "Side by side" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".lines.split")).toBeVisible();
+  await expect(page.locator(".sc-lines.sc-split")).toBeVisible();
 });
 
 test("a scene without Before shows no Before or Both", async ({ page }, info) => {
   const d = drawing(read("rebase-graph"));
   await show(page, info, [{ ...d, scene: { ...d.scene, before: null }, rows: d.rows.filter((r) => r.new).map((r) => ({ ...r, old: null })) }]);
-  await expect(page.locator(".side-name").first()).toHaveText("Now");
+  await expect(page.locator(".sc-side-name").first()).toHaveText("Now");
   for (const name of ["Before", "Both"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await press(page.locator("article"), "Play");
   await expect.poll(async () => Number(await page.getByRole("slider").inputValue())).toBeGreaterThan(0.1);
@@ -200,9 +212,9 @@ test("markup in code, labels and sentences is shown as text", async ({ page }, i
   d.notes.push(bad);
   await show(page, info, [d], { title: bad });
   await expect(page.locator("h1")).toHaveText(bad);
-  await expect(page.locator(".told")).toContainText(bad);
-  await expect(page.locator(".line code").first()).toHaveText(bad);
-  await expect(page.locator('.stage [data-id="main"]')).toHaveText("<script>");
+  await expect(page.locator(".sc-told")).toContainText(bad);
+  await expect(page.locator(".sc-line code").first()).toHaveText(bad);
+  await expect(page.locator('.sc-stage [data-id="main"]')).toHaveText("<script>");
   await expect(page.locator("img")).toHaveCount(0);
   expect(await page.evaluate(() => "hacked" in window)).toBe(false);
 });
@@ -210,13 +222,52 @@ test("markup in code, labels and sentences is shown as text", async ({ page }, i
 test("small previews play by themselves, and opening one shows it in full", async ({ page }, info) => {
   const scenes = SAMPLES.slice(0, 3).map((n, i) => drawing(read(n), i === 1));
   await show(page, info, scenes, { together: true });
-  await expect(page.locator(".open > h3").first()).toHaveText(scenes[1].scene.name);          // the marked one
-  const preview = page.locator(".scene.small").first();
+  await expect(page.locator(".sc-open > h3").first()).toHaveText(scenes[1].scene.name);          // the marked one
+  const preview = page.locator(".sc-scene.sc-small").first();
   await preview.scrollIntoViewIfNeeded();
   const was = await preview.locator("svg").innerHTML();
   await expect.poll(() => preview.locator("svg").innerHTML(), { timeout: 10_000 }).not.toBe(was);
   await page.getByRole("button", { name: `Open ${scenes[0].scene.name}` }).click();
-  await expect(page.locator(".open > h3").first()).toHaveText(scenes[0].scene.name);
+  await expect(page.locator(".sc-open > h3").first()).toHaveText(scenes[0].scene.name);
+});
+
+test("opening a scene brings it into sight and gives it the focus", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await show(page, info, SAMPLES.slice(0, 3).map((n, i) => drawing(read(n), i === 0)), { together: true });
+  const name = read(SAMPLES[2]).scene.name, open = page.getByRole("button", { name: `Open ${name}` });
+  await open.scrollIntoViewIfNeeded();
+  await open.click();
+  const heading = page.locator(".sc-open > h3").first();
+  await expect(heading).toHaveText(name);
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  await expect.poll(async () => Math.round((await heading.boundingBox())!.y)).toBeLessThan(60);
+});
+
+test("a preview that isn't playing shows how an act ends", async ({ page }, info) => {
+  await show(page, info, SAMPLES.map((n, i) => drawing(read(n), i === 0)), { together: true });
+  await page.setViewportSize({ width: 390, height: 300 });            // the previews are out of sight
+  const busy = page.locator(".sc-others > *").last();
+  expect((await busy.boundingBox())!.y).toBeGreaterThan(300);
+  const shown = await busy.locator("svg [data-id]").evaluateAll((all) => all.filter((e) => e.getAttribute("opacity") !== "0").length);
+  expect(shown).toBeGreaterThan(20);
+});
+
+test("Next step and Back a step stop where the thing of the lit line can be seen", async ({ page }, info) => {
+  await show(page, info, samples());
+  for (const name of SAMPLES) {
+    const p = player(page, name), slider = p.getByRole("slider");
+    const { before, now } = read(name).scene;
+    const seen = async () => {
+      const t = Number(await slider.inputValue()), act = t < length(before!) ? before! : now;
+      const things = [...running(act, act === before ? t : t - length(before!))].flatMap((r) => (r.line !== null && r.thing ? [r.thing] : []));
+      for (const id of things) expect(await hot(p), `${name}, ${t}`).toContain(id);
+    };
+    const stops: string[] = [];
+    for (let i = 0; i < 9; i++) { await press(p, "Next step"); await seen(); stops.push(await slider.inputValue()); }
+    for (const stop of [...new Set(stops)].slice(0, -1).reverse())        // the last is the end
+      { await press(p, "Back a step"); await seen(); expect(await slider.inputValue(), name).toBe(stop); }
+  }
 });
 
 test("it can be used by keyboard, with the focus in sight", async ({ page }, info) => {
@@ -227,17 +278,17 @@ test("it can be used by keyboard, with the focus in sight", async ({ page }, inf
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".told")).toContainText("Step 2 of 5");
+  await expect(page.locator(".sc-told")).toContainText("Step 2 of 5");
   await page.keyboard.press("Tab");
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("slider")).toHaveValue("2.85");
-  await page.locator(".line", { hasText: "tip = id;" }).focus();
+  await expect(page.getByRole("slider")).toHaveValue("3.05");
+  await page.locator(".sc-line", { hasText: "tip = id;" }).focus();
   await page.keyboard.press("Enter");
   expect(await lit(page.locator("article"))).toEqual(["    tip = id;"]);
   await page.getByText("All steps as a list").focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator(".as-list li")).toHaveCount(10);
-  await expect(page.locator(".as-list li").nth(1)).toHaveText("Rebase copies X onto main, then moves the label straight away. From the code");
+  await expect(page.locator(".sc-as-list li")).toHaveCount(10);
+  await expect(page.locator(".sc-as-list li").nth(1)).toHaveText("Rebase copies X onto main, then moves the label straight away. From the code");
 });
 
 test("a still shows the end of a step, before the next one's first moves", async ({ page }, info) => {
@@ -246,20 +297,31 @@ test("a still shows the end of a step, before the next one's first moves", async
   await expect(page.locator("svg")).toHaveCount(1);
   await expect(page.locator('[data-id="names"]')).toHaveText("points to Y′");
   await expect(page.locator('[data-id="cut"]')).toHaveAttribute("opacity", "1");
-  expect((await page.locator(".still").boundingBox())!.width).toBe(800);
+  expect((await page.locator(".sc-still").boundingBox())!.width).toBe(800);
   expect(await page.evaluate(() => { try { window.sceneStill(0, 0, "now", 9); return ""; } catch (e) { return String(e); } })).toContain("no step 9");
 });
 
 test.describe("with reduced motion", () => {
   test.use({ contextOptions: { reducedMotion: "reduce" } });
 
+  test("opening a scene does not scroll smoothly", async ({ page }, info) => {
+    await page.addInitScript(() => {
+      const scroll = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (o) { (window as unknown as { how: unknown }).how = o; scroll.call(this, o); };
+    });
+    await show(page, info, SAMPLES.slice(0, 2).map((n, i) => drawing(read(n), i === 0)), { together: true });
+    await page.getByRole("button", { name: /^Open / }).click();
+    await expect(page.locator(".sc-open > h3").first()).toBeFocused();
+    expect(await page.evaluate(() => (window as unknown as { how: ScrollIntoViewOptions }).how.behavior)).toBe("auto");
+  });
+
   test("it goes from the end of one step to that of the next, and previews stand still", async ({ page }, info) => {
     await show(page, info, SAMPLES.slice(0, 3).map((n, i) => drawing(read(n), i === 0)), { together: true });
-    const previews = () => page.locator(".scene.small svg").evaluateAll((all) => all.map((e) => e.innerHTML)), still = await previews();
-    const p = page.locator(".open"), moved = () => p.locator('[data-id="topic"] rect').getAttribute("x");
+    const previews = () => page.locator(".sc-scene.sc-small svg").evaluateAll((all) => all.map((e) => e.innerHTML)), still = await previews();
+    const p = page.locator(".sc-open"), moved = () => p.locator('[data-id="topic"] rect').getAttribute("x");
     const first = await moved();
     await press(p, "Next step");
-    await expect(p.locator(".told")).toContainText("Step 2 of 5");
+    await expect(p.locator(".sc-told")).toContainText("Step 2 of 5");
     const second = await moved();
     expect(second).not.toBe(first);                                    // it is there already
     expect(await lit(p)).toEqual(["for (i = 0; i < n; i++) {"]);          // what runs as the step ends
@@ -277,7 +339,15 @@ test.describe("with reduced motion", () => {
   });
 });
 
-test("the ordinary pages know nothing of it", () => {
-  const files = ["../index.html", "../src/main.tsx", "../src/App.tsx", "../vite.config.ts"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8"));
-  expect(files.join("")).not.toMatch(/scenes/);
+test("the ordinary build has no scenes page", ({}, info) => {
+  const out = info.outputPath("ordinary");
+  execFileSync("npx", ["vite", "build", "--outDir", out], { stdio: "pipe" });
+  const files = (readdirSync(out, { recursive: true }) as string[]).filter((f) => /\.(js|css|html)$/.test(f));
+  expect(files.length).toBeGreaterThan(2);
+  // names that the page of scenes keeps when it is built, as its own build shows
+  const own = readFileSync(new URL("../dist-scenes/scenes.js", import.meta.url), "utf8");
+  for (const word of ["sceneStill", "sc-stage"]) {
+    expect(own).toContain(word);
+    expect(files.filter((f) => readFileSync(`${out}/${f}`, "utf8").includes(word)), word).toEqual([]);
+  }
 });

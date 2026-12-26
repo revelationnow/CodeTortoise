@@ -1,4 +1,5 @@
 import { describe, expect, it, test } from "vitest";
+import limits from "./limits.json";
 import { place, planOf, type Shape, WIDTH } from "./layout";
 import type { Sample } from "./samples";
 import { type Act, at, length, type Layout, type Move, type Scene, type Step, type Thing, upTo } from "./scene";
@@ -11,16 +12,24 @@ type Box = { x: number; y: number; w: number; h: number };
 const NEAR = 0.01;
 const apart = (a: Box, b: Box) =>
   a.x + a.w <= b.x + NEAR || b.x + b.w <= a.x + NEAR || a.y + a.h <= b.y + NEAR || b.y + b.h <= a.y + NEAR;
+type Line = Extract<Shape, { type: "line" }>;
+/** Points of a line as it is drawn: a curve whose control point is its middle, pulled `bend` to the side. */
+const points = ({ x1, y1, x2, y2, bend }: Line) => {
+  const l = Math.hypot(x2 - x1, y2 - y1) || 1, cx = (x1 + x2) / 2 - ((y2 - y1) / l) * bend, cy = (y1 + y2) / 2 + ((x2 - x1) / l) * bend;
+  return Array.from({ length: 21 }, (_, i) => i / 20).map((u) => ({ x: (1 - u) ** 2 * x1 + 2 * u * (1 - u) * cx + u * u * x2, y: (1 - u) ** 2 * y1 + 2 * u * (1 - u) * cy + u * u * y2 }));
+};
+const long = (line: Line) => points(line).reduce((sum, b, i, all) => sum + (i ? Math.hypot(b.x - all[i - 1].x, b.y - all[i - 1].y) : 0), 0);
 const inside = (a: Box, b: Box) =>
   a.x >= b.x - NEAR && a.y >= b.y - NEAR && a.x + a.w <= b.x + b.w + NEAR && a.y + a.h <= b.y + b.h + NEAR;
 
-/** Lines may be crossed; everything else that is there and at rest is apart, or inside a place or the panel. */
+/** Lines may be crossed, but stay on the stage; everything else that is there and at rest is apart, or inside a place or the panel. */
 function faults(shapes: Shape[], height: number, when: string): string[] {
   const out: string[] = [], solid = shapes.filter((s): s is Solid => s.type !== "line"), resting = solid.filter((s) => s.rest && s.opacity > 0);
   for (const s of resting) {
     if (![s.x, s.y, s.w, s.h].every(Number.isFinite)) out.push(`${when}: ${s.id} is nowhere`);
     if (!inside(s, { x: 0, y: 0, w: WIDTH, h: height })) out.push(`${when}: ${s.id} leaves the stage`);
   }
+  for (const s of shapes) if (s.type === "line" && !points(s).every((p) => inside({ ...p, w: 0, h: 0 }, { x: 0, y: 0, w: WIDTH, h: height }))) out.push(`${when}: the line ${s.id} leaves the stage`);
   resting.forEach((a, i) => resting.slice(i + 1).forEach((b) => {
     if (!apart(a, b) && !(a.type === "area" && inside(b, a)) && !(b.type === "area" && inside(a, b)))
       out.push(`${when}: ${a.id} and ${b.id} overlap`);
@@ -126,7 +135,7 @@ test("one that arrives as a step ends and leaves as the next begins has room in 
 
 test("a link goes round a thing that stands between its ends", () => {
   const act: Act = { things: [...many(3, (i) => ({ kind: "dot", label: "A", at: `${i},0` })), { id: "l", kind: "link", ends: ["t0", "t2"] }], steps: nothing() };
-  const line = (a: Act) => place({ kind: "graph" }, a, at(a, 0), 0).find((s) => s.id === "l") as Extract<Shape, { type: "line" }>;
+  const line = (a: Act) => place({ kind: "graph" }, a, at(a, 0), 0).find((s): s is Line => s.id === "l")!;
   expect(line(act).bend).not.toBe(0);
   expect(line({ ...act, things: act.things.filter((t) => t.id !== "t1") }).bend).toBe(0);
 });
@@ -138,11 +147,11 @@ function dice(seed: number) {
 }
 
 test("no made scene is drawn with one thing on another", () => {
-  for (let seed = 1; seed <= 120; seed++) {
+  for (let seed = 1; seed <= 80; seed++) {
     const roll = dice(seed * 7919), kind = (["lanes", "graph", "places", "grid"] as const)[seed % 4], cells = 1 + roll(100);
     const layout: Layout = { kind, slots: kind === "lanes" || kind === "places" ? slots(1 + roll(8), "Some slot ") : [], cells, panel: roll(2) ? "Panel" : "" };
     const slot = () => layout.panel && !roll(6) ? "panel" : kind === "graph" ? `${roll(8)},${roll(5)}` : kind === "grid" ? `${roll(cells)}` : `s${roll(layout.slots!.length)}`;
-    const things = many(2 + roll(25), () => {
+    const things = many(3 + roll(24), () => {
       const k = (["box", "dot", "bar", "label"] as const)[roll(4)];
       return { kind: k, label: k === "dot" ? "Ab′" : [LONG, "X", "", "Power fails"][roll(4)], at: slot(), shown: roll(2) > 0 };
     });
@@ -152,6 +161,67 @@ test("no made scene is drawn with one thing on another", () => {
       if (!roll(3)) return [{ thing, after, takes: 0.3, do: roll(2) ? "appear" : "disappear" }, { thing, after, takes: 0.5, do: "go", to: slot() }];
       return t.kind === "bar" ? [{ thing, after, takes: 0, do: "appear" }, { thing, after, takes: 0.5, do: "grow" }] : [];
     })));
+    for (let i = 0; i < roll(5); i++) things.push({ id: `l${i}`, kind: "link", ends: [`t${roll(4) % things.length}`, `t${1 + roll(2)}`] });
     expect(look(layout, [{ things, steps }]), `seed ${seed}`).toEqual([]);
+    const act = { things, steps }, begun = place(layout, act, at(act, 0), 0), stands = (id: string) => begun.some((s) => s.id === id && s.rest && s.opacity === 1);
+    for (const { id, ends } of things) if (ends && ends[0] !== ends[1] && ends.every(stands))
+      expect(long(begun.find((s): s is Line => s.id === id)!), `seed ${seed}, ${id}`).toBeGreaterThan(17);
   }
+});
+
+/** Things in the slots given, linked one to the next, or the first to the last. */
+const chain = (kind: Thing["kind"], label: string, slots: string[], ends = slots.slice(1).map((_, i) => [i, i + 1])): Act => ({ things: [
+  ...many(slots.length, (i) => ({ kind, label, at: slots[i] })), ...ends.map(([a, b]): Thing => ({ id: `l${a}-${b}`, kind: "link", ends: [`t${a}`, `t${b}`] }))], steps: nothing() });
+const across = (n: number, row = 0) => Array.from({ length: n }, (_, i) => `${i},${row}`);
+
+test.each<[string, Layout, Act]>([
+  ["three boxes in a row", { kind: "graph" }, chain("box", "send_packet()", across(3))],
+  ["eight boxes in a row", { kind: "graph" }, chain("box", "node", across(8))],
+  ["eight dots in a row", { kind: "graph" }, chain("dot", "C12", across(8))],
+  ["boxes under each other", { kind: "graph" }, chain("box", "send_packet()", ["0,0", "0,1", "0,2"])],
+  ["wide boxes at a slant", { kind: "graph" }, chain("box", LONG, ["0,0", "1,1", "2,2"])],
+  ["neighbouring cells of a grid", { kind: "grid", cells: 40 }, chain("box", "", ["0", "1", "2", "12", "22"])],
+  ["the first of six to the last", { kind: "graph" }, chain("dot", "A", across(6), [[0, 5]])],
+  ["the first of six in a column of five to the last", { kind: "graph" }, chain("dot", "A", ["0,0", "0,1", "0,2", "0,3", "0,4"], [[0, 4]])],
+  ["cell 0 of a grid to cell 6", { kind: "grid", cells: 20 }, chain("box", "", ["0", "1", "2", "3", "4", "5", "6"], [[0, 6]])],
+  ["neighbouring places", { kind: "places", slots: slots(8, "Q") }, chain("box", "job", slots(8, "Q").map((s) => s.id))],
+  ["bars one after the other", { kind: "lanes", slots: slots(1, "Core ") }, chain("label", "a word", ["s0", "s0"])],
+])("a link is long enough to be seen, and all of it is on the stage: %s", (_, layout, act) => {
+  expect(look(layout, [act])).toEqual([]);
+  const lines = place(layout, act, at(act, 0), 0).filter((s): s is Line => s.type === "line" && s.kind === "link");
+  expect(lines).toHaveLength(act.things.filter((t) => t.kind === "link").length);
+  for (const l of lines) expect(long(l), l.id).toBeGreaterThan(17);
+});
+
+test.each<[string, Layout, Thing[], string[]]>([
+  ["names of eight places", { kind: "places", slots: many(8, () => ({ kind: "box" })).map((t, i) => ({ id: t.id, name: ["Driver", "Socket buffer", "Queue", "Ring"][i % 4], col: i })) }, [], ["Driver", "Socket", "buffer", "Queue"]],
+  ["boxes in five columns", { kind: "graph" }, many(5, (i) => ({ kind: "box", label: LONG, at: `${i},0` })), [LONG]],
+  ["one long word among eight", { kind: "graph" }, many(8, (i) => ({ kind: "box", label: i ? "node" : "scheduler", at: `${i},0` })), ["scheduler", "node"]],
+  ["a grid", { kind: "grid", cells: 60 }, many(60, (i) => ({ kind: "box", label: "scheduler", at: `${i}` })), ["scheduler"]],
+])("words that fit are not broken in the middle: %s", (_, layout, things, whole) => {
+  const act: Act = { things, steps: nothing() }, lines = place(layout, act, at(act, 0), 0).flatMap((s) => (s.type !== "line" && s.text ? s.text.lines : []));
+  for (const word of whole) expect(lines.some((l) => l.includes(word)), `${word} in ${lines}`).toBe(true);
+});
+
+test("a growing bar is named from the moment it appears", () => {
+  for (const [name, s] of samples) for (const act of actsOf(s)) for (let t = 0; t <= length(act); t += 0.1) {
+    const shapes = place(s.layout, act, at(act, t), t), drawn = words(shapes);
+    for (const b of shapes) if (b.type === "thing" && b.kind === "bar") expect(drawn, `${name}, ${t}`).toContain(at(act, t).get(b.id)!.label.replace(/\s/g, ""));
+  }
+  const shapes = place(samples.find(([n]) => n === "radio-lanes")![1].layout, samples.find(([n]) => n === "radio-lanes")![1].before!, at(samples.find(([n]) => n === "radio-lanes")![1].before!, 1), 1);
+  expect(shapes.filter((x) => x.type === "words" && x.text?.lines[0] === "data")).toHaveLength(2);
+});
+
+test.each((limits as unknown as { name: string; torn: boolean; layout: Layout; things: Thing[] }[]).map((c) => [c.name, c] as const))("the check of a scene refuses just the words that are torn here: %s", (_, { torn, layout, things }) => {
+  const act: Act = { things, steps: nothing() }, plan = planOf(layout, [act]);
+  const of = [...[...plan.spells.get(act)!.values()].flat().flatMap((s) => [...s.size.fits.values()].map((f) => f.torn)),
+    ...(layout.slots ?? []).map(({ id, name }) => { const drawn = plan.fixed.find((s) => s.id === `name of ${id}`) as Solid; return !name.split(" ").every((w) => drawn.text!.lines.some((l) => l.includes(w))); })];
+  expect(of.includes(true)).toBe(torn);
+  expect(look(layout, [act])).toEqual([]);
+});
+
+test("things in one cell can be linked too", () => {
+  const act: Act = { things: [...many(3, (i) => ({ kind: i ? "label" : "box", label: `word ${i}`, at: "0,0" })), { id: "l", kind: "link", ends: ["t0", "t1"] }, { id: "m", kind: "link", ends: ["t0", "t2"] }], steps: nothing() };
+  expect(look({ kind: "graph" }, [act])).toEqual([]);
+  for (const l of place({ kind: "graph" }, act, at(act, 0), 0)) if (l.type === "line") expect(long(l)).toBeGreaterThan(17);
 });

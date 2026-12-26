@@ -1,6 +1,6 @@
 /** A page of animated scenes by itself, made from data (built by vite.scenes.config.ts into one script, scenes.js). The
  * page that loads it holds `<script type="application/json" id="data">`, in which "<" is written as \u003c. */
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import baseStyles from "../styles.css?inline";
@@ -23,7 +23,7 @@ declare global {
 function Page({ data }: { data: Data }) {
   useTheme();
   return (
-    <main className="scene-page">
+    <main className="sc-page">
       <h1>{data.title}</h1>
       {data.items.map((item, n) => <Chapter key={n} item={item} />)}
     </main>
@@ -32,14 +32,20 @@ function Page({ data }: { data: Data }) {
 
 function Chapter({ item }: { item: Item }) {
   const [open, setOpen] = useState(() => Math.max(0, item.scenes.findIndex((s) => s.marked)));
-  const drawing = item.scenes[open];
+  const drawing = item.scenes[open], heading = useRef<HTMLHeadingElement>(null), chosen = useRef(false);
+  useEffect(() => {                              // the one opened takes the place of the one above, which may be out of sight
+    if (!chosen.current) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+  }, [open]);
   return (
     <article>
       <h2>{item.heading}</h2>
       {item.paragraphs.map((p, n) => <p key={n}>{p}</p>)}
       {drawing && (
-        <section className="open" aria-label={drawing.scene.name}>
-          <h3>{drawing.scene.name}</h3>
+        <section className="sc-open" aria-label={drawing.scene.name}>
+          <h3 ref={heading} tabIndex={-1}>{drawing.scene.name}</h3>
           <p>{drawing.scene.pitch}</p>
           {drawing.notes.map((note, n) => <p key={n}>{note}</p>)}
           <ScenePlayer key={open} scene={drawing.scene} rows={drawing.rows} />
@@ -48,13 +54,13 @@ function Chapter({ item }: { item: Item }) {
         </section>
       )}
       {item.scenes.length > 1 && (
-        <div className="others">
+        <div className="sc-others">
           {item.scenes.map((s, n) => n !== open && (
             <section key={n} aria-label={s.scene.name}>
               <ScenePlayer scene={s.scene} rows={s.rows} small />
               <h3>{s.scene.name}</h3>
               <p>{s.scene.pitch}</p>
-              <button type="button" onClick={() => setOpen(n)} aria-label={`Open ${s.scene.name}`}>Open</button>
+              <button type="button" onClick={() => { chosen.current = true; setOpen(n); }} aria-label={`Open ${s.scene.name}`}>Open</button>
             </section>
           ))}
         </div>

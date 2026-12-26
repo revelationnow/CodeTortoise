@@ -22,14 +22,16 @@ from pydantic import BaseModel
 
 from codetortoise.cparse import CPP_EXTS, _parser_for, is_source
 from codetortoise.linediff import matched_opcodes
+from codetortoise.scenes import room
 from codetortoise.scenes.model import Act, Excerpt, Layout, Move, Run, Scene, Step, Thing, Value
 
 SECONDS, THINGS, VALUES, LINES, ACTORS = 30, 60, 8, 14, 4          # of an act (§3); the values and lines of a scene
 STEPS, CONFIRM = (3, 8), (1, 4)
 COLUMNS, ROWS = 8, 5
 IN_ONE_PLACE, IN_THE_PANEL, LANES, CELLS = 4, 8, 8, 100            # more could be drawn, but not seen at once
+IN_ONE_LANE, IN_THE_LANES = 8, 24
 LABEL = {"box": 14, "dot": 4, "label": 40, "bar": 40}
-NAME = 40                                                          # characters of a slot's, a count's or the panel's name
+NAME = 40                                                       # characters of a slot's, a count's or the panel's name
 _ABOUT = 1e-6                                                      # seconds: what adding decimals may be off by
 
 
@@ -242,6 +244,9 @@ def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Ite
         yield f"the grid has {scene.layout.cells} cells. At most {CELLS} fit."
     if kind == "lanes" and len(scene.layout.slots) > LANES:
         yield f"it has {len(scene.layout.slots)} lanes. At most {LANES} fit."
+    if scene.layout.counts and kind != "grid":
+        this = "graph" if kind == "graph" else f"layout of {kind}"
+        yield f"only a grid counts looks, and this is a {this}. Leave counts out."
     if kind in ("lanes", "places") and not scene.layout.slots:
         yield f"{kind} needs slots, and has none."
     if any(s.id == "panel" for s in scene.layout.slots):
@@ -258,12 +263,14 @@ def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Ite
         for (col, row), here in cells.items():
             if len(here) > 1:
                 all_ = "both" if len(here) == 2 else "all"
-                yield f"the places {' and '.join(here)} are {all_} at col {col}, row {row}. Give each a cell of its own."
+                yield (f"the places {' and '.join(here)} are {all_} at col {col}, row {row}. "
+                       "Give each a cell of its own.")
     names = [(f'the name of "{s.id}"', s.name) for s in scene.layout.slots]
     names += [(f'the count of "{look}"', name) for look, name in scene.layout.counts.items()]
     for what, name in [*names, ("the panel's title", scene.layout.panel)]:
         if len(name) > NAME:
             yield f"{what} has {len(name)} characters. At most {NAME} fit."
+    yield from room.too_narrow(scene)
 
 
 def _twice(ids: Iterable[str]) -> list[str]:
@@ -334,6 +341,8 @@ class _ActCheck:
         for end in t.ends or ():
             if end not in self.things or self.things[end].kind == "link":
                 yield f'the link "{t.id}" ends at "{end}", which is no box, dot, bar or label of this act.'
+        if t.ends and t.ends[0] == t.ends[1]:
+            yield f'the link "{t.id}" has "{t.ends[0]}" at both ends. A link joins two things.'
         if t.kind != "link" and not _is_slot(t.at, self.scene.layout):
             yield f'"{t.id}" is at "{t.at}", which is no slot. Use {_slots(self.scene.layout)}.'
         if t.kind == "link" and t.label:
@@ -448,7 +457,11 @@ class _ActCheck:
         panel = slots.pop("panel", [])
         if len(panel) > IN_THE_PANEL:
             yield ("panel",), f"{len(panel)} things rest in the panel at the end. At most {IN_THE_PANEL} fit."
+        if self.scene.layout.kind == "lanes" and (n := sum(map(len, slots.values()))) > IN_THE_LANES:
+            yield ("lanes",), f"{n} things rest in the lanes at the end. At most {IN_THE_LANES} fit."
         for at, here in slots.items():
+            if self.scene.layout.kind == "lanes" and len(here) > IN_ONE_LANE:
+                yield (at,), f'{len(here)} things rest in the lane "{at}" at the end. At most {IN_ONE_LANE} fit.'
             solid = [t.id for t in here if t.kind in ("box", "dot")]
             if self.scene.layout.kind in ("graph", "grid") and len(solid) > 1:
                 both = " and ".join(f'"{i}"' for i in solid)

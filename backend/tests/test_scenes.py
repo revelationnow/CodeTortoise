@@ -1,12 +1,14 @@
 """Animated scenes as data (spec 2026-12-25-animated-scenes §3, §5): the six samples, and each fault code can name."""
 import copy
 import json
+import re
 import time
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from codetortoise.scenes import room
 from codetortoise.scenes.check import Files, Row, problems, rows
 from codetortoise.scenes.model import Scene
 
@@ -113,6 +115,30 @@ def crowd(scene):
     scene["now"]["things"] += [{"id": f"w{i}", "kind": "box", "at": "waiting"} for i in range(5)]
 
 
+def crowd_a_lane(scene):
+    scene["now"]["things"] += [{"id": f"w{i}", "kind": "label", "label": "said", "at": "dana"} for i in range(9)]
+
+
+def crowd_the_lanes(scene):
+    scene["layout"]["slots"] += [{"id": f"l{i}", "name": "Lane"} for i in range(4)]
+    scene["now"]["things"] += [{"id": f"w{i}", "kind": "label", "label": "said", "at": f"l{i % 4}"} for i in range(24)]
+
+
+def side_by_side(n, label, layout="graph", **more):
+    """Puts `n` boxes in a row, in an act of a sample that has another layout."""
+    def change(scene):
+        slots = [{"id": f"s{i}", "name": "Place", "col": i} for i in range(n)]
+        scene["layout"] = {"kind": layout} | ({"slots": slots} if layout == "places" else {}) | more
+        scene["before"] = None
+        at = {"graph": "{},0", "places": "s{}", "grid": "{}"}[layout]
+        scene["now"]["things"] = [{"id": f"t{i}", "kind": "box", "label": label, "at": at.format(i)} for i in range(n)]
+        for step in scene["now"]["steps"]:
+            step["moves"] = [{"thing": "t0", "do": "look", "to": "good"}]
+            for run in step.get("runs", []):
+                run["thing"] = ""
+    return change
+
+
 def run_nothing(scene):
     for run in scene["now"]["steps"][1]["runs"]:
         run["line"] = None
@@ -171,6 +197,25 @@ SPOILS = [
     ("a crowded panel", "radio-packet",
      add("now.things", *({"id": f"p{i}", "kind": "label", "label": "said", "at": "panel"} for i in range(8))),
      "Now, step 1: 9 things rest in the panel"),
+    ("a crowded lane", "rebase-fetch", crowd_a_lane, 'Now, step 1: 9 things rest in the lane "dana"'),
+    ("crowded lanes", "rebase-fetch", crowd_the_lanes, "Now, step 1: 25 things rest in the lanes"),
+    ("a link from a thing to itself", "rebase-graph", edit("now.things.0.ends", ["A", "A"]),
+     'Now: the link "A-B" has "A" at both ends'),
+    ("counts without a grid", "rebase-graph", edit("layout.counts", {"good": "Safe"}),
+     "The scene: only a grid counts looks, and this is a graph"),
+    # words that would be torn
+    ("wide words in a row of boxes", "rebase-graph", side_by_side(8, "configuration"),
+     'The scene: 8 columns are too narrow for the words "configuration"'),
+    ("wide words in a row of places", "rebase-graph", side_by_side(8, "configuration", "places"),
+     'The scene: 8 columns are too narrow for the words "configuration"'),
+    ("a wide word in a grid", "rebase-graph", side_by_side(8, "W" * 12, "grid", cells=8),
+     'The scene: a cell of the grid is too narrow for "WWWWWWWWWWWW"'),
+    ("a wide word in a lane", "rebase-fetch", edit("now.things.0.label", "W" * 40),
+     'The scene: a lane is too narrow for'),
+    ("a wide name of a lane", "rebase-fetch", edit("layout.slots.0.name", "W" * 20), "The scene: the names of lanes"),
+    ("a wide word in the panel", "radio-packet",
+     add("now.things", {"id": "p", "kind": "label", "label": "W" * 40, "at": "panel"}),
+     "The scene: the panel is too narrow for"),
     # labels
     ("a long name of a lane", "rebase-fetch", edit("layout.slots.0.name", "x" * 41), "The scene: the name"),
     ("a long title of the panel", "radio-packet", edit("layout.panel", "x" * 41), "The scene: the panel's title"),
@@ -178,7 +223,8 @@ SPOILS = [
     ("a long label on a bar", "rebase-fetch", edit("now.things.0.label", "x" * 41), "Now: the label"),
     ("a label on a link", "rebase-graph", edit("now.things.0.label", "parent"), 'Now: the link "A-B" has a label'),
     ("a link that gets a label", "rebase-graph",
-     add("now.steps.0.moves", {"thing": "A-B", "do": "label", "to": "parent"}), 'Now, step 1: the link "A-B" gets a label'),
+     add("now.steps.0.moves", {"thing": "A-B", "do": "label", "to": "parent"}),
+     'Now, step 1: the link "A-B" gets a label'),
     ("a box that grows", "rebase-graph", add("now.steps.0.moves", {"thing": "main", "do": "grow"}),
      'Now, step 1: "main" is a box, which can\'t grow'),
     ("a long label on a box", "rebase-graph", edit("now.things.19.label", "The power fails"),
@@ -245,6 +291,22 @@ def test_a_change_that_only_adds_needs_no_before():
     data["files"]["old"] = {}                                           # a new file
     data["scene"]["before"] = data["scene"]["code"][0]["old"] = None
     assert problems(*made(data)) == []
+
+
+@pytest.mark.parametrize("case", json.loads((FOLDER.parent / "limits.json").read_text(encoding="utf-8")),
+                         ids=lambda c: c["name"])
+def test_the_page_and_the_check_agree_on_which_words_fit(case):
+    """layout.test.ts draws the same cases."""
+    scene = json.loads((FOLDER / "rebase-graph.json").read_text(encoding="utf-8"))["scene"]
+    scene |= {"layout": case["layout"], "before": None, "now": {"things": case["things"], "steps": []}}
+    said = [p for p in problems(*made(raw("rebase-graph") | {"scene": scene})) if "too narrow" in p]
+    assert bool(said) == case["torn"], said
+
+
+def test_the_page_and_the_check_reckon_letters_alike():
+    code = (FOLDER.parent / "words.ts").read_text(encoding="utf-8")
+    table = re.findall(r'\["((?:[^"\\]|\\.)*)", ([\d.]+)\]', code[code.index("WIDTHS"):code.index("const EM")])
+    assert [(json.loads(f'"{letters}"'), float(em)) for letters, em in table] == room.WIDTHS
 
 
 def test_things_may_pass_through_one_cell_while_they_move():

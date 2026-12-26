@@ -1,12 +1,14 @@
 /** Where everything of a scene stands (spec 2026-12-25-animated-scenes §2): a scene names lanes, places and cells, and
  * this turns them into positions on a stage 400 wide and as high as it needs. A plan gives each thing, for as long as it
  * rests in a slot, room of its own there: two that rest in one slot at the same time stand under or beside each other, and
- * neither moves when the other comes or goes. So nothing at rest covers anything else, and words wrap, never shortened. */
-import { type Act, type Layout, length, type Look, moves, NEAR, type Shown, type Slot, type Thing } from "./scene";
-import { fit, type Fit, LINE } from "./words";
+ * neither moves when the other comes or goes. So nothing at rest covers anything else. Words wrap and are never shortened;
+ * they are torn only where nothing else helps, which backend scenes/check.py refuses. */
+import { type Act, at, type Layout, length, type Look, moves, NEAR, type Shown, type Slot, type Thing, upTo } from "./scene";
+import { fit, type Fit, LINE, whole } from "./words";
 
 export const WIDTH = 400;
 const EDGE = 2, GAP = 4, TOP = 14;
+const LINKED = 22;                              // between two things that a link joins, so that it is long enough to be seen
 
 export interface Text { lines: string[]; size: number; x: number; y: number; middle: boolean; bold: boolean }     // y: of the first line's middle
 interface Box { id: string; x: number; y: number; w: number; h: number; opacity: number; rest: boolean; look: Look; text?: Text }
@@ -26,7 +28,7 @@ interface Spell {
   size: Size;                                   // the room it needs, and where that begins: set by the plan
   x: number; y: number;
 }
-const UNSIZED: Size = { w: 0, h: 0, bar: 0, inside: true, fits: new Map() };
+const UNSIZED: Size = { w: 0, h: 0, bar: 0, inside: true, said: 0, fits: new Map() };
 
 function spellsOf(act: Act): Map<string, Spell[]> {
   const out = new Map<string, Spell[]>();
@@ -80,34 +82,33 @@ function rooms(spells: Spell[], inTheWay: (a: Spell, b: Spell) => boolean = toge
 }
 
 // ------------------------------------------------------------------ how large a thing is
-/** The room a thing needs, for the longest of its labels, so that it keeps its size when they change. */
-interface Size { w: number; h: number; bar: number; inside: boolean; fits: Map<string, Fit> }      // bar: how high a bar is without a label under it
+/** The room a thing needs, for the longest of its labels, so that it keeps its size when they change. Of a bar: `bar` is its
+ * own height, and `inside` whether its label stands in it, once it is long enough, or always under it. */
+interface Size { w: number; h: number; bar: number; inside: boolean; said: number; fits: Map<string, Fit> }      // said: how wide its label is
 
-/** At most `max` wide, which is at least 40; `wide` where the layout says how wide a box or bar is. */
-function sizeOf(thing: Thing, labels: string[], max: number, wide: number | null): Size {
-  const { kind } = thing, some = labels.some((l) => l.trim());
-  const all = (room: number, sizes = [13, 11]) => {
-    const fits = new Map(labels.map((l) => [l, fit(l, room, { sizes })]));
-    return { fits, w: Math.max(...[...fits.values()].map((f) => f.w)), h: Math.max(...[...fits.values()].map((f) => f.h)) };
+/** What a layout says of a thing: how wide a box or bar is, and how wide a label can be to stand beside a bar that is still
+ * too short for it (Infinity for a bar that doesn't grow). */
+interface Wide { w?: number; beside?: number }
+const PAD = 2;                                 // round words, at the least
+
+/** At most `max` wide, which is at least 28. */
+function sizeOf({ kind }: Thing, labels: string[], max: number, { w: given, beside = Infinity }: Wide): Size {
+  const some = labels.some((l) => l.trim());
+  const all = (room: number) => {
+    const fits = new Map(labels.map((l) => [l, fit(l, room)]));
+    return { fits, said: most([...fits.values()].map((f) => f.w)), h: most([...fits.values()].map((f) => f.h)) };
   };
   if (kind === "bar") {
-    const w = wide ?? Math.min(max, 90), within = all(w - 6);
-    if (!some) return { w, h: 12, bar: 12, inside: true, fits: within.fits };
-    if ([...within.fits.values()].every((f) => f.lines.length < 2 && !f.torn)) return { w, h: 24, bar: 24, inside: true, fits: within.fits };
+    const w = given ?? Math.min(max, 90), { fits, said } = all(w - 6);
+    if (!some) return { w, h: 12, bar: 12, inside: true, said, fits };
+    if (said <= beside && [...fits.values()].every((f) => f.lines.length < 2 && !f.torn && f.size > 10)) return { w, h: 24, bar: 24, inside: true, said, fits };
     const under = all(max);
-    return { w: Math.max(w, under.w), h: 12 + 2 + under.h, bar: 12, inside: false, fits: under.fits };
+    return { w: Math.max(w, under.said), h: 12 + 2 + under.h, bar: 12, inside: false, said: under.said, fits: under.fits };
   }
-  if (kind === "label") {
-    const said = all(max);
-    return { w: said.w, h: Math.max(16, said.h), bar: 0, inside: true, fits: said.fits };
-  }
-  if (kind === "dot") {
-    const said = all(max - 6, [13, 11, 10]);
-    if (!some) return { w: 18, h: 18, bar: 0, inside: true, fits: said.fits };
-    return { w: Math.max(28, Math.min(max, said.w + 8)), h: Math.max(28, said.h + 6), bar: 0, inside: true, fits: said.fits };
-  }
-  const said = all(max - 6);
-  return { w: wide ?? (some ? Math.max(28, Math.min(max, said.w + 12)) : Math.min(max, 46)), h: Math.max(24, said.h + 8), bar: 0, inside: true, fits: said.fits };
+  const { fits, said, h } = all(kind === "label" ? max : max - 2 * PAD), rest = { bar: 0, inside: true, said, fits };
+  if (kind === "label") return { w: said, h: Math.max(16, h), ...rest };
+  if (kind === "dot") return some ? { w: Math.max(28, Math.min(max, said + 8)), h: Math.max(28, h + 6), ...rest } : { w: 18, h: 18, ...rest };
+  return { w: given ?? (some ? Math.max(28, Math.min(max, said + 12)) : Math.min(max, 46)), h: Math.max(24, h + 8), ...rest };
 }
 
 // ------------------------------------------------------------------ the plan
@@ -119,8 +120,9 @@ export interface Plan {
   counts: { look: Look; name: string; x: number; y: number; w: number; h: number; size: number }[];
 }
 
-/** What a layout works with: the spells of each act outside the panel, and a way to size their things. */
-interface Cast { acts: Spell[][]; measure: (max: (t: Thing) => number, wide?: (t: Thing, own: Spell[]) => number | null) => void }
+/** What a layout works with: the spells of each act outside the panel, those of them that a link joins, and a way to size
+ * their things. That gives each thing `max`, or more, up to `keep`, where one of its words needs it. */
+interface Cast { acts: Spell[][]; joined: [Spell, Spell][]; measure: (max: number, keep: number, wide?: (t: Thing, own: Spell[]) => Wide) => void }
 interface Stage { fixed: Shape[]; bottom: number }
 
 const area = (id: string, x: number, y: number, w: number, h: number): Shape =>
@@ -141,6 +143,9 @@ const most = (all: Iterable<number>, least = 0) => Math.max(least, ...all);
 const width = (room: Spell[]) => most(room.map((s) => s.size.w));
 const height = (room: Spell[]) => most(room.map((s) => s.size.h));
 
+/** For a thing that only passes, for which no room is kept. */
+const onStage = (x: number, s: Spell) => Math.max(EDGE, Math.min(WIDTH - EDGE - s.size.w, x));
+
 /** One plan for the acts given, so that what they share stands in the same place. */
 export function planOf(layout: Layout, acts: Act[]): Plan {
   const spells = acts.map(spellsOf), all = spells.map((m) => [...m.values()].flat());
@@ -150,18 +155,26 @@ export function planOf(layout: Layout, acts: Act[]): Plan {
     for (const m of moves(act)) if (m.do === "label") out.get(m.thing)?.add(m.to ?? "");
     return out;
   });
+  const grows = (own: Spell[]) => own.some((s) => s.until > s.born + NEAR);
   const cast: Cast = {
     acts: all.map((a) => a.filter((s) => s.slot !== "panel")),
-    // a thing keeps its size wherever it goes; one that never leaves the panel has all its width
-    measure: (max, wide = () => null) => spells.forEach((act, n) => act.forEach((own, id) => {
-      const out = own.find((s) => s.slot !== "panel"), size = sizeOf(own[0].thing, [...labels[n].get(id)!], out ? max(out.thing) : PANEL, out ? wide(out.thing, own) : null);
+    joined: acts.flatMap((act, n) => act.things.flatMap(({ ends }) => {
+      const [a, b] = (ends ?? []).map((id) => (spells[n].get(id) ?? []).filter(rests));
+      return a && b ? a.flatMap((x) => b.filter((y) => together(x, y)).map((y): [Spell, Spell] => [x, y])) : [];
+    })),
+    measure: (max, keep, wide) => spells.forEach((act, n) => act.forEach((own, id) => {
+      const { thing } = own[0], said = [...labels[n].get(id)!], out = own.some((s) => s.slot !== "panel");
+      const room = thing.kind === "label" ? Math.min(max, layout.kind === "lanes" ? 200 : 150) : max;
+      const needs = Math.min(keep, most(said.map((l) => whole(l))) + (thing.kind === "label" || thing.kind === "bar" ? 0 : 2 * PAD));
+      // a thing keeps its size wherever it goes; one that never leaves the panel has all its width
+      const size = sizeOf(thing, said, out ? Math.max(room, needs) : PANEL, { beside: grows(own) ? 0 : Infinity, ...(out ? wide?.(thing, own) : {}) });
       for (const s of own) s.size = size;
     })),
   };
   const slots = layout.slots ?? [];
   let stage: Stage;
   if (layout.kind === "lanes") {
-    const names = slots.map((s) => fit(s.name, 80, { bold: true })), longest = most(acts.map(length)) || 1;
+    const names = slots.map((s) => fit(s.name, Math.max(80, Math.min(130, whole(s.name, true))), { bold: true })), longest = most(acts.map(length)) || 1;
     const left = most(names.map((f) => f.w), 42) + 18, second = (WIDTH - 8 - left) / longest;
     plan.time = (t) => left + Math.min(t, longest) * second;
     stage = lanes(slots, names, cast, plan.time);
@@ -173,7 +186,28 @@ export function planOf(layout: Layout, acts: Act[]): Plan {
   if (layout.kind === "grid") y = counts(layout, plan, y);
   if (layout.panel) y = panel(layout.panel, all.map((a) => a.filter((s) => s.slot === "panel")), plan, y + 12);
   plan.height = Math.ceil(y + TOP);
+  if (cast.joined.length) makeRoomForLinks(layout, plan, acts);
   return plan;
+}
+
+/** A link that goes round something may leave the stage above or below: moves everything down, or the end of it, for that. */
+function makeRoomForLinks(layout: Layout, plan: Plan, acts: Act[]) {
+  let top = Infinity, bottom = plan.height;
+  for (const act of acts) {
+    const look = (told: Act, t: number) => {
+      for (const s of place(layout, act, at(told, t), t, { ...plan, height: Infinity })) if (s.type === "line" && s.kind === "link" && s.rest)
+        for (const p of curve(s)) { top = Math.min(top, p.y); bottom = Math.max(bottom, p.y); }
+    };
+    act.steps.forEach((_, n) => { const told = upTo(act, n); look(told, length(told)); });
+    for (const t of new Set([0, ...moves(act).flatMap((m) => [m.start, m.start + m.takes])])) look(act, t);
+  }
+  const down = Math.max(0, Math.ceil(4 - top));
+  for (const s of [...plan.fixed, ...plan.counts, ...[...plan.spells.values()].flatMap((all) => [...all.values()].flat())]) {
+    if ("y" in s) s.y += down;
+    else { s.y1 += down; s.y2 += down; }
+    if ("text" in s && s.text) s.text.y += down;
+  }
+  plan.height = Math.ceil(Math.max(plan.height, bottom + 4) + down);
 }
 
 // ------------------------------------------------------------------ graph and grid: a board of cells
@@ -196,9 +230,16 @@ function cellsOf(cast: Cast, where: (slot: string) => [number, number]): Cell[] 
   return [...out.values()].filter((c) => Number.isFinite(c.col) && Number.isFinite(c.row));
 }
 
-/** Gives the cells their heights, row by row, and everything in them its corner. */
-function stack(cells: Cell[], x: (col: number) => number, empty: number, gap: number): number {
+/** The cells of a pair of joined spells, in the order of their columns or rows. */
+const cellsJoined = (cast: Cast, cells: Cell[], by: "col" | "row"): [Cell, Cell][] => cast.joined.flatMap((pair) => {
+  const [a, b] = pair.map((s) => cells.find((c) => c.acts.some((rooms) => rooms.some((r) => r.includes(s)))));
+  return a && b ? [a[by] < b[by] ? [a, b] : [b, a]] : [];
+});
+
+/** Gives the cells their heights, row by row, and everything in them its corner. `empty`: the height of a row with nothing in it. */
+function stack(cast: Cast, cells: Cell[], x: (col: number) => number, empty: number, gap: number): number {
   let y = TOP;
+  const joined = new Set(cellsJoined(cast, cells, "row").filter(([a, b]) => b.row === a.row + 1).map(([a]) => a.row));
   const rows = cells.map((c) => c.row), first = Math.min(...rows), last = Math.max(...rows);
   for (let row = first; row <= last; row++) {
     const here = cells.filter((c) => c.row === row), stacks = here.flatMap((c) => c.acts.filter((a) => a.length));
@@ -206,7 +247,7 @@ function stack(cells: Cell[], x: (col: number) => number, empty: number, gap: nu
     const below = most(stacks.map((s) => sum(s.map(height), GAP) - height(s[0]) / 2), empty / 2);
     for (const cell of here) {
       const put = (s: Spell, middle: number) => {
-        s.x = Math.max(EDGE, Math.min(WIDTH - EDGE - s.size.w, x(cell.col) - s.size.w / 2));      // one that only passes has no room kept
+        s.x = onStage(x(cell.col) - s.size.w / 2, s);
         s.y = middle - s.size.h / 2;
       };
       for (const s of cell.passing) put(s, y + above);
@@ -216,25 +257,26 @@ function stack(cells: Cell[], x: (col: number) => number, empty: number, gap: nu
         return mid + height(room) / 2 + GAP;
       }, 0);
     }
-    y += above + below + gap;
+    y += above + below + (row === last ? 0 : joined.has(row) ? LINKED : gap);
   }
-  return y - gap;
+  return y;
 }
 
-/** Where the columns from `first` on stand: spread evenly as far as the things in them allow. `rows` holds, for each row,
- * its columns with how wide each is, `max` at most. Null when they don't fit side by side. */
-function columns(rows: Map<number, number>[], max: number, pitch: number): ((col: number) => number) | null {
-  const [edge, gap] = max > 60 ? [12, 8] : [EDGE, GAP];
+/** Where the columns stand: spread evenly as far as the things in them allow. `rows` holds, for each row, its columns with
+ * how wide each is; `joined` pairs of columns in a row that a link joins. Null when they don't fit side by side. The last
+ * resort (`tight`) is what backend scenes/check.py reckons with. */
+function columns(rows: Map<number, number>[], tight: boolean, pitch: number, joined: (row: number, a: number, b: number) => boolean = () => false): ((col: number) => number) | null {
+  const [edge, gap] = tight ? [EDGE, GAP] : [12, 8];
   const used = rows.flatMap((r) => [...r.keys()]), first = Math.min(...used), n = Math.max(...used) - first + 1;
-  const apart: [number, number, number][] = Array.from({ length: n - 1 }, (_, c) => [c, c + 1, 20]);
+  const apart: [number, number, number][] = Array.from({ length: n - 1 }, (_, c) => [c, c + 1, 8]);
   const half = new Array<number>(n).fill(0);
-  for (const row of rows) {
+  rows.forEach((row, r) => {
     const cols = [...row.keys()].sort((a, b) => a - b);
     cols.forEach((c, i) => {
       half[c - first] = Math.max(half[c - first], row.get(c)! / 2);
-      if (i) apart.push([cols[i - 1] - first, c - first, (row.get(cols[i - 1])! + row.get(c)!) / 2 + gap]);
+      if (i) apart.push([cols[i - 1] - first, c - first, (row.get(cols[i - 1])! + row.get(c)!) / 2 + (joined(r, cols[i - 1], c) ? LINKED : gap)]);
     });
-  }
+  });
   const low = half.map((h) => h + edge), high = half.map((h) => WIDTH - edge - h);
   for (let c = 0; c < n; c++) for (const [a, b, d] of apart) if (b === c) low[c] = Math.max(low[c], low[a] + d);
   for (let c = n - 1; c >= 0; c--) for (const [a, b, d] of apart) if (a === c) high[c] = Math.min(high[c], high[b] - d);
@@ -246,33 +288,36 @@ function columns(rows: Map<number, number>[], max: number, pitch: number): ((col
   return (col) => x[col - first];
 }
 
-/** Tries the widths from the roomiest down; the last always fits, eight abreast. */
-const ROOMY = [390, 240, 200, 160, 130, 110, 96, 84, 72, 64, 56, 50, 46];
+/** The widths to try, from the roomiest down: first those that keep every word whole, then any. The last always fits, eight
+ * abreast and all joined. */
+const TRIES = [WIDTH - 2 * EDGE, 0].flatMap((keep) => [390, 240, 200, 160, 130, 110, 96, 84, 72, 64, 56, 50, 46, 40, 34, 28].map((max) => ({ max, keep, tight: max <= 60 })));
 
 function graph(cast: Cast): Stage {
   const cells = cellsOf(cast, (slot) => slot.split(",").map(Number) as [number, number]);
-  if (!cells.length) { cast.measure(() => 390); return { fixed: [], bottom: 60 }; }      // all of it is in the panel
-  for (const max of ROOMY) {
-    cast.measure((t) => (t.kind === "label" ? Math.min(max, 150) : max));
-    const rows = byKey(cells, (c) => c.row);
-    const x = columns([...rows.values()].map((r) => new Map(r.map((c) => [c.col, most(c.acts.flat().map(width))]))), max, 84);
-    if (x) return { fixed: [], bottom: stack(cells, x, 18, 10) };
+  if (!cells.length) { cast.measure(390, 390); return { fixed: [], bottom: 60 }; }      // all of it is in the panel
+  const rows = byKey(cells, (c) => c.row), order = [...rows.keys()], pairs = cellsJoined(cast, cells, "col");
+  const joined = (r: number, a: number, b: number) => pairs.some(([p, q]) => p.row === order[r] && q.row === p.row && p.col === a && q.col === b);
+  for (const { max, keep, tight } of TRIES) {
+    cast.measure(max, keep);
+    const x = columns(order.map((r) => new Map(rows.get(r)!.map((c) => [c.col, most(c.acts.flat().map(width))]))), tight, 84, joined);
+    if (x) return { fixed: [], bottom: stack(cast, cells, x, 18, 10) };
   }
   throw new Error("a graph has at most 8 columns");
 }
 
 function grid(count: number, cast: Cast): Stage {
   let best: { cost: number; draw: () => number } | undefined;
-  for (let across = Math.min(10, count); across >= Math.min(4, count); across--) {
-    const pitch = Math.min(120, (WIDTH - 40) / across), room = pitch - 5, left = (WIDTH - pitch * across) / 2;
+  const linked = cast.joined.length > 0, gap = linked ? LINKED : 7;
+  for (let across = Math.min(linked ? 7 : 10, count); across >= Math.min(4, count); across--) {
+    const pitch = Math.min(120, (WIDTH - 40) / across), room = pitch - (linked ? LINKED : 5), left = (WIDTH - pitch * across) / 2;
     const draw = () => {
-      cast.measure(() => room, (t) => (t.kind === "box" ? room : null));
+      cast.measure(room, 0, (t) => (t.kind === "box" ? { w: room } : {}));
       const cells = cellsOf(cast, (slot) => [Number(slot) % across, Math.floor(Number(slot) / across)]);
       const corners: Cell[] = [0, Math.ceil(count / across) - 1].map((row) => ({ col: 0, row, acts: [], passing: [] }));
-      return stack([...cells, ...corners], (col) => left + (col + 0.5) * pitch, 29, 7);
+      return stack(cast, [...cells, ...corners], (col) => left + (col + 0.5) * pitch, 29, gap);
     };
-    const high = draw(), torn = sum(cast.acts.flat().map((s) => most([...s.size.fits.values()].map((f) => (f.torn ? f.lines.length - 1 : 0)))));
-    const cost = high + torn * 15;                // a taller grid is better than words broken anywhere
+    const high = draw(), torn = cast.acts.flat().filter((s) => [...s.size.fits.values()].some((f) => f.torn)).length;
+    const cost = high + torn * 1e5;              // a taller grid is better than a word that is torn
     if (!best || cost < best.cost) best = { cost, draw };
   }
   return { fixed: [], bottom: best!.draw() };
@@ -302,7 +347,7 @@ function flow(spells: Spell[], room: number): { w: number; h: number; put: (x: n
   }
   const w = lines.map((l) => sum(l.map(width), 6)), h = lines.map((l) => most(l.map(height)));
   return { w: most(w), h: sum(h, GAP), put: (x, y, middle) => {
-    for (const s of spells) { s.x = middle ? x + (room - s.size.w) / 2 : x; s.y = y; }          // those that only pass
+    for (const s of spells) { s.x = onStage(middle ? x + (room - s.size.w) / 2 : x, s); s.y = y; }          // those that only pass
     lines.forEach((line, n) => {
       let left = middle ? x + (room - w[n]) / 2 : x;
       for (const r of line) {
@@ -316,13 +361,14 @@ function flow(spells: Spell[], room: number): { w: number; h: number; put: (x: n
 
 function places(slots: Slot[], cast: Cast): Stage {
   const within = slots.map((slot) => cast.acts.map((spells) => spells.filter((s) => s.slot === slot.id)));
-  for (const max of ROOMY) {
-    const pad = max > 60 ? 6 : 3, room = max - 2 * pad;
-    cast.measure(() => room);
-    const names = slots.map((s) => fit(s.name, room, { bold: true })), flows = within.map((acts) => acts.map((a) => flow(a, room)));
-    const wide = slots.map((_, i) => Math.min(room, most([names[i].w, ...flows[i].map((f) => f.w)], 68)));
+  for (const { max, keep, tight } of TRIES) {
+    const pad = tight ? 3 : 6, room = max - 2 * pad;
+    if (room < 28) continue;
+    cast.measure(room, keep);
+    const names = slots.map((s) => fit(s.name, keep ? Math.max(room, whole(s.name, true)) : room, { bold: true })), flows = within.map((acts) => acts.map((a) => flow(a, room)));
+    const wide = slots.map((_, i) => most([names[i].w, ...flows[i].map((f) => f.w)], Math.min(room, 68)));
     const rows = byKey(slots.map((_, i) => i), (i) => slots[i].row ?? 0), order = [...rows.keys()].sort((a, b) => a - b);
-    const x = columns(order.map((r) => new Map(rows.get(r)!.map((i) => [slots[i].col ?? 0, wide[i] + 2 * pad]))), max, 140);
+    const x = columns(order.map((r) => new Map(rows.get(r)!.map((i) => [slots[i].col ?? 0, wide[i] + 2 * pad]))), tight, 140);
     if (!x) continue;
     const fixed: Shape[] = [];
     let y = TOP;
@@ -355,12 +401,15 @@ function panel(title: string, acts: Spell[][], plan: Plan, y: number): number {
 // ------------------------------------------------------------------ lanes: time from left to right
 function lanes(slots: Slot[], names: Fit[], cast: Cast, time: (t: number) => number): Stage {
   const long = (s: Spell) => Math.max(3, time(s.until) - time(s.born));
-  cast.measure((t) => (t.kind === "box" ? 120 : 200), (t, own) => (t.kind === "bar" ? most(own.map(long)) : null));
   const end = WIDTH - 8;
+  /** How wide the label beside a bar can be to stay on the stage until the bar is long enough to hold it, or has grown. */
+  const beside = (s: Spell) => Math.max((WIDTH - EDGE - time(s.born) - 8) / 2, WIDTH - EDGE - time(s.until) - 4);
+  cast.measure(200, end - time(0), (t, own) => (t.kind === "bar" ? { w: most(own.map(long)), beside: Math.min(...own.map(beside)) } : {}));
   for (const s of cast.acts.flat()) s.x = Math.min(time(s.born), end - s.size.w);
-  const sides = (s: Spell) => [s.x, Math.max(s.x + s.size.w, s.thing.kind === "bar" ? time(s.born) + long(s) : 0)];
+  const right = (s: Spell, other: Spell) => s.thing.kind !== "bar" ? s.x + s.size.w
+    : Math.max(s.x + s.size.w, time(s.born) + long(s)) + (s.size.inside && other.born < s.until ? s.size.said + 3 : 0);       // its label is beside it until then
   const inTheWay = (a: Spell, b: Spell) => {
-    const [a0, a1] = sides(a), [b0, b1] = sides(b);
+    const [a0, a1, b0, b1] = [a.x, right(a, b), b.x, right(b, a)];
     return together(a, b) && a0 < b1 + 1 && b0 < a1 + 1;
   };
   const fixed: Shape[] = [];
@@ -408,6 +457,8 @@ export function place(layout: Layout, act: Act, shown: Map<string, Shown>, t: nu
       const w = Math.max(lane ? 3 : 2, lane ? plan.time!(s.born + s.grown) - left : whole > NEAR ? full * Math.min(1, s.grown / whole) : full);
       const x0 = lane ? Math.min(left, WIDTH - 8 - w) : left, inside = size.inside && fits && fits.w + 4 <= w;
       things.push({ ...base, type: "thing", kind: "bar", x: x0, y, w, h: size.bar, text: inside ? text(x0, w, y, size.bar) : undefined });
+      if (size.inside && !inside && fits?.lines.length)
+        under.push({ ...base, type: "words", id: `label of ${s.id}`, x: x0 + w + 3, y: y + (size.bar - fits.h) / 2, w: fits.w, h: fits.h, text: text(x0 + w + 3, 0, y, size.bar, false) });
       if (!size.inside && fits?.lines.length)
         under.push({ ...base, type: "words", id: `label of ${s.id}`, x, y: y + size.bar + 2, w: fits.w, h: fits.h, text: text(x, 0, y + size.bar + 2, fits.h, false) });
     } else if (s.kind !== "link")
@@ -416,7 +467,7 @@ export function place(layout: Layout, act: Act, shown: Map<string, Shown>, t: nu
   const areas = plan.fixed.filter((f) => f.type === "area"), rest = plan.fixed.filter((f) => f.type !== "area");
   const lines: Shape[] = act.things.flatMap((l) => {
     const s = shown.get(l.id), [a, b] = (l.ends ?? []).map((id) => things.find((o) => o.id === id));
-    return s?.opacity && a && b ? link(s, a, b, things) : [];
+    return s?.opacity && a && b ? link(s, a, b, things, plan.height) : [];
   });
   if (plan.time) lines.push({ type: "line", kind: "present", id: "present", x1: plan.time(t), x2: plan.time(t), y1: 4, y2: Math.max(...rest.map((r) => (r.type === "line" ? r.y1 : 0))) + 4,
     bend: 0, opacity: 1, rest: false, look: "plain" });
@@ -428,29 +479,45 @@ export function place(layout: Layout, act: Act, shown: Map<string, Shown>, t: nu
   return [...areas, ...lines, ...rest, ...count, ...things, ...under];
 }
 
-/** From the edge of one thing to that of the other, and round whatever rests between them. */
-function link(s: Shown, a: Placed, b: Placed, things: Placed[]): Shape[] {
-  const ax = a.x + a.w / 2, ay = a.y + a.h / 2, dx = b.x + b.w / 2 - ax, dy = b.y + b.h / 2 - ay, l = Math.hypot(dx, dy);
+/** Points of a line as it is drawn: a curve whose control point is its middle, pulled `bend` to the side. */
+function curve({ x1, y1, x2, y2, bend }: { x1: number; y1: number; x2: number; y2: number; bend: number }): { x: number; y: number }[] {
+  const l = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / l, ny = (x2 - x1) / l;
+  return Array.from({ length: 21 }, (_, i) => i / 20).map((u) => {
+    const out = 2 * u * (1 - u) * bend;
+    return { x: x1 + (x2 - x1) * u + nx * out, y: y1 + (y2 - y1) * u + ny * out };
+  });
+}
+
+/** Straight from the edge of one thing to that of the other. Where something rests in between, or the two stand too close
+ * for a line to be seen, in an arc from side to side. */
+function link(s: Shown, a: Placed, b: Placed, things: Placed[], stage: number): Shape[] {
+  const middle = (o: Placed) => ({ x: o.x + o.w / 2, y: o.y + o.h / 2 }), p = middle(a), q = middle(b), l = Math.hypot(q.x - p.x, q.y - p.y);
   if (l < 1) return [];
-  const nx = -dy / l, ny = dx / l;
-  const edge = (o: Placed) => (o.kind === "dot" && o.w === o.h ? o.w / 2 : Math.min(o.w / 2 / Math.abs(dx / l), o.h / 2 / Math.abs(dy / l))) + 2;
-  const from = edge(a), to = l - edge(b);
-  if (to - from < 2) return [];
+  const dx = (q.x - p.x) / l, dy = (q.y - p.y) / l, nx = -dy, ny = dx, rest = a.rest && b.rest;
+  /** From the middle of a thing to its edge, that way. */
+  const edge = (o: Placed, x: number, y: number) => (o.kind === "dot" && o.w === o.h ? o.w / 2 : Math.min(o.w / 2 / (Math.abs(x) || NEAR), o.h / 2 / (Math.abs(y) || NEAR))) + 1;
   const others = things.filter((o) => o !== a && o !== b && o.rest && o.opacity >= 0.5);
-  const x1 = ax + (dx / l) * from, y1 = ay + (dy / l) * from, x2 = ax + (dx / l) * to, y2 = ay + (dy / l) * to;
-  /** How far the middle has to be pulled to that side for the curve to clear what is in the way of the straight line. */
-  const pull = (side: 1 | -1) => most(others.map((o) => {
-    const ox = o.x + o.w / 2 - ax, oy = o.y + o.h / 2 - ay, u = ((ox * dx + oy * dy) / l - from) / (to - from), off = (ox * nx + oy * ny) * side;
-    const reach = (Math.abs(nx) * o.w + Math.abs(ny) * o.h) / 2 + 5;
+  /** How far the middle of a line has to be pulled to that side to clear what is in its way. */
+  const pull = (x1: number, y1: number, x2: number, y2: number, side: number) => most(others.map((o) => {
+    const long = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / long, uy = (y2 - y1) / long, m = middle(o);
+    const u = ((m.x - x1) * ux + (m.y - y1) * uy) / long, off = ((m.y - y1) * ux - (m.x - x1) * uy) * side, reach = (Math.abs(uy) * o.w + Math.abs(ux) * o.h) / 2 + 4;
     return u <= 0.05 || u >= 0.95 || Math.abs(off) >= reach ? 0 : Math.min(90, (reach + off) / (2 * u * (1 - u)));
   }));
-  /** How much of the curve lies on other things or off the top. */
-  const hidden = (bend: number) => sum([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((u) => {
-    const x = x1 + (x2 - x1) * u + nx * bend * 2 * u * (1 - u), y = y1 + (y2 - y1) * u + ny * bend * 2 * u * (1 - u);
-    return y < 0 || x < 0 || x > WIDTH || others.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h) ? 1 : 0;
-  }));
-  const [one, other] = [pull(1), -pull(-1)], worse = hidden(one) - hidden(other) || Math.abs(one) - Math.abs(other);
-  const bend = worse > 0 ? other : one;
-  return [{ type: "line", kind: "link", id: s.id, x1, y1, x2, y2,
-    bend, opacity: s.opacity * Math.min(a.opacity, b.opacity), rest: s.opacity === 1 && a.rest && b.rest, look: s.look }];
+  const draw = (x1: number, y1: number, x2: number, y2: number, bend: number): Shape[] =>
+    [{ type: "line", kind: "link", id: s.id, x1, y1, x2, y2, bend, opacity: s.opacity * Math.min(a.opacity, b.opacity), rest: s.opacity === 1 && rest, look: s.look }];
+  const from = edge(a, dx, dy), to = l - edge(b, dx, dy);
+  const straight = [p.x + dx * from, p.y + dy * from, p.x + dx * to, p.y + dy * to] as const;
+  if (to - from >= 18 ? !pull(...straight, 1) : !rest) return to - from < 2 ? [] : draw(...straight, 0);
+
+  const arcs = [1, -1].map((side) => {
+    const [i, j] = [edge(a, nx, ny), edge(b, nx, ny)].map((d) => d * side), ends = [p.x + nx * i, p.y + ny * i, q.x + nx * j, q.y + ny * j] as const;
+    let bend = side * Math.max(16, pull(...ends, side));
+    const on = () => curve({ x1: ends[0], y1: ends[1], x2: ends[2], y2: ends[3], bend });
+    while (Math.abs(bend) > 1 && on().some((c) => c.x < EDGE || c.x > WIDTH - EDGE || (stage < Infinity && (c.y < 1 || c.y > stage - 1)))) bend *= 0.8;
+    const hidden = on().filter((c) => things.some((o) => c.x > o.x && c.x < o.x + o.w && c.y > o.y && c.y < o.y + o.h)).length;
+    return { ends, bend, hidden, up: on()[10].y };
+  });
+  // the side where less of it is behind other things, or else the upper one: labels stand under what they belong to
+  const { ends, bend } = arcs.sort((one, other) => one.hidden - other.hidden || one.up - other.up)[0];
+  return draw(...ends, bend);
 }
