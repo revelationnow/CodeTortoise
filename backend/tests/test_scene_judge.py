@@ -7,7 +7,7 @@ import re
 import httpx
 import pytest
 from scripted_llm import ScriptedLlm
-from test_scene_ideas import ACTOR, CHAPTER, SAYS, again, idea, lift, names, sent_back, three
+from test_scene_ideas import ACTOR, CHAPTER, EXAMPLE, SAYS, again, idea, lift, names, sent_back, three
 
 from codetortoise.config import LlmBudget
 from codetortoise.llm import scene_judge, scene_prompt
@@ -271,6 +271,83 @@ def test_the_last_look_puts_sources_right_too():
                    sourced(("1.N5", "code")))
     out = checked(llm)
     assert (names(out), closes(out), len(llm.prompts)) == (["1st"], ["code"], 4)
+
+
+def test_a_refused_scene_with_other_sources_is_no_new_drawing():
+    """Whichever sources they are, and whether we or the model changed them."""
+    for back in (idea("One", ("now.steps.1.source", "field")), idea("One", ("now.steps.1.values.0.source", "illustration"))):
+        llm = scripted(three(idea("One")), says(["1.B2"]), again((0, back)))
+        out = checked(llm)
+        assert (out.scenes, len(llm.prompts)) == ([], 3) and "it came back unchanged" in told(out)
+
+
+def test_a_source_may_be_all_that_code_found_wrong():
+    llm = scripted(three(idea("One", ("now.steps.4.source", "creator"))), again((0, idea("One"))), says())
+    assert (names(checked(llm)), len(llm.prompts)) == (["One"], 3)
+
+
+SAID = EXAMPLE["now"]["steps"][4]["text"]
+WAIT = EXAMPLE["confirm"][0]
+FULL = [WAIT, "Lifts stop.", "Doors open.", "People wait."]
+
+
+def test_a_step_moved_to_the_field_is_put_to_the_creator():
+    for confirm, want in (([WAIT], [WAIT, SAID]), ([SAID.upper().rstrip(".")], [SAID.upper().rstrip(".")])):
+        llm = scripted(three(idea("One", ("confirm", confirm))), sourced(("1.N5", "field")))
+        [scene] = checked(llm).scenes
+        assert (scene.now.steps[4].source, scene.confirm, len(llm.prompts)) == ("field", want, 2)
+
+
+def test_a_step_moved_to_the_field_without_room_to_ask_goes_back():
+    llm = scripted(three(idea("One", ("confirm", FULL))), sourced(("1.N5", "field")), again((0, redone("1st"))), says())
+    assert names(checked(llm)) == ["1st"]
+    assert re.search(r"- Now, step 5: its source should be \"field\".*room", sent_back(llm.prompts[2]))
+
+
+def test_a_value_moved_to_the_field_goes_back():
+    llm = scripted(three(idea("One")), sourced(("1.N2.V2", "field")), again((0, redone("1st"))), says())
+    assert names(checked(llm)) == ["1st"]
+    assert '- Now, step 2, value "floors traveled": its source should be "field"' in sent_back(llm.prompts[2])
+    out = checked(scripted(three(idea("One")), sourced(("1.N2.V2", "field")), LlmUnreachable("down")))
+    assert out.scenes == [] and 'its source should be "field"' in told(out)
+
+
+FIELD = ("now.steps.4.source", "field")
+
+
+def test_a_step_moved_to_the_code_is_not_put_to_the_creator():
+    """Also when the judge refuses the sentence for it, and what is said of the later ones still finds them."""
+    for confirm, want in (([SAID, WAIT], [WAIT]), ([SAID], [SAID])):
+        for false in ([], ["1.C1"]):
+            llm = scripted(three(idea("One", FIELD, ("confirm", confirm))), sourced(("1.N5", "code"), false=false))
+            out = checked(llm)
+            assert ([s.confirm for s in out.scenes], closes(out), len(llm.prompts)) == ([want], ["code"], 2)
+    llm = scripted(three(idea("One", FIELD, ("confirm", [SAID, WAIT]))), sourced(("1.N5", "code"), skip=["1.C2"]), says())
+    assert names(checked(llm)) == ["One"] and re.search(r"said nothing of .*: 1\.C1\n", llm.prompts[2])
+    llm = scripted(three(idea("One", FIELD, ("confirm", [SAID, WAIT]))), sourced(("1.N5", "code"), false=["1.C2"]),
+                   again((0, redone("1st"))), says())
+    checked(llm)
+    assert f"- To confirm, sentence 1: {WHY}" in sent_back(llm.prompts[2])
+
+
+def test_a_sentence_that_another_step_rests_on_stays():
+    both = idea("One", FIELD, ("now.steps.4.text", WAIT), ("confirm", [WAIT, "Doors open."]))     # Before closes on it too
+    [scene] = checked(scripted(three(both), sourced(("1.N5", "code")))).scenes
+    assert scene.confirm == [WAIT, "Doors open."]
+
+
+def test_a_correction_that_code_refuses_is_noted():
+    out = checked(scripted(three(idea("One")), sourced(("1.N1", "code"))))
+    assert 'scenes of B1: "One", Now, step 1 keeps the source "illustration", though a second look says "code": ' in told(out)
+    assert "no line runs in it or before it" in told(out)
+
+
+def test_what_the_last_look_puts_right_is_not_lost():
+    """It makes the new drawing equal to the first again, which it wasn't when it came."""
+    first, new = idea("One", ("confirm", [WAIT, SAID])), idea("One", ("confirm", [WAIT]))
+    llm = scripted(three(first), says(**unclear()), again((0, new)), sourced(("1.N5", "field"), **CLEAR))
+    out = checked(llm, png)
+    assert (closes(out), out.scenes[0].confirm, out.notes) == (["field"], [WAIT, SAID], [])
 
 
 @pytest.mark.parametrize("sources", [None, "none", 3, {"1.N5": "code"}, {"id": "1.N5", "source": "code"}, ["soon", {"id": 3}]])
@@ -544,7 +621,8 @@ def test_the_judge_sees_the_code_and_what_the_scene_makes_of_it():
 
 def test_the_judge_knows_the_rules_of_the_one_who_draws():
     text = shown()
-    for rule in (scene_prompt.CODE_SAYS, scene_prompt.FIELD_SAYS, scene_prompt.CHOSEN, scene_prompt.ASKED_FOR):
+    for rule in (scene_prompt.CODE_SAYS, scene_prompt.FIELD_SAYS, scene_prompt.CHOSEN, scene_prompt.ASKED_FOR,
+                 scene_prompt.COUNTS, scene_prompt.NO_LINE):
         assert rule in text and rule in scene_prompt.ASK
     for said in ("early return", "caller", "same situation", "when in doubt, say false"):
         assert said in text

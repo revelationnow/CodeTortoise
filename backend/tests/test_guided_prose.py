@@ -210,7 +210,17 @@ def test_each_claim_of_a_sentence_is_held_against_its_own_places(facts, text):
     "Nobody else reads `tx`; nobody calls `uart_send`.", "Nobody else reads `tx` and nobody calls `uart_send`.",
     "Nobody else reads `tx`, nobody calls `uart_send`.", "Nobody calls `uart_send`, but the other function is gone.",
     "Nobody calls `uart_send`, and nobody reads `tx` except `main`.", "While no other caller stops, nobody calls `uart_send`.",
-    "Nobody calls `uart_send` because the other function replaced it."])
+    "Nobody calls `uart_send` because the other function replaced it.",
+    "Nobody calls `uart_send` and some other function is new.", "Nobody calls `uart_send`, which the other function replaced.",
+    "Nobody calls `uart_send` when the other flag is set.", "Nobody calls `uart_send`, as other code does the work.",
+    "Nobody calls `uart_send` (the other function replaced it).", "Nobody calls `uart_send` — the other function does the work.",
+    "Nobody calls `uart_send` so the other function runs.", "Among other things, nobody calls `uart_send`.",
+    "Nobody calls `uart_send` (the loop copies everything except the tail).",
+    "Nobody calls `uart_send`, and nobody reads `tx`, except `main`.",
+    # these may be true, but who is left out at the end isn't everyone listed: refusing them is the cheaper fault
+    "Nobody reads `errors` while a write runs, except `main`.",
+    "Nobody calls `uart_send` directly, since `logger_write` wraps it, except `logger_flush`.",
+    "Nobody calls `uart_send`, and the loop copies everything, except the tail."])
 def test_else_other_and_except_limit_only_the_claim_of_their_own_clause(facts, text):
     got, why = _say(facts, 1, "now", text)
     assert got == "refused" and why[0].lower().startswith('says "nobody", but L'.lower()), why
@@ -223,7 +233,9 @@ def test_else_other_and_except_limit_only_the_claim_of_their_own_clause(facts, t
     "Nobody calls `uart_send` besides `logger_write`, `logger_flush`, and `main`.",
     "Of the other functions, none calls `uart_send`.", "No caller other than `logger_write` calls `uart_send`.",
     "Besides `logger_write`, `logger_flush`, and `main`, nobody calls `uart_send`.",
-    "Nobody else calls `uart_send`, and nobody calls `uart_errors` except `main`."])
+    "Nobody else calls `uart_send`, and nobody calls `uart_errors` except `main`.",
+    "Nobody calls `uart_send` (except `logger_write` and `logger_flush`).",
+    "Nobody calls `uart_send`, and nobody reads `errors`, except `logger_write`, `logger_flush` and `main`."])
 def test_a_limit_of_a_claim_s_own_clause_still_counts(facts, text):
     got, why = _say(facts, 1, "now", text)
     assert got != "refused", why
@@ -236,15 +248,22 @@ def test_a_claim_is_held_against_what_it_names_itself(facts):
             ("Nobody reads `errors`, and nobody else reads `tx`.", "refused"),
             ("Nobody else calls `uart_errors`, and nobody calls `hal_write`.", "limited"),
             ("Nobody else changes `uart_send`, and nobody calls it.", "refused"),
-            ("Nobody reads `tx`, `errors`, or `len`.", "refused")):
+            ("Nobody else calls `uart_errors`, and nobody calls the wrapper of `hal_write`.", "refused"),       # in doubt
+            ("Nobody else reads `errors`, and nobody reads it or `tx`.", "refused"),
+            ("Nobody reads `tx`, `errors`, or `len`.", "refused"),
+            ("Nobody reads `tx` or the `errors` counter.", "refused"), ("Nobody reads `tx` nor `errors`.", "refused"),
+            ("Nobody reads `tx`, and nothing of `errors`.", "refused"),
+            ("Nobody reads `tx` or even `errors`.", "refused"), ("Nobody reads `tx` as well as `errors`.", "refused"),
+            ("Nobody reads `tx` or reads `errors`.", "refused"),
+            ("Nobody calls `hal_write` or its wrapper `uart_send`.", "refused")):
         got, why = _say(facts, 1, "now", text)
         assert got == want, (text, why)
 
 
 def test_a_second_claim_needs_its_own_limit(facts):
     got, why = _say(facts, 1, "now", "No other caller retries it, and nobody frees the buffer.")
-    assert got == "limited" , why
-    apart = {c.word: c.sets_apart for c in claims("No other caller checks it, and nobody frees the buffer")}
+    assert got == "limited", why
+    apart = {c.word: c.others for c in claims("No other caller checks it, and nobody frees the buffer")}
     assert apart == {"No other caller": True, "nobody": False}
 
 

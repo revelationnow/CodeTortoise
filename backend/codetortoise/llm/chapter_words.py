@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _WHO = r"callers?|readers?|users?|functions?|code|places?|files?"
 
@@ -147,15 +147,18 @@ _END = re.compile(r"[.?!…]+[\"')\]”’]*(?=\s|$)")
 _SHORT = re.compile(r"(?<![\w.])(?:e\.g|i\.e|vs|approx|cf|incl|excl|max|min|resp|ca)$", re.I)
 _AND_SO_ON = re.compile(r"(?<!\w)etc$", re.I)            # "etc. Then it stops" is two sentences
 _NUMBERED = re.compile(r"(?<![\w.])(?:nos?|fig|sec)$", re.I)           # "no. 3", but "The answer is no."
-# where another clause starts, for what "else", "other" and "except" limit. ", and `main`," goes on with a list
-_CLAUSE = re.compile(r"[;:]|, (?:and|or|nor|but|so|yet|while|whereas|because|since|although|though)\b"
+# where another clause starts, which "except" says nothing of. ", and `main`," goes on with a list
+_CLAUSE = re.compile(r"[;:]|[(—–](?! ?(?:except|apart from|besides|other than|but for)\b)"
+                     r"|, (?:and|or|nor|but|so|yet|while|whereas|because|since|although|though)\b"
                      r"(?!,| x+(?:[,.;:!?]|$))"
-                     r"| (?:because|while|whereas|although|though|since)\b| and (?=(?:(?:the|its|their) )?other\b)", re.I)
+                     r"| (?:because|while|whereas|although|though|since)\b", re.I)
 _JOINS = re.compile(r"(?:,| (?:and|or|nor|but|so|yet)) $", re.I)         # right before a claim that starts one
-# "Except for `main`, nobody calls it", "Of the other callers, none checks it": the claim behind the comma goes on with these
-_FRONT = re.compile(r"\W*(?:(?:and|or|nor|but|so|yet) )?(?:except|apart from|besides|other than|but for"
-                    r"|of|among|in|outside)\b", re.I)
-_OBJECTS = re.compile(r" (?:(?:the|its|their|this|that) )?`[^`]*`(?:(?:,? (?:and|or)|,) `[^`]*`)*")
+# "Except for `main`, nobody calls it": the claim behind the comma goes on with this
+_FRONT = re.compile(r"\W*(?:(?:and|or|nor|but|so|yet) )?(?:except|apart from|besides|other than|but for)\b", re.I)
+_OF_OTHERS = re.compile(rf"\b(?:of|among) (?:the |its |their )?other (?:{_WHO})(?: of x+)?, $", re.I)      # "…, none checks it"
+_NAMES = r"`[^`]*`(?:(?:,? (?:and|or|nor)|,) `[^`]*`)*"
+_ONLY_NAMES = re.compile(rf" {_NAMES}[^\w`]*(?:(?:and|or|nor|but|so|yet|while)\W*)?", re.I)     # up to the next claim
+_LEFT_OUT = re.compile(rf", (?:except(?: for)?|apart from|besides|other than|but for) ({_NAMES})\W*$", re.I)
 _LAST = re.compile(r"([.?!…]+[\"')\]”’]*)$")
 _CALLED = re.compile(r"\s*\((?:\s*(?:…|\.\.\.)\s*)?\)$")              # `f()` and `f(…)` name f
 _NAMED = re.compile(r"[&*]*(?:\w+(?:\[\w*\])?(?:->|\.))*((?:\w+::)*~?[^\W\d]\w*)")      # `st->tx` names tx, `Tx::reset` all of it
@@ -284,24 +287,13 @@ class Claim:
     rest: str = ""                    # what follows the verb, to the end of its clause, as written
     not_tests: bool = False           # it leaves tests out: "no code outside tests"
     at: int | None = None             # where in the sentence "outside tests" can be put; None: nowhere
-    clause: str = ""                  # the clause it stands in, as written
-
-    @property
-    def excepts(self) -> bool:
-        """Whether it leaves something out: "nobody except `main`"."""
-        return RULES["except"].search(mask(self.clause)) is not None
-
-    @property
-    def sets_apart(self) -> bool:
-        """Whether it is about others than the places it names or leaves out: "nobody else"."""
-        return self.excepts or RULES["others"].search(mask(self.clause)) is not None
-
-    @property
-    def about(self) -> list[str]:
-        """The names right behind its verb, "nobody reads `tx`"; none in "nobody reads it"."""
-        at = self.clause.find(self.verb + self.rest) if self.verb else -1
-        m = _OBJECTS.match(self.clause, at + len(self.verb)) if at >= 0 else None
-        return names_in(m.group()) if m else []
+    excepts: bool = False             # it leaves something out in its own clause: "nobody except `main`"
+    others: bool = False              # who it is about are others than those named: "nobody else"
+    # what it is about, when nothing but names stands between its verb and the next claim. Empty when in doubt: then it may be
+    # about any name of the sentence, as in "nobody reads it", "nobody reads `tx` or the `errors` counter"
+    about: list[str] = field(default_factory=list)
+    # whom a sentence leaves out at its very end, "…, except `main`", which may be meant for each of its claims
+    left_out: list[str] = field(default_factory=list)
 
 
 def _clauses(bare: str, starts: list[int]) -> list[int]:
@@ -327,9 +319,15 @@ def claims(sentence: str) -> list[Claim]:
     all_out = RULES["leaves out tests"].search(bare) is not None
     cuts = [*_clauses(bare, starts), len(sentence)]
 
-    def clause(m: re.Match) -> str:
+    closing = _LEFT_OUT.search(sentence)
+    verbs_end: dict[int, tuple[int, Claim]] = {}           # by where a claim starts
+
+    def limits(m: re.Match, subject: int) -> dict:
+        """What a claim leaves out. `subject`: where it ends."""
         n = next(n for n, end in enumerate(cuts[1:]) if m.start() < end)
-        return sentence[cuts[n]:cuts[n + 1]]
+        others = RULES["others"].search(bare[m.start():subject]) or _OF_OTHERS.search(bare[:m.start()])
+        return {"excepts": RULES["except"].search(bare[cuts[n]:cuts[n + 1]]) is not None, "others": others is not None,
+                "left_out": names_in(closing[1]) if closing else []}
 
     def leaves_out(m: re.Match) -> bool:
         """Whether a claim leaves tests out: said in it, up to the next claim or the end of its clause."""
@@ -341,7 +339,7 @@ def claims(sentence: str) -> list[Claim]:
         if rule == "ever used":
             at = _CALLED_AT.match(after)
             out.append(Claim("none" if m.group().lower().startswith("never") else "ever", m.group(), m.group(1), "", said,
-                             leaves_out(m), m.end() + at.end() if at else None, clause(m)))
+                             leaves_out(m), m.end() + at.end() if at else None, **limits(m, m.start())))
             continue
         telling = kind == "none" and (_TELLING.match(after, _WHOSE.match(after).end()) or _TELLING_BEFORE.search(before)
                                       or _TELLS_WHERE.search(before) and re.match(f" {_WHAT}", after, re.I))
@@ -350,21 +348,28 @@ def claims(sentence: str) -> list[Claim]:
                 continue
             who = _WHOSE.match(after)
             out += [Claim(kind, m.group(), u["verb"], said[:who.end()], said[u.start("rest"):u.end("rest")],
-                          leaves_out(m), m.end() + who.end(), clause(m)) for u in _AND_USES.finditer(after)]
+                          leaves_out(m), m.end() + who.end(), **limits(m, m.end() + who.end())) for u in _AND_USES.finditer(after)]
             continue
         v = re.match(rf"{_LINK} ({verbs})\b([^,;:]*)", after, re.I)
         if v and re.search(r"\boutside( the)? $", after[:v.start(1)]):         # the "tests" of "outside tests" is no verb
             v = None
         who = re.search(r"\b(call|read)ers?$", m.group(), re.I) if rule == "no one" else None
-        told = {"not_tests": leaves_out(m), "at": m.end() + _WHOSE.match(after).end(), "clause": clause(m)}
+        told = {"not_tests": leaves_out(m), "at": (whose := m.end() + _WHOSE.match(after).end()),
+                **limits(m, max(whose, m.end() + v.start(1)) if v else whose)}
         if v:
             out.append(Claim(kind, m.group(), v.group(1), said[:v.start(1)], said[v.end(1):v.end()], **told))
+            verbs_end[m.start()] = m.end() + v.end(1), out[-1]
         elif who and RULES["has none"].search(before):
             out.append(Claim(kind, m.group(), who.group(1) + "s", **told))
         elif rule == "nobody":
             out.append(Claim(kind, m.group(), **told))
     if m := RULES["who ever"].search(bare):
-        out.append(Claim("ever", m.group(), not_tests=leaves_out(m), at=m.end("who"), clause=clause(m)))
+        out.append(Claim("ever", m.group(), not_tests=leaves_out(m), at=m.end("who"), **limits(m, m.start())))
+    for end, c in verbs_end.values():
+        after = next((k for k in starts if k >= end), len(sentence))
+        behind = sentence[end:after]
+        if (after == len(sentence) or after in verbs_end) and _ONLY_NAMES.fullmatch(behind):
+            c.about = names_in(behind)
     return out
 
 

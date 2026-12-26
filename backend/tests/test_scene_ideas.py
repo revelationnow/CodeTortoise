@@ -20,7 +20,7 @@ from codetortoise.llm import chapter_prompt, scene_prompt
 from codetortoise.llm.client import LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger
 from codetortoise.llm.replies import Asker
-from codetortoise.llm.scene_ideas import Idea, files_of, mend, propose, redraw, suggest
+from codetortoise.llm.scene_ideas import Idea, drawing, files_of, mend, propose, redraw, suggest
 from codetortoise.llm.scene_prompt import ASK, EXAMPLE, FIRST, NEW, OLD
 from codetortoise.scenes import check, model
 from codetortoise.scenes.check import Files, problems
@@ -427,6 +427,13 @@ def test_what_came_of_the_lines_is_no_illustration():
         assert scene_prompt.CODE_SAYS in text and scene_prompt.CHOSEN in text
 
 
+def test_a_count_of_the_picture_and_a_step_without_a_line_have_a_rule():
+    assert scene_prompt.COUNTS == ('A value that only keeps count of what the picture shows, and has no name in the code, is '
+                                   '"illustration".')
+    for text in (ASK, scene_prompt.AGAIN):
+        assert scene_prompt.COUNTS in text and scene_prompt.NO_LINE in text and "Only a closing step" not in text
+
+
 def test_a_check_that_the_change_repairs_may_stand_in_the_way():
     assert "keeps it from getting there, unless that check is what the change repairs." in " ".join(ASK.split())
 
@@ -532,6 +539,13 @@ def test_the_chapter_prompt_did_not_change(split, demo):  # noqa: F811
     for ids, want in ((["P1"], "aa7d5e0dc25f0f54c6f9bf791660f76cb6720d83a2aba4d3ef38e43d3cb225c3"),
                       ([p.id for p in split.parts], "0f9e9a780b053f3e5f6d289932d336a2ce880e89f089e43d8aedb87debee49fb")):
         assert hashlib.sha256(chapter_prompt.prompt(_demo(split, demo, ids)).text.encode()).hexdigest() == want
+
+
+def test_a_drawing_is_the_same_whatever_its_sources():
+    one, other = (Scene.model_validate(idea("One", *c)) for c in ((), (("now.steps.4.source", "field"),
+                                                                     ("now.steps.1.values.0.source", "field"))))
+    assert one != other and drawing(one) == drawing(other)
+    assert drawing(one) != drawing(Scene.model_validate(idea("Two"))) == drawing(Scene.model_validate(idea("Two")))
 
 
 def test_an_idea_without_a_name_is_told_by_its_place():

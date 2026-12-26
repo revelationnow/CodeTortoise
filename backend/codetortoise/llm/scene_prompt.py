@@ -101,7 +101,7 @@ EXAMPLE = {
         _trip("Floor 2 is the nearest call on the way up, so it comes first.", 2, 0.7, "5, 4", 1),
         _trip("The lift climbs on to floor 4, the next one it meets.", 4, 1.4, "5", 3),
         _trip("Floor 5 called first and is reached last.", 5, 0.7, "none", 4),
-        _end("Floor 5 waited for 2 stops, but the lift traveled 4 floors, not 9.", "code", 4)),
+        _end("Floor 5 waited for 2 stops, but the lift traveled only 4 floors.", "code", 4)),
     "confirm": [_WAIT]}
 
 
@@ -153,6 +153,8 @@ CODE_SAYS = ('the lines shown do this, in this order, with these values, reckone
 FIELD_SAYS = ("how the world outside this code behaves, such as what a machine, a protocol or a user does, also when the author's "
               "text says it")
 CHOSEN = 'inputs and counts that were chosen for the scene, also as a variable\'s first value, which keeps its "code" name'
+COUNTS = 'A value that only keeps count of what the picture shows, and has no name in the code, is "illustration".'
+NO_LINE = "A step from the code in which no line starts to run may only say what came of lines that have run in this act."
 ASKED_FOR = ("A call that queues, sends, posts, schedules or starts something has only asked for it. Say that it was asked for or "
              "queued, never that it is done, unless a line shown waits for the result. If the order in which the other side gets "
              'to it matters, say so under "confirm".')
@@ -191,12 +193,12 @@ thread, story, piece, flow or part, unless the code or the author does.
 WHAT IS TRUE, AND WHO SAYS SO
 Each step and value has a "source", which the reader sees. A scene that is pretty and wrong is worse than none.
 - "code": {CODE_SAYS}. A second reader will check every word of the sentence against the lines. {UNSEEN} \
-{ASKED_FOR} In a step from the code at least 1 line starts to run: one that is still lit from the step before doesn't count. Only \
-a closing step that says what came of the lines may run none. A value from the code names what holds it in "code".
+{ASKED_FOR} As a rule at least 1 line starts to run in a step from the code; one that is still lit from the step before doesn't \
+count. {NO_LINE} A value from the code names what holds it in "code".
 - "field": {FIELD_SAYS}. The code doesn't, so the change's creator is asked: write each such claim in "confirm" \
 too, as a full sentence that one can answer with yes or no. Never pass off something about the code as "field": \
 look, or leave it out.
-- "illustration": {CHOSEN}. Nothing else may be made up. Don't say who is affected, how many, or how often, as if it were \
+- "illustration": {CHOSEN}. {COUNTS} Nothing else may be made up. Don't say who is affected, how many, or how often, as if it were \
 known.
 There are no other sources, and beyond that no sentence mixes 2: tell what the picture has shown and what that means in the \
 world in 2 steps, or leave 1 out.
@@ -250,8 +252,9 @@ added to old code, there is a Before: the old code without it.
 - Actors: name them when more than 1 runs code at once, at most {check.ACTORS}, and then in every run of that act. An actor whose \
 value has a "code" name runs a line in that act.
 - Values: at most {check.VALUES} rows, counting both acts together, and each actor's own. So use the same names in both. "code" \
-is a variable or a path to one, such as s->len, whose names all stand in the lines shown: no call, no number. What has no name \
-there, such as a returned -1, is no value from the code: show it as a label in the picture. When the running line sets it to a \
+is a variable or a path to one, such as s->len, whose names all stand in the lines shown: no call, no number. What the code \
+holds without a name there, such as a returned -1, is no value from the code: show it as \
+a label in the picture. When the running line sets it to a \
 fixed number or string, the value is that one.
 - Things: at most {check.THINGS} in an act, each with an id of its own. A step, run or link names only things of its own act.
 - What is there at the end of each step: at most 1 box or dot in a cell of a graph or grid (labels and bars may join it), \

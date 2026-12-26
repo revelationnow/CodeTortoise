@@ -43,7 +43,8 @@ class Idea:
     changed: str = ""                 # in the model's words, when it was drawn again
     earlier: list[str] = field(default_factory=list)       # objections to the drawing before this one
     repeats: str = ""                 # drawn again as a scene that was refused: how to say so
-    first: Scene | None = None        # as it came, when a source in it was put right since
+    was: list[Scene] = field(default_factory=list)         # as it came, and after each correction of its sources but the last
+    judged: bool = False              # a second look said something of it, so code had nothing against it
 
     @property
     def name(self) -> str:
@@ -52,8 +53,20 @@ class Idea:
 
     @property
     def forms(self) -> list[Scene]:
-        """The scene, and the same before its sources were put right: a drawing that equals either is this one."""
-        return [s for s in (self.scene, self.first) if s]
+        """The scene as it came, first, and as it was put right since: a drawing that equals any is this one."""
+        return [s for s in (*self.was, self.scene) if s]
+
+
+def drawing(scene: Scene, *but: str) -> dict:
+    """What a scene shows and says, without who vouches for it: another source makes it no other drawing. `but`: fields that
+    don't count either."""
+    out = scene.model_dump(exclude={*but})
+    for act in filter(None, (out["before"], out["now"])):
+        for s in act["steps"]:
+            del s["source"]
+            for v in s["values"]:
+                del v["source"]
+    return out
 
 
 @dataclass
@@ -263,7 +276,7 @@ def without_twins(first: Proposal, right: Sequence[Idea], mended: Sequence[Idea]
     out: list[Idea] = []
     notes = []
     for idea in mended:
-        twin = next((i for i in (*right, *out) if idea.scene in i.forms), None)
+        twin = next((i for i in (*right, *out) if drawing(idea.scene) in map(drawing, i.forms)), None)
         if twin is None:
             out.append(idea)
             continue
