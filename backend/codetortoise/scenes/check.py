@@ -171,7 +171,9 @@ def _torn(n: int, e: Excerpt, files: Files) -> Iterator[str]:
 
 _QUOTE = r'(?:u8|[uUL])?R"(?P<mark>[^()\\\s]{0,16})\(.*?\)(?P=mark)"|(?:u8|[uUL])?"(?:\\.|[^"\\\n])*"'
 _NOT_CODE = _QUOTE + r"|(?:u8|[uUL])?'(?:\\.|[^'\\\n])*'|/\*.*?(?:\*/|\Z)|//(?:\\\n|[^\n])*"
-_WORDS = r"\d(?:[eEpP][-+]\d|\w|'(?=\w)|\.(?=[\deEfF]))*|(?P<name>[^\W\d]\w*)"       # a number, whole, or a name
+# a number, whole, or a name; behind a number's dot only digits, an exponent or a suffix are its own: self.0.flags
+_WORDS = (r"\d(?:[eEpP][-+]\d|\w|'(?=\w)|\.(?=\d|[eE][-+]?\d|[0-9a-fA-F]+[pP][-+]?\d|[fFlL](?!\w)))*"
+          r"|(?P<name>[^\W\d]\w*)")
 _IN_C, _IN_ANY = re.compile(f"{_NOT_CODE}|{_WORDS}", re.S), re.compile(_WORDS)
 _KEYWORDS = frozenset("""auto break case char const continue default do double else enum extern float for goto if inline
     int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile
@@ -179,7 +181,8 @@ _KEYWORDS = frozenset("""auto break case char const continue default do double e
 _CPP_KEYWORDS = _KEYWORDS | frozenset("""bool catch class const_cast constexpr decltype delete dynamic_cast explicit
     false friend mutable namespace new noexcept nullptr operator private protected public reinterpret_cast static_cast
     template throw true try typeid typename using virtual wchar_t""".split())
-_PATH = re.compile(r"[*&(\s]*[^\W\d]\w*(?:\s*(?:\)|(?:->|\.|::)\s*[^\W\d]\w*|\[[^\[\]]*\]))*\s*")
+_INDEX = r"\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]"                        # a[b[c[0]]], and no deeper
+_PATH = re.compile(rf"[*&(\s]*[^\W\d]\w*(?:\s*(?:\)|(?:->|\.|::)\s*[^\W\d]\w*|{_INDEX}))*\s*")
 
 
 def _names(shown: list[Row], scene: Scene, files: Files) -> set[str]:
@@ -223,14 +226,16 @@ def problems(scene: Scene, files: Files) -> list[str]:
 
 def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Iterator[str]:
     """`wrong`: the excerpts whose ranges can't be shown."""
-    for n, e in enumerate(scene.code):
-        yield from (_not_given if n in wrong else _torn)(n, e, files)
+    torn = [p for n, e in enumerate(scene.code) if n not in wrong for p in _torn(n, e, files)]
+    for n in sorted(wrong):
+        yield from _not_given(n, scene.code[n], files)
+    yield from torn
     steps = [s for act in (scene.before, scene.now) if act for s in act.steps]
     if not scene.code and any(any(r.line is not None for r in s.runs) or any(v.code for v in s.values) for s in steps):
         yield "its code is empty, but lines run or values name the code. Give at least one excerpt."
     if len(shown) > LINES:
         yield f"it shows {len(shown)} lines of code. At most {LINES} fit."
-    if scene.before is None and any(r.new is None for r in shown):
+    if scene.before is None and not torn and any(r.new is None for r in shown):       # torn: they may not be removed
         yield "Before is missing, though the code shown has removed lines."
     listed = {(v.actor, v.name) for act in (scene.before, scene.now) if act for s in act.steps for v in s.values}
     if len(listed) > VALUES:
@@ -509,8 +514,7 @@ _MAY_NOT_RUN = {"if_statement", "else_clause", "case_statement", "for_statement"
 _TARGET = {"assignment_expression": "left", "init_declarator": "declarator", "update_expression": "argument"}
 _MORE = {"call_expression", "argument_list", "new_expression", "delete_expression", "return_statement",
          "goto_statement", "break_statement", "continue_statement", "throw_statement", "co_return_statement",
-         "co_yield_statement", "co_await_expression", "gnu_asm_expression",
-         "ERROR"}                                   # what the parser couldn't read
+         "co_yield_statement", "co_await_expression", "gnu_asm_expression"}
 
 
 @functools.lru_cache(maxsize=64)
@@ -531,6 +535,9 @@ def _assigned(path: str, text: str) -> dict[tuple[int, str], str]:
             out.update({(line + 1, name): literal for line in range(node.start_point[0], node.end_point[0] + 1)})
         elif target or node.type in _MORE:
             more.update(range(node.start_point[0] + 1, node.end_point[0] + 2))
+        elif node.type == "ERROR":                  # what the parser couldn't read; it may hold the whole file, with
+            for bad in [c for c in node.children if not c.child_count] or [node]:         # statements it did read
+                more.update(range(bad.start_point[0] + 1, bad.end_point[0] + 2))
     return {k: v for k, v in out.items() if v and k[0] not in more}
 
 
@@ -572,7 +579,9 @@ _MINUS = re.compile(r"[\u2010-\u2013\u2212\ufe63\uff0d](?=[\d.])")
 _SPACED = re.compile(r"(?<![\w.])\d{1,3}(?:[\s,.'\u2019_]\d{3})+(?!\d)")                   # 1 000 000
 _SAID = re.compile(r"(?:(?<![\w.])[-+])?(?<![\w.])"
                    r"(?:0[xX][0-9a-fA-F]+|0[bB][01]+|(?:\d+[.,]?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
-_ZERO = {"null", "nullptr", "nil", "none", "false", "zero"}
+_NOTHING = {"null", "nullptr", "nil", "none"}
+_ZERO = _NOTHING | {"false", "zero"}
+_CHARACTER = re.compile(r"'([^'\\])'")
 # what makes a number stand for another one: 1 KB, 30 s, 5 %, 2^10, 1 << 10, 0-7, 1/2
 _SCALED = re.compile(r"""\d\s*(?:(?:[kmgtp](?:i?b(?:ytes?|its?|ps)?|hz)?|b|bytes?|bits?|hz|%|percent
     |[nu\u00b5\u03bcm]?s|h|(?:nano|micro|milli)?sec(?:ond)?s?|min(?:ute)?s?|h(?:ou)?rs?|days?|weeks?|pages?
@@ -591,13 +600,14 @@ def _contradicts(value: str, literal: str) -> bool:
     wanted, value = _number(literal), _MINUS.sub("-", value.strip())
     if re.search(rf"(?<![\w.-]){re.escape(literal)}(?![\w.])", value):
         return False
-    if value.casefold() in _ZERO:
-        return wanted != 0
+    if value.casefold() in _ZERO:                   # -1 often stands for none
+        return wanted != 0 and not (value.casefold() in _NOTHING and _same(Fraction(-1), wanted))
     said = [m[0] for m in _SAID.finditer(value)]
     if not said or _SCALED.search(value) or any(_HUGE.search(n) for n in said):    # 2 may stand for "connected"
         return False
     said += [re.sub(r"\D", "", m[0]) for m in _SPACED.finditer(value)]
-    return not any(_same(n, wanted) for text in said for n in _readings(text))
+    right = [wanted, *(Fraction(ord(c)) for c in _CHARACTER.findall(literal))]       # '5' is also 53
+    return not any(_same(n, w) for text in said for n in _readings(text) for w in right)
 
 
 def _readings(text: str) -> Iterator[Fraction | None]:

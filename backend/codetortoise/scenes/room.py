@@ -152,6 +152,7 @@ def _columns(cells: dict[tuple[int, int], tuple[float, str]],
     if not cells:
         return
     cols = range(min(c for _, c in cells), max(c for _, c in cells) + 1)
+    links = False                                   # whether one takes room between neighbours
     low = {c: EDGE + max([w / 2 for (_, col), (w, _) in cells.items() if col == c], default=0) for c in cols}
     for c in cols:
         if c - 1 in low:
@@ -161,8 +162,10 @@ def _columns(cells: dict[tuple[int, int], tuple[float, str]],
             if col == c and before:
                 b = max(before)
                 gap = LINKED if {((row, b), (row, c)), ((row, c), (row, b))} & joined else GAP
+                links |= gap == LINKED
                 low[c] = max(low[c], low[b] + (cells[row, b][0] + w) / 2 + gap)
     if any(low[c] + w / 2 > STAGE - EDGE + 1e-6 for (_, c), (w, _) in cells.items()):
         words = dict.fromkeys(word for _, word in sorted(cells.values(), reverse=True) if word)
         yield (f"{len(cols)} columns are too narrow for the words " + ", ".join(f'"{w}"' for w in list(words)[:3])
-               + ": some would be broken in the middle. Use shorter words or fewer columns.")
+               + ": some would be broken in the middle. Use shorter words"
+               + (", fewer columns or fewer links side by side." if links else " or fewer columns."))

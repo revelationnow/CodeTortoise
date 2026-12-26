@@ -307,7 +307,7 @@ function graph(cast: Cast): Stage {
 
 function grid(count: number, cast: Cast): Stage {
   let best: { cost: number; draw: () => number } | undefined;
-  const linked = cast.joined.length > 0, gap = linked ? LINKED : 7;
+  const linked = cast.joined.some((pair) => pair.every((s) => s.slot !== "panel")), gap = linked ? LINKED : 7;
   for (let across = Math.min(linked ? 7 : 10, count); across >= Math.min(4, count); across--) {
     const pitch = Math.min(120, (WIDTH - 40) / across), room = pitch - (linked ? LINKED : 5), left = (WIDTH - pitch * across) / 2;
     const draw = () => {

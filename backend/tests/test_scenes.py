@@ -597,3 +597,57 @@ def test_two_moves_of_one_kind_on_one_thing_do_not_overlap(after, right):
     found = small("n = 3;", "3", moves=moves)
     assert (found == []) == right
     assert right or found[0].startswith('Now, step 1: two "go" moves of "a" overlap')
+
+
+# ------------------------------------------------------------------ what was refused, or let through, by mistake
+def test_code_the_parser_can_not_read_elsewhere_leaves_a_plain_line_checked():
+    """Branches of an #ifdef that split a statement make one ERROR of the whole file."""
+    code = "void f(void)\n{\n#ifdef A\n    if (a) {\n#else\n    if (b) {\n#endif\n    n = 3;\n    }\n}\n}\n}}"
+    assert small(code, "3", lineno=8) == []
+    assert any('line 8, which runs then, sets n to 3' in p for p in small(code, "4", lineno=8))
+    assert small("n = 3; ) ] use n;", "4") == []                         # here nobody knows what the line does
+
+
+def test_a_field_after_a_number_is_a_name():
+    assert small("let n = self.0.flags;", "7", path="a.rs", values=said((0, "7", {"code": "flags"}))) == []
+    found = small("n = 1.f + 2.e5 + 0x1.fp3 + 1.5e-3f;", "7", values=said((0, "7", {"code": "f"}), (0.5, "7", {"code": "e5"}),
+                                                                        (0.7, "7", {"code": "fp3"})))
+    assert [p.split(":")[1].split()[0] for p in found] == ['"f"', '"e5"', '"fp3"']
+
+
+def test_minus_one_may_stand_for_none():
+    for value in ("none", "NULL"):
+        assert small("n = -1;", value) == []
+    assert small("n = -1;", "false") and small("n = -2;", "none")
+
+
+def test_a_character_may_be_said_as_its_code():
+    for value in ("5", "'5'", "53", "0x35"):
+        assert small("n = '5';", value) == [], value
+    assert small("n = '5';", "54") and small("n = 5;", "53")
+
+
+def test_an_index_may_have_an_index():
+    assert small("q->a[h[i]] = f(q);", "7", values=said((0, "7", {"code": "q->a[h[i]]"}))) == []
+    assert small("q->a[h[i]] = f(q);", "7", values=said((0, "7", {"code": "q->a[h[i]"})))
+
+
+def test_before_is_not_missed_while_a_range_is_torn():
+    """The removed line is only what the torn range makes of an unchanged one: asked for a Before, a model invents one."""
+    old = [f"line {i};" for i in range(1, 6)]
+    scene, files = diffed(old, [*old[:2], "added;", *old[2:]], {"old": [1, 5], "new": [1, 3]})
+    scene.before = None
+    found = problems(scene, files)
+    assert of_ranges(found) and not [p for p in found if "Before is missing" in p]
+
+
+def test_fewer_links_are_offered_where_links_take_the_room():
+    def said_of(joined):
+        def change(scene):
+            side_by_side(5, "configuration")(scene)
+            scene["now"]["things"] += [{"id": f"l{i}", "kind": "link", "ends": [f"t{i}", f"t{i + 1}"]} for i in range(joined)]
+        return [p for p in problems(*spoiled("rebase-graph", change)) if "too narrow" in p]
+    assert said_of(0) == []
+    assert said_of(4)[0].endswith("Use shorter words, fewer columns or fewer links side by side.")
+    six = problems(*spoiled("rebase-graph", side_by_side(6, "configuration")))
+    assert any(p.endswith("Use shorter words or fewer columns.") for p in six)
