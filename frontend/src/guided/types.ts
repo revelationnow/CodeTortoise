@@ -41,7 +41,8 @@ export interface ReasonRow {
 }
 /** `asked_in`: the batches above where its other questions stand. */
 export interface GapRow { text: string; asked: Ask[]; asked_in: number[] }
-export interface DisputeRow { quote: string; text: string; asks: string; code: CitedCode[] }
+/** Open until it was asked and all of that is resolved. */
+export interface DisputeRow { at: string; quote: string; text: string; asks: string; code: CitedCode[] }
 export interface Why { reasons: ReasonRow[]; disputes: DisputeRow[]; open: GapRow[]; asked_more: number }
 /** `at`: what an address calls it, where it is a row of its own. */
 export interface CheckRow { at: string; check: string; text: string; path: string; line: number | null }
@@ -60,6 +61,8 @@ export interface ClRow { cl: number; part: boolean; elsewhere: number[]; author_
 export interface Risk { kind: "side_effect" | "question"; text: string; at: string; more: number }
 export interface BatchRow {
   n: number; key: string; title: string; ai: boolean; changelists: ClRow[]; files: string[]; reach: string; why: string; risk: Risk | null;
+  /** Where its first contradicted message stands; "": it has none. */
+  disputed: string;
 }
 export interface SystemRow { name: string; does: string; batches: number[] }
 export interface Passes { src: string; dst: string; text: string }
@@ -81,7 +84,10 @@ export interface UnjudgedRow {
 }
 /** A row people settle. `n`: its batch; 0: a row of `unjudged`; -1, -2…: of `unlisted`, whose rows have no address. "place": it may do harm. */
 export interface OpenRow {
-  n: number; at: string; kind: "place" | "unjudged" | "question" | "also" | "other"; verdict: Verdict | null; text: string; path: string; line: number | null;
+  n: number; at: string; kind: "place" | "unjudged" | "question" | "also" | "other"; verdict: Verdict | null;
+  /** Before `text`, of a contradicted message: what is asked of it. */
+  asks: string;
+  text: string; path: string; line: number | null;
   checks: string[];
 }
 export interface ReadView {

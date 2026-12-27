@@ -138,11 +138,13 @@ export function rowOf(p: PlaceRow): { path: string; row: CodeRow } | null {
 }
 export const placesOf = (ch: ChapterView): PlaceRow[] => ch.groups.flatMap((g) => g.sets).flatMap((s) => s.places);
 
-/** What people ask the author about a place or a question that an address names, "place-2", and the line such a comment goes on; `row`
+/** What people ask the author about a place, a question or a contradicted message that an address names, "place-2", and the line such a comment goes on; `row`
  * null: on the batch. */
 export function askOf(ch: ChapterView, at: string): { text: string; start: string; row: { path: string; row: CodeRow } | null } | null {
   const q = ch.questions.find((x) => x.at === at), p = q ? undefined : placesOf(ch).find((x) => x.at === at && asksAt(x));
   if (q) return { text: q.text, start: q.text, row: findRow(ch, q.cites) };
+  const d = ch.why.disputes.find((x) => x.at === at);
+  if (d) return { text: d.text, start: d.text, row: null };
   return p ? { text: p.text, start: `${p.text} Is that meant?`.trim(), row: rowOf(p) } : null;
 }
 

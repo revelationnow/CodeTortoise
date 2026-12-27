@@ -4,7 +4,7 @@ import Code from "./Code";
 import Fold from "./Fold";
 import Prose from "./Prose";
 import { cut, noReason, WHY } from "./anchors";
-import { BatchLinks } from "./links";
+import { BatchLinks, spotId } from "./links";
 import { AskAuthor } from "./Settle";
 import { count, spell } from "./text";
 import type { ChapterView, DisputeRow, ReasonRow } from "./types";
@@ -89,7 +89,7 @@ function Reasons({ rows }: { rows: ReasonRow[] }) {
 /** What the author says and the code contradicts: asked of the author, not judged. */
 function Dispute({ ch, dispute: d, heading: H = "h4" }: { ch: ChapterView; dispute: DisputeRow; heading?: "h3" | "h4" }) {
   return (
-    <div className="gd-ask">
+    <div className="gd-ask" id={spotId(ch.n, d.at)} tabIndex={-1}>
       <H>Is the message still right?</H>
       <p>The change's message says <q className="gd-q">{spell(d.quote)}</q>.</p>
       <AiText><Prose text={d.text} /></AiText>

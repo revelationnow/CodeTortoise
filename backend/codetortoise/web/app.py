@@ -1204,8 +1204,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if (read := making.shown(store.get_blob(rid, BLOB))) is not None and making.state_in(store, rid, a.ws.cfg, a.ws.svc).read:
             marks = settling.marks_on(store, rid, Reading.model_validate(store.get_blob(rid, "reading") or {}))
             settled = {key for key, m in marks.items() if not m["changed"]}
-            v = view(read, [])
-            settling.list_unjudged(store, rid, canon(str(a.ws.cfg.workspace.root)), v)
+            v, root = view(read, []), canon(str(a.ws.cfg.workspace.root))
+            v.files = settling.files_of(store, rid, root, v)
+            settling.list_unjudged(store, rid, root, v)
             return f"{settling.summary(v, settled, store.list_comments(rid))}\n\n{link}"
         sb = store.get_blob(rid, "storyboard") or {}
         return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"

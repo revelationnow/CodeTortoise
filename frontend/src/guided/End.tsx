@@ -74,7 +74,7 @@ export default function End({ view }: { view: ReadView }) {
 const KINDS = [["place", "Side effects and unclear places"], ["unjudged", "Not judged"], ["question", "Questions"]] as const;
 /** The smaller checks, which stand in one fold. */
 const LESS = [["also", "Also affected", "also affected", "also affected"], ["other", "Other checks", "other check", "other checks"]] as const;
-const Said = ({ row: r }: { row: OpenRow }) => <>{r.verdict && <b className={r.verdict}>{VERDICT[r.verdict]}. </b>}<Prose text={r.text} /></>;
+const Said = ({ row: r }: { row: OpenRow }) => <>{r.verdict && <b className={r.verdict}>{VERDICT[r.verdict]}. </b>}{r.asks && `${r.asks} `}<Prose text={r.text} /></>;
 const In = ({ n }: { n: number | null }) => (n !== null && n > 0 ? <> <span className="muted gd-in">Batch {n}</span></> : null);
 
 /** One open thing: a link to it, the batch it is in, and where it is for the author to answer, a way to ask. */

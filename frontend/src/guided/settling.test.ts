@@ -113,11 +113,11 @@ describe("the words of a chapter that comments stand under", () => {
 
 describe("what is left open", () => {
   const list: OpenRow[] = [
-    { n: 1, at: "place-1", kind: "place", verdict: "side_effect", text: "It exits.", path: "m.c", line: 3, checks: ["p"] },
-    { n: 1, at: "question-1", kind: "question", verdict: null, text: "Right?", path: "", line: null, checks: ["q1", "q2"] },
-    { n: 1, at: "question-2", kind: "question", verdict: null, text: "Enough?", path: "", line: null, checks: [] },
-    { n: 2, at: "also-1", kind: "also", verdict: null, text: "one", path: "m.c", line: 3, checks: ["a"] },
-    { n: 2, at: "untested-1", kind: "other", verdict: null, text: "No test calls it.", path: "", line: null, checks: ["t1", "t2"] }];
+    { n: 1, at: "place-1", kind: "place", verdict: "side_effect", asks: "", text: "It exits.", path: "m.c", line: 3, checks: ["p"] },
+    { n: 1, at: "question-1", kind: "question", verdict: null, asks: "", text: "Right?", path: "", line: null, checks: ["q1", "q2"] },
+    { n: 1, at: "question-2", kind: "question", verdict: null, asks: "", text: "Enough?", path: "", line: null, checks: [] },
+    { n: 2, at: "also-1", kind: "also", verdict: null, asks: "", text: "one", path: "m.c", line: 3, checks: ["a"] },
+    { n: 2, at: "untested-1", kind: "other", verdict: null, asks: "", text: "No test calls it.", path: "", line: null, checks: ["t1", "t2"] }];
   const v = { ...read(chapter(1, { questions: [question("Right?", ["q1", "q2"]), question("Enough?", [], "question-2")] }),
     chapter(2)), checklist: list };
   const rows = (marks: Record<string, Mark>, comments: Comment[] = []) => leftOpen(v, marks, comments).rows.map((r) => r.row.at);
@@ -148,7 +148,7 @@ describe("what is left open", () => {
   it("has a finding nobody judged, until its check or, without one, Explore settles it", () => {
     const f = { finding: "F1", text: "It fans out.", path: "a.h", line: null, state: "open" as "open" | "ack" };
     const w = { ...v, unjudged: [{ ...f, at: "unjudged-1", checks: [] }, { ...f, finding: "F2", at: "unjudged-2", checks: ["u"] }], checklist: [1, 2].map((i) => (
-      { n: 0, at: `unjudged-${i}`, kind: "unjudged", verdict: null, text: f.text, path: f.path, line: null, checks: i > 1 ? ["u"] : [] }) as OpenRow) };
+      { n: 0, at: `unjudged-${i}`, kind: "unjudged", verdict: null, asks: "", text: f.text, path: f.path, line: null, checks: i > 1 ? ["u"] : [] }) as OpenRow) };
     const ats = (marks: Record<string, Mark>) => leftOpen(w, marks, []).rows.map((r) => r.row.at);
     expect(ats({})).toEqual(["unjudged-1", "unjudged-2"]);
     expect(ats({ u: mark() })).toEqual(["unjudged-1"]);

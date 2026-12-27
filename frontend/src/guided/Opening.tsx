@@ -38,6 +38,7 @@ function Batch({ batch: b }: { batch: BatchRow }) {
         <Link className="title" to={to(b.n)}><span className="vh">Batch {b.n}: </span><AiName ai={b.ai}><Prose text={b.title} /></AiName></Link>
         {read && <span className="ok gd-read"> Read</span>}
         {b.risk && <Danger n={b.n} risk={b.risk} />}
+        {b.disputed && <p className="risk"><Link to={to(b.n, b.disputed)}>Is the message still right?</Link></p>}
         {b.changelists.map((c) => {
           const { text } = firstLines(c.author_text);
           return <p key={c.cl} className="said">{clName(c)}{text && <> “{text}”</>}</p>;

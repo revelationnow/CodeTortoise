@@ -86,6 +86,7 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
    is given no reasons and tells none (R58).
    When no batch has a reason, one line above the rows says so for all of them; a row's most prominent line is its first
    side effect, or how many questions it leaves, as a link to it (R18, R19). Of a side effect it shows the first sentence.
+   A batch whose author's message the code contradicts has the link "Is the message still right?" as well.
 3. **How this code works, and where the batches land.** Three to six parts of the system, what each does, what passes
    between them, and which batches change them.
 
@@ -157,14 +158,16 @@ A chapter whose prompt was cut has a fold, "What the AI wasn't shown when it wro
 with a check has Looks right there; one without is settled in Explore. How far a changed header reaches is told in files that
 include it. Then comes a list to work through (R40): every row of the page with an open check, each a link to it, with its batch's
 number, under a heading that says how many there are. Side effects and unclear places are first, with a check or without (R34), then
-what wasn't judged, questions, and comments awaiting an answer. "Also affected" and the rest are in one fold, whose row says how many
+what wasn't judged, questions, with the messages the code contradicts ("Is the message still right?") among them, and comments awaiting
+an answer. "Also affected" and the rest are in one fold, whose row says how many
 of each. Rows alike are one line, linked to their group in the chapter (R35). The author can be asked from here too; a question or a place
 that was asked about says so at its row, with a link to the comment, which isn't listed again. Once every batch is read it says
-"You've read all 7 batches. 12 things are still open." "Nothing is left open." stands there only when no check on the page is open, no question, side effect or unclear place
+"You've read all 7 batches. 12 things are still open." "Nothing is left open." stands there only when no check on the page is open, no question, contradicted message, side effect or unclear place
 is, and no comment awaits an answer (R24).
 
 The owner also gets the existing Swarm "Post summary link" action, whose text becomes the headline and what is still open, by
-the same rule: every row and every comment, the ones in the fold too. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
+the same rule: every row and every comment, the ones in the fold too. One table of cases, `backend/tests/guided_open.json`, holds the
+page and the server to it. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
 shown, and only there: if either changed in between, the owner sees the new one instead. A second summary for the same Swarm review is asked about
 in the same place (R27). It records no verdict: approval stays in Swarm.
 
@@ -178,7 +181,8 @@ and nothing scrolls (R39). The box says which line the comment goes on, with a l
 most of what it names in code, else the line of the place or the side effect it rests on, or the batch when it cites none the
 chapter shows. The comment then stands under the question and at its line. Resolving it (anyone can, as today) offers "Looks right"
 but doesn't press it. A model
-question that rests on no check has no "Looks right"; it is settled once it was asked about and all of that is resolved.
+question that rests on no check has no "Looks right"; it is settled once it was asked about and all of that is resolved. So is an author's
+message that the code contradicts, which rests on no check either.
 A place judged *side effect* or *unclear* that rests on no check has a mark of its own, with the same buttons, shared by
 everyone (R34). It goes by what the read says of the place: a new read that says the same keeps it, one that says something
 else opens the place again. Explore has no such marks, so it doesn't list these places. *Copes* and *ignores it* without a

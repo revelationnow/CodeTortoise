@@ -730,15 +730,15 @@ class _Chapter:
                             self.asked[cl, q.text] = self.n
             if g.text or some or above:
                 rows.append(GapRow(text=g.text, asked=some, asked_in=sorted(above)))
-        return Why(reasons=reasons, disputes=[self.disputed(d) for d in self.ch.disputes], open=rows,
-                   asked_more=max(0, asked - ASKS))
+        return Why(reasons=reasons, disputes=[self.disputed(i, d) for i, d in enumerate(self.ch.disputes, 1)],
+                   open=rows, asked_more=max(0, asked - ASKS))
 
-    def disputed(self, d: Dispute) -> DisputeRow:
+    def disputed(self, i: int, d: Dispute) -> DisputeRow:
         """What the author says and the code contradicts, with the code."""
         cited = [s for s in (*self.ch.behind, *self.ch.snippets) if s.id in d.cites]
         quote = _quoted(d.quote, [words(c.author_text) for c in self.b.cls])
         quote = quote if quote.endswith("..") else quote.removesuffix(".")             # the sentence round it ends in a full stop
-        return DisputeRow(quote=quote, text=d.text, asks=STILL_RIGHT,
+        return DisputeRow(at=f"dispute-{i}", quote=quote, text=d.text, asks=STILL_RIGHT,
                           code=[CitedCode(path=s.path, line=s.first, side=s.side, rows=self.lines.rows(s)) for s in cited])
 
     def also(self) -> list[AlsoRows]:
@@ -904,12 +904,15 @@ def _checklist(chapters: list[tuple[int, ChapterView]]) -> list[OpenRow]:
     """Every row that people settle (R24): what may go wrong first, then the questions, what else is affected, and the rest."""
     first: dict[str, list[OpenRow]] = {"place": [], "question": [], "also": [], "other": []}
 
-    def add(n: int, row: PlaceRow | QuestionRow | CheckRow | UnknownRow | Untested, kind: str, checks: list[str], **more) -> None:
+    def add(n: int, row: PlaceRow | DisputeRow | QuestionRow | CheckRow | UnknownRow | Untested, kind: str, checks: list[str],
+            **more) -> None:
         first[kind].append(OpenRow(n=n, at=row.at, kind=kind, text=row.text, checks=checks, **more))
     for n, ch in chapters:
         for p in (p for g in ch.groups for s in g.sets for p in s.places if p.checks):
             wrong = p.verdict in ("side_effect", "unclear")
             add(n, p, "place" if wrong else "other", p.checks, verdict=p.verdict, path=p.path, line=p.line)
+        for d in ch.why.disputes:
+            add(n, d, "question", [], asks=d.asks)
         for q in ch.questions:
             add(n, q, "question", q.checks)
         for a in ch.also:
@@ -971,7 +974,8 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
         cls, main = _changelists(read, b), read.mostly(b)
         chapters.append(_Chapter(n, b, ch, lines, left_open, main, asked, report).view(title, seen, cls, drawn.get(b.id)))
         batches.append(BatchRow(n=n, key=chapters[-1].key, title=b.title, ai=not b.other, changelists=cls, files=b.files,
-                                reach=_reach(b, chapters[-1]), why=_why_line(b, ch, left_open, main), risk=_risk(chapters[-1])))
+                                reach=_reach(b, chapters[-1]), why=_why_line(b, ch, left_open, main), risk=_risk(chapters[-1]),
+                                disputed=next((d.at for d in chapters[-1].why.disputes), "")))
     none = not report and bool(batches) and all(b.why == NO_REASON for b in batches)
     for b in batches:
         b.why = "" if none else b.why

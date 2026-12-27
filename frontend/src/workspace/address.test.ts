@@ -171,6 +171,7 @@ describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)",
     expect(read("/b/1", "", "comment-12")).toEqual({ kind: "guided", batch: 1, spot: "comment-12" });
     expect(read("", "", "comment-12")).toEqual({ kind: "guided", spot: "comment-12" });      // one at the end of the page
     expect(read("/b/4", "", "also-group-1")).toEqual({ kind: "guided", batch: 4, spot: "also-group-1" });
+    expect(read("/b/7", "", "dispute-1")).toEqual({ kind: "guided", batch: 7, spot: "dispute-1" });
     expect(read("", "", "unjudged-1")).toEqual({ kind: "guided", spot: "unjudged-1" });
     expect(read("/b/1", "", "unjudged-1")).toEqual({ kind: "guided", batch: 1 });
     expect(read("", "", "place-2")).toEqual({ kind: "guided" });

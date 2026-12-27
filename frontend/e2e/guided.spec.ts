@@ -1161,7 +1161,7 @@ test("rows alike are one line at the end, and one press settles them all", async
   await readWith(page, (v) => {
     v.chapters[1].also = [{ label: "Caller not updated", shown: 3, at: "also-group-1", text: said,
       rows: keys.map((check, i) => ({ at: `also-${i + 1}`, check, text: `Row ${i + 1}`, path: "a.c", line: i + 1 })) }];
-    v.checklist = [{ n: 2, at: "also-group-1", kind: "also", verdict: null, text: said, path: "", line: null, checks: keys }];
+    v.checklist = [{ n: 2, at: "also-group-1", kind: "also", verdict: null, asks: "", text: said, path: "", line: null, checks: keys }];
   });
   await markAll(page, base, [keys[0]]);
   await page.goto(base);
@@ -1244,7 +1244,7 @@ test("a comment on why a change exists stays listed when the next read asks abou
 test("two messages the code contradicts are asked about apart, each in its own words", async ({ page }) => {
   const base = await readReview(page);
   await readWith(page, (v) => {
-    v.chapters[0].why.disputes = ["one", "two"].map((n) => ({ quote: `Message ${n}`, text: `The code does ${n}.`, asks: "Is the message still right?", code: [] }));
+    v.chapters[0].why.disputes = ["one", "two"].map((n, i) => ({ at: `dispute-${i + 1}`, quote: `Message ${n}`, text: `The code does ${n}.`, asks: "Is the message still right?", code: [] }));
   });
   await page.goto(base);
   const [one, two] = ["one", "two"].map((n) => page.locator("#batch-1 .gd-ask").filter({ hasText: `Message ${n}` }));
@@ -1253,6 +1253,35 @@ test("two messages the code contradicts are asked about apart, each in its own w
   await expect(one.getByPlaceholder("Leave a comment…")).toHaveCount(0);
   await send(two, "Is two still so?");
   await expect(one.locator(".thread")).toHaveCount(0);
+});
+
+test("a message the code contradicts is open: in the list of batches and at the end, until what was asked is resolved", async ({ page }) => {
+  const base = await readReview(page), says = "The code does another thing.", asks = "Is the message still right?";
+  await readWith(page, (v) => {
+    v.chapters[0].why.disputes = [{ at: "dispute-1", quote: "It does one thing", text: says, asks, code: [] }];
+    v.batches[0].disputed = "dispute-1";
+    v.unjudged = [];
+    v.checklist = [{ n: 1, at: "dispute-1", kind: "question", verdict: null, asks, text: says, path: "", line: null, checks: [] }];
+  });
+  await page.goto(base);
+  const first = page.locator(".gd-batches > li").first(), ask = page.locator("#batch-1-dispute-1");
+  await expect(first).toContainText("Side effect.");         // it says both
+  await first.getByRole("link", { name: asks }).click();
+  await expect(ask).toBeInViewport();
+  await expect(ask).toBeFocused();
+
+  await expect(end(page).getByRole("heading")).toHaveText(["Still open: 1 thing", "Questions"]);
+  const entry = end(page).getByRole("listitem");
+  await entry.getByRole("link", { name: `${asks} ${says}` }).click();
+  await expect(page).toHaveURL(new RegExp(`${base}/b/1#dispute-1$`));
+  await expect(ask).toBeInViewport();
+  await entry.getByRole("button", { name: "Ask the author" }).click();
+  await expect(entry.getByPlaceholder("Leave a comment…")).toHaveValue(says);
+  await entry.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(entry).toContainText("Asked, waiting for an answer");
+  await expect(end(page).getByRole("heading", { name: "Still open: 1 thing" })).toBeVisible();              // the comment is no second one
+  await ask.getByRole("button", { name: "Resolve" }).click();
+  await expect(page.getByText("Nothing is left open.")).toBeVisible();
 });
 
 test("Looks right names everybody who marked a check, says how many are done, and whose marks Reopen takes", async ({ page, browser }) => {
