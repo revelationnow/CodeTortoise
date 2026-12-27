@@ -23,6 +23,8 @@ export const keys = {
   moved: (reviewId: BoardKey) => `ct.board.${reviewId}.moved`,
   layout: (reviewId: BoardKey) => `ct.board.${reviewId}.layout`,
   viewerView: "ct.viewer.view",
+  /** Stacked or side by side, on the Changes page and in the guided read. */
+  viewerMode: "ct.viewer.mode",
   lens: "ct.lens",
   /** The workspace's rail and detail panel widths and which rail sections are open (review workspace §2.2). */
   railW: "ct.ws.railW",

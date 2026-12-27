@@ -70,10 +70,7 @@ function Told({ ch }: { ch: ChapterView }) {
       {ch.source === "none" && <div className="gd-none"><p><b>This batch has no explanation.</b>{ch.changes.length > 0 && " All its changes are below."}</p><Again act={act} /></div>}
       {ch.rewritten.map((t, i) => <p key={i}><Prose text={t} /></p>)}
       {ch.left_out.length > 0 && (
-        <>
-          <p className="muted">Written without seeing everything.</p>
-          <Fold summary="What was left out for length"><ul className="gd-rows">{ch.left_out.map((t, i) => <li key={i}><Prose text={t} /></li>)}</ul></Fold>
-        </>
+        <Fold summary="What the AI wasn't shown when it wrote this"><ul className="gd-rows">{ch.left_out.map((t, i) => <li key={i}><Prose text={t} /></li>)}</ul></Fold>
       )}
     </div>
   );

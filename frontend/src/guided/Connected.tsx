@@ -6,7 +6,7 @@ import Fold from "./Fold";
 import { BatchLinks, spotId } from "./links";
 import Prose from "./Prose";
 import { AtPlace } from "./Settle";
-import type { Seek } from "./talk";
+import { type Seek, useTalk } from "./talk";
 import { colorOf, spell } from "./text";
 import type { ChangedCode, ChapterView, CodeRow, Effect, Group, PlaceRow, PlaceSet, Verdict } from "./types";
 import { useJoins } from "./useJoins";
@@ -22,11 +22,12 @@ const hasPlace = (s: Seek, places: PlaceRow[]) => places.some((p) => (!!s.id && 
  * The places like those shown, and those unlike them, fold below. */
 export default function Connected({ ch }: { ch: ChapterView }) {
   const open = ch.groups.filter((g) => !g.title), folded = ch.groups.filter((g) => g.title);
+  const { view } = useTalk(), first = view.chapters.find((c) => c.numbers > 0)?.n;        // what the numbers mean is said once
   if (!ch.groups.length) return null;
   return (
     <section aria-labelledby={`gd-code-${ch.n}`}>
       <h3 id={`gd-code-${ch.n}`}>Follow the change to the code it reaches</h3>
-      {ch.numbers > 0 && <p className="gd-hint">The same number marks a change and the code that meets it.</p>}
+      {ch.n === first && <p className="gd-hint">The same number marks a change and the code that meets it.</p>}
       {open.map((g, i) => <Pair key={i} group={g} ch={ch} />)}
       {folded.map((g, i) => (
         <Fold key={i} summary={<span><Prose text={g.title} /></span>} has={(s) => g.code.some((c) => hasRow(s, c.path, c.rows)) || g.sets.some((p) => hasPlace(s, p.places))}><Pair group={g} ch={ch} /></Fold>

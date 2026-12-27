@@ -6,6 +6,7 @@ import DiffModes, { type DiffMode } from "../board/DiffModes";
 import { expandRange, foldRuns, type Range } from "../board/fold";
 import { loadViewerView, type ViewerView } from "../board/prefs";
 import type { Annotation } from "../board/types";
+import { useDiffMode } from "../board/useDiffMode";
 import { isChange, useEnsureSource, useSources } from "../board/useSources";
 import Comments from "../components/Comments";
 import { OffDiff } from "../components/ListedThreads";
@@ -26,8 +27,8 @@ export default function ChangesFile({ data, at, onNext }: { data: ReviewData; at
   const step = isChange(src) ? src.per_cl.find((p) => p.cl === at.cl) : undefined;
   const error = src && "status" in src && src.status === "error" ? src.error
     : isChange(src) && !step ? `CL ${at.cl}'s change to this file could not be found.` : null;
-  const [view, setView] = useState<ViewerView>(loadViewerView);          // these two stay as picked from file to file
-  const [mode, setMode] = useState<DiffMode>("unified");
+  const [view, setView] = useState<ViewerView>(loadViewerView);          // this and the layout stay as picked from file to file
+  const [mode, setMode] = useDiffMode();
   const comments = useMemo(() => commentsAt(data.comments, data.files ?? [], at), [data.comments, data.files, at.depot, at.cl]);
   const name = at.depot.slice(sharedFolder(files).length), key = tickKey(at);
   return (

@@ -94,7 +94,7 @@
 .gd-none button { margin-right: 10px; }
 
 /* code, and the lines between */
-.gd-hint { display: none; color: var(--muted); font-size: 14px; }
+.gd-hint { color: var(--muted); font-size: 14px; }
 .gd-pair { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px 92px; margin-top: 14px; align-items: start; }
 .gd-pair + .gd-pair { margin-top: 34px; }
 .gd-pair.alone { grid-template-columns: minmax(0, 1fr); max-width: 640px; }
@@ -127,16 +127,27 @@
 
 .gd-code { position: relative; overflow-x: auto; padding: 7px 0; font: 13px/1.65 var(--mono); tab-size: 4; overflow-wrap: normal; }
 .gd-code > div { min-width: max-content; }
-.gd-line { white-space: pre; padding-right: 13px; min-height: 1.65em; }
-.gd-line > .no, .gd-line > .sg { display: inline-block; color: var(--muted); user-select: none; }
-.gd-line > .no { width: 5ch; text-align: right; }
-.gd-line > .sg { width: 3ch; text-align: center; }
-.gd-line.a { background: var(--add-bg); } .gd-line.d { background: var(--del-bg); } .gd-line.o { background: var(--gap-bg); }
+.gd-line { --row: var(--surface); white-space: pre; padding-right: 13px; min-height: 1.65em; background: var(--row); }
+/* a line's number and sign stay while the code passes under them */
+.gd-line > .no, .gd-line > .sg { position: sticky; z-index: 1; display: inline-block; vertical-align: top; background: var(--row); color: var(--muted); user-select: none; }
+.gd-line > .no { left: 0; width: var(--no); min-height: 1.65em; text-align: right; }
+.gd-line > .sg { left: var(--no); width: 3ch; min-height: 1.65em; text-align: center; }
+.gd-line.a { --row: var(--add-bg); } .gd-line.d { --row: var(--del-bg); } .gd-line.o { --row: var(--gap-bg); }
+/* side by side: each half wraps, under where its code begins */
+.gd-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.gd-two > :first-child { border-right: 1px solid var(--line); }
+.gd-two > .none { background: var(--gap-bg); }
+.gd-two > .gd-line { white-space: pre-wrap; overflow-wrap: anywhere; padding-left: calc(var(--no) + 2ch); text-indent: calc(-1 * var(--no) - 2ch); padding-right: 6px; }
+.gd-two > .gd-line > * { text-indent: 0; }
+.gd-two > .gd-line > .sg { width: 2ch; }
+.gd-code.split > div { min-width: 0; }
+.gd .gd-layout { margin: 4px 0 0; }
 .gd-code mark { background: var(--k); color: inherit; border-radius: 3px; padding: 1px 0; }
 .gd-num { display: inline-block; min-width: 1.5em; margin-right: 5px; border-radius: 1em; background: var(--kl); color: var(--surface);
   font: 700 11px/1.5 var(--sans); text-align: center; vertical-align: .1em; user-select: none; white-space: nowrap; }
-.gd-head { position: sticky; left: 0; width: max-content; padding: 10px 13px 3px; color: var(--muted); font: 600 13px/1.4 var(--sans); }
-.gd-line + .gd-head { margin-top: 4px; }
+.gd-head { position: sticky; left: 0; width: max-content; max-width: 100cqw; box-sizing: border-box; padding: 10px 13px 3px; color: var(--muted); font: 600 13px/1.4 var(--sans); overflow-wrap: anywhere; }
+:is(.gd-line, .gd-two) + .gd-head { margin-top: 4px; }
+.gd-code .bd-gap { width: 100cqw; box-sizing: border-box; margin: 4px 0; }
 .gd-code .gd-lines { position: sticky; left: 0; display: block; margin: 3px 13px; padding: 3px 10px; border: 0; background: none; color: var(--accent);
   font: 600 13px/1.5 var(--sans); white-space: normal; }
 
@@ -182,9 +193,9 @@
 .gd-talk { margin: 10px 0 4px; max-width: 680px; font-size: 14px; }
 
 /* a comment on a line: as wide as what the code scrolls in, and staying there while it does */
-.gd-code { container-type: inline-size; }
+.gd-code { container-type: inline-size; isolation: isolate; }
 .gd-line { position: relative; cursor: pointer; }
-.gd-line:hover { box-shadow: inset 3px 0 0 var(--accent); }
+.gd-line:is(:hover, :has(> .no:focus)) > .no { box-shadow: inset 3px 0 0 var(--accent); }
 .gd-line:hover > .no { color: var(--accent); font-weight: 700; }
 .gd-line > .no:focus { outline: none; }
 .gd .gd-line:has(> .no:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -203,9 +214,11 @@
 /* the end of a chapter, and of the page */
 .gd-foot { margin-top: 26px; }
 .gd-read { font-size: 13px; font-weight: 600; }
-.gd-bar .read { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gd-bar .read { text-decoration: none; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gd-end { margin-top: 56px; padding-top: 30px; border-top: 3px solid var(--ink); }
 .gd-end p:focus { outline: none; }
+.gd-in { white-space: nowrap; margin-left: 8px; font-size: 13.5px; }
+.gd-end > section > p:first-child { font-weight: 600; }
 .gd-end > section + section, .gd-post + section { margin-top: 30px; }
 .gd-post { margin-top: 24px; display: grid; gap: 14px; font-size: 14px; }
 .gd-post:empty { display: none; }
@@ -225,9 +238,8 @@
   .gd-systems .pass:empty { min-height: 14px; }
   .gd-pair { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .gd-pair:not(.alone) > .gd-right { border-left: 3px solid var(--line); padding-left: 12px; gap: 16px; }
-  .gd-hint, .gd-from.beside, .gd-meets.beside { display: block; }
+  .gd-from.beside, .gd-meets.beside { display: block; }
   .gd-code { font-size: 12px; }
-  .gd-line > .no { width: 4ch; }
   .gd-ask { padding: 14px 14px 16px; }
   .gd-pair.still > .gd-left { position: static; }
   .gd-systems .lands { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
@@ -247,9 +259,12 @@
 }
 @media (max-width: 900px) {                                /* what is pressed with a finger */
   .gd :is(button, summary), .gd :is(.composer, .thread-actions) > .link, .gd-end li a, .gd-asks a { min-height: 44px; }
-  .gd :is(.link, .gd-lines) { min-width: 44px; }
+  .gd :is(.link, .gd-lines, .fold-btn, .gd-layout button) { min-width: 44px; }
+  .gd .gd-layout button { height: 44px; }
+  .gd-talk .cm-about a, .gd-box p a { display: inline-block; padding: 9px 0; }
+  .gd-bar a.read { padding: 10px 0; }
   .gd-end li a, .gd-asks a { display: inline-block; padding: 9px 0; }
-  .gd-end .gd-rows > li { padding: 0; }
+  .gd-end .gd-rows > li { padding: 0; } .gd-end .gd-rows > li:has(button) { padding-bottom: 12px; }
   .gd-ask .gd-asks { padding-left: 0; }
   .gd .comment-head { align-items: center; }
   .gd .composer .mention-box { flex-basis: 100%; }

@@ -191,6 +191,13 @@ describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)",
     expect(readAddress("/changes", q("")).place).toEqual({ kind: "whole" });
   });
 
+  it("leads to a line that was asked about, and to the list of batches", () => {
+    expect(read("/b/4", "", "line-question-1")).toEqual({ kind: "guided", batch: 4, spot: "line-question-1" });
+    expect(read("/b/4", "", "line-comment-12")).toEqual({ kind: "guided", batch: 4, spot: "line-comment-12" });
+    expect(read("", "", "batches")).toEqual({ kind: "guided", spot: "batches" });
+    expect(read("/b/4", "", "line-elsewhere")).toEqual({ kind: "guided", batch: 4 });
+  });
+
   it("has the whole change at /explore", () => {
     expect(read("/explore")).toEqual({ kind: "whole" });
     expect(read("/explore", "view=graph")).toEqual({ kind: "whole", view: "graph" });

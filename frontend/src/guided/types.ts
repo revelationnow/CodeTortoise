@@ -48,7 +48,7 @@ export interface CheckRow { at: string; check: string; text: string; path: strin
 /** `text`: what all its rows say, in one line, and `at` what an address calls that line; "": each says something else. */
 export interface AlsoRows { label: string; rows: CheckRow[]; shown: number; at: string; text: string }
 export interface QuestionRow { at: string; text: string; checks: string[]; about: { name: string; path: string }[]; cites: Cite | null }
-/** The line a question rests on, by its number in the version `side`. */
+/** The line a question is about, by its number in the version `side`. */
 export interface Cite { path: string; side: Side; line: number }
 export interface UnknownRow { at: string; text: string; checks: string[] }
 export interface Untested { at: string; text: string; rows: CheckRow[]; shown: number }
@@ -71,8 +71,10 @@ export interface ChapterView {
   /** Not shown yet: animated scenes are a later step. */
   scene: unknown; none_because: string;
 }
+/** The lines of a function in one version of a file. */
+export interface FnAt { name: string; side: Side; first: number; last: number }
 /** Where a file is, and with several changelists where the lines of each one's own diff are: [its line, the line here, how many]. */
-export interface FileAt { depot: string; cls: number[]; maps: Record<number, { new: [number, number, number][]; old: [number, number, number][] }> }
+export interface FileAt { depot: string; cls: number[]; maps: Record<number, { new: [number, number, number][]; old: [number, number, number][] }>; functions?: FnAt[] }
 /** A finding no model has judged and no chapter holds. Without `checks` it is settled in Explore, by its `state`. */
 export interface UnjudgedRow {
   at: string; finding: string; text: string; path: string; line: number | null; checks: string[]; state: "open" | "ack" | "dismissed";

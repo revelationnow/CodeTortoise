@@ -19,7 +19,7 @@ export default function Opening({ view: v }: { view: ReadView }) {
       {v.whole && <AiText><Prose text={v.whole} /></AiText>}
       {v.whole_cut && <p className="muted">{LOST}</p>}
       <section aria-labelledby="gd-batches">
-        <h2 id="gd-batches" className="gd-h3">{v.count}</h2>
+        <h2 id="gd-batches" className="gd-h3" tabIndex={-1}>{v.count}</h2>
         {v.why && <p className="muted">{v.why}</p>}
         <p className="muted">Click any line of code to comment on it.</p>
         <ol className="gd-batches">{v.batches.map((b) => <Batch key={b.n} batch={b} />)}</ol>

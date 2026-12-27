@@ -15,14 +15,15 @@ changes fall into, each serving one purpose, and the parts of the code they land
 - **Follow the change to the code it reaches**: the changed code beside the code that meets it, joined by lines or equal
   numbers, each place with a verdict (copes, ignores it, side effect, unclear).
 - **Also affected**, **To settle** (questions for a person), **Worth checking** and **Not known**, as far as there are any.
-- **All changes in this batch**, folded: every line it changes.
+- **All changes in this batch**, folded: their diff, **Stacked** or **Side by side**, with the unchanged lines between to open.
 
 **Looks right** settles the checks behind a place or a question for every reviewer, and Explore shows it too. Click any
-line of code to comment on it; **Ask the author** and **Raise a problem** start a comment with the question in it. A
+line of code to comment on it; **Ask the author** and **Raise a problem** start a comment with the question in it, right
+under the button, and say which line it goes on. A
 comment notifies nobody: everyone who opens the review can read it there, and nothing is sent to anyone or to Swarm.
 Only `@tortoise` in it calls the AI, which answers below it. **Mark as read** at the end of a chapter is your own
-tick, and goes on to the next batch you haven't read. The page ends with what is **Still open**, comments awaiting an
-answer included. There the owner has **Post summary link**, which shows the text first (the headline, what is still open
+tick, and goes on to the next batch you haven't read. The page ends with what is **Still open**, a list to work through:
+how many things, in which batch each is, and comments awaiting an answer. There the owner has **Post summary link**, which shows the text first (the headline, what is still open
 and a link) and posts it to the changelist's Swarm review.
 
 The explanation is written after the analysis. Until it is there, the same address shows the Changes page, and says when

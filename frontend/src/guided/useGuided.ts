@@ -61,7 +61,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
       const { view: mine, asReader: as, g: how } = now.current;
       setError(null);
       setLatest(v);
-      if (!mine && as === "read") setView(v);
+      if (!mine ? as === "read" : !offerOf(mine, v) && JSON.stringify(mine.unjudged) !== JSON.stringify(v.unjudged)) setView(v);
       if (how!.state === "waiting" || how!.state === "making") return;
       if (tried.current && mine && !retryFailed(how!) && !offerOf(mine, v)) setSame(true);
       tried.current = false;

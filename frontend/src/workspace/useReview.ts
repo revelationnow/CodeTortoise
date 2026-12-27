@@ -34,6 +34,7 @@ export function useReview(id: number) {
   const [ticks, setTicks] = useState<ReadTicks | null>(null);                          // the reader's own (phase 2 §6)
   const [reload, setReload] = useState(0);                // story pages and cluster graphs fetch again: new results, AI text
   const [error, setError] = useState<string | null>(null);
+  const guided = useRef(false);                           // whether the review has, or had here, a guided read (see `apart`)
   const [signIn, setSignIn] = useState<string | null>(null);   // the server to sign in to before this review opens (spec 2026-10-31 §9)
   const [stream, setStream] = useState(0);                // the progress stream opened again: it dropped while the run went on
   const [gone, setGone] = useState(false);                // the server refused a look at the review for good (see below)
@@ -48,8 +49,10 @@ export function useReview(id: number) {
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);
   const loadNames = useCallback(() => api.names(id).then(setNames).catch(() => { /* names fall back to "a function" */ }), [id]);
-  const loadReading = useCallback(() => api.reading(id).then((r) => { setReading(r); setMarks(r.marks); },
-                                                               (e) => setReading(missing(null)(e))), [id]);
+  /** The reading, and its marks. The guided read has checks of its own, which the reading knows nothing of: its page needs all marks, also
+   * when it is come back to. */
+  const loadReading = useCallback(() => Promise.all([api.reading(id), guided.current ? api.marks(id) : null])
+    .then(([r, all]) => { setReading(r); setMarks(all ?? r.marks); }, (e) => setReading(missing(null)(e))), [id]);
   const loadMarks = useCallback(() => api.marks(id).then(setMarks, (e) => setMarks(missing({})(e))), [id]);
   /** The reader's ticks; a failure reaches the caller, and the last ticks stay on screen. */
   const loadTicks = useCallback(() => api.ticks(id).then(setTicks), [id]);
@@ -60,7 +63,7 @@ export function useReview(id: number) {
   // files a panel waits on; the names, the slowest, last. The old list is dropped at once, and a finished run's texts with it.
   // A review without AI has files, comments and ticks alone; its old list stays up until the new one is in. So does that of a
   // review with a guided read (`apart`), which shows the same page until the read is there; the rest is for Explore, once opened.
-  const changes = detail?.mode === "changes", guided = useRef(false);
+  const changes = detail?.mode === "changes";
   if (homeOf(detail) === "guided") guided.current = true;   // and stays so: its page may still be open when it gets no read any more
   const apart = changes || guided.current;
   const [explored, setExplored] = useState(false);

@@ -114,7 +114,7 @@ test("a changed result is followed to the code that gets it", async ({ page }) =
 test("places alike fold, and the one that is used differently comes first", async ({ page }) => {
   await readReview(page).then((base) => page.goto(base));
   const one = chapter(page, 1);
-  await expect(fold(one, "1 more place, which uses it differently")).toBeVisible();
+  await expect(fold(one, "1 more place, which uses the same changed code in another way")).toBeVisible();
   await expect(one.locator(".gd-snip h4", { hasText: "logger_status" })).toHaveCount(0);
 });
 
@@ -657,6 +657,11 @@ for (const width of [390, 1280])
         p.rows[0].text = long + long;
         v.systems[1].name = c.title = v.batches[1].title = v.batches[1].files[0] = c.changes[0].path = long;
       });
+      await page.route(/\/file\?/, async (r) => {           // the server has no file of that name
+        const url = new URL(r.request().url());
+        if (url.searchParams.get("path")?.includes(long)) url.searchParams.set("path", "//fixture/service/logger.c");
+        await r.fulfill({ response: await r.fetch({ url: url.href }) });
+      });
       await page.goto(base);
       await expect(headline(page)).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -696,6 +701,8 @@ const QUESTION = "Should one long log line make the whole program exit with an e
 const settle = (page: Page, n = 1) => chapter(page, n).getByRole("region", { name: "To settle" });
 const end = (page: Page) => page.getByRole("region", { name: "Still open" });
 /** A line of code by its number after the change, in the first place that shows it. */
+/** The fold of the end's smaller checks. */
+const less = (page: Page) => end(page).locator("summary");
 const codeLine = (at: Locator, path: string, no: number) => at.locator(`.gd-line[data-key="${path}|new|${no}"]`).first();
 const thread = (at: Page | Locator, text: string) => at.locator(".thread", { hasText: text });
 /** Writes in the one comment box that is open and sends it. */
@@ -808,12 +815,11 @@ test("the author is asked at the line a question cites, else on the batch, and a
   cites = { path: "driver/uart.c", side: "after", line: 18 };
   await page.reload();
   await settle(page).getByRole("button", { name: "Ask the author" }).click();
-  const at = one.locator(".gd-pair .gd-thread");
-  await expect(at.getByPlaceholder("Leave a comment…")).toBeFocused();
-  await expect(at.getByPlaceholder("Leave a comment…")).toBeInViewport();
+  const at = one.locator(".gd-pair .gd-thread");                                                   // the line itself
+  await expect(box).toBeFocused();
   await expect(box).toHaveValue(QUESTION);
-  await send(at, "Is it at the line?");
-  await expect(settle(page).getByRole("link", { name: /demo commented at uart\.c:18/ })).toBeVisible();
+  await send(settle(page), "Is it at the line?");
+  await expect(settle(page).getByRole("link", { name: "uart.c, line 18" })).toBeVisible();
   await thread(at, "Is it at the line?").getByRole("button", { name: "Resolve" }).click();
   await expect(at.getByRole("button", { name: /^Looks right/ })).toBeVisible();
   await expect(settle(page).getByRole("button", { name: /^Looks right/ })).toBeVisible();       // offered, not pressed
@@ -869,7 +875,7 @@ test("Mark as read is the reader's own, and goes to the next batch they haven't 
   await chapter(page, 3).getByRole("button", { name: "Mark as read" }).click();
   await expect(page.locator("#batch-4-title")).toBeFocused();
   await chapter(page, 4).getByRole("button", { name: "Mark as read" }).click();
-  await expect(end(page).getByRole("heading", { name: "Still open" })).toBeFocused();
+  await expect(end(page).getByText("You've read all 4 batches.")).toBeFocused();
   await chapter(page, 4).getByRole("button", { name: "Mark as unread" }).click();
   await expect(page.locator(".gd-bar")).toContainText("3 of 4 batches read");
 });
@@ -884,9 +890,11 @@ test("the end lists what is open, each a link to it, and says when nothing is", 
   const base = await readReview(page);
   await headersSeen(page, base);
   await page.goto(base);
-  await expect(end(page).getByRole("heading")).toHaveText(["Still open", "Side effects and unclear places", "Questions", "Also affected", "Other checks"]);
+  await expect(end(page).getByRole("heading")).toHaveText([/^Still open: \d+ things$/, "Side effects and unclear places", "Questions"]);
   await end(page).getByRole("link", { name: QUESTION }).click();
   await expect(page.locator("#batch-1-question-1")).toBeInViewport();
+  await less(page).click();
+  await expect(end(page).getByRole("heading")).toHaveText([/^Still open/, "Side effects and unclear places", "Questions", "Also affected", "Other checks"]);
   await end(page).getByRole("link", { name: /^uart_init calls hal_write/ }).click();
   await expect(page.locator("#batch-3-also-2")).toBeInViewport();
 
@@ -919,7 +927,8 @@ test("with every question and Also affected row settled the side effect is still
       await expect(at).toContainText(/Looks right · demo · /);
     }
   await expect(page.getByText("Nothing is left open.")).toHaveCount(0);
-  await expect(end(page).getByRole("heading")).toHaveText(["Still open", "Side effects and unclear places", "Other checks"]);
+  await less(page).click();
+  await expect(end(page).getByRole("heading")).toHaveText(["Still open: 3 things", "Side effects and unclear places", "Other checks"]);
   const reading = await (await page.request.get(api(base, "/reading"))).json();
   const open = reading.causes.filter((c: any) => c.places.some((k: string) => !reading.marks[k])).length;                 // what Explore counts
   expect(open).toBe(3);
@@ -1047,6 +1056,7 @@ test("the end lists what Explore counts by default, and the two findings no mode
   const hidden = reading.checks.filter((k: any) => k.kind === "confirm" && keys.has(k.key));
   expect(hidden.map((k: any) => [k.function, judged[k.finding]])).toEqual([["uart_send", null], ["hal_write", null]]);
   await page.goto(base);
+  await end(page).locator("summary").click();
   await expect(end(page).getByRole("listitem")).toHaveCount(5 + hidden.length);
 });
 
@@ -1156,6 +1166,7 @@ test("rows alike are one line at the end, and one press settles them all", async
   await markAll(page, base, [keys[0]]);
   await page.goto(base);
   const row = end(page).getByRole("listitem").filter({ hasText: "6 places call log_init" });
+  await end(page).getByText("1 check: 1 also affected").click();
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("(1 of 6 checked)");
   await row.getByRole("link").click();
@@ -1186,9 +1197,8 @@ test("a question asked in an earlier batch is a link to it, and what was left ou
     await expect(chapter(page, n).getByRole("button", { name: "Ask the author" })).toHaveCount(await settle(page, n).getByRole("button", { name: "Ask the author" }).count());
   }
   const two = chapter(page, 2), item = two.getByText("12 or more places that write ptr");
-  await expect(two.getByText("Written without seeing everything.", { exact: true })).toBeVisible();
   await expect(item).toBeHidden();
-  await fold(two, "What was left out for length").click();
+  await fold(two, "What the AI wasn't shown when it wrote this").click();
   await expect(item).toBeVisible();
   await two.getByRole("link", { name: "batch 1" }).first().click();
   await expect(page.locator("#batch-1")).toBeInViewport();
@@ -1266,10 +1276,10 @@ test("the author is asked at the place a change does harm, and the page says it 
   const place = page.locator("#batch-1-place-3"), box = page.getByPlaceholder("Leave a comment…");
   await expect(page.locator("#batch-1-place-1, #batch-1-place-2").getByRole("button", { name: "Ask the author" })).toHaveCount(0);
   await place.getByRole("button", { name: "Ask the author" }).click();
-  const at = place.locator(".gd-thread");
+  const at = place.locator(".gd-say");
   await expect(at.getByPlaceholder("Leave a comment…")).toBeFocused();
   await expect(box).toHaveValue(`${told} Is that meant?`);
-  await expect(at).toContainText("Everyone who opens this review can read it here. Nobody is sent a message.");
+  await expect(at).toContainText("The author sees it when they open this review.");
   await send(at, "Is the exit meant?");
   await expect(place.locator(".gd-say")).toContainText("Asked, waiting for an answer");
   await expect(place.getByRole("button", { name: /^Looks right/ })).toBeVisible();
@@ -1407,4 +1417,282 @@ test("on a phone everything pressed is large enough, and a comment stays in view
   const b = (await page.locator(".gd-pair .gd-thread").first().boundingBox())!;
   expect(b.x).toBeGreaterThanOrEqual(0);
   expect(b.x + b.width).toBeLessThanOrEqual(390);
+});
+
+/** How far the page is scrolled. */
+const scrolled = (page: Page) => page.locator(".gd-page").evaluate((el) => Math.round(el.scrollTop));
+/** Lines of uart.c that nobody changed, from line `from` on. */
+const plain = (n: number, from = 100) => Array.from({ length: n }, (_, i) => ({ old: from + i, new: from + i, text: `x = ${from + i};`, mark: "", cl: null, marks: [] }));
+
+test("lines folded in a box of code open, in its middle, at its end and with the keyboard, and the focus goes to them", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => {
+    const code = v.chapters[0].groups[0].code[0];
+    code.rows = [...code.rows, ...plain(30)];
+    const n = code.rows.length;
+    code.folds = [{ first: n - 28, last: n - 22, text: "6 more lines" }, { first: n - 18, last: n - 12, text: "6 lines like these" }, { first: n - 5, last: n, text: "5 last lines" }];
+  });
+  await page.goto(base);
+  const code = chapter(page, 1).locator(".gd-left .gd-code").first(), at = (no: number) => code.locator(`[data-line="driver/uart.c|new|${no}"]`);
+  await expect(at(102)).toHaveCount(0);
+  await code.getByRole("button", { name: "6 more lines" }).click();
+  await expect(at(102)).toBeVisible();
+  await expect(at(107)).toBeVisible();
+  await expect(at(102)).toBeFocused();
+  await expect(code.getByRole("button", { name: "6 more lines" })).toHaveCount(0);
+  await expect(code.getByRole("button", { name: "6 lines like these" })).toBeVisible();          // the others stay as they are
+  await code.getByRole("button", { name: "6 lines like these" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(at(112)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(at(113)).toBeFocused();
+  await code.getByRole("button", { name: "5 last lines" }).click();
+  await expect(at(129)).toBeVisible();
+  await expect(at(125)).toBeFocused();
+});
+
+test("the box for a question opens under its button, says which line it goes on, and what was asked stands there", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => { v.chapters[0].questions[0].cites = { path: "driver/uart.c", side: "after", line: 18 }; });
+  await page.goto(base);
+  const ask = page.locator("#batch-1-question-1"), box = page.getByPlaceholder("Leave a comment…");
+  const press = ask.getByRole("button", { name: "Ask the author" });
+  await press.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const was = await scrolled(page);
+  await press.click();
+  await expect(ask.getByPlaceholder("Leave a comment…")).toBeFocused();
+  await expect(box).toHaveCount(1);
+  expect(await scrolled(page)).toBe(was);
+  await expect(ask.locator(".gd-box")).toContainText("Posted as a comment on uart.c, line 18. The author sees it when they open this review.");
+  await send(ask, "Is it at the line?");
+  await expect(ask).toContainText("Asked, waiting for an answer");
+  await expect(press).toBeFocused();
+  expect(await scrolled(page)).toBe(was);
+  const [c] = await (await page.request.get(api(base, "/comments"))).json();
+  expect(c).toMatchObject({ anchor_kind: "line", anchor: { path: "//fixture/driver/uart.c", line: 18, question: QUESTION } });
+  await expect(thread(chapter(page, 1).locator(".gd-pair .gd-thread"), "Is it at the line?")).toBeVisible();        // and at its line
+
+  await ask.getByRole("link", { name: "uart.c, line 18" }).click();
+  const line = page.locator('#batch-1 .gd-left [data-line="driver/uart.c|new|18"]');
+  await expect(line).toBeFocused();
+  await expect(line).toBeInViewport();
+  await page.goBack();
+  await end(page).getByRole("link", { name: QUESTION }).click();
+  await expect(ask).toBeInViewport();
+});
+
+test("the author is asked from a side effect and from the end, each under the button that was pressed", async ({ page }) => {
+  const base = await readReview(page);
+  await page.goto(base);
+  const place = page.locator("#batch-1-place-3"), box = page.getByPlaceholder("Leave a comment…");
+  const entry = (text: string | RegExp) => end(page).getByRole("listitem").filter({ hasText: text });
+  await place.getByRole("button", { name: "Ask the author" }).click();
+  await expect(place.locator(".gd-say").getByPlaceholder("Leave a comment…")).toBeFocused();
+  await expect(place.locator(".gd-say")).toContainText(/Posted as a comment on main\.c, line \d+\./);
+  await place.locator(".gd-say").getByRole("button", { name: "Cancel" }).click();
+  await expect(place.getByRole("button", { name: "Ask the author" })).toBeFocused();
+
+  const wrong = entry(/Side effect\./), press = wrong.getByRole("button", { name: "Ask the author" });
+  await press.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const was = await scrolled(page);
+  await press.click();
+  await expect(wrong.getByPlaceholder("Leave a comment…")).toBeFocused();
+  await expect(box).toHaveCount(1);
+  expect(await scrolled(page)).toBe(was);
+  await wrong.getByPlaceholder("Leave a comment…").fill("Is the exit meant?");
+  await wrong.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(wrong).toContainText("Asked, waiting for an answer");
+  await expect(thread(place.locator(".gd-say"), "Is the exit meant?")).toBeVisible();
+  await expect(end(page).getByRole("heading", { name: "Comments awaiting an answer" })).toHaveCount(0);     // it stands at its entry
+  await expect(end(page).getByText("Is the exit meant?")).toHaveCount(0);
+  await wrong.getByRole("link", { name: "See the comment" }).click();
+  await expect(thread(place.locator(".gd-say"), "Is the exit meant?")).toBeInViewport();
+  await place.locator(".gd-say").getByRole("button", { name: /^Looks right/ }).click();
+  await expect(end(page).getByRole("link", { name: /demo: Is the exit meant\?/ })).toBeVisible();           // the place is settled, this isn't
+});
+
+test("a mark that only the guided read has is still there after a visit to Explore", async ({ page }) => {
+  const base = await readReview(page), key = "guided-place-0a0a", place = page.locator("#batch-1-place-1");
+  let marked = false;
+  await readWith(page, (v) => Object.assign(v.chapters[0].groups[0].sets[0].places[0], { verdict: "unclear", checks: [key] }));
+  await page.route("**/checks/marks", async (r) => {         // the server's answer, and the mark of a place no check of the analysis stands for
+    if (r.request().method() === "POST") { marked = true; return r.fulfill({ json: {} }); }
+    const res = await r.fetch(), mine = { [key]: { key, user: "demo", at: "2026-01-01T00:00:00Z", source_line: "", changed: false } };
+    return r.fulfill({ response: res, json: { ...(await res.json()), ...(marked ? mine : {}) } });
+  });
+  await page.goto(base);
+  await place.getByRole("button", { name: /^Looks right/ }).click();
+  await expect(place).toContainText(/Looks right · demo · /);
+  const read = page.waitForResponse((r) => r.url().endsWith("/reading"));
+  await page.getByRole("link", { name: "Explore all code" }).click();
+  await read;
+  await expect(page.locator(".ws-rail, .ws-outline").first()).toBeVisible();
+  await page.goBack();
+  await expect(place).toContainText(/Looks right · demo · /);
+  await page.waitForTimeout(500);
+  await expect(place).toContainText(/Looks right · demo · /);
+});
+
+test("what another window does to a finding shows here without a word, and nothing scrolls", async ({ page }) => {
+  const base = await readReview(page), [f] = (await readOf(page, base)).unjudged;
+  await page.goto(base);
+  const row = page.getByRole("region", { name: "Not judged" }).getByRole("listitem").first();
+  await page.locator("#batch-1-question-1").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const was = await scrolled(page);
+  expect((await page.request.patch(api(base, `/findings/${f.finding}`), { data: { state: "ack" } })).ok()).toBe(true);
+  await refocus(page);
+  await expect(row).toContainText("Acknowledged");
+  await expect(line(page)).toHaveText("");
+  expect(await scrolled(page)).toBe(was);
+
+  await row.getByRole("link", { name: "See it in Explore" }).click();        // Explore loads the findings; then another window has it open again
+  await expect(page.locator(".state-ack").first()).toBeVisible();
+  await page.goBack();
+  await expect(row).toContainText("Acknowledged");
+  await page.request.patch(api(base, `/findings/${f.finding}`), { data: { state: "open" } });
+  await refocus(page);
+  await expect(row).not.toContainText("Acknowledged");
+});
+
+test("the end is a list to work through: how many, in which batch, the smaller checks in one fold", async ({ page }) => {
+  const base = await readReview(page), list = (await readOf(page, base)).checklist as any[];
+  await page.goto(base);
+  const of = (kind: string) => list.filter((r) => r.kind === kind).length;
+  await expect(end(page).getByRole("heading", { level: 2 })).toHaveText(`Still open: ${list.length} things`);
+  await expect(end(page).getByRole("listitem").filter({ hasText: QUESTION })).toContainText("Batch 1");
+  await expect(end(page).getByRole("heading", { name: "Also affected" })).toBeHidden();
+  const more = fold(end(page), `${of("also") + of("other")} more: ${of("also")} also affected, ${of("other")} other check`);
+  await more.click();
+  await expect(end(page).getByRole("heading", { name: "Also affected" })).toBeVisible();
+  await expect(end(page).getByRole("listitem").filter({ hasText: "uart_init calls hal_write" })).toContainText("Batch 3");
+  for (const n of [1, 2, 3, 4]) await chapter(page, n).getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.getByText(`You've read all 4 batches. ${list.length} things are still open.`)).toBeFocused();
+  await expect(page.getByText("Nothing is left open.")).toHaveCount(0);
+});
+
+test("how much is read leads to the list of batches, and the numbers are explained once", async ({ page }) => {
+  await page.goto(await readReview(page));
+  const hint = page.getByText("The same number marks a change and the code that meets it.");
+  await expect(hint).toHaveCount(1);
+  await expect(hint).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(hint).toBeVisible();
+  await page.locator("#batch-3-title").evaluate((el) => el.scrollIntoView());
+  await page.locator(".gd-bar").getByRole("link", { name: "0 of 4 batches read" }).click();
+  await expect(page.locator("#gd-batches")).toBeFocused();
+  await expect(page.locator("#gd-batches")).toBeInViewport();
+});
+
+test("what the AI wasn't shown is called that, and rows that say one thing are one line with a fold", async ({ page }) => {
+  const base = await readReview(page), said = "29 places read fields that `send` now writes; some may read another object's.";
+  await readWith(page, (v) => {
+    v.chapters[1].left_out = ["12 more callers of `send`"];
+    v.chapters[1].also = [{ label: "Reader", shown: 1, at: "", text: "", rows: [{ at: "also-1", check: "k0", text: "Odd one", path: "a.c", line: 1 }] },
+      { label: "Reader", shown: 0, at: "also-group-2", text: said, rows: [...Array(29).keys()].map((i) => ({ at: `also-${i + 2}`, check: `k${i + 1}`, text: `Row ${i}`, path: "a.c", line: i })) }];
+  });
+  await page.goto(base);
+  const two = chapter(page, 2);
+  await expect(two.getByText("Written without seeing everything")).toHaveCount(0);
+  await fold(two, "What the AI wasn't shown when it wrote this").click();
+  await expect(two.getByText("12 more callers of send")).toBeVisible();
+  await expect(two.getByRole("heading", { name: "Reader" })).toHaveCount(1);
+  await expect(two.getByText("Odd one")).toBeVisible();
+  await expect(two.getByRole("listitem").filter({ hasText: "Row 5" })).toHaveCount(0);
+  await fold(two, "Show all 29").click();
+  await expect(two.getByRole("listitem").filter({ hasText: "Row 28" })).toBeVisible();
+});
+
+for (const theme of ["light", "dark"])
+  test(`a line's number and sign stay while the code scrolls sideways, ${theme}`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("ct.theme", JSON.stringify(t)), theme);
+    const base = await readReview(page);
+    await readWith(page, (v) => { for (const r of v.chapters[0].groups[0].code[0].rows) r.text += ` /* ${"long ".repeat(60)}*/`; });
+    await page.goto(base);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const code = chapter(page, 1).locator(".gd-left .gd-code").first();
+    const seen = () => code.evaluate((el) => {
+      const left = el.getBoundingClientRect().left;
+      return [...el.querySelectorAll<HTMLElement>(".gd-line")].map((l) => {
+        const no = l.querySelector<HTMLElement>(".no")!, sg = l.querySelector<HTMLElement>(".sg")!, a = no.getBoundingClientRect(), b = sg.getBoundingClientRect();
+        const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        return [Math.round(a.left - left), Math.round(b.left - a.right), top === sg, getComputedStyle(no).backgroundColor, getComputedStyle(sg).backgroundColor].join();
+      });
+    });
+    await code.scrollIntoViewIfNeeded();
+    const was = await seen();
+    expect(was.join(" ")).not.toContain("rgba(0, 0, 0, 0)");                 // the code passes under them
+    await code.evaluate((el) => { el.scrollLeft = 300; });
+    expect(await code.evaluate((el) => el.scrollLeft)).toBe(300);
+    expect(await seen()).toEqual(was);
+    expect(new Set(await code.locator(".gd-line").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)))).size).toBe(1);   // changed or not, a row is as high
+  });
+
+test("all changes in a batch is a diff: what is around a change, in which function, stacked or side by side", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => {                              // batch 4 has some of the lines of uart.c
+    const [one, , , four] = v.chapters, f = one.changes.find((x: any) => x.path === "driver/uart.c");
+    four.changes.push({ path: f.path, hunks: f.hunks.splice(1), also: [1] });
+  });
+  await page.goto(base);
+  const one = chapter(page, 1), all = one.locator(".gd-changes"), at = (no: number) => all.locator(`[data-line="driver/uart.c|new|${no}"]`);
+  await fold(one, "All changes in this batch").click();
+  await expect(all.locator(".gd-head")).toHaveText(["uart_send · CL 101"]);
+  await expect(at(11)).toBeVisible();                        // three lines around each change, and the rest folded
+  await expect(at(10)).toHaveCount(0);
+  await expect(at(17).locator("..")).toHaveClass(/ a/);
+  await expect(at(22).locator("..")).toHaveClass(/ o/);        // another batch's
+  await expect(all.locator(".gd-line.d")).toHaveCount(1);
+  await all.getByRole("button", { name: "Show all 10 hidden lines" }).click();
+  await expect(at(1)).toBeFocused();
+  await expect(at(10)).toBeVisible();
+
+  const four = chapter(page, 4).locator(".gd-changes .gd-snip").filter({ hasText: "cpp/engine.cpp" }), top = four.locator('[data-line="cpp/engine.cpp|new|1"]');
+  await fold(chapter(page, 4), "All changes in this batch").click();
+  await four.getByRole("button", { name: /^Show all \d+ hidden lines$/ }).first().click();
+  await top.click();                                         // unchanged, and only this diff has it
+  await send(four, "What is set here?");
+  await page.reload();
+  await end(page).getByRole("link", { name: /What is set here\?/ }).click();
+  await expect(thread(four, "What is set here?")).toBeInViewport();
+  await expect(top).toBeVisible();
+
+  await fold(one, "All changes in this batch").click();
+  await one.locator(".gd-pair .gd-line").first().click();      // a line this diff has too
+  await send(one.locator(".gd-pair"), "And here?");
+  await all.getByRole("button", { name: "Side by side" }).click();
+  const two = all.locator(".gd-two", { has: page.locator(".gd-line.d") }).first();
+  await expect(two.locator(".gd-line.d")).toContainText("for (i = 0; i < len; i++)");
+  await expect(two.locator(".gd-line.a")).toContainText("struct Stats *st");
+  await expect(thread(all, "And here?")).toBeVisible();
+  await two.locator(".gd-line.d").click();
+  await send(all, "Why not this loop?");
+  const said = await (await page.request.get(api(base, "/comments"))).json();
+  expect(said.at(-1).anchor).toMatchObject({ path: "//fixture/driver/uart.c", cl: 101, side: "old", line: 14 });
+  await page.locator(".gd-bar").getByRole("link", { name: "Changes" }).click();
+  await expect(page.locator(".ch-page").getByRole("button", { name: "Side by side" })).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await page.locator(".ch-page").getByRole("button", { name: "Stacked" }).click();
+  await page.goto(base);
+  await fold(one, "All changes in this batch").click();
+  await expect(all.locator(".gd-two")).toHaveCount(0);
+  await expect(thread(all, "Why not this loop?")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await all.getByRole("button", { name: "Side by side" }).click();
+  await expect(all.locator(".gd-two")).not.toHaveCount(0);
+  expect(await all.locator(".gd-code").evaluateAll((els) => els.map((el) => el.scrollWidth - el.clientWidth))).toEqual([0]);
+  expect(await sideways(page)).toBe(0);
+});
+
+test("without the file's text all changes are the changed lines, each stretch with its changelist", async ({ page }) => {
+  await page.route("**/api/reviews/*/file?*", (r) => r.fulfill({ status: 404, body: "{}" }));
+  await page.goto(await readReview(page));
+  const one = chapter(page, 1), all = one.locator(".gd-changes"), asked = page.waitForResponse(/\/file\?/);
+  await fold(one, "All changes in this batch").click();
+  await asked;
+  await expect(all.locator(".gd-head")).toHaveText(["uart_send · CL 101", "uart_send · CL 101"]);
+  await expect(all.locator(".gd-line")).toHaveCount(10);
+  await expect(all.locator(".bd-gap")).toHaveCount(0);
+  await all.getByRole("button", { name: "Side by side" }).click();
+  await expect(all.locator(".gd-two")).toHaveCount(9);
 });

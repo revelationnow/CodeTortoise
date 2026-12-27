@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Comment } from "../api";
 import { errorText } from "../api";
@@ -15,6 +15,13 @@ import type { ChapterView } from "./types";
 export default function Foot({ ch }: { ch: ChapterView }) {
   const { data } = useWs(), { view, drafts } = useTalk(), navigate = useNavigate(), to = useBatchLink();
   const [busy, setBusy] = useState(false), [refused, setRefused] = useState("");
+  const [ended, setEnded] = useState(0);                   // counts the times it was the last to be read
+  useEffect(() => {                                        // once the end is drawn that knows of it
+    if (!ended) return;
+    const last = document.querySelector<HTMLElement>(".gd-end :is(h2, p)[tabindex]");
+    last?.scrollIntoView({ block: "start" });
+    last?.focus({ preventScroll: true });
+  }, [ended]);
   const batches = data.ticks?.batches, read = !!batches?.includes(ch.key);
   const mark = () => {
     if (busy) return;
@@ -24,11 +31,7 @@ export default function Foot({ ch }: { ch: ChapterView }) {
       if (read) return;
       const next = nextUnread(view.chapters.map((c) => c.key), new Set([...batches!, ch.key]), ch.key);
       if (next) navigate(to(view.chapters.find((c) => c.key === next)!.n));
-      else {
-        const last = document.querySelector<HTMLElement>(".gd-end :is(h2, p)[tabindex]");
-        last?.scrollIntoView({ block: "start" });
-        last?.focus({ preventScroll: true });
-      }
+      else setEnded((n) => n + 1);
     }, (e) => setRefused(errorText(e, "The server did not keep that."))).finally(() => setBusy(false));
   };
   const { boxes } = useBoxes(useMemo(() => [`${ch.key}|`], [ch.key])), own = useMemo(() => spoken(ch), [ch]);

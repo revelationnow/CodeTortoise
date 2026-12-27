@@ -1,15 +1,13 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import type { Comment } from "../api";
 import { ago } from "../lib/reviewFilter";
 import { useViewer } from "../viewer";
 import { placeOpen } from "../reading/causes";
 import { useWs } from "../workspace/context";
 import useMarks from "../workspace/useMarks";
-import { asksAt, cut, findRow, rowKey, shownLine } from "./anchors";
-import { askedOn, questionOpen } from "./end";
-import { spotId, useBatchLink } from "./links";
-import { SaidOn, useAsk, useTalk } from "./talk";
+import { asksAt, cut, findRow, rowOf } from "./anchors";
+import { askedAt, askedOn, questionOpen } from "./end";
+import { Under, useAsk, useTalk } from "./talk";
 import { spell } from "./text";
 import type { ChapterView, PlaceRow, QuestionRow } from "./types";
 
@@ -39,64 +37,56 @@ export function Settle({ checks, what, all = false }: { checks: string[]; what: 
 }
 
 /** That a comment here asks something nobody has settled yet. */
-const Waiting = ({ asked }: { asked: Comment[] }) => (asked.some((c) => !c.resolved) ? <span className="muted">Asked, waiting for an answer</span> : null);
+export const Waiting = ({ asked }: { asked: Comment[] }) => (asked.some((c) => !c.resolved) ? <span className="muted">Asked, waiting for an answer</span> : null);
 
 /** What people do about a place: "Looks right", and where the change does harm there, or may, also ask the author at its marked line. */
 export function AtPlace({ ch, place: p }: { ch: ChapterView; place: PlaceRow }) {
-  const { data } = useWs(), { view, index } = useTalk(), ask = useAsk();
-  if (!asksAt(p)) return <Settle checks={p.checks} what={p.text} />;
-  const open = !data.marks || !p.checks.length || p.checks.some((k) => placeOpen(k, data.marks!)), keys = new Set(p.rows.map((r) => rowKey(p.path, r)));
-  const asked = askedOn(ch, p.text, data.comments).filter((c) => c.anchor_kind !== "line" || keys.has(shownLine(c.anchor, view.files, index) ?? ""));
-  const row = p.rows.find((r) => r.marks.length) ?? p.rows.find((r) => r.new !== null && r.new === p.line) ?? p.rows[0];
+  return asksAt(p) ? <AskAt ch={ch} place={p} /> : <Settle checks={p.checks} what={p.text} />;
+}
+
+function AskAt({ ch, place: p }: { ch: ChapterView; place: PlaceRow }) {
+  const { data } = useWs(), { view, index } = useTalk(), asks = useAsk(ch, p.text, rowOf(p));
+  const open = !data.marks || !p.checks.length || p.checks.some((k) => placeOpen(k, data.marks!)), asked = askedAt(ch, p, data.comments, view, index);
   return (
     <>
       <div className="gd-asks">
         <Settle checks={p.checks} what={p.text} />
-        {open && <button type="button" onClick={() => ask(ch, p.text, `${p.text} Is that meant?`.trim(), row ? { path: p.path, row } : null, spotId(ch.n, p.at))}>Ask the author</button>}
+        {open && <button type="button" onClick={() => asks.ask(`${p.text} Is that meant?`.trim())}>Ask the author</button>}
         {open && <Waiting asked={asked} />}
       </div>
-      <SaidOn ch={ch} text={p.text} />
+      <Under roots={asked} of={asks} />
     </>
   );
 }
 
 /** A question's buttons, and what came of them: "Looks right" where it rests on checks, and the two ways to talk about it. */
 export function Asked({ ch, q }: { ch: ChapterView; q: QuestionRow }) {
-  const { data } = useWs(), ask = useAsk(), { view, index } = useTalk(), to = useBatchLink();
+  const { data } = useWs(), asks = useAsk(ch, q.text, findRow(ch, q.cites)), asked = askedOn(ch, q.text, data.comments);
   const open = !data.marks || questionOpen(ch, q, data.marks, data.comments);
-  const asked = askedOn(ch, q.text, data.comments), cited = findRow(ch, q.cites);
-  const at = asked.filter((c) => c.anchor_kind === "line")
-    .flatMap((c) => {                                       // where the link leads, by the number the line has on this page
-      const key = shownLine(c.anchor, view.files, index);
-      if (key === null) return [];
-      const [path, , no] = key.split("|");
-      return [{ c, n: index.get(key)!.n, where: `${spell(path.split("/").at(-1)!)}:${no}` }];
-    });
   return (
     <>
       <div className="gd-asks">
         <Settle checks={q.checks} what={q.text} />
         {open && (
           <>
-            <button type="button" onClick={() => ask(ch, q.text, q.text, cited)}>Ask the author</button>
-            <button type="button" onClick={() => ask(ch, q.text, `${q.text}\n\nProblem: `, cited)}>Raise a problem</button>
+            <button type="button" onClick={() => asks.ask(q.text)}>Ask the author</button>
+            <button type="button" onClick={() => asks.ask(`${q.text}\n\nProblem: `)}>Raise a problem</button>
           </>
         )}
         {open && <Waiting asked={asked} />}
-        {at.map(({ c, n, where }) => <Link key={c.id} to={to(n, `comment-${c.id}`)}>{c.author} commented at {where}</Link>)}
       </div>
-      <SaidOn ch={ch} text={q.text} />
+      <Under roots={asked} of={asks} />
     </>
   );
 }
 
 /** Asks the author something the page would ask them; `start`: what the box begins with. */
 export function AskAuthor({ ch, text, start = text }: { ch: ChapterView; text: string; start?: string }) {
-  const ask = useAsk(), { comments } = useWs().data;
+  const asks = useAsk(ch, text), asked = askedOn(ch, text, useWs().data.comments);
   return (
     <>
-      <div className="gd-asks"><button type="button" onClick={() => ask(ch, text, start)}>Ask the author</button><Waiting asked={askedOn(ch, text, comments)} /></div>
-      <SaidOn ch={ch} text={text} />
+      <div className="gd-asks"><button type="button" onClick={() => asks.ask(start)}>Ask the author</button><Waiting asked={asked} /></div>
+      <Under roots={asked} of={asks} />
     </>
   );
 }

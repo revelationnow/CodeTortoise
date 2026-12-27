@@ -59,8 +59,8 @@ export const OFFERED: Record<Offer, { first: string; again: string }> = {
 };
 
 /** What `next` has that the read on the screen (null: none yet) doesn't; null: nothing worth a word. Scenes are left out of the
- * comparison as long as the page shows none. */
+ * comparison as long as the page shows none, and so is what people did to a finding: that is shown without a word (`useGuided`). */
 export function offerOf(shown: ReadView | null, next: ReadView): Offer | null {
-  const bare = (v: ReadView) => JSON.stringify(v, (k, x) => (k === "scene" || k === "none_because" ? undefined : x));
+  const bare = (v: ReadView) => JSON.stringify(v, (k, x) => (k === "scene" || k === "none_because" || k === "state" ? undefined : x));
   return shown && bare(shown) === bare(next) ? null : "read";
 }

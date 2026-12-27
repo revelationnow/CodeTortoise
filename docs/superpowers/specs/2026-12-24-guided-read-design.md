@@ -111,26 +111,34 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
    Places about which nothing was said are never open: they fold, one row for each cause, under the changed code (R20).
    Where a change only removed lines, the lines that are gone are marked and joined. A long comment in a snippet is cut
    like any other long stretch ("20 more lines").
-4. At most four connected snippets are open. The rest fold into "27 more like this", with any that behave differently
-   shown first.
+   What the numbers mean is said once on the page.
+4. At most four connected snippets are open. The rest fold into "27 more like this", with those unlike the open ones
+   shown first, whose fold says what is known of them: they are reached by other changes in the batch, or use the same
+   changed code in another way. Every fold in a box of code opens in place, and the focus goes to the first line it held.
+   A line's number and sign stay in sight while its code scrolls sideways.
 5. **Also affected.** Every open check of this batch that no question or snippet covers, one line each with a Looks right
    button, folded by shape when many are alike. This holds for every kind the reader sees today (hazards, callers not
    updated, results, readers, other targets, code not analysed). The model can't hide a check by not mentioning it.
    A high or medium finding that no model has judged appears here as "Not judged", instead of hidden as Confirm.
    When no chapter holds it, it is listed at the end of the page. "No test" and "ask the author" checks go under item 7.
    Rows alike stand under one line that says what they have in common and settles them all with one press, saying how many
-   (R35). The analysis knows that a place reads a field the change now writes, not that it is the same object's; the rows
-   and their line say only that.
+   (R35). Only rows with the same handling share a line: one that says something else stands before it, by itself. A line for
+   more than two functions names two and says how many more there are. The analysis knows that a place reads a field the change now writes, not that it is the same object's; the rows
+   and their line say only that, and all of them are behind the line's fold.
 6. **To settle.** At most three questions, each with Looks right, Ask the author, and Raise a problem.
    **Worth checking**, under it: at most two pointers to code the model wasn't shown and that decides something here. They
    say where to look, never that something isn't there.
 7. **Not known**: at most two reasons, meanings or intents that the changelist's description leaves unsaid and code can't
    answer; then one line on the changed functions no test calls directly, three by name and the rest folded.
    Looks right stands wherever checks do: here and under a connected snippet too.
-8. **All changes in this batch**: its full diffs, folded, with line comments as in §4.
+8. **All changes in this batch**: its full diffs, folded, with line comments as in §4 (R41). Three unchanged lines stand around
+   every change; the others fold and open like on the Changes page, as far as the file's text can be had. Above a stretch
+   stand the functions it changes, where they are known, and its changelist, where that isn't the one of the stretch above. Lines
+   that another batch adds keep their mark. Stacked or Side by side is one choice with the Changes page's. Only what is opened is
+   fetched and drawn, a few hundred lines at a time.
 9. **Mark as read**, private to the reader, which moves to the next batch they haven't read, and after the last one to the
    end of the page. It lasts over a re-run while the batch says and changes the same. **Comment on this batch** is beside it.
-   How many batches are read stands in the page's bar, which stays in sight on every screen (R28).
+   How many batches are read stands in the page's bar, which stays in sight on every screen (R28), and leads to their list.
 
 Comments can be left on any snippet line. On a changed line, the comment belongs to the changelist that last wrote it and
 shows on that changelist's diff too. On unchanged code, it belongs to the file's final text and shows wherever that line
@@ -140,18 +148,20 @@ kept for the session, here and on the Changes page: over folds, other pages, a r
 gone, it waits at the end under "Comments you haven't sent", until it is sent or discarded. The Changes page has the same list
 for a line or a file that is gone; a line that says something else now never takes over what was written on it.
 
-A chapter whose prompt was cut says "Written without seeing everything."; what was left out is in a fold under it, each said
-once (R36).
+A chapter whose prompt was cut has a fold, "What the AI wasn't shown when it wrote this", that lists it, each thing once (R36).
 
 **The end of the page** first has "Not judged": the high and medium findings that no model has judged and no chapter holds. One
-with a check has Looks right there; one without is settled in Explore. Then it lists every row of the page with an open check,
-each a link to it: side effects and unclear places first, with a check or without (R34), then what wasn't judged, questions,
-"Also affected", and the rest. Rows alike are one line, linked to their group in the chapter (R35). Comments awaiting an answer
-follow. "Nothing is left open." stands there only when no check on the page is open, no question, side effect or unclear place
+with a check has Looks right there; one without is settled in Explore. How far a changed header reaches is told in files that
+include it. Then comes a list to work through (R40): every row of the page with an open check, each a link to it, with its batch's
+number, under a heading that says how many there are. Side effects and unclear places are first, with a check or without (R34), then
+what wasn't judged, questions, and comments awaiting an answer. "Also affected" and the rest are in one fold, whose row says how many
+of each. Rows alike are one line, linked to their group in the chapter (R35). The author can be asked from here too; a question or a place
+that was asked about says so at its row, with a link to the comment, which isn't listed again. Once every batch is read it says
+"You've read all 7 batches. 12 things are still open." "Nothing is left open." stands there only when no check on the page is open, no question, side effect or unclear place
 is, and no comment awaits an answer (R24).
 
 The owner also gets the existing Swarm "Post summary link" action, whose text becomes the headline and what is still open, by
-the same rule. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
+the same rule: every row and every comment, the ones in the fold too. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
 shown, and only there: if either changed in between, the owner sees the new one instead. A second summary for the same Swarm review is asked about
 in the same place (R27). It records no verdict: approval stays in Swarm.
 
@@ -160,8 +170,11 @@ in the same place (R27). It records no verdict: approval stays in Swarm.
 A question rests on one or more existing checks and has no state of its own: it is settled when all its checks are marked.
 "Looks right" marks them all, with the same shared mark as today's "Looks fine", so Explore always agrees. It names everybody
 who marked one; while some are open it says how many are done; "Reopen" says when it takes back others' marks too. "Ask the
-author" and "Raise a problem" open a comment at the snippet. Resolving it (anyone can, as today) offers "Looks right" but
-doesn't press it. They open at the line the question cites, or on the batch when it cites none the chapter shows. A model
+author" and "Raise a problem" open a comment box right under the button that was pressed, in the chapter or at the end of the page,
+and nothing scrolls (R39). The box says which line the comment goes on, with a link to it. For a question that is the changed line with
+most of what it names in code, else the line of the place or the side effect it rests on, or the batch when it cites none the
+chapter shows. The comment then stands under the question and at its line. Resolving it (anyone can, as today) offers "Looks right"
+but doesn't press it. A model
 question that rests on no check has no "Looks right"; it is settled once it was asked about and all of that is resolved.
 A place judged *side effect* or *unclear* that rests on no check has a mark of its own, with the same buttons, shared by
 everyone (R34). It goes by what the read says of the place: a new read that says the same keeps it, one that says something
@@ -170,8 +183,8 @@ check are not open.
 "Why this change exists", or the line saying no reason is given, has "Ask the author" too, and so has a place judged *side
 effect* or *unclear*, at its marked line (R25): there the box begins with the verdict's words and "Is that meant?" (R29). While a
 comment that asks about something open is unresolved, "Asked, waiting for an answer" stands beside its buttons, and it stays
-open. After "Looks right" that goes, and the comment is still listed as awaiting an answer (R30). The box says what posting does: everyone who opens the review can read
-the comment there, and nobody is sent a message (R26). Checks a model judged Confirm stay hidden and never reach a prompt.
+open. After "Looks right" that goes, and the comment is still listed as awaiting an answer (R30). The box says what posting does: it is a
+comment on that line, and the author sees it when they open the review (R26). Checks a model judged Confirm stay hidden and never reach a prompt.
 
 ### 5.5 What happens to today's workspace
 
@@ -210,8 +223,8 @@ it. A question to the same author that an earlier batch asks already isn't asked
 batch 1", a link. A chapter without any reason from a person's words says "No reason given."; a line can also say
 that a description gives one only for other changes in it, or that it may give one that couldn't be confirmed. The
 list of what the creator would be asked marks a reason that is "for part of the change" only. Later a chapter has an
-"Ask the author" button there, which opens a comment. A quote that begins in the middle of a sentence starts with
-"...".
+"Ask the author" button there, which opens a comment. A quote is the author's whole sentence when that is
+shorter than 200 characters; one that begins in the middle of a longer sentence starts with "...".
 
 ## 6. The creator
 
@@ -280,7 +293,7 @@ Rules:
 - With no strong model, the weak one does all three steps.
 
 **Cost:** one call per batch plus four, and at most one retry each (the check of the reasons is asked again only for the
-entries it left out; a sentence that is only too long is kept, and is no reason to ask again, R38), so 40 calls at worst
+entries it left out; a sentence that is only too long is kept, and is no reason to ask again in any step, R38), so 40 calls at worst
 for 6 batches, on the strong model's own per-review limit (40 calls today, shared with grouping and risk review). The owner can raise that limit per review, which isn't possible today. At most 12
 batches; smaller ones join "Other changes". Chapters are written widest reach first, so if calls run out, the least
 important batches are the ones showing plain changes. Story accounts, thread names, the introduction and the design text

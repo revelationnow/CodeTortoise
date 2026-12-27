@@ -44,7 +44,7 @@ export function lineOf(a: Anchor, files: Files): string | null {
   return at === null ? null : `${path}|${side}|${at}`;
 }
 
-export type Index = ReadonlyMap<string, { text: string; n: number | null }>;
+export type Index = Pick<ReadonlyMap<string, { text: string; n: number | null }>, "get" | "has">;
 
 function* codeOf(ch: ChapterView): Generator<[string, CodeRow[]]> {
   for (const g of ch.groups) {
@@ -65,6 +65,27 @@ export function indexRows(v: ReadView): Index {
   for (const ch of v.chapters) for (const [path, rows] of codeOf(ch)) add(ch.n, path, rows);
   for (const ch of v.unlisted) for (const [path, rows] of codeOf(ch)) add(null, path, rows);
   for (const f of v.stray) for (const h of f.hunks) add(null, f.path, h.rows);
+  return out;
+}
+
+/** The lines of `index` and, of the files whose text is here, every other line: "All changes in this batch" opens them. `n`: the first
+ * batch that changes the file. */
+export function withFiles(index: Index, files: ReadonlyMap<string, { after: string[]; n: number | null }>): Index {
+  const get = (key: string) => {
+    const was = index.get(key), m = was ? null : /^(.*)\|new\|(\d+)$/s.exec(key), f = m && files.get(m[1]), text = f?.after[Number(m![2]) - 1];
+    return was ?? (text === undefined ? undefined : { text, n: f!.n });
+  };
+  return { get, has: (key) => get(key) !== undefined };
+}
+
+/** The changed lines of each file, of all batches, and the first batch that has any; null: none does. */
+export function changedIn(v: ReadView): Map<string, { rows: CodeRow[]; n: number | null }> {
+  const out = new Map<string, { rows: CodeRow[]; n: number | null }>();
+  for (const [n, files] of [...v.chapters.map((c) => [c.n, c.changes] as const), [null, [...v.stray, ...v.unlisted.flatMap((c) => c.changes)]] as const])
+    for (const f of files) {
+      if (!out.has(f.path)) out.set(f.path, { rows: [], n });
+      out.get(f.path)!.rows.push(...f.hunks.flatMap((h) => h.rows));
+    }
   return out;
 }
 
@@ -110,6 +131,21 @@ export function findRow(ch: ChapterView, cite: Cite | null): { path: string; row
   return near;
 }
 
+/** The line a comment on a place goes on: the one it marks. */
+export function rowOf(p: PlaceRow): { path: string; row: CodeRow } | null {
+  const row = p.rows.find((r) => r.marks.length) ?? p.rows.find((r) => r.new !== null && r.new === p.line) ?? p.rows[0];
+  return row ? { path: p.path, row } : null;
+}
+export const placesOf = (ch: ChapterView): PlaceRow[] => ch.groups.flatMap((g) => g.sets).flatMap((s) => s.places);
+
+/** What people ask the author about a place or a question that an address names, "place-2", and the line such a comment goes on; `row`
+ * null: on the batch. */
+export function askOf(ch: ChapterView, at: string): { text: string; start: string; row: { path: string; row: CodeRow } | null } | null {
+  const q = ch.questions.find((x) => x.at === at), p = q ? undefined : placesOf(ch).find((x) => x.at === at && asksAt(x));
+  if (q) return { text: q.text, start: q.text, row: findRow(ch, q.cites) };
+  return p ? { text: p.text, start: `${p.text} Is that meant?`.trim(), row: rowOf(p) } : null;
+}
+
 /** Whether the author can be asked about a place: where the change does harm, or nobody can tell. */
 export const asksAt = (p: PlaceRow): boolean => p.verdict === "side_effect" || p.verdict === "unclear";
 
@@ -118,7 +154,7 @@ export const WHY = "Why this change exists";
 export function spoken(ch: ChapterView): Set<string> {
   const { reasons, open, disputes } = ch.why, asked = open.flatMap((g) => g.asked.map((a) => a.text));
   const why = asked.length ? asked : open.some((g) => g.asked_in.length) ? [] : reasons.length ? [WHY] : [noReason(ch)];
-  const places = ch.groups.flatMap((g) => g.sets).flatMap((s) => s.places).filter(asksAt).map((p) => p.text);
+  const places = placesOf(ch).filter(asksAt).map((p) => p.text);
   return new Set([...why, ...disputes.map((d) => d.text), ...ch.questions.map((q) => q.text), ...places].filter(Boolean).map((t) => cut(t)));
 }
 /** What a chapter says of the reasons it doesn't have; "": nothing. */

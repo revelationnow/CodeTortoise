@@ -7,7 +7,8 @@ import { cut, lineAnchor, onLine } from "../lib/anchors";
 import { writtenAbout } from "../lib/about";
 import type { Tag } from "../reading/sequence";
 import { codeItems, lineKey, type Line, type Side, WINDOW, windowAround } from "./codeRows";
-import { type Run, STEP } from "./fold";
+import type { Run } from "./fold";
+import GapBar from "./GapBar";
 import { tokens } from "./highlight";
 import type { Annotation } from "./types";
 import { useLineKeys } from "./useLineKeys";
@@ -118,12 +119,7 @@ function CodeView({ reviewId, path, lines, mode, anns, comments, onComments, foc
       {/* one flat list, each item keyed by what it is, not where: a comment box keeps its draft and focus as boxes and folds open
           and shut above it. A thread's key holds its file and CL: a draft must not move to another's line */}
       {blocks.flatMap((blk) => blk.kind === "gap" ? [
-        <div key={gapKey(blk.run)} className="bd-gap">
-          <FoldButton icon="down" label={`Show ${Math.min(STEP, blk.run.end - blk.run.start)} more lines, downward`} onClick={() => onExpand?.(blk.run, "down")} />
-          <FoldButton icon="all" label={`Show all ${blk.run.end - blk.run.start} hidden lines`} onClick={() => onExpand?.(blk.run, "all")} />
-          <FoldButton icon="up" label={`Show ${Math.min(STEP, blk.run.end - blk.run.start)} more lines, upward`} onClick={() => onExpand?.(blk.run, "up")} />
-          <span>{blk.run.end - blk.run.start} lines hidden</span>
-        </div>,
+        <GapBar key={gapKey(blk.run)} hidden={blk.run.end - blk.run.start} onOpen={(how) => onExpand?.(blk.run, how)} />,
       ] : blk.items.map((it, j) => {
         if (it.kind === "ann")
           return (

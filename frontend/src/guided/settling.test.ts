@@ -3,7 +3,7 @@ import type { AnchorKind, Comment } from "../api";
 import { Drafts, hereKey, type Shelf } from "../lib/drafts";
 import type { Mark } from "../reading/types";
 import { aboutBatch, aboutHere, batchAnchor, cut, findRow, indexRows, lineOf, placeOf, rowAnchor, rowKey, spoken } from "./anchors";
-import { askedOn, doneOf, leftOpen, nothingLeft } from "./end";
+import { askedOn, countLeft, doneOf, leftOpen, nothingLeft } from "./end";
 import type { ChapterView, CodeRow, FileAt, OpenRow, QuestionRow, ReadView } from "./types";
 
 const LOG = "//d/logger.c", UART = "//d/uart.c", MAIN = "//d/main.c";
@@ -120,7 +120,7 @@ describe("what is left open", () => {
     { n: 2, at: "untested-1", kind: "other", verdict: null, text: "No test calls it.", path: "", line: null, checks: ["t1", "t2"] }];
   const v = { ...read(chapter(1, { questions: [question("Right?", ["q1", "q2"]), question("Enough?", [], "question-2")] }),
     chapter(2)), checklist: list };
-  const rows = (marks: Record<string, Mark>, comments: Comment[] = []) => leftOpen(v, marks, comments).rows.map((r) => r.at);
+  const rows = (marks: Record<string, Mark>, comments: Comment[] = []) => leftOpen(v, marks, comments).rows.map((r) => r.row.at);
   const settled = { q1: mark(), q2: mark(), a: mark() };
   it("isn't nothing while a side effect or a function without a test is, though all questions are settled", () => {
     const asked = comment("batch", { key: "k1", title: "", text: "Enough?" }, { resolved: true });
@@ -146,13 +146,22 @@ describe("what is left open", () => {
     expect(doneOf({ checks: ["a", "b", "c"] }, { a: mark(), b: mark({ changed: true }) })).toBe(1);
   });
   it("has a finding nobody judged, until its check or, without one, Explore settles it", () => {
-    const f = { finding: "F1", text: "It fans out.", path: "a.h", line: null, state: "open" as const };
+    const f = { finding: "F1", text: "It fans out.", path: "a.h", line: null, state: "open" as "open" | "ack" };
     const w = { ...v, unjudged: [{ ...f, at: "unjudged-1", checks: [] }, { ...f, finding: "F2", at: "unjudged-2", checks: ["u"] }], checklist: [1, 2].map((i) => (
       { n: 0, at: `unjudged-${i}`, kind: "unjudged", verdict: null, text: f.text, path: f.path, line: null, checks: i > 1 ? ["u"] : [] }) as OpenRow) };
-    const ats = (marks: Record<string, Mark>, now?: { id: string; state: "open" | "ack" }[]) => leftOpen(w, marks, [], now).rows.map((r) => r.at);
+    const ats = (marks: Record<string, Mark>) => leftOpen(w, marks, []).rows.map((r) => r.row.at);
     expect(ats({})).toEqual(["unjudged-1", "unjudged-2"]);
     expect(ats({ u: mark() })).toEqual(["unjudged-1"]);
-    expect(ats({}, [{ id: "F1", state: "ack" }, { id: "F2", state: "ack" }])).toEqual(["unjudged-2"]);
+    w.unjudged = w.unjudged.map((x) => ({ ...x, state: "ack" }));
+    expect(ats({})).toEqual(["unjudged-2"]);
+  });
+  it("has what was asked about a question or a place at its row, while that is open, and not again under the comments", () => {
+    const asked = comment("batch", { key: "k1", title: "", text: "Right?" }), done = comment("batch", asked.anchor, { resolved: true });
+    const l = leftOpen(v, {}, [asked, done]);
+    expect(l.rows.find((r) => r.row.at === "question-1")!.asked).toEqual([asked]);
+    expect([l.comments, countLeft(l)]).toEqual([[], 5]);
+    const after = leftOpen(v, { q1: mark(), q2: mark() }, [asked]);              // settled, but nobody answered
+    expect(after.comments).toEqual([{ root: asked, n: 1 }]);
   });
   it("is every comment nobody resolved, with the batch it is in", () => {
     const open = comment("batch", { key: "k2", title: "", text: "" }), lost = comment("batch", { key: "gone", title: "", text: "" });

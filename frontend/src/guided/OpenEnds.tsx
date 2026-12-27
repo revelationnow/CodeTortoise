@@ -11,7 +11,7 @@ import type { AlsoRows, ChapterView } from "./types";
 export default function OpenEnds({ ch }: { ch: ChapterView }) {
   return (
     <>
-      {ch.also.length > 0 && <Titled ch={ch} id="also" title="Also affected">{ch.also.map((a) => <Also key={a.label} rows={a} n={ch.n} />)}</Titled>}
+      {ch.also.length > 0 && <Titled ch={ch} id="also" title="Also affected">{ch.also.map((a, i) => <Also key={i} rows={a} n={ch.n} titled={a.label !== ch.also[i - 1]?.label} />)}</Titled>}
       {ch.questions.length > 0 && (
         <section className="gd-ask" aria-labelledby={`gd-settle-${ch.n}`}>
           <h3 id={`gd-settle-${ch.n}`}>To settle</h3>
@@ -48,8 +48,8 @@ function Titled({ ch, id, title, children }: { ch: ChapterView; id: string; titl
   return <section aria-labelledby={`gd-${id}-${ch.n}`}><h3 id={`gd-${id}-${ch.n}`}>{title}</h3>{children}</section>;
 }
 
-/** The open checks of one kind; those past the first few, which are alike, fold. */
-function Also({ rows: a, n }: { rows: AlsoRows; n: number }) {
+/** The open checks of one kind; those past the first few, which are alike, fold. `titled`: the kind isn't the one above. */
+function Also({ rows: a, n, titled }: { rows: AlsoRows; n: number; titled: boolean }) {
   const list = (rows: AlsoRows["rows"]) => (
     <ul className="gd-rows">
       {rows.map((r) => (
@@ -61,12 +61,12 @@ function Also({ rows: a, n }: { rows: AlsoRows; n: number }) {
   const rest = a.rows.slice(a.shown);
   return (
     <>
-      <h4>{a.label}</h4>
+      {titled && <h4>{a.label}</h4>}
       {a.text && (
         <div className="gd-alike" id={spotId(n, a.at)} tabIndex={-1}><Prose text={a.text} /><Settle checks={a.rows.map((r) => r.check)} what={a.text} all /></div>
       )}
-      {list(a.rows.slice(0, a.shown))}
-      {rest.length > 0 && <Fold summary={`${rest.length} more like this`} has={(s) => rest.some((r) => r.at === s.id)}>{list(rest)}</Fold>}
+      {a.shown > 0 && list(a.rows.slice(0, a.shown))}
+      {rest.length > 0 && <Fold summary={a.shown ? `${rest.length} more like this` : `Show all ${rest.length}`} has={(s) => rest.some((r) => r.at === s.id)}>{list(rest)}</Fold>}
     </>
   );
 }
