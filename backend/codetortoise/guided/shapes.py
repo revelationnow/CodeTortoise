@@ -163,7 +163,7 @@ class AlsoRows(BaseModel):
     """The open checks of one kind that no connection or question holds."""
     label: str
     rows: list[CheckRow]
-    shown: int
+    shown: int                        # how many are seen at once; 0: the line below stands for all of them
     at: str = ""                      # what an address calls the line below: "also-group-1"
     text: str = ""                    # what they all say, in one line (R35); "": few, or not alike
 
@@ -184,7 +184,7 @@ class QuestionRow(BaseModel):
     text: str
     checks: list[str]                 # none: it rests on no check, and can't be settled
     about: list[About]                # the functions its checks are at
-    cites: Cite | None = None         # the first line it rests on that the chapter shows: where a comment on it goes
+    cites: Cite | None = None         # the line it is about (R39): where a comment on it goes
 
 
 class UnknownRow(BaseModel):
@@ -305,11 +305,20 @@ class UnjudgedRow(BaseModel):
     state: Literal["open", "ack", "dismissed"]
 
 
+class FnAt(BaseModel):
+    """The lines of a function in one version of a file."""
+    name: str
+    side: Side
+    first: int
+    last: int
+
+
 class FileAt(BaseModel):
     """Where a file named in the read is, for the comments on its lines."""
     depot: str
     cls: list[int] = Field(default_factory=list)           # the changelists that change it; none: the review leaves it alone
     maps: dict[int, ClLines] = Field(default_factory=dict)  # with several of them, where the lines of each one's own diff are
+    functions: list[FnAt] = Field(default_factory=list)    # of a file the review changes: those the analysis knows
 
 
 class ReadView(BaseModel):

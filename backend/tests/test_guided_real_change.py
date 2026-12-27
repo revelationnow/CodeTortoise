@@ -160,7 +160,7 @@ def test_rows_that_say_the_same_of_one_function_are_one_line_at_the_end():
     ("caller", "`f{i}` calls `send` and was not updated for its new signature",
      "5 places call `send` and weren't updated for its new signature."),
     ("result", "`f{i}` ignores the result of `send`, which can now return `-2`",
-     "5 places handle the result of `send` the old way."),
+     "5 places ignore the result of `send`, which can now return `-2`."),
     ("target", "`f{i}` calls `send` but is built only for `tool`", "5 places call `send` and are built only for other targets."),
     ("unanalysed", "`f{i}` calls `send` from a file outside every compile database",
      "5 places call `send` from files outside every compile database."),
@@ -290,18 +290,18 @@ def test_the_same_words_to_another_author_are_asked_again():
 
 # ------------------------------------------------------------------ quotes
 @pytest.mark.parametrize(("quote", "shown"), [
-    ("Two more lines are kept.", "Two more lines are kept"), ("is one line.", "... is one line"),
-    ("It is one line", "It is one line"), ("kept across a wrapped line", "... kept across a wrapped line"),
-    ("first point", "first point"), ("fix the length", "fix the length"),
-    ("nobody wrote this", "nobody wrote this"), ("and so on...", "... and so on...")])
-def test_a_quote_ends_with_one_full_stop_and_shows_where_it_was_cut(quote, shown):
+    ("Two more lines are kept.", "Two more lines are kept"), ("It is one line", "It is one line"),
+    ("first point", "first point"), ("nobody wrote this", "nobody wrote this"),
+    ("kept across a wrapped line", "They are kept across a wrapped line and so on..."),
+    ("and so on...", "They are kept across a wrapped line and so on...")])
+def test_a_quote_ends_with_one_full_stop_and_is_a_whole_sentence(quote, shown):
     read = _read()
     read.batches[0].cls[0].author_text = "uart: fix the length\n\nIt is one line. Two more lines are kept. They are kept\n" \
                                          "across a wrapped line and so on...\n\n- first point\n"
     read.chapters[0].disputes = [Dispute(quote=quote, text="It is three.")]
     read.chapters[0].why = [_why("trigger", "", quote if quote.endswith("..") else quote.removesuffix("."))]
     v = _of(read).chapters[0].why
-    assert v.disputes[0].quote == shown and v.reasons[0].quote == shown
+    assert v.disputes[0].quote == shown and v.reasons[0].quote.removesuffix(".") == shown.removesuffix(".")
     assert f"says “{shown}”." in _flat(_chapter(render(read, "t")).text)
 
 

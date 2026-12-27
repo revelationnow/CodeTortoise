@@ -71,7 +71,7 @@ def test_a_line_is_found_in_each_changelists_own_text():
 def test_the_read_says_where_each_file_is_and_whose_its_lines_are(server):
     files = server.seen["files"]
     assert files["service/logger.c"]["depot"] == LOGGER and files["service/logger.c"]["cls"] == [103, 104, 105]
-    assert files["app/main.c"] == {"depot": MAIN, "cls": [], "maps": {}}                      # no changelist touches it
+    assert files["app/main.c"] == {"depot": MAIN, "cls": [], "maps": {}, "functions": []}      # no changelist touches it
     assert files["driver/uart.c"]["maps"] == {}            # one changelist: its text is the final one
     maps = files["service/logger.c"]["maps"]
     at = {cl: {m + i: n + i for m, n, k in of["new"] for i in range(k)} for cl, of in maps.items()}
@@ -81,7 +81,7 @@ def test_the_read_says_where_each_file_is_and_whose_its_lines_are(server):
 # ------------------------------------------------------------------ what a question cites
 @pytest.mark.parametrize(("cites", "at"), [
     ([], None), (["K1", "A1"], None), (["C9"], None), (["K1", "E1"], ("a.c", "after", 4)), (["L1"], ("b.c", "after", 13)),
-    (["C1"], ("a.c", "after", 3))])
+    (["C1"], ("a.c", "after", 4))])          # where the side effect there starts, not the first changed line
 def test_a_question_says_which_line_it_cites(cites, at):
     read = _read()
     read.chapters[0].questions = [Question(text="Right?", checks=[], cites=cites)]

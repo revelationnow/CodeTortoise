@@ -13,7 +13,7 @@ from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
 from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, OpenRow, QuestionRow, ReadView, UnjudgedRow
+from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, FnAt, OpenRow, QuestionRow, ReadView, UnjudgedRow
 from codetortoise.guided.view import view, where
 from codetortoise.reading import Reading, marks_seen
 from codetortoise.sequence import line_maps
@@ -90,7 +90,7 @@ def _paths(v: ReadView) -> set[str]:
 
 def files_of(store: Store, rid: int, root: str, v: ReadView) -> dict[str, FileAt]:
     """Each file of the read with its depot path, by which comments go, and whose lines are whose. A file that neither the
-    change nor a board holds keeps the path it has here."""
+    change nor a board holds keeps the path it has here. Of a changed file also where its functions are, as the boards know them."""
     root = root.rstrip("/") + "/"
     paths, out = _paths(v), {}
     for f in filestore.listing(store, rid):
@@ -100,16 +100,28 @@ def files_of(store: Store, rid: int, root: str, v: ReadView) -> dict[str, FileAt
             if len(set(f["cls"])) > 1 and (text := filestore.one(store, rid, f["depot"])) is not None:
                 maps = line_maps(as_lines(FileChange.model_validate(text)))
             out[path] = FileAt(depot=f["depot"], cls=f["cls"], maps=maps)
-    if paths - out.keys():
-        for key in ("board", *store.blob_keys(rid, PREFIX)):
-            for n in (store.get_blob(rid, key) or {}).get("nodes", []):
-                path = (n.get("local") or "").removeprefix(root)
-                if n.get("path") and path in paths and path not in out:
-                    out[path] = FileAt(depot=n["path"])
+    for key in ("board", *store.blob_keys(rid, PREFIX)):
+        for n in (store.get_blob(rid, key) or {}).get("nodes", []):
+            path = (n.get("local") or "").removeprefix(root)
+            if not n.get("path") or path not in paths:
+                continue
+            at = out.setdefault(path, FileAt(depot=n["path"]))
+            if at.cls and n.get("range") and n.get("kind", "function") == "function":
+                side = "before" if (n.get("change") or {}).get("kind") == "removed" else "after"
+                fn = FnAt(name=n["label"], side=side, first=n["range"][0], last=n["range"][1])
+                if fn not in at.functions:                 # a node may stand on several boards
+                    at.functions.append(fn)
     return {p: out.get(p) or FileAt(depot=p) for p in sorted(paths)}
 
 
 # ------------------------------------------------------------------ what is still open
+def _plain(title: str) -> str:
+    """A finding's title for a reader who doesn't know what a TU is (T17). Explore keeps it as it is stored."""
+    def files(m: re.Match) -> str:
+        return f"{m[1]} file that includes it" if m[1] == "1" else f"{m[1]} files that include it"
+    return re.sub(r"\b([\d,]+) TUs?\b", files, tidy(title))
+
+
 def list_unjudged(store: Store, rid: int, root: str, v: ReadView) -> None:
     """Lists the high and medium findings that no model has judged and no chapter holds (§5.3). How far a changed header reaches is
     one that has no check at all, so no chapter gets it."""
@@ -120,7 +132,7 @@ def list_unjudged(store: Store, rid: int, root: str, v: ReadView) -> None:
         if f.verdict is None and f.severity in ("high", "medium") and not f.sink and key not in held:
             at = next((e for e in f.evidence if e.file and e.line), None) or next((e for e in f.evidence if e.file), None)
             v.unjudged.append(UnjudgedRow(
-                at=f"unjudged-{len(v.unjudged) + 1}", finding=f.id, text=tidy(f.title),
+                at=f"unjudged-{len(v.unjudged) + 1}", finding=f.id, text=_plain(f.title),
                 path=at.file.removeprefix(root) if at else "", line=at.line if at else None,
                 checks=[key] if key else [], state=f.state))
     first = sum(r.kind == "place" for r in v.checklist)

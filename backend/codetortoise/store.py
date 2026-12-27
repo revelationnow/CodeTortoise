@@ -114,7 +114,8 @@ class Store:
                     self._db.execute("CREATE TABLE swarm_summaries(review_id INTEGER, swarm_review TEXT, "
                                      "PRIMARY KEY(review_id, swarm_review))")
                     # one posted before this went, as far as anyone can tell, to the review its changelist has now, and counts for
-                    # none without one. A database that was given the sixth column all the same knows it
+                    # none without one. A database that was given the sixth column all the same knows it. Filled once: a summary
+                    # that an older version posts on this database later isn't in it, so the owner isn't asked before the next
                     known = "swarm_review" in {r[1] for r in self._db.execute("PRAGMA table_info(swarm_posts)")}
                     went = "p.swarm_review" if known else "json_extract(c.swarm_json, '$.id')"
                     self._db.execute(

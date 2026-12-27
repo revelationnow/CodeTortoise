@@ -24,7 +24,7 @@ from codetortoise.llm.ledger import Refused
 from codetortoise.llm.passages import passage, written
 from codetortoise.llm.reason_check import Claims, Confirmed, confirm, fit
 from codetortoise.llm.replies import Asker, Call
-from codetortoise.llm.style import STYLE, check_style, is_about_prompt
+from codetortoise.llm.style import LONG_SENTENCE, STYLE, check_style, is_about_prompt
 from codetortoise.llm.texts import common_cap, quoted
 from codetortoise.llm.tiers import TiersFailed
 
@@ -221,8 +221,8 @@ class _Checker:
         return [*reasons, *asked]
 
     @staticmethod
-    def wrong(p: Piece, reason: str, style: bool = False) -> None:
-        p.problems.append(Problem(p.name, reason, style))
+    def wrong(p: Piece, reason: str, style: bool = False, length: bool = False) -> None:
+        p.problems.append(Problem(p.name, reason, style, length=length))
 
     def reason(self, p: Piece, cl: int) -> None:
         r: _Reason = p.said
@@ -292,9 +292,9 @@ class _Checker:
 
     def style(self, p: Piece, text: str, most: int) -> None:
         for slip in check_style(text, "explanation"):
-            self.wrong(p, slip, style=True)
+            self.wrong(p, slip, style=True, length=slip == LONG_SENTENCE)
         if (n := len(text.split())) > most:
-            self.wrong(p, f"has {n} words; {most} words is the most", style=True)
+            self.wrong(p, f"has {n} words; {most} words is the most", style=True, length=True)
         if len(sentences(text)) > 1:
             self.wrong(p, "has more than 1 sentence", style=True)
 

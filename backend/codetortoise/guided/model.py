@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -181,15 +182,16 @@ class Chapter(BaseModel):
     lost: list[Literal["before", "now"]] = Field(default_factory=list)       # those that were cut short, or dropped whole
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
 
-    def reason(self, main: int | None = None) -> str:
+    def reason(self, main: int | None = None, quoted: Callable[[Reason], str] = lambda r: r.quote) -> str:
         """Why the change was made, in a line; "" when nobody says. A person's words go before those read from the code. `main`:
-        the changelist whose change this mostly is. Its reason goes before any other's, whose changelist is then named."""
+        the changelist whose change this mostly is. Its reason goes before any other's, whose changelist is then named. `quoted`:
+        how the words of a reason without a text are shown."""
         for of, some in (("", [r for r in self.why if main in (None, r.cl)]), (" (CL {})", self.why)):
             for source, name in (("description", "Why"), ("code", "Why, inferred from the code")):
                 mine = [r for kind in ("trigger", "problem", "origin") for r in some if (r.source, r.kind) == (source, kind)]
                 if mine:
                     best = next((r for r in mine if r.text), mine[0])
-                    return f"{name}{of.format(best.cl)}: " + (best.text or f"“{best.quote}”")
+                    return f"{name}{of.format(best.cl)}: " + (best.text or f"“{quoted(best)}”")
         return ""
 
 

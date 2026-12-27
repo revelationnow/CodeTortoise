@@ -63,6 +63,7 @@ from codetortoise.guided.shapes import (
     Why,
 )
 from codetortoise.llm.chapter_words import sentences
+from codetortoise.llm.passages import passage
 from codetortoise.reading import KIND_LABEL
 
 FAR = 3                               # lines kept each side of a change when a long function is folded
@@ -77,6 +78,7 @@ ASKS = 3                              # questions for the creator in one chapter
 ALIKE = 3                             # checks of one kind shown before the rest fold
 TOLD = 3                              # functions without a test named before the rest fold
 INLINE = 90                           # characters of an expression named in a sentence
+WHOLE = 200                           # a sentence of an author under this is quoted whole
 NO_REASON = "No reason given."
 NO_REASONS = "No changelist says why it was made."
 COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
@@ -142,15 +144,18 @@ def _reach(b: Batch, ch: ChapterView) -> str:
     return "No unchanged function was found that uses it"
 
 
-_BEGINS = re.compile(r"(?:\A\W*|[.!?:]\W*\s\W*|\n[ \t]*\n\W*|\n[ \t]*(?:[-*+•]|\d+[.)])[ \t]+\W*|\A[^\n]*\n\W*)\Z")
-
-
 def _quoted(quote: str, texts: list[str]) -> str:
-    """An author's words between our quotation marks: "..." before them where they begin in mid-sentence. `texts`: all the author
-    wrote; words that aren't there as they stand stay as they are."""
-    found = re.compile(r"\s+".join(map(re.escape, quote.split())))
-    before = [t[:m.start()] for t in texts for m in found.finditer(t)]
-    return quote if not before or quote.startswith((".", "…")) or any(map(_BEGINS.search, before)) else f"... {quote}"
+    """An author's words between our quotation marks: their whole sentence when it is short, since half of one can lose what it
+    claims, else "..." before them where they begin inside it. `texts`: all the author wrote; words that aren't there as they stand
+    stay as they are."""
+    flat = " ".join(quote.split())
+    whole = next((w for t in texts if (w := passage(t, flat))), "")
+    if not whole or whole.removesuffix(".") == flat.removesuffix(".") or flat.startswith((".", "…")):
+        return quote
+    if len(whole) < WHOLE:
+        return whole
+    before = whole.partition(flat)[0].rstrip()
+    return quote if not before or before.endswith(":") else f"... {quote}"
 
 
 _AN = re.compile(r"\b([Aa]) (?=`(?:[aeioAEIO]|[uU](?:n(?!i)|[pglm])))")
@@ -159,58 +164,79 @@ _SO_MANY = re.compile(r"(\d[\d,]*) (more )?(.*)", re.S)
 
 def _left_out(notes: list[str]) -> list[str]:
     """What a text was written without, each said once (R36): of those that differ only in how many, the most stands for all."""
-    out: dict[str, tuple[int, bool, str]] = {}             # what it is -> how many, whether others name fewer, and its words
+    # what it is, "1 place that uses" as "2 places that use" -> how many, whether others name fewer, and its words
+    out: dict[str, tuple[int, bool, str]] = {}
     for note in notes:
         text = _AN.sub(r"\1n ", note)
         m = _SO_MANY.fullmatch(text)
         n, rest = (int(m[1].replace(",", "")), m[3]) if m else (0, text)
-        what = re.sub(r"s\b", "", rest) if m else text     # "1 place that uses", "2 places that use"
+        what = "`".join(t if i % 2 else re.sub(r"s\b", "", t) for i, t in enumerate(rest.split("`"))) if m else text
         had = out.get(what)
         out[what] = (n, False, text) if had is None else (max(n, had[0]), had[1] or n != had[0], text if n > had[0] else had[2])
     return [_SO_MANY.sub(r"\g<1> or more \g<3>", text) if fewer else text for n, fewer, text in out.values()]
 
 
-# checks of one kind, told in one line (R35): what each row says, with the names it is about, and what all of them say
-_ALIKE = {"caller": (r"`[^`]+` calls `([^`]+)` and was not updated for its new signature",
-                     "{n} places call {names} and weren't updated for {its} new signature{s}."),
-          "result": (r"`[^`]+` .*?the result of `([^`]+)`.*", "{n} places handle the result{s} of {names} the old way."),
-          "target": (r"`[^`]+` calls `([^`]+)` but is built only for .*",
-                     "{n} places call {names} and are built only for other targets."),
-          "unanalysed": (r"`[^`]+` calls `([^`]+)` from a file outside every compile database",
-                         "{n} places call {names} from files outside every compile database.")}
+# checks that say the same, told in one line (R35): what each says, with the function it is about and, where they differ in what is
+# done there, that; then what all of them say
+_ALIKE = {"caller": [(r"`[^`]+` calls `([^`]+)` and was not updated for its new signature",
+                      "{n} places call {names} and weren't updated for {its} new signature{s}.")],
+          "result": [(r"`[^`]+` ignores the result of `([^`]+)`, which can now return (.+)",
+                      "{n} places ignore the result{s} of {names}{, which can now return }."),
+                     (r"`[^`]+` compares the result of `([^`]+)` only with (?P<done>.+?); it can now return (.+)",
+                      "{n} places compare the result{s} of {names} only with {done}{; it can now return }.")],
+          "target": [(r"`[^`]+` calls `([^`]+)` but is built only for .*",
+                      "{n} places call {names} and are built only for other targets.")],
+          "unanalysed": [(r"`[^`]+` calls `([^`]+)` from a file outside every compile database",
+                          "{n} places call {names} from files outside every compile database.")]}
 _READER = re.compile(r"(`[^`]+` reads `(?:([^`]+)::)?[^`:]+`), which `([^`]+)` now writes", re.S)
-WRITERS = 2                           # functions named in such a line
+ANOTHERS = "; it may read another object's."
+NAMES = 2                             # functions named in such a line
 
 
 def _row(a: Also) -> str:
     """What a check says. That a field is read which the change now writes doesn't tell whether it is the same object's (T16)."""
     m = _READER.fullmatch(a.text) if a.kind == "reader" else None
-    return f"{m[1]}, a field that `{m[3]}` now writes; it may read another object's." if m and m[2] else a.text
+    return f"{m[1]}, a field that `{m[3]}` now writes{ANOTHERS}" if m and m[2] else a.text
+
+
+def _sort(a: Also) -> tuple | None:
+    """What a check has in common with those told in one line with it: its kind, and what is done there (R35). None: it
+    stands alone."""
+    if a.label:
+        return None
+    if a.kind == "reader":
+        m = _READER.fullmatch(a.text)
+        return m and ("reader", bool(m[2]))
+    for i, (said, _) in enumerate(_ALIKE.get(a.kind, ())):
+        if m := re.fullmatch(said, a.text, re.S):
+            return a.kind, i, m.groupdict().get("done")
+    return None
+
+
+def _listed(names: Iterable[str]) -> tuple[str, int]:
+    """Functions in a sentence, the first two by name, and how many there are."""
+    found = list(dict.fromkeys(names))
+    some, more = [f"`{x}`" for x in found[:NAMES]], len(found) - NAMES
+    return (" and ".join(some) if more <= 0 else f"{', '.join(some)} and {many(more, 'more function')}"), len(found)
 
 
 def _alike(rows: list[Also]) -> str:
-    """Rows that say the same, in one line; "": each says something else."""
-    def listed(names: Iterable[str]) -> tuple[str, int]:
-        found = list(dict.fromkeys(names))
-        return (" and ".join(f"`{x}`" for x in found) if len(found) <= WRITERS else "changed functions"), len(found)
-    kind, n = rows[0].kind, f"{len(rows):,}"
-    if any(a.kind != kind or a.label for a in rows):
-        return ""
-    if kind == "reader":
+    """What rows of one sort say, in one line."""
+    kind, n = _sort(rows[0]), f"{len(rows):,}"
+    if kind[0] == "reader":
         found = [_READER.fullmatch(a.text) for a in rows]
-        if not all(found):
-            return ""
-        (writers, k), of = listed(m[3] for m in found), {m[2] for m in found}
-        what = "variables" if of == {None} else "fields" + (f" of `{of.pop()}`" if len(of) == 1 else "")
+        (writers, k), of = _listed(m[3] for m in found), {m[2] for m in found}
+        what = "fields" + (f" of `{of.pop()}`" if len(of) == 1 else "") if kind[1] else "variables"
         return f"{n} places read {what} that {writers} now write{'s' * (k == 1)}" + (
-            "." if what == "variables" else "; some may read another object's.")
-    if kind in _ALIKE:
-        said, told = _ALIKE[kind]
-        found = [re.fullmatch(said, a.text, re.S) for a in rows]
-        if all(found):
-            names, k = listed(m[1] for m in found)
-            return told.format(n=n, names=names, its="its" if k == 1 else "their", s="s" * (k > 1))
-    return ""
+            "; some may read another object's." if kind[1] else ".")
+    said, told = _ALIKE[kind[0]][kind[1]]
+    found = [re.fullmatch(said, a.text, re.S) for a in rows]
+    names, k = _listed(m[1] for m in found)
+    if kind[0] == "result":                                # the new values, where they are the same for all
+        now = {m[m.re.groups] for m in found}
+        told = re.sub(r"\{([,;] [^}]+)\}", lambda m: m[1] + now.pop() if len(now) == 1 else "", told)
+    slots = {"n": n, "names": names, "its": "its" if k == 1 else "their", "s": "s" * (k > 1), "done": kind[2] or ""}
+    return re.sub(r"\{(\w+)\}", lambda m: slots[m[1]], told)
 
 
 _DETAILS = {": left out of the answer: ": ": some of the answer was left out",
@@ -615,15 +641,28 @@ class _Chapter:
             p.at = f"place-{(n := n + 1)}"
         for some, differs in zip(self.alike, (True, False), strict=True):
             if some:
-                out.append(Group(title=self.left(sum(len(g.places) for g in some), differs),
+                out.append(Group(title=self.left(some, differs),
                                  sets=[self.told(g, g.places) for g in some]))
         return out
 
-    def left(self, n: int, differs: bool) -> str:
-        """What the fold of the places that a model left says."""
-        if differs and not self.report:
-            return f"{n} more place{'s' * (n > 1)}, which use{'s' * (n == 1)} it differently"
-        return f"{n} more, used differently" if differs else f"{n} more like this"
+    def left(self, some: list[_Met], differs: bool) -> str:
+        """What the fold of the places that a model left says. Those unlike the open ones meet another change than these do, or use
+        the same in another way: with other arguments, say, or another use of the result."""
+        places = [p for g in some for p in g.places]
+        n = len(places)
+        if not differs or self.report:
+            return f"{n} more, used differently" if differs else f"{n} more like this"
+
+        def used(p: Place) -> set[str]:
+            via = self.places.get(p.via or "")
+            return {p.about, via.about} if via is not None else {p.about}
+        above = {a for c in self.ch.connections if (p := self.places.get(c.place)) is not None for a in used(p)}
+        same = sum(not above.isdisjoint(used(p)) for p in places)
+        reached = f"reached by {'another change' if n - same == 1 else 'other changes'} in this batch"
+        use = "the same changed code in another way"
+        if same and same < n:
+            return f"{many(n, 'more place')}: {n - same} {reached}, {same} that use{'s' * (same == 1)} {use}"
+        return f"{many(n, 'more place')}, " + (f"which use{'s' * (n == 1)} {use}" if same else reached)
 
     def unconnected(self) -> list[Group]:
         """The places of a chapter where no connection is open, beside the changed code. Nothing was said about them, so the
@@ -675,18 +714,19 @@ class _Chapter:
         reasons = [ReasonRow(kind=r.kind, told=KIND_TOLD[r.kind], text=r.text, cl=r.cl, source=r.source,
                              quote=_quoted(r.quote, [texts.get(r.cl, "")]) if r.source == "description" else r.quote)
                    for r in sorted(why, key=lambda r: kinds.index((r.source, r.kind)))]
-        rows, asked, seen = [], 0, set()
+        rows, asked, seen = [], 0, set()                   # `seen`: what this chapter asks itself
         for g in self.gaps:
             some, above = [], set()
             for q, cl in zip(g.questions, g.cls, strict=True):
                 if q.text not in seen:
                     if (there := self.asked.get((cl, q.text))) is not None:
                         above.add(there)
-                    elif (asked := asked + 1) <= ASKS:
+                        continue
+                    seen.add(q.text)
+                    if (asked := asked + 1) <= ASKS:
                         some.append(asked_of(q))
                         if not self.report:
                             self.asked[cl, q.text] = self.n
-                seen.add(q.text)
             if g.text or some or above:
                 rows.append(GapRow(text=g.text, asked=some, asked_in=sorted(above)))
         return Why(reasons=reasons, disputes=[self.disputed(d) for d in self.ch.disputes], open=rows,
@@ -695,22 +735,37 @@ class _Chapter:
     def disputed(self, d: Dispute) -> DisputeRow:
         """What the author says and the code contradicts, with the code."""
         cited = [s for s in (*self.ch.behind, *self.ch.snippets) if s.id in d.cites]
-        quote = d.quote if d.quote.endswith("..") else d.quote.removesuffix(".")       # the sentence round it ends in a full stop
-        return DisputeRow(quote=_quoted(quote, [words(c.author_text) for c in self.b.cls]), text=d.text, asks=STILL_RIGHT,
+        quote = _quoted(d.quote, [words(c.author_text) for c in self.b.cls])
+        quote = quote if quote.endswith("..") else quote.removesuffix(".")             # the sentence round it ends in a full stop
+        return DisputeRow(quote=quote, text=d.text, asks=STILL_RIGHT,
                           code=[CitedCode(path=s.path, line=s.first, side=s.side, rows=self.lines.rows(s)) for s in cited])
 
     def also(self) -> list[AlsoRows]:
+        """The checks by kind. Many that say the same are one line; one of their kind that says something else stands before
+        them, by itself. The report has them by kind alone."""
         by: dict[str, list[Also]] = defaultdict(list)
         for a in self.ch.also:
             by[a.label or KIND_LABEL.get(a.kind, "To check")].append(a)
         out, n = [], 0
-        for i, (label, some) in enumerate(by.items(), 1):
-            rows = [CheckRow(at=f"also-{n + k}", check=a.check, text=_row(a), path=a.path, line=a.line)
-                    for k, a in enumerate(some, 1)]
-            n += len(rows)
-            text = _alike(some) if (folds := len(rows) > ALIKE + 1) else ""
-            out.append(AlsoRows(label=label, rows=rows, shown=ALIKE if folds else len(rows), text=text,
-                                at=f"also-group-{i}" if text else ""))
+        for label, some in by.items():
+            sorts: dict[tuple, list[Also]] = defaultdict(list)
+            for a in some:
+                if not self.report and (sort := _sort(a)) is not None:
+                    sorts[sort].append(a)
+            lines = [mine for mine in sorts.values() if len(mine) > ALIKE + 1]
+            told = {id(a) for mine in lines for a in mine}
+            for mine in ([a for a in some if id(a) not in told], *lines):
+                if not mine:
+                    continue
+                rows = [CheckRow(at=f"also-{n + k}", check=a.check, text=_row(a), path=a.path, line=a.line)
+                        for k, a in enumerate(mine, 1)]
+                n += len(rows)
+                text = _alike(mine) if id(mine[0]) in told else ""
+                shown = ALIKE if len(rows) > ALIKE + 1 else len(rows)
+                if text and all(r.text.endswith(ANOTHERS) for r in rows):
+                    shown = 0                              # three guesses say no more than their line does
+                at = f"also-group-{len(out) + 1}" if text else ""
+                out.append(AlsoRows(label=label, rows=rows, shown=shown, text=text, at=at))
         return out
 
     def untested(self) -> Untested | None:
@@ -754,16 +809,49 @@ class _Chapter:
         return [(r.path, r.side, text) for path in sorted(self.lines.runs) for r in self.lines.of(path, self.n)
                 for n, text in enumerate(r.rows, r.first) if (r.path, r.side, n) not in shown]
 
-    def cited(self, q: Question) -> Cite | None:
-        """The first line of the chapter's code that a question rests on."""
-        for i in q.cites:
-            if (c := self.causes.get(i)) is not None and (home := self.home(c)) is not None:
-                return Cite(path=c.at.path, side=self.own[home].side, line=c.at.line)
+    def evidence(self, cites: list[str]) -> Iterator[tuple[Cite, str, set[str]]]:
+        """The lines that facts mark: a place, where an effect starts, and the changed lines of the batch's code. With the text of
+        each, and the functions it stands in: they say where, not which line."""
+        for i in cites:
             if i in self.around:
-                return Cite(path=self.places[i].at.path, side="after", line=self.places[i].at.line)
-            if (s := next((s for s in self.own if s.id == i), None)) is not None:
-                return Cite(path=s.path, side=s.side, line=min(s.changed, default=s.first))
-        return None
+                p = self.places[i]
+                yield Cite(path=p.at.path, side="after", line=p.at.line), p.at.text, {p.label}
+            elif (s := next((s for s in self.own if s.id == i), None)) is not None:
+                for n in s.changed:
+                    yield Cite(path=s.path, side=s.side, line=n), s.rows[n - s.first], set(s.label.split(", "))
+            elif (c := self.causes.get(i)) is not None and (home := self.home(c)) is not None:
+                yield Cite(path=c.at.path, side=self.own[home].side, line=c.at.line), c.at.text, set()
+
+    def named(self, text: str, cites: list[str]) -> Cite | None:
+        """The first of the lines that have most of what a text names in code; a name that few of them have says more."""
+        lines = [(at, set(_WORDS.findall(code)) - of) for at, code, of in self.evidence(cites)]
+        names = {n for said in re.findall(r"`([^`\n]+)`", text) for n in _WORDS.findall(said)} - {"NULL"}
+        rare = {n: 1 / k for n in names if (k := sum(n in there for _, there in lines))}
+        score, i = max(((sum(rare.get(n, 0) for n in there), -i) for i, (_, there) in enumerate(lines)), default=(0, 0))
+        return lines[-i][0] if score else None
+
+    def cited(self, q: Question) -> Cite | None:
+        """The line a question is about, where a comment on it goes (R39): one with what it names, else the place or the effect it
+        rests on, else what the side effect that rests on the same marks; at last the first changed line of what it rests on."""
+        if at := self.named(q.text, q.cites):
+            return at
+        marks = [i for i in q.cites if i in self.around or i in self.causes]
+        if at := next(self.evidence(marks), None):
+            return at[0]
+
+        def shared(c: Connection) -> int:
+            home = self.home(self.causes.get(c.cause))
+            return len({c.cause, c.place, *c.cites, *([self.own[home].id] if home is not None else [])} & set(q.cites))
+        wrong = [c for c in self.ch.connections if c.verdict in ("side_effect", "unclear") and shared(c)]
+        if wrong:
+            c = max(wrong, key=shared)
+            if at := self.named(c.text, q.cites):
+                return at
+            home = self.home(self.causes.get(c.cause))
+            first = [c.cause, c.place] if home is not None and self.own[home].id in q.cites else [c.place, c.cause]
+            if at := next(self.evidence(first), None):
+                return at[0]
+        return next((at for at, *_ in self.evidence(q.cites)), None)
 
     def view(self, title: str, seen: set[str], cls: list[ClRow], drawn: ChapterScene | None) -> ChapterView:
         ch, self.said = self.ch, self.key(title, seen)
@@ -786,6 +874,9 @@ class _Chapter:
             untested=self.untested(), changes=changes, added=marks.count("add"), removed=marks.count("del"),
             loose=self.loose(), gone=len({i for m in ch.more for i in m.places if i not in self.places}),
             scene=scene, none_because=drawn.none_because if drawn is not None and scene is None else "")
+
+
+_WORDS = re.compile(r"[A-Za-z_]\w*")
 
 
 def asked_of(q: model.Ask) -> Ask:
@@ -846,10 +937,14 @@ def _risk(ch: ChapterView) -> Risk | None:
     return None
 
 
-def _why_line(ch: Chapter, left_open: list[Gap], main: int | None) -> str:
+def _why_line(b: Batch, ch: Chapter, left_open: list[Gap], main: int | None) -> str:
     """Why a batch's change was made, in a line, or what is known of that: that no reason is given, or couldn't be confirmed.
     "" when nobody looked, or only the review's owner told it: then nobody can say that none is given."""
-    return ch.reason(main) or " ".join(g.text for g in left_open if g.text)
+    texts = {c.cl: [words(c.author_text)] for c in b.cls}
+
+    def quoted(r: model.Reason) -> str:
+        return _quoted(r.quote, texts.get(r.cl, [])) if r.source == "description" else r.quote
+    return ch.reason(main, quoted) or " ".join(g.text for g in left_open if g.text)
 
 
 def _count(read: GuidedRead) -> str:
@@ -872,7 +967,7 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
         cls, main = _changelists(read, b), read.mostly(b)
         chapters.append(_Chapter(n, b, ch, lines, left_open, main, asked, report).view(title, seen, cls, drawn.get(b.id)))
         batches.append(BatchRow(n=n, key=chapters[-1].key, title=b.title, ai=not b.other, changelists=cls, files=b.files,
-                                reach=_reach(b, chapters[-1]), why=_why_line(ch, left_open, main), risk=_risk(chapters[-1])))
+                                reach=_reach(b, chapters[-1]), why=_why_line(b, ch, left_open, main), risk=_risk(chapters[-1])))
     none = not report and bool(batches) and all(b.why == NO_REASON for b in batches)
     for b in batches:
         b.why = "" if none else b.why

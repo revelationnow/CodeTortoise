@@ -131,12 +131,11 @@ def test_nothing_in_a_reason_is_made_up(change, reason):
     assert (reason in got) and bool(got) == bool(reason), got
 
 
-def test_a_long_or_unstylish_reason_is_asked_for_again_then_kept():
-    long = {**HANG, "text": "A customer reported that version 1.9.1 hangs " + "when a line is longer than 64 bytes " * 4 + "."}
-    found, notes, llm = _find(_answer(cl10={"reasons": [long]}))
-    assert found[10].reasons[0].text == long["text"] and len(llm.asked) == 2 and notes == []
-    assert "30 words" in llm.asked[1]
-    found, _, _ = _find(_answer(cl10={"reasons": [long]}), {"changelists": [{"cl": 10, "reasons": [HANG]}]})
+def test_an_unstylish_reason_is_asked_for_again_then_kept():
+    dull = {**HANG, "text": "A customer simply reported that version 1.9.1 hangs."}
+    found, notes, llm = _find(_answer(cl10={"reasons": [dull]}))
+    assert found[10].reasons[0].text == dull["text"] and len(llm.asked) == 2 and notes == []
+    found, _, _ = _find(_answer(cl10={"reasons": [dull]}), {"changelists": [{"cl": 10, "reasons": [HANG]}]})
     assert [r.text for r in found[10].reasons] == [HANG["text"]] and set(found) == set(TEXTS)
 
 

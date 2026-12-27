@@ -94,7 +94,7 @@ def test_the_first_batch_marks_an_effect_and_where_it_arrives_with_one_number(de
         ("main", "side_effect", 2, [("uart_errors(&g_uart)", 2)])]
     assert open_places.places[0].effect.text == "`return -2` when `len > 64`" and open_places.places[2].via == "uart_errors"
     assert open_places.places[1].others == [2] and {r.mark for r in open_places.places[1].rows} == {"", "other"}
-    assert (unlike.title, unlike.code) == ("1 more place, which uses it differently", [])
+    assert (unlike.title, unlike.code) == ("1 more place, which uses the same changed code in another way", [])
     assert [(p.label, p.how, p.verdict) for p in unlike.sets[0].places] == [("uart_errors", "reads it", None)]
 
 
@@ -273,7 +273,7 @@ def test_places_nothing_was_said_about_fold_by_what_they_use_with_an_unlike_one_
 
 def test_places_left_by_a_model_are_told_in_plain_words():
     titles = [g.title for g in _of(_read()).chapters[0].groups]
-    assert titles == ["", "1 more place, which uses it differently", "2 more like this"]
+    assert titles == ["", "1 more place, which uses the same changed code in another way", "2 more like this"]
     titles = [g.title for g in view(_read(), [], report=True).chapters[0].groups]
     assert titles == ["", "1 more, used differently", "2 more like this"]
 
