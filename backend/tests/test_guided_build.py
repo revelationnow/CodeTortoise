@@ -94,7 +94,7 @@ def test_the_demo_read_is_whole_and_stored(open_):
     assert [c.batch for c in read.chapters] == [b.id for b in read.batches] == ["B1", "B2", "B3", "B4"]
     assert {c.source for c in read.chapters} == {"model"} and not any(c.dropped for c in read.chapters)
     assert (read.notes, read.model, read.version) == ([], "big", build.VERSION)
-    assert (read.calls, read.tokens) == (8, (800, 80)) and svc.ledger.tier1_used(1) == 8
+    assert (read.calls, read.tokens) == (8, (800, 80)) and svc.ledger.read_used(1) == 8
     assert read.headline == "Sending over 64 bytes to the UART now fails, and the failure is counted"
     assert read.whole.startswith("The first batch changes behavior")
     assert [(s.name, s.batches) for s in read.systems] == [
@@ -600,22 +600,22 @@ def test_a_chapter_with_nothing_right_is_asked_again_next_time(open_):
 
 
 def test_a_spent_budget_leaves_the_smallest_batches_plain(open_):
-    svc = open_(tier1_per_review=5)
+    svc = open_(read_per_review=5)
     read = _read(svc)
     assert len(svc.big.prompts) == 5 and read.calls == 5
     by = sorted(read.batches, key=lambda b: -b.reach)
     plain = {c.batch for c in read.chapters if c.source == "none"}
     assert plain == {b.id for b in by[2:]}
     assert (read.headline, read.whole, read.systems, read.passes) == (READ_TITLES[0], "", [], [])
-    assert any("5 AI calls for analysis" in n and all(b in n for b in plain) for n in read.notes)
+    assert any("5 AI calls for the explanation" in n and all(b in n for b in plain) for n in read.notes)
     refused = [c for c in svc.ledger.usage(1)["calls"] if c["outcome"] == "refused"]
     assert len(refused) == 1                               # no further call is even tried
-    svc.cfg.llm.budget.tier1_per_review = 40               # what was answered is there when the budget is raised
+    svc.cfg.llm.budget.read_per_review = 40               # what was answered is there when the budget is raised
     assert _steps(svc.big, 5) == [] and _read(svc).calls == 3
 
 
 def test_the_budgets_note_names_only_what_it_stopped(open_):
-    svc = open_(_failing(READ_TITLES[0]), tier1_per_review=6)       # the reasons, their check, the batches, two tries, one chapter
+    svc = open_(_failing(READ_TITLES[0]), read_per_review=6)       # the reasons, their check, the batches, two tries, one chapter
     read = _read(svc)
     [note] = [n for n in read.notes if "budget" in n]
     assert note.endswith("; no explanation for B3, B4, the opening") and [n for n in read.notes if n.startswith("chapter B1: ")]
@@ -626,12 +626,12 @@ def test_whoever_waits_is_told_why_a_step_was_not_asked(open_):
         said = []
         build_read(svc, 1, say=said.append)
         return [line for line in said if not line.endswith(" …")]
-    svc = open_(tier1_per_review=5)                        # the reasons, the batches and two chapters
-    why = "AI budget: this review has used its 5 AI calls for analysis"
+    svc = open_(read_per_review=5)                        # the reasons, the batches and two chapters
+    why = "AI budget: this run of the review has used its 5 AI calls for the explanation (llm.budget.read_per_review)"
     assert told(svc) == [f"{n}: not asked: {why}" for n in ("chapter B3", "chapter B4", "opening")]
-    svc.cfg.llm.budget.tier1_per_review = 4                # what is kept needs no budget
+    svc.cfg.llm.budget.read_per_review = 4                # what is kept needs no budget
     assert told(svc) == [*(f"{n}: nothing was asked" for n in ("reasons", "batches", "chapter B1", "chapter B2")),
-                         *(f"{n}: not asked: {why.replace('5', '4')}" for n in ("chapter B3", "chapter B4", "opening"))]
+                         *(f"{n}: not asked: {why.replace(' 5 ', ' 4 ')}" for n in ("chapter B3", "chapter B4", "opening"))]
 
 
 def _unreachable(*steps):
@@ -765,7 +765,7 @@ def test_the_cost_is_that_of_its_own_calls(open_):
     svc = None
     svc = open_(answer)
     read = _read(svc)
-    assert (read.calls, read.tokens, svc.ledger.tier1_used(1)) == (8, (800, 80), 9)
+    assert (read.calls, read.tokens, svc.ledger.read_used(1)) == (8, (800, 80), 9)
 
 
 def test_a_review_whose_last_run_broke_off_has_nothing_to_read(open_):
@@ -784,7 +784,7 @@ def test_a_review_whose_last_run_broke_off_has_nothing_to_read(open_):
 
 
 def test_nothing_stored_or_printed_uses_our_own_words(open_, command, capsys):
-    svc = open_(_failing(READ_TITLES[1]), tier1_per_review=6)
+    svc = open_(_failing(READ_TITLES[1]), read_per_review=6)
     assert command(svc, "1", "--dry-run") == command(svc, "1") == 0
     said = capsys.readouterr().out + "\n".join(svc.store.get_blob(1, "guided_read")["notes"])
     assert "AI budget" in said and not re.search(r"\bstor(y|ies)\b|tier.?1|\bthreads?\b", said, re.I)
@@ -986,10 +986,10 @@ def test_a_dry_run_sends_nothing(open_, command, capsys):
     svc = open_()
     assert command(svc, "1", "--dry-run") == 0
     out = capsys.readouterr().out
-    assert svc.big.prompts == [] and svc.store.get_blob(1, "guided_read") is None and svc.ledger.tier1_used(1) == 0
+    assert svc.big.prompts == [] and svc.store.get_blob(1, "guided_read") is None and svc.ledger.read_used(1) == 0
     assert "P1  CL 101  driver/uart.c: uart_send" in out
     assert "the prompt on the reasons has" in out and out.index("reasons has") < out.index("batching prompt")
-    calls, batches = re.search(r"(\d+) calls; the (\d+) chapter prompts", out).groups()
+    calls, batches = re.search(r"(\d+) calls, of 40 that .*read_per_review\); the (\d+) chapter prompts", out).groups()
     assert int(calls) == int(batches) + 4
     assert "batching prompt" in out and "estimate" in out and "tokens" in out
     sent = int(re.search(r"about (\d+) input tokens", out)[1])

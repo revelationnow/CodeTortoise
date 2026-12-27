@@ -368,7 +368,8 @@ def dry_run(svc: Services, rid: int, say: Callable[[str], None] = print) -> None
              (grouping.SYSTEM, grouping.Answer),
              *[(chapter_prompt.SYSTEM, chapters.Answer)] * len(each), (opening.SYSTEM, opening.Answer)]
     total = asked + checked + first + sum(each) + last + sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
-    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 4} calls; the "
+    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 4} calls, "
+        f"of {svc.cfg.llm.budget.read_per_review} that a run of the review allows (llm.budget.read_per_review); the "
         f"{len(each)} chapter prompts have {sum(each)} characters ({min(each)} to {max(each)}), the opening's about {last}")
     say(f"about {round(total / TOKEN_CHARS, -2):.0f} input tokens with instructions, an estimate at "
         f"{TOKEN_CHARS} characters a token, if every answer is right at once; answers are not counted")

@@ -8,9 +8,10 @@ import httpx
 import pytest
 
 from codetortoise.config import LlmBudget
+from codetortoise.guided.blobs import CALLS_FROM
 from codetortoise.llm import request_log
 from codetortoise.llm.client import LlmClient, LlmError
-from codetortoise.llm.ledger import Counted, Ledger, Refused
+from codetortoise.llm.ledger import READ, Counted, Ledger, Refused
 from codetortoise.store import Store
 
 
@@ -133,10 +134,92 @@ def test_animated_scenes_count_against_neither_other_budget(tmp_path):
     assert ledger.scenes_left(rid) == 0
     with pytest.raises(Refused, match="this review has used its 2 AI calls for animated scenes"):
         ledger.call(_llm(), rid, None, "draw_scenes", "B2", _ask)
-    ledger.call(_llm(), rid, None, "read_chapter", "B1", _ask)
+    ledger.call(_llm(), rid, None, "stories", "x", _ask)
     ledger.call(_llm(), rid, "bob", "flow", "FL1", _ask)
     u = ledger.usage(rid)
     assert (u["used"], u["tier1"]["used"], u["scenes"]) == (1, 1, {"used": 2, "budget": 2})
+
+
+# ------------------------------------------------------------------ the guided read's allowance (R42)
+def _reads(ledger, rid, n):
+    """How many of `n` calls for a read are made."""
+    made = 0
+    for i in range(n):
+        try:
+            ledger.call(_llm(), rid, None, READ[i % len(READ)], "B1", _ask)
+            made += 1
+        except Refused as e:
+            assert "llm.budget.read_per_review" in str(e)
+    return made
+
+
+def _starts(ledger, rid):
+    ledger.store.start_run(rid, ["ingest"], [], {CALLS_FROM: ledger.store.last_call()})
+
+
+def test_the_read_and_the_analysis_take_no_call_from_each_other(tmp_path):
+    ledger, _, rid = _ledger(tmp_path, per_review=1, tier1_per_review=2, read_per_review=3)
+    _starts(ledger, rid)
+    assert _reads(ledger, rid, 5) == 3
+    for purpose in ("stories", "review"):
+        ledger.call(_llm(), rid, None, purpose, "x", _ask)
+    with pytest.raises(Refused, match="its 2 AI calls for analysis"):
+        ledger.call(_llm(), rid, None, "design", "x", _ask)
+    ledger.call(_llm(), rid, "bob", "flow", "FL1", _ask)
+    u = ledger.usage(rid)
+    assert (u["used"], u["tier1"], u["read"]) == (1, {"used": 2, "budget": 2}, {"used": 3, "budget": 3})
+
+
+def test_each_run_has_a_read_and_trying_again_within_it_has_not(tmp_path):
+    ledger, store, rid = _ledger(tmp_path, tier1_per_review=2, read_per_review=3)
+    other = store.create_review("other", "owner", [2])
+    for _ in range(3):
+        _starts(ledger, rid)
+        assert _reads(ledger, rid, 2) == 2 and _reads(ledger, other, 1) == 1
+        assert _reads(ledger, rid, 2) == 1                 # tried again
+        assert _reads(ledger, rid, 2) == 0
+    assert ledger.usage(rid)["by_purpose"]["read_reasons"] == 6
+    ledger.call(_llm(), rid, None, "stories", "x", _ask)   # three runs' reads took none of the analysis's
+
+
+def test_failed_calls_of_a_read_count(tmp_path):
+    ledger, _, rid = _ledger(tmp_path, read_per_review=1)
+    with pytest.raises(LlmError):
+        ledger.call(_llm(fail=True), rid, None, "read_batches", "x", _ask)
+    assert _reads(ledger, rid, 1) == 0
+
+
+def test_an_allowance_of_none_makes_no_call_for_a_read(tmp_path):
+    ledger, _, rid = _ledger(tmp_path, read_per_review=0)
+    _starts(ledger, rid)
+    made = []
+    with pytest.raises(Refused, match="gets no AI calls: llm.budget.read_per_review is 0"):
+        ledger.call(_llm(), rid, None, "read_reasons", "x", lambda llm: made.append(1))
+    assert made == [] and ledger.usage(rid)["read"] == {"used": 0, "budget": 0}
+
+
+def _call_at(store, rid, purpose, at):
+    store._exec("INSERT INTO llm_calls(review_id, user, purpose, started_at, outcome) VALUES(?,?,?,?,'ok')",
+                (rid, "pipeline", purpose, at))
+
+
+def test_a_ledger_from_before_the_allowance_counts_right_at_once(tmp_path):
+    """An older version counted a read's calls as the analysis's, and didn't note where a run began."""
+    ledger, store, rid = _ledger(tmp_path, tier1_per_review=40, read_per_review=40)
+    for i in range(36):
+        _call_at(store, rid, "read_chapter", f"2026-12-01T10:{i:02}:00+00:00")
+    for i in range(10):
+        _call_at(store, rid, "stories", f"2026-12-02T09:{i:02}:00+00:00")
+    store.reset_stages(rid, ["ingest", "facts"])
+    assert ledger.read_used(rid) == 36                     # no run is known: each call counts
+    store._exec("UPDATE stages SET started_at='2026-12-02T09:00:00+00:00' WHERE name='ingest'")
+    store._exec("UPDATE stages SET started_at='2026-12-02T09:01:00+00:00' WHERE name='facts'")
+    assert ledger.read_used(rid) == 0
+    _call_at(store, rid, "read_reasons", "2026-12-02T09:00:00+00:00")                 # in the very second in which the run began
+    _call_at(store, rid, "read_chapter", "2026-12-02T10:00:00+00:00")
+    assert (ledger.read_used(rid), ledger.tier1_used(rid)) == (2, 10)
+    _starts(ledger, rid)
+    assert ledger.read_used(rid) == 0
 
 
 def _logged(tmp_path, mode="all"):
@@ -241,7 +324,7 @@ def test_a_call_stopped_by_hand_is_not_left_running(tmp_path):
 
 
 def test_a_counted_ledger_knows_its_own_calls(tmp_path):
-    ledger, _, rid = _ledger(tmp_path, tier1_per_review=3)
+    ledger, _, rid = _ledger(tmp_path, read_per_review=3)
     mine = Counted(ledger)
     assert mine.spent() == (0, (0, 0))
     mine.call(_llm(), rid, None, "read_chapter", "B1", _ask)

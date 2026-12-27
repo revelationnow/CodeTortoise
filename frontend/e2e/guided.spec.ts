@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
-import { expectNamed, GUIDED, login, reviewMenu, sideways, storyLink, test } from "./helpers";
+import { expectNamed, GUIDED, login, openAiUsage, reviewMenu, sideways, storyLink, test } from "./helpers";
 
 /** A review with AI opens as a guided read (spec 2026-12-24-guided-read §3, §5), here by the fake model: what each chapter says is
  * backend/tests/scripted_llm.py's. */
@@ -1253,6 +1253,11 @@ test("two messages the code contradicts are asked about apart, each in its own w
   await expect(one.getByPlaceholder("Leave a comment…")).toHaveCount(0);
   await send(two, "Is two still so?");
   await expect(one.locator(".thread")).toHaveCount(0);
+});
+
+test("the AI usage counts the explanation's calls apart from the analysis's", async ({ page }) => {
+  await page.goto(await readReview(page));
+  await expect(await openAiUsage(page)).toContainText(/The explanation: [1-9]\d* of 40 calls in the review's last run\./);
 });
 
 test("a message the code contradicts is open: in the list of batches and at the end, until what was asked is resolved", async ({ page }) => {

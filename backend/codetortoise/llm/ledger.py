@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import TypeVar
 
 from codetortoise.config import LlmBudget
+from codetortoise.guided.blobs import CALLS_FROM
 from codetortoise.llm import request_log as rlog
 from codetortoise.llm.client import LlmClient
 from codetortoise.store import Store
@@ -20,8 +21,10 @@ from codetortoise.store import Store
 T = TypeVar("T")
 PIPELINE = "pipeline"
 # strong-model calls: their own budget (spec 2026-10-05 §9)
-TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design", "read_reasons", "check_reasons", "read_batches",
-         "read_chapter", "read_opening")
+TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design")
+# the guided read's, of either model: an allowance of their own for each run of the review, so that neither the read nor the
+# analysis takes the other's (spec 2026-12-24-guided-read §7, R42)
+READ = ("read_reasons", "check_reasons", "read_batches", "read_chapter", "read_opening")
 # animated scenes: another of their own, so that they never take a call from the chapters (spec 2026-12-25-animated-scenes §7)
 SCENES = ("draw_scenes", "check_scenes")
 
@@ -64,19 +67,33 @@ class Ledger:
         self.store._exec("INSERT INTO llm_rounds VALUES(?,?,?,?)", (rid, int(rounds), by, _now()))
 
     def used(self, rid: int) -> int:
-        """Tier-2 calls on the review: everyone's and the pipeline's, not the strong model's."""
-        return self._count(rid, f"NOT IN {_sql(TIER1 + SCENES)}")
+        """Tier-2 calls on the review: everyone's and the pipeline's, not the strong model's or the guided read's."""
+        return self._count(rid, f"NOT IN {_sql(TIER1 + READ + SCENES)}")
 
     def tier1_used(self, rid: int) -> int:
         return self._count(rid, f"IN {_sql(TIER1)}")
+
+    def read_used(self, rid: int) -> int:
+        """Calls for the guided read since the review's last run started. Trying again within a run goes on counting."""
+        return self._count(rid, f"IN {_sql(READ)}", self._run_from(rid))
+
+    def _run_from(self, rid: int) -> int:
+        """The last call recorded before the review's last run. A run of a version that didn't note it is known by the time its
+        first stage started; without that every call counts."""
+        if (noted := self.store.get_blob(rid, CALLS_FROM)) is not None:
+            return int(noted)
+        started = min((s["started_at"] for s in self.store.list_stages(rid) if s["started_at"]), default="")
+        return self.store._all("SELECT COALESCE(MAX(id), 0) AS n FROM llm_calls WHERE review_id=? AND started_at < ?",
+                               (rid, started))[0]["n"]
 
     def scenes_left(self, rid: int) -> int:
         """How many more calls the review's animated scenes may take."""
         return max(0, self.limits.scenes_per_review - self._count(rid, f"IN {_sql(SCENES)}"))
 
-    def _count(self, rid: int, purposes: str) -> int:
-        return self.store._all("SELECT COUNT(*) AS n FROM llm_calls WHERE review_id=? AND outcome != 'refused' "
-                               f"AND purpose {purposes}", (rid,))[0]["n"]
+    def _count(self, rid: int, purposes: str, after: int = 0) -> int:
+        """`after`: only calls newer than this one."""
+        return self.store._all("SELECT COUNT(*) AS n FROM llm_calls WHERE review_id=? AND outcome != 'refused' AND id > ? "
+                               f"AND purpose {purposes}", (rid, after))[0]["n"]
 
     def person_today(self, user: str) -> int:
         day = datetime.now(UTC).date().isoformat()
@@ -88,6 +105,12 @@ class Ledger:
         if rid is not None and purpose in TIER1:
             n = self.limits.tier1_per_review
             return f"this review has used its {n} AI calls for analysis" if self.tier1_used(rid) >= n else None
+        if rid is not None and purpose in READ:
+            n = self.limits.read_per_review
+            if n <= 0:
+                return "the explanation gets no AI calls: llm.budget.read_per_review is 0"
+            return (f"this run of the review has used its {n} AI calls for the explanation (llm.budget.read_per_review)"
+                    if self.read_used(rid) >= n else None)
         if rid is not None and purpose in SCENES:
             n = self.limits.scenes_per_review
             return f"this review has used its {n} AI calls for animated scenes" if not self.scenes_left(rid) else None
@@ -164,9 +187,10 @@ class Ledger:
                                 "ORDER BY id", (rid,))
         counted = [c for c in calls if c["outcome"] != "refused"]
         tier1 = [c for c in counted if c["purpose"] in TIER1]
-        scenes = [c for c in counted if c["purpose"] in SCENES]
-        return {"used": len(counted) - len(tier1) - len(scenes), "budget": self.budget(rid),
+        scenes, read = ([c for c in counted if c["purpose"] in some] for some in (SCENES, READ))
+        return {"used": len(counted) - len(tier1) - len(scenes) - len(read), "budget": self.budget(rid),
                 "tier1": {"used": len(tier1), "budget": self.limits.tier1_per_review},
+                "read": {"used": self.read_used(rid), "budget": self.limits.read_per_review},      # of the last run
                 "scenes": {"used": len(scenes), "budget": self.limits.scenes_per_review},
                 "by_person": dict(Counter(c["user"] for c in counted)),
                 "by_purpose": dict(Counter(c["purpose"] for c in counted)), "calls": calls}

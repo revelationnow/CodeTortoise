@@ -227,6 +227,22 @@ class Store:
             self._db.executemany("INSERT INTO stages(review_id, name, status, message) VALUES(?,?,'pending','')",
                                  [(rid, n) for n in names])
 
+    def start_run(self, rid: int, names: list[str], drop: list[str], puts: dict[str, Any]) -> None:
+        """A run's start, in one transaction: its stages wait, the blobs named in `drop` go, and `puts` are stored. So whoever
+        looks at the stages to see which run a blob is of never finds one run's stages with the other's blobs."""
+        rows = [(rid, k, _dump(v)) for k, v in puts.items()]
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.executemany("DELETE FROM blobs WHERE review_id=? AND key=?", [(rid, k) for k in drop])
+            self._db.executemany("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", rows)
+            self._db.execute("DELETE FROM stages WHERE review_id=?", (rid,))
+            self._db.executemany("INSERT INTO stages(review_id, name, status, message) VALUES(?,?,'pending','')",
+                                 [(rid, n) for n in names])
+
+    def last_call(self) -> int:
+        """The newest AI call in the ledger, of any review; 0: there is none."""
+        return self._all("SELECT COALESCE(MAX(id), 0) AS n FROM llm_calls")[0]["n"]
+
     def waiting_reruns(self, name: str) -> list[int]:
         """Finished reviews (done, degraded) whose stage `name` waits or runs: a re-run of that stage alone, queued by a
         server that stopped before it finished."""

@@ -288,7 +288,9 @@ llm:                                # optional; without an AI a review is its ch
     per_review: 200                 # per review, everyone and the pipeline together; the owner can raise it
     per_person_daily: 100           # calls one person can trigger per day (UTC), across reviews
     per_mention: 10                 # rounds one @tortoise answer may take (the answer is 1 call); owners change it per review
-    tier1_per_review: 40            # the strong model's calls per review, and all of the guided read's (one per batch and 4 more)
+    tier1_per_review: 40            # the strong model's calls for the analysis, per review, in all its runs together
+    read_per_review: 40             # calls for the guided read, by either model, in each run of a review (one per batch and 4 more,
+                                    #   up to four times that at worst); a re-run starts again at 0; 0: no guided read is written
     scenes_per_review: 0            # the strong model's calls per review for animated scenes, which no page shows yet; 0: none
 auth:
   mode: p4                          # sign in with Perforce credentials ("dev" accepts any name: demos only)
@@ -634,9 +636,13 @@ the opening. A step usually takes one call, and two when its answer has to be pu
 four: the strong model, the strong model again from the start, then `llm`, and one more for the same reason (three with
 only one model). So a change in 6 batches takes 10 calls, or 40 at worst. One real change of four changelists, in seven
 batches, took 22 calls, about 490,000 tokens in and 39,000 out, and about four minutes after the analysis; `--dry-run`
-estimates what a change of yours sends. Each call counts against `llm.budget.tier1_per_review`. That limit (40 by
-default) is shared with the review's own analysis, and the count never starts again, so raise it for large changes or
-repeated runs. When it is reached, or the only model can't be reached, the batches that reach least stay unexplained.
+estimates what a change of yours sends.
+
+Each call counts against `llm.budget.read_per_review`, which is the read's alone: 40 calls by default for each run of the
+review. Running the review again starts a new count, while Try again and this command go on with the last run's, also
+with `--fresh`. So each run can cost up to 40 calls for the read, besides what is left of the analysis's own
+`llm.budget.tier1_per_review`, which counts all runs of a review together. Raise the read's for changes in many batches; with
+0 nothing is asked for a read. When it is reached, or the only model can't be reached, the batches that reach least stay unexplained.
 The model's replies are kept with the review as they arrive, so running it again, also after Ctrl-C, asks only about
 what changed; `--fresh` asks for everything again. A review can have only one guided read in the making at a time. With
 the Anthropic Messages API:

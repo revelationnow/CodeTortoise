@@ -31,7 +31,7 @@ from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
 from codetortoise.guided.blobs import BLOB as GUIDED_READ
-from codetortoise.guided.blobs import OWN_MARK
+from codetortoise.guided.blobs import CALLS_FROM, OWN_MARK
 from codetortoise.guided.blobs import REPLIES as READ_REPLIES
 from codetortoise.guided.blobs import SCENES as READ_SCENES
 from codetortoise.guided.blobs import STATE as READ_STATE
@@ -270,7 +270,7 @@ def run_mode(svc: Services) -> Mode:
 
 # the blobs a changes run keeps, beside each file's: its own, what people wrote or chose, and the guided read's answers,
 # which are looked up by what they were asked, so an old one is never shown for new code
-CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen"}
+CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen", CALLS_FROM}
 CHANGES_KEEP_PREFIXES = (filestore.FILE, READ_REPLIES)
 
 
@@ -287,9 +287,9 @@ def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
     # the guided read explains the last run's facts, so it goes before anything that may break; none is stored from here on. The
     # queue has said that one waits for this run
     waits = mode == "full" and (store.get_blob(rid, READ_STATE) or {}).get("state") == "waiting"
-    store.replace_blobs(rid, [GUIDED_READ, READ_SCENES] + [READ_STATE] * (not waits), [], {})
-    store.put_blob(rid, "mode", mode)          # submit_review has said it already; a direct caller has not
-    store.reset_stages(rid, names)
+    store.start_run(rid, names, [GUIDED_READ, READ_SCENES] + [READ_STATE] * (not waits), {
+        "mode": mode,                          # submit_review has said it already; a direct caller has not
+        CALLS_FROM: store.last_call()})        # the read of this run has an allowance of its own (R42)
     if svc.ledger:
         svc.ledger.prune()                      # logged requests past llm.request_log_days
     if mode == "full":

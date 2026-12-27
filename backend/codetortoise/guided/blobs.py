@@ -4,4 +4,5 @@ BLOB = "guided_read"                   # the finished read; each run of the revi
 STATE = "guided_state"                 # how far its making is (guided/making.py)
 SCENES = "guided_scenes"               # the animated scenes of that read (guided/scenes.py), dropped with it
 REPLIES = "guided_answer:"            # with a key after it: a model's raw reply (llm/replies.py), kept through re-runs
+CALLS_FROM = "guided_calls_from"       # the last AI call before this review's run, from where the read's allowance counts
 OWN_MARK = "guided-place-"            # how the key of a mark begins that settles a place without a check

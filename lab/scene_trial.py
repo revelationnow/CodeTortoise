@@ -769,7 +769,8 @@ class _Calls(Ledger):
     """The app's own ledger, which also tells the budget what a request is for."""
 
     def __init__(self, store: Store, sender: Metered):
-        super().__init__(store, LlmBudget(per_review=10_000, tier1_per_review=10_000, scenes_per_review=10_000))
+        super().__init__(store, LlmBudget(per_review=10_000, tier1_per_review=10_000, read_per_review=10_000,
+                                          scenes_per_review=10_000))
         self.sender = sender
 
     def call(self, llm, rid, user, purpose, target, fn):

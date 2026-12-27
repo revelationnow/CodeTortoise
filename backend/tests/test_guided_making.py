@@ -1,5 +1,6 @@
 """A guided read is made after each full run, with a state that outlives the server (spec 2026-12-24-guided-read §3, §7)."""
 import re
+import sqlite3
 import threading
 import time
 
@@ -476,7 +477,7 @@ def test_a_run_that_breaks_twice_is_not_taken_for_whole(open_, monkeypatch):  # 
         _run(runner)
     assert svc.store.get_review(1)["status"] == "failed"
     with monkeypatch.context() as m:
-        m.setattr(svc.store, "reset_stages", full)
+        m.setattr(svc.store, "start_run", full)
         _run(runner)
     stages = {s["name"]: (s["status"], s["message"]) for s in svc.store.list_stages(1)}
     assert svc.store.get_review(1)["status"] == "failed"
@@ -528,7 +529,7 @@ def test_a_run_whose_last_stage_fails_does_not_stay_running(open_, monkeypatch):
     assert svc.store.get_review(1)["status"] == "failed" and state_of(svc, 1).state == "failed" and svc.big.prompts == []
 
 
-@pytest.mark.parametrize("breaks", ["reset_stages", "clear_ticks", "set_review_status"])
+@pytest.mark.parametrize("breaks", ["clear_ticks", "set_review_status"])
 def test_a_run_that_breaks_at_its_start_leaves_no_older_read(open_, monkeypatch, breaks):  # noqa: F811
     svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
@@ -547,6 +548,23 @@ def test_a_run_that_breaks_at_its_start_leaves_no_older_read(open_, monkeypatch,
     got = state_of(svc, 1)
     assert (got.state, got.read) == ("failed", False) and "the disk is full" in got.why
     assert not svc.store.has_blob(1, "guided_read") and not svc.store.has_blob(1, "guided_scenes")
+
+
+def test_a_run_that_cannot_even_start_takes_nothing_away(open_, monkeypatch):  # noqa: F811
+    """The drop of the last run's read and the reset of its stages are one: a `same_run` that asks in between can't take the new
+    run for the old one, and a start that fails leaves the read with the run that it explains."""
+    svc = open_(answered)
+    runner = JobRunner(svc)
+    start(runner, 1, "owner")
+    _idle(runner)
+    was, stages = svc.store.get_blob(1, "guided_read"), svc.store.list_stages(1)
+    monkeypatch.setattr("codetortoise.pipeline.STAGES", ["ingest", "ingest"])         # the last statement of the start fails
+    with pytest.raises(sqlite3.IntegrityError):
+        run_review(1, svc)
+    assert was and svc.store.get_blob(1, "guided_read") == was and svc.store.list_stages(1) == stages
+    _run(runner)
+    got = state_of(svc, 1)
+    assert got.state == "ready" and "IntegrityError" in got.why
 
 
 def test_a_review_whose_run_failed_is_to_be_run_again_first(open_):  # noqa: F811
@@ -576,7 +594,7 @@ def test_a_run_of_the_command_line_is_left_alone(open_):  # noqa: F811
     assert ("running", "running") in seen and [s for s in seen if isinstance(s, State) and s != State(state="old")] == []
 
 
-@pytest.mark.parametrize("breaks", ["run_review", "reset_stages", "set_stage", "clear_ticks"])
+@pytest.mark.parametrize("breaks", ["run_review", "start_run", "set_stage", "clear_ticks"])
 def test_a_run_that_breaks_leaves_nothing_waiting(open_, monkeypatch, breaks):  # noqa: F811
     svc = open_(answered)
 
@@ -595,7 +613,7 @@ def test_a_run_that_breaks_leaves_nothing_waiting(open_, monkeypatch, breaks):  
         runner._run(*runner._q.get_nowait())
     got = owner.get("/api/reviews/1").json()
     assert got["guided"]["state"] == "failed" and "the disk is full" in got["guided"]["why"] and runner.busy() is None
-    assert got["review"]["status"] == ("degraded" if breaks in ("run_review", "reset_stages") else "failed")
+    assert got["review"]["status"] == ("degraded" if breaks in ("run_review", "start_run") else "failed")
     assert any("the disk is full" in s["message"] for s in got["stages"])
     assert not {"pending", "running"} & {s["status"] for s in got["stages"]}
     assert owner.post("/api/reviews/1/rerun").status_code == 200
@@ -679,10 +697,28 @@ def test_scenes_that_cannot_be_stored_say_so(open_, monkeypatch):  # noqa: F811
 
 
 def test_scenes_have_calls_of_their_own(open_):  # noqa: F811
-    svc = open_(answered, tier1_per_review=8, **SCENES)
+    svc = open_(answered, read_per_review=8, **SCENES)
     start(Inline(svc), 1, "owner")
     u = svc.ledger.usage(1)
-    assert (u["used"], u["tier1"], u["scenes"]) == (0, {"used": 8, "budget": 8}, {"used": 4, "budget": 12})
+    assert (u["used"], u["tier1"]["used"]) == (0, 0)
+    assert (u["read"], u["scenes"]) == ({"used": 8, "budget": 8}, {"used": 4, "budget": 12})
+
+
+def test_each_run_of_the_review_can_pay_for_a_read(open_):  # noqa: F811
+    """I2: the second or third run of a normal review lost its read, and then its analysis."""
+    def forget():                                          # as when each run finds other changes: no reply is of use again
+        svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+    svc = open_(answered, read_per_review=8, tier1_per_review=1)
+    runner = JobRunner(svc)
+    for n in (1, 2, 3):
+        _run(runner)
+        _idle(runner)
+        assert state_of(svc, 1) == MADE and svc.store.get_blob(1, "guided_read")["calls"] == 8, n
+        assert svc.ledger.usage(1)["read"] == {"used": 8, "budget": 8}
+        forget()
+    start(runner, 1, "owner")                              # trying again within the run has none left
+    _idle(runner)
+    assert "llm.budget.read_per_review" in state_of(svc, 1).why and svc.ledger.usage(1)["tier1"]["used"] == 0
 
 
 # ------------------------------------------------------------------ the routes

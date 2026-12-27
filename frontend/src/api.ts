@@ -125,7 +125,9 @@ export interface AiView {
   llm: boolean; me_today: number; me_limit: number; per_mention: number; is_owner: boolean; jobs: AiJob[];
   file_summaries: Record<string, FileSummary>;
   /** The strong model's calls on this review (stories and risk review) and its name (null: not configured). */
-  tier1?: { used: number; budget: number }; strong?: string | null;
+  tier1?: { used: number; budget: number };
+  /** Calls for the explanation, by whichever model, since the review's last run started. */
+  read?: { used: number; budget: number }; strong?: string | null;
 }
 export interface HealthCheck { name: string; ok: boolean; hard: boolean; detail: string }
 export interface Health { checks: HealthCheck[]; ready: boolean; index_generation: number; libclang: string | null; strip_flags: string[]; index_building: boolean;

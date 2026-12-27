@@ -207,7 +207,7 @@ def test_the_retry_goes_to_the_model_that_answered_and_is_counted(tmp_path):
     assert [(c["purpose"], c["model"], c["outcome"]) for c in ledger.usage(rid)["calls"]] == [
         ("read_batches", "big", "failed"), ("read_batches", "big", "failed"),
         ("read_batches", "small", "ok"), ("read_batches", "small", "ok")]
-    assert ledger.tier1_used(rid) == 4 and any("small" in n for n in notes)
+    assert ledger.read_used(rid) == 4 and any("small" in n for n in notes)
 
 
 def _ledger(tmp_path, **budget):
@@ -217,13 +217,13 @@ def _ledger(tmp_path, **budget):
 
 @pytest.mark.parametrize("why", ["budget", "failure"])
 def test_a_retry_that_fails_leaves_the_first_answer_repaired(tmp_path, why):
-    ledger, rid = _ledger(tmp_path, tier1_per_review=1 if why == "budget" else 40)
+    ledger, rid = _ledger(tmp_path, read_per_review=1 if why == "budget" else 40)
     s = _change(3)
     llm = _script(_answer(("One", ["P1", "P2"])), LlmError("down"))
     batches, notes = _make(s, llm, ledger, rid)
     assert [(b.title, b.parts) for b in batches] == [("One", ["P1", "P2"]), ("Other changes", ["P3"])]
     assert len(llm.prompts) == (1 if why == "budget" else 2)
-    assert any(("1 AI calls for analysis" if why == "budget" else "down") in n for n in notes)
+    assert any(("1 AI calls for the explanation" if why == "budget" else "down") in n for n in notes)
 
 
 def test_a_retry_that_places_less_does_not_replace_the_first_answer():
@@ -239,7 +239,7 @@ def test_no_answer_at_all_says_why(tmp_path):
         _make(s, down, weak=down)
     with pytest.raises(TiersFailed, match="no model"):
         _make(s, None)
-    ledger, rid = _ledger(tmp_path, tier1_per_review=0)
+    ledger, rid = _ledger(tmp_path, read_per_review=0)
     with pytest.raises(Refused):
         _make(s, down, ledger, rid)
 

@@ -301,7 +301,9 @@ Rules:
 
 **Cost:** one call per batch plus four, and at most one retry each (the check of the reasons is asked again only for the
 entries it left out; a sentence that is only too long is kept, and is no reason to ask again in any step, R38), so 40 calls at worst
-for 6 batches, on the strong model's own per-review limit (40 calls today, shared with grouping and risk review). The owner can raise that limit per review, which isn't possible today. At most 12
+for 6 batches. The read has an allowance of its own, `llm.budget.read_per_review` (40 calls by default), counted for each run of the
+review (R42): neither it nor the analysis, whose limit counts all runs together, takes a call from the other, and a re-run always
+gets a read. Trying again within a run goes on counting. At most 12
 batches; smaller ones join "Other changes". Chapters are written widest reach first, so if calls run out, the least
 important batches are the ones showing plain changes. Story accounts, thread names, the introduction and the design text
 are no longer generated on a new run, since the read replaces them; Explore shows its existing fixed text there.
