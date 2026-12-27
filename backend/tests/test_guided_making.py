@@ -16,7 +16,8 @@ from codetortoise.guided.making import PARTLY, State, after_restart, start, stat
 from codetortoise.llm import batches, chapter_prompt, opening, reason_check, reasons, scene_judge, scene_prompt
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.scene_ideas import Ideas
-from codetortoise.pipeline import CHANGES_STAGES, STAGES, AiPool, JobRunner, run_review
+from codetortoise.pipeline import CHANGES_STAGES, STAGES, AiPool, JobRunner, RunsAlready, run_review
+from codetortoise.running import alone
 from codetortoise.scenes.model import Scene
 
 READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, opening)}
@@ -548,6 +549,24 @@ def test_a_run_that_breaks_at_its_start_leaves_no_older_read(open_, monkeypatch,
     got = state_of(svc, 1)
     assert (got.state, got.read) == ("failed", False) and "the disk is full" in got.why
     assert not svc.store.has_blob(1, "guided_read") and not svc.store.has_blob(1, "guided_scenes")
+
+
+def test_the_servers_run_waits_for_one_of_the_command_line(open_, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("codetortoise.pipeline.RUN_AGAIN", 0.05)
+    svc = open_(answered)
+    runner, before = JobRunner(svc), svc.store.list_stages(1)
+    with alone(svc.store, 1, "run") as mine:
+        assert mine
+        with pytest.raises(RunsAlready):
+            run_review(1, svc)
+        runner.submit_review(1)
+        t = threading.Thread(target=lambda: runner._run(*runner._q.get_nowait()))
+        t.start()
+        time.sleep(0.4)
+        assert svc.store.list_stages(1) == before and t.is_alive()
+    t.join(60)
+    _idle(runner)
+    assert not t.is_alive() and state_of(svc, 1) == MADE and svc.store.list_stages(1) != before
 
 
 def test_a_run_that_cannot_even_start_takes_nothing_away(open_, monkeypatch):  # noqa: F811

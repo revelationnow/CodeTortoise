@@ -1209,7 +1209,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             settled = {key for key, m in marks.items() if not m["changed"]}
             return f"{settling.summary(v, settled, store.list_comments(rid))}\n\n{link}"
         sb = store.get_blob(rid, "storyboard") or {}
-        return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"
+        said = settling.quiet(sb.get("summary", ""))
+        return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {said}\n\nFull storyboard: {link}"
 
     @app.get("/api/reviews/{rid}/cls/{cl}/swarm/summary")
     def swarm_summary(rid: int, cl: int, a: Access = Depends(owner_in_review)):

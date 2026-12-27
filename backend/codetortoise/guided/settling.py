@@ -205,6 +205,17 @@ def left_open(v: ReadView, settled: Set[str], comments: list[dict]) -> tuple[lis
     return rows, [c for c in roots if not c["resolved"] and c["id"] not in above]
 
 
+def quiet(text: str) -> str:
+    """What a model, code or a changelist's author wrote, for a comment in Swarm: an `@name` in it notifies nobody, and no words
+    in it hide where a link leads. Only spaces are added, so the owner reads beforehand what is posted. Names may count in code
+    too; links don't, between backticks, as long as it is sure where those end."""
+    text = re.sub(r"@(?=\S)", "@ ", text)
+    spans = text.split("`") if text.count("`") % 2 == 0 and not re.search(r"``|\\`", text) else [text]
+    for i in range(0, len(spans), 2):
+        spans[i] = re.sub(r"<(?=[A-Za-z/!?])", "< ", re.sub(r"\](?=[(\[:])", "] ", spans[i]))
+    return "`".join(spans)
+
+
 def summary(v: ReadView, settled: Set[str], comments: list[dict]) -> str:
     """The headline and what is still open, as the end of the page lists it; `settled`: the checks somebody marked. Of comments
     only their number: what people wrote here stays here."""
@@ -214,8 +225,8 @@ def summary(v: ReadView, settled: Set[str], comments: list[dict]) -> str:
     def line(r: OpenRow) -> str:
         name = f"{VERDICT[r.verdict]}: " if r.verdict else "Not judged: " if r.kind == "unjudged" else r.asks and f"{r.asks} "
         done = len(settled & set(r.checks)) if r.kind == "also" else 0
-        return name + told(r.text) + (f" ({told(where(r.path, r.line))})" if r.path else "") + \
-            (f" ({done} of {len(r.checks)} checked)" if done else "")
+        return quiet(name + told(r.text) + (f" ({told(where(r.path, r.line))})" if r.path else "")
+                     + (f" ({done} of {len(r.checks)} checked)" if done else ""))
     left, comments_left = left_open(v, settled, comments)
     rows = [line(r) for r in left]
     more, waiting = len(rows) - LISTED, len(comments_left)
@@ -223,4 +234,4 @@ def summary(v: ReadView, settled: Set[str], comments: list[dict]) -> str:
     if waiting:
         rows.append(f"{waiting} comment{'s' * (waiting != 1)} awaiting an answer")
     left_text = "Still open:\n" + "\n".join(f"- {r}" for r in rows) if rows else "Nothing is left open."
-    return f"{told(v.headline)}\n\n{left_text}"
+    return f"{quiet(told(v.headline))}\n\n{left_text}"

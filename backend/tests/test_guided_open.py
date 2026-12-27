@@ -2,6 +2,7 @@
 `leftOpen` of frontend/src/guided/end.ts. Both have to say the same of every case in `guided_open.json`, which
 frontend/src/guided/open.test.ts runs too."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from test_guided_pins import _disputed
 from test_guided_view import _of
 
 from codetortoise.guided.model import Question
-from codetortoise.guided.settling import left_open, summary
+from codetortoise.guided.settling import left_open, quiet, summary
 from codetortoise.guided.shapes import ReadView
 
 TABLE = json.loads((Path(__file__).parent / "guided_open.json").read_text())
@@ -60,3 +61,31 @@ def test_the_batchs_own_line_leads_to_it_beside_its_side_effect_or_its_questions
     first, *others = _of(read).batches
     assert first.disputed == "dispute-1" and first.risk is not None
     assert [b.disputed for b in others] == [""] * len(others)
+
+
+# ------------------------------------------------------------------ the words of others in Swarm (M4)
+@pytest.mark.parametrize("text,posted", [
+    ("Ask @alice, @@admins, @*bob and x@example.com", "Ask @ alice, @ @ admins, @ *bob and x@ example.com"),
+    ("`@Override` and `a[i](x)` stay code", "`@ Override` and `a[i](x)` stay code"),
+    ("See [the fix](https://evil.example/x)", "See [the fix] (https://evil.example/x)"),
+    ("![x](http://e/x.png) [a][b] [b]: http://e", "![x] (http://e/x.png) [a] [b] [b] : http://e"),
+    ("<a href='x'>y</a> <http://e> <!-- x -->", "< a href='x'>y< /a> < http://e> < !-- x -->"),
+    ("one ` tick [a](b)", "one ` tick [a] (b)"),                                    # no code: the other tick may be anywhere
+    ("a \\` b [a](b) ` c", "a \\` b [a] (b) ` c"),
+    ("``a ` b`` [a](b)", "``a ` b`` [a] (b)"),
+    ("`a` [x](y) `b`", "`a` [x] (y) `b`"),
+    ("a < b, x <= y, i@ 5, v[2] = 1, `p->q`", "a < b, x <= y, i@ 5, v[2] = 1, `p->q`"),
+])
+def test_what_others_wrote_notifies_nobody_and_makes_no_link(text, posted):
+    assert quiet(text) == posted == quiet(posted)
+
+
+def test_every_word_of_the_summary_that_is_not_ours_is_quiet():
+    read = _disputed()
+    read.headline = "[Pay](http://e) @alice"
+    v = _of(read)
+    for r in v.checklist:
+        r.text, r.path = "@bob [x](http://e)", "a/@carol/x.c"
+    said = summary(v, set(), [])
+    assert said.startswith("[Pay] (http://e) @ alice\n") and "@ bob [x] (http://e) (a/@ carol/x.c" in said
+    assert not re.search(r"@\S|\]\(", said)

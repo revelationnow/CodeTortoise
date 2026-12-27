@@ -5,6 +5,7 @@ import hashlib
 import logging
 import queue
 import threading
+import time
 import traceback
 from collections import Counter
 from collections.abc import Callable
@@ -270,14 +271,21 @@ def run_mode(svc: Services) -> Mode:
 
 # the blobs a changes run keeps, beside each file's: its own, what people wrote or chose, and the guided read's answers,
 # which are looked up by what they were asked, so an old one is never shown for new code
-CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen", CALLS_FROM}
+CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen"}
 CHANGES_KEEP_PREFIXES = (filestore.FILE, READ_REPLIES)
+
+
+class RunsAlready(Exception):
+    """Another process runs the review: a second run beside it would mix its stages and results with that one's."""
 
 
 def run_review(rid: int, svc: Services, fresh: bool = False, mode: Mode = "full") -> None:
     """Run every stage of review `rid`, or with `mode` "changes" only those that read its changelists. `fresh`: the
-    strong model forms the stories again, even for a change it has seen (no cached brief)."""
-    with alone(svc.store, rid, "run"):         # it is known to be under way, whichever process runs it
+    strong model forms the stories again, even for a change it has seen (no cached brief). Raises RunsAlready, with nothing
+    changed, while another process runs it."""
+    with alone(svc.store, rid, "run") as mine:             # it is known to be under way, whichever process runs it
+        if not mine:
+            raise RunsAlready(f"review {rid} is being run already, by a server or another command")
         _run_stages(rid, svc, fresh, mode)
 
 
@@ -826,6 +834,7 @@ def end_lost_runs(store) -> list[int]:
     return lost
 
 
+RUN_AGAIN = 1.0                       # seconds between looks whether another process's run of the review has ended
 QUEUED = "queued: the design context changed"
 
 
@@ -1105,7 +1114,12 @@ class JobRunner:
         reads = mode == "full" and self._read_waits(rid)     # said again: the run before may have ended since
         why = ""
         try:
-            run_review(rid, self.svc, fresh=fresh, mode=mode)
+            while True:
+                try:
+                    run_review(rid, self.svc, fresh=fresh, mode=mode)
+                    break
+                except RunsAlready:                          # the command line's: this one was asked for later, so it follows
+                    time.sleep(RUN_AGAIN)
             if self.svc.store.get_review(rid)["status"] == "running":         # its last stage failed, which says why
                 raise RuntimeError("the review's status couldn't be stored")
         except Exception as e:

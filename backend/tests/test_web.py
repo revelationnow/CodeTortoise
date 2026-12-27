@@ -155,6 +155,10 @@ def test_swarm_actions(env):
     cls = owner.get(f"/api/reviews/{rid}").json()["cls"]
     assert cls[0]["swarm"]["id"] == 42  # swarm_read stage used the (fake) client
     assert owner.post(f"/api/reviews/{rid}/cls/101/swarm/create").status_code == 409  # submitted CL
+    sb = svc.store.get_blob(rid, "storyboard")
+    svc.store.put_blob(rid, "storyboard", {**sb, "summary": "As @alice wrote [here](http://e)."})
+    assert ": As @ alice wrote [here] (http://e).\n" in owner.get(f"/api/reviews/{rid}/cls/101/swarm/summary").json()["text"]
+    svc.store.put_blob(rid, "storyboard", sb)
     shown = {"text": owner.get(f"/api/reviews/{rid}/cls/101/swarm/summary").json()["text"], "swarm": 42}
     r = owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json=shown)
     assert r.status_code == 200 and swarm.posts[0][0] == 42

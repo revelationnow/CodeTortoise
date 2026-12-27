@@ -18,9 +18,11 @@ from test_guided_settling import _posted, _wide_headers_seen, server  # noqa: F4
 from test_guided_view import _marked, _of, _places
 
 from codetortoise.detectors.base import Evidence, Finding
+from codetortoise.guided import build
 from codetortoise.guided.blobs import BLOB
+from codetortoise.guided.build import ReadFailed
 from codetortoise.guided.build import summary as told_by_build
-from codetortoise.guided.model import Also, Ask, Batch, BatchCl, Chapter, ClReasons, Dispute
+from codetortoise.guided.model import Also, Ask, Batch, BatchCl, Chapter, ClReasons, Dispute, GuidedRead
 from codetortoise.guided.parts import Run
 from codetortoise.guided.report import render
 from codetortoise.pipeline import run_review
@@ -85,16 +87,37 @@ def test_a_places_own_mark_is_taken_only_while_the_read_offers_it_and_lasts_whil
     for key in ("guided-place-" + "0" * 20, own + "0"):
         assert server.owner.post(MARKS, json={"keys": [key]}).status_code == 404
     server.owner.post(MARKS, json={"keys": [own]})
+    read = GuidedRead.model_validate(server.store.get_blob(1, BLOB))
+
+    def stored():
+        server.store.put_blob(1, BLOB, read)
+        build._drop_marks(server.store, 1)                 # as a read that was made anew is
     run_review(1, server)
-    read = built(server)                                   # made anew after the run, which it says the same of
-    for c in (c for ch in read.chapters for c in ch.connections if c.verdict == "side_effect"):
-        c.checks = []
-    server.store.put_blob(1, BLOB, read)
+    assert own in server.store.list_marks(1)
+    stored()
     assert own in server.owner.get(MARKS).json()
     for c in (c for ch in read.chapters for c in ch.connections if c.verdict == "side_effect"):
         c.text = "The program now exits with an error."
-    server.store.put_blob(1, BLOB, read)
-    assert own not in server.owner.get(MARKS).json() and "- Side effect: The program now exits" in _posted(server)
+    stored()
+    assert own not in server.owner.get(MARKS).json() and own not in server.store.list_marks(1)
+    assert "- Side effect: The program now exits" in _posted(server)
+
+
+def test_marks_of_places_that_no_stored_read_names_go_when_one_is_stored(server):  # noqa: F811
+    """M6: they stayed for good. A mark of a check is the run's to drop."""
+    [own] = _bare(server)
+    gone, check = "guided-place-" + "0" * 20, server.store.get_blob(1, "reading")["checks"][0]["key"]
+    for key in (own, gone, check):
+        server.store.set_mark(1, key, "bob", "")
+    with pytest.raises(ReadFailed):                        # none is stored: what is there stays, with its marks
+        server.strong = None
+        built(server)
+    assert set(server.store.list_marks(1)) == {own, gone, check}
+    build._drop_marks(server.store, 1)
+    assert set(server.store.list_marks(1)) == {own, check}
+    server.strong = server.big
+    built(server)                                          # its places all have checks
+    assert set(server.store.list_marks(1)) == {check}
 
 
 # ------------------------------------------------------------------ a finding no model has judged

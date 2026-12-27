@@ -119,7 +119,7 @@ function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, side, sp
     <Row key={`${keys[i]}${twin ? "twin" : ""}`} row={rows[i]} side={of} cut={cut} at={keys[i]} twin={twin} onPress={(from) => own.toggle(rows[i], from)} />);
   let left = upTo, next = -1;                              // the first row that isn't drawn yet, and is in no fold
   for (const run of runs) {
-    if (!left) {
+    if (!left && upTo < all) {                             // with every line drawn, a last fold still has its place
       if (next < 0 && run.kind === "show") next = run.start;
       if (next >= 0) break;
       continue;

@@ -219,7 +219,7 @@ def answer(system: str, user: str) -> dict:
         return {"verdicts": [{"finding": fid, "hazard": "Uart::errors" in body.split("\n", 2)[1], "cites": [],
                               "reason": "uart_errors assumes only uart_init writes Uart::errors." if "Uart::errors"
                               in body.split("\n", 2)[1] else "Nothing else depends on the value it writes."}
-                             for fid, body in zip(blocks[::2], blocks[1::2])]}
+                             for fid, body in zip(blocks[::2], blocks[1::2], strict=True)]}
     if "Summarize the whole change" in user:
         return {"summary": "The change adds transmit statistics to the UART driver.", "risk": "high", "cites": CITES}
     if "Describe this call flow" in user:

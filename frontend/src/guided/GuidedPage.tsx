@@ -12,7 +12,7 @@ import End from "./End";
 import { spotId, useBatchLink } from "./links";
 import Opening from "./Opening";
 import Rest from "./Rest";
-import { lineSelector, seen, show, TalkProvider, useFresh, useTalk } from "./talk";
+import { bring, lineSelector, seen, show, TalkProvider, useFresh, useTalk } from "./talk";
 import { count } from "./text";
 import type { ReadView } from "./types";
 
@@ -60,7 +60,7 @@ function Page({ view, line, asked }: { view: ReadView; line: ReactNode; asked: b
            find: () => seen(`[data-comment="${id}"]`, n), then: show, lost: toBatch });
     } else                                                 // a place, a question or a row, in the middle of what is around it
       go({ id: spot, n: batch, lost: toBatch, find: () => seen(`#${spotId(batch ?? 0, spot)}`, batch),
-           then: (el) => { el.scrollIntoView({ block: "center" }); (el.querySelector<HTMLElement>("h4[tabindex]") ?? el).focus({ preventScroll: true }); } });
+           then: (el) => { bring(el); (el.querySelector<HTMLElement>("h4[tabindex]") ?? el).focus({ preventScroll: true }); } });
     was.current = batch;
   }, [batch, spot, key, waits, go]);
   useFresh();
@@ -108,7 +108,8 @@ function Bar({ view }: { view: ReadView }) {
     <header className="gd-bar" ref={box}>
       <span className="name" title={review.title}>{review.title}</span>
       <span className="where" title={`Workspace ${workspace.name} on ${workspace.server}`}>{workspace.name}</span>
-      {batches && <Link className="read" to={to(null, "batches")}>{view.chapters.filter((c) => batches.includes(c.key)).length} of {count(view.chapters.length, "batch")} read</Link>}
+      {batches ? <Link className="read" to={to(null, "batches")}>{view.chapters.filter((c) => batches.includes(c.key)).length} of {count(view.chapters.length, "batch")} read</Link>
+        : <span className="read" aria-hidden style={{ visibility: "hidden" }}>0 of {count(view.chapters.length, "batch")} read</span>}
       <Link className="wide" to={ws.link(at({ kind: "guided", changes: true }))}>Changes</Link>
       <Link to={ws.whole}>Explore all code</Link>
       {ws.data.ready ? <AiPill /> : <span className="bd-pill ghost">{review.status}</span>}

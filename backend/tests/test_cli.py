@@ -16,6 +16,29 @@ def test_fixture_demo_then_headless_review(tmp_path, capsys):
     assert "review 1: degraded" in out
 
 
+def test_a_review_that_is_being_run_is_not_run_beside_it(tmp_path, capsys, monkeypatch):
+    """M2: both wrote its stages and results. A server can have taken the new review up first."""
+    from codetortoise.running import alone
+    from codetortoise.store import Store
+    assert main(["fixture-demo", "--dir", str(tmp_path), "--port", "9999"]) == 0
+    capsys.readouterr()
+    create = Store.create_review
+
+    def taken(self, *args, **kw):
+        rid = create(self, *args, **kw)
+        lock.append(alone(self, rid, "run"))
+        assert lock[0].__enter__()
+        return rid
+    lock = []
+    monkeypatch.setattr(Store, "create_review", taken)
+    assert main(["review", "--config", str(tmp_path / "tortoise.yaml"), "101"]) == 1
+    lock[0].__exit__(None, None, None)
+    said = capsys.readouterr()
+    assert said.out == "" and "review 1 is being run already" in said.err and "/r/1; to have them printed" in said.err
+    [db] = tmp_path.rglob("tortoise.db")
+    assert Store(db).list_stages(1) == [] and Store(db).get_review(1)["status"] == "queued"
+
+
 def test_bad_config_exit_code(tmp_path, capsys):
     (tmp_path / "bad.yaml").write_text("owner: x\n")
     assert main(["index", "--config", str(tmp_path / "bad.yaml")]) == 2

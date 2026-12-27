@@ -262,7 +262,7 @@
   .gd :is(.link, .gd-lines, .fold-btn, .gd-layout button) { min-width: 44px; }
   .gd .gd-layout button { height: 44px; }
   .gd-talk .cm-about a, .gd-box p a { display: inline-block; padding: 9px 0; }
-  .gd-bar a.read { padding: 10px 0; }
+  .gd-bar .read { padding: 10px 0; }
   .gd-end li a, .gd-asks a { display: inline-block; padding: 9px 0; }
   .gd-end .gd-rows > li { padding: 0; } .gd-end .gd-rows > li:has(button) { padding-bottom: 12px; }
   .gd-ask .gd-asks { padding-left: 0; }

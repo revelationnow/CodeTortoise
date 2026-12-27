@@ -28,10 +28,10 @@ from codetortoise.guided.model import (
 )
 from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Place
-from codetortoise.guided.report import render
-from codetortoise.guided.shapes import CodeRow
+from codetortoise.guided.report import _also, render
+from codetortoise.guided.shapes import AlsoRows, CheckRow, CodeRow
 from codetortoise.guided.source import Expr
-from codetortoise.guided.view import _kept
+from codetortoise.guided.view import _kept, view
 
 EVIL = '<script>alert("x")</script><img src=x onerror=alert(1)>'
 VOID = {"meta", "input", "br", "link", "img", "hr"}
@@ -533,8 +533,8 @@ def test_many_alike_checks_are_folded():
     read = _read()
     read.chapters[0].also = [Also(check=f"k{i}", kind="caller", text=f"caller number {i}", path="z.c", line=i) for i in range(30)]
     ch = _chapter(render(read, "t"))
-    fold = next(d for d in ch.all("details") if "more like this" in d.one("summary").text and "caller number" in d.text)
-    assert "27 more like this" in fold.one("summary").text and all(f"caller number {i}" in ch.text for i in range(30))
+    fold = next(d for d in ch.all("details") if "more places" in d.one("summary").text and "caller number" in d.text)
+    assert "27 more places" in fold.one("summary").text and all(f"caller number {i}" in ch.text for i in range(30))
 
 
 def test_a_removed_line_stands_where_it_was():
@@ -917,6 +917,15 @@ def test_without_an_open_connection_the_changed_code_and_its_first_places_are_op
     assert folds == ["2 more like this", "1 place that meets errors += 1"]
     assert "user4" in ch.text and "reader" in ch.text
     assert "more like this" not in _unconnected(3).text
+
+
+def test_open_checks_that_are_not_alike_are_not_said_to_be():
+    ch = view(_read(), []).chapters[0]
+    row = {"check": "k", "path": "z.c", "line": 1}
+    rows = [CheckRow(**row, text=f"`f{i}` does its own thing") for i in range(12)]
+    for text, told in (("", "4 more places"), ("They all do the same", "4 more like this")):
+        ch.also = [AlsoRows(label="To check", rows=rows, shown=8, text=text)]
+        assert told in _also(ch) and _also(ch).count("more like this") == ("like" in told)
 
 
 # ------------------------------------------------------------------ long functions

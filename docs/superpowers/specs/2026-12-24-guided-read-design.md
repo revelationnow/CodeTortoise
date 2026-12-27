@@ -168,7 +168,8 @@ is, and no comment awaits an answer (R24).
 The owner also gets the existing Swarm "Post summary link" action, whose text becomes the headline and what is still open, by
 the same rule: every row and every comment, the ones in the fold too. One table of cases, `backend/tests/guided_open.json`, holds the
 page and the server to it. It first shows the exact text and the Swarm review it goes to, with Post and Cancel. What is posted is what was
-shown, and only there: if either changed in between, the owner sees the new one instead. A second summary for the same Swarm review is asked about
+shown, and only there: if either changed in between, the owner sees the new one instead. An `@name` in what a model, the code or an
+author wrote notifies nobody, and no such words make a link: the text has a space there, before it is shown. A second summary for the same Swarm review is asked about
 in the same place (R27). It records no verdict: approval stays in Swarm.
 
 ### 5.4 Questions and checks
@@ -185,7 +186,7 @@ question that rests on no check has no "Looks right"; it is settled once it was 
 message that the code contradicts, which rests on no check either.
 A place judged *side effect* or *unclear* that rests on no check has a mark of its own, with the same buttons, shared by
 everyone (R34). It goes by what the read says of the place: a new read that says the same keeps it, one that says something
-else opens the place again. Explore has no such marks, so it doesn't list these places. *Copes* and *ignores it* without a
+else opens the place again, and its mark goes when that read is stored. Explore has no such marks, so it doesn't list these places. *Copes* and *ignores it* without a
 check are not open.
 "Why this change exists", or the line saying no reason is given, has "Ask the author" too, and so has a place judged *side
 effect* or *unclear*, at its marked line (R25): there the box begins with the verdict's words and "Is that meant?" (R29). While a

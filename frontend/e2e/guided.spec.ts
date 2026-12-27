@@ -1293,7 +1293,9 @@ test("the AI usage counts the explanation's calls apart from the analysis's", as
 test("a message the code contradicts is open: in the list of batches and at the end, until what was asked is resolved", async ({ page }) => {
   const base = await readReview(page), says = "The code does another thing.", asks = "Is the message still right?";
   await readWith(page, (v) => {
-    v.chapters[0].why.disputes = [{ at: "dispute-1", quote: "It does one thing", text: says, asks, code: [] }];
+    const [code] = v.chapters[0].groups[0].code, [row] = code.rows;                        // as long as a real one was: higher than the window
+    const rows = Array.from({ length: 90 }, (_, i) => ({ ...row, old: null, new: i + 1, mark: "add", marks: [], text: `line ${i + 1}` }));
+    v.chapters[0].why.disputes = [{ at: "dispute-1", quote: "It does one thing", text: says, asks, code: [{ ...code, rows }] }];
     v.batches[0].disputed = "dispute-1";
     v.unjudged = [];
     v.checklist = [{ n: 1, at: "dispute-1", kind: "question", verdict: null, asks, text: says, path: "", line: null, checks: [] }];
@@ -1302,14 +1304,14 @@ test("a message the code contradicts is open: in the list of batches and at the 
   const first = page.locator(".gd-batches > li").first(), ask = page.locator("#batch-1-dispute-1");
   await expect(first).toContainText("Side effect.");         // it says both
   await first.getByRole("link", { name: asks }).click();
-  await expect(ask).toBeInViewport();
   await expect(ask).toBeFocused();
+  await expect(ask.getByText(says)).toBeInViewport();      // not the middle of its code
 
   await expect(end(page).getByRole("heading")).toHaveText(["Still open: 1 thing", "Questions"]);
   const entry = end(page).getByRole("listitem");
   await entry.getByRole("link", { name: `${asks} ${says}` }).click();
   await expect(page).toHaveURL(new RegExp(`${base}/b/1#dispute-1$`));
-  await expect(ask).toBeInViewport();
+  await expect(ask.getByText(says)).toBeInViewport();
   await entry.getByRole("button", { name: "Ask the author" }).click();
   await expect(entry.getByPlaceholder("Leave a comment…")).toHaveValue(says);
   await entry.getByRole("button", { name: "Comment", exact: true }).click();
@@ -1379,6 +1381,23 @@ for (const width of [390, 1280])
     expect(await page.evaluate(() => document.scrollingElement!.scrollTop), "the app's header isn't pushed out").toBe(0);
     await expect(page.locator(".topbar")).toBeInViewport({ ratio: 1 });
   });
+
+test("on a phone the bar is as high before what was read is known, and covers no title once it is", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const base = await readReview(page), bar = page.locator(".gd-bar"), title = page.locator("#batch-3-title");
+  let come = () => { /* set below */ };
+  const wait = new Promise<void>((go) => { come = go; });
+  await page.route(/\/ticks$/, async (r) => { await wait; await r.fallback(); });
+  await page.goto(`${base}/b/3`);
+  await expect(title).toBeFocused();
+  await expect(bar.getByRole("link", { name: /batches read/ })).toHaveCount(0);
+  const before = (await bar.boundingBox())!.height;
+  come();
+  await expect(bar.getByRole("link", { name: "0 of 4 batches read" })).toBeVisible();
+  const now = (await bar.boundingBox())!;
+  expect(now.height).toBe(before);
+  expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(now.y + now.height);
+});
 
 test("a comment whose line says something else now says what it was written about on the changes", async ({ page }) => {
   const base = await readReview(page), at = { path: "//fixture/service/logger.c", cl: 105, side: "new", line: 7 };
@@ -1824,6 +1843,27 @@ test("more of a long file goes on at its next line, past a fold", async ({ page 
   await expect(all.locator('[data-line="driver/uart.c|new|400"]')).toBeVisible();
   await more.press("Enter");
   await expect(all.locator('[data-line="driver/uart.c|new|997"]')).toBeFocused();
+});
+
+test("a last fold is there when exactly as many lines are drawn as may be", async ({ page }) => {
+  const base = await readReview(page), after = Array.from({ length: 1200 }, (_, i) => `int v${i + 1};`), mine = (n: number) => n <= 397;
+  const add = (n: number) => ({ old: null, new: n, text: after[n - 1], mark: "add", cl: 101, marks: [] });
+  await readWith(page, (v) => {
+    const f = v.chapters[0].changes.find((x: any) => x.path === "driver/uart.c"), [h] = f.hunks;
+    f.hunks = [{ ...h, rows: Array.from({ length: 397 }, (_, i) => add(i + 1)) }];
+    v.chapters[0].changes = [f];
+  });
+  await page.route(/\/file\?/, async (r) => {
+    const res = await r.fetch(), text = (lines: string[]) => lines.join("\n") + "\n";
+    await r.fulfill({ response: res, json: { ...(await res.json()), before: text(after.filter((_, i) => !mine(i + 1))), after: text(after) } });
+  });
+  await page.goto(base);
+  const one = chapter(page, 1), all = one.locator(".gd-changes");
+  await fold(one, "All changes in this batch").click();
+  await all.locator(".gd-file > summary").click();
+  await expect(all.locator('[data-line="driver/uart.c|new|400"]')).toBeVisible();          // 397 and 3 lines round them
+  await expect(all.locator('[data-line="driver/uart.c|new|401"]')).toHaveCount(0);
+  await expect(all.getByText("800 lines hidden")).toBeVisible();
 });
 
 test("checks that aren't alike are not said to be", async ({ page }) => {

@@ -30,7 +30,9 @@ The explanation is written after the analysis. Until it is there, the same addre
 the explanation is ready; the page never swaps while you read. **Changes** (on a phone, in the `⋯` menu) and **Explore
 all code** in the page's header lead to the Changes page and to everything the analysis found. See
 [Guided read](#guided-read) for what it sends and costs, and how to turn it off. With it off, reviews open on Explore,
-as do those last run before there were guided reads.
+as do those whose last run promised no explanation: one from before there were guided reads, or one by the
+`codetortoise review` command. So does a review whose explanation was stored in a form that this version can't show. To
+get one, run the review again (**Re-run**), or make one with the `guided-read` command.
 
 **Explore** turns the CLs into a **review board**: a lensed map of the call graph, by architectural layer or by call
 depth, with numbered **flows** that trace *entry → change → where the side effect lands*. The board covers contract
@@ -662,7 +664,8 @@ llm:
 
 Set `swarm.url`. When the owner signs in, CodeTortoise can read the Swarm review attached to each CL, create a Swarm
 review for a shelved CL, and post a summary comment with a link back to the review. The owner reads the text before it
-is sent, and is asked again when this review's summary already went to that Swarm review. When Swarm doesn't answer in
+is sent. In what the AI, the code or an author wrote, an `@name` gets a space, so that it notifies nobody, and so does what
+would make a link. The owner is asked again when this review's summary already went to that Swarm review. When Swarm doesn't answer in
 time the comment may have arrived, or the review may have been made, all the same: look there before you try again.
 Swarm is never required: if it is down or the owner hasn't signed in, reviews still run.
 

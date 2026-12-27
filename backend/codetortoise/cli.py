@@ -67,11 +67,17 @@ def cmd_index(args) -> int:
 
 
 def cmd_review(args) -> int:
-    from codetortoise.pipeline import run_review
+    from codetortoise.pipeline import RunsAlready, run_review
     ws = _workspace(args)
     svc = ws.svc
     rid = svc.store.create_review(args.title or f"CLs {args.cls}", ws.owner, args.cls, workspace_id=ws.id)
-    run_review(rid, svc)
+    try:
+        run_review(rid, svc)
+    except RunsAlready as e:
+        page = f"{svc.cfg.server.public_url.rstrip('/')}/r/{rid}"
+        print(f"{e}, so nothing was run here. When that run ends, its results are on {page}; to have them printed, use this "
+              "command again then, which makes a new review", file=sys.stderr)
+        return 1
     for s in svc.store.list_stages(rid):
         print(f"{s['name']:<11} {s['status']:<9} {s['message']}")
     for f in svc.store.list_findings(rid):

@@ -117,8 +117,10 @@ export function TalkProvider({ view, children }: { view: ReadView; children: Rea
 /** The first of these elements that isn't in a shut row. */
 export const seen = (selector: string, n: number | null): HTMLElement | null =>
   [...(document.getElementById(n === null ? "gd" : `batch-${n}`)?.querySelectorAll<HTMLElement>(selector) ?? [])].find((el) => el.checkVisibility()) ?? null;
-/** Brings an element to the middle of the window and the focus to it. */
-export const show = (el: HTMLElement) => { el.scrollIntoView({ block: "center" }); el.focus({ preventScroll: true }); };
+/** Brings an element to the middle of the window; one that is about as high as that, or higher, to its first line, which says what it is. */
+export const bring = (el: HTMLElement) => el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.7 ? "start" : "center" });
+/** The same, and the focus to it. */
+export const show = (el: HTMLElement) => { bring(el); el.focus({ preventScroll: true }); };
 export const lineSelector = (key: string) => `.gd-line[data-key="${CSS.escape(key)}"]`;
 
 /** The open boxes that stand in this part of the page, which shows `places`. */

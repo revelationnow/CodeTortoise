@@ -359,7 +359,8 @@ def _also(ch: ChapterView) -> str:
                 + (f'<p class="s muted">{_e(where(r.path, r.line))}</p>' if r.path else "") for r in a.rows]
         out.append(_items(told[:a.shown], "rows"))
         if told[a.shown:]:
-            out.append(_fold("fold", f"{len(told) - a.shown} more like this", _items(told[a.shown:], "rows")))
+            more = "more like this" if a.text else "more places"        # they are alike only where one text stands for all
+            out.append(_fold("fold", f"{len(told) - a.shown} {more}", _items(told[a.shown:], "rows")))
     return "<h3>Also affected</h3>" + "".join(out) if out else ""
 
 

@@ -6,6 +6,7 @@ asks only for what changed."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections import defaultdict
 from collections.abc import Callable, Sequence
@@ -18,7 +19,7 @@ from codetortoise.components import build_components
 from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
 from codetortoise.guided.background import Analysed, with_background
-from codetortoise.guided.blobs import BLOB, SCENES
+from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.gaps import gaps
 from codetortoise.guided.lookup import Look
@@ -43,8 +44,10 @@ from codetortoise.reading import Check, Reading, StoryReading, rel_path
 from codetortoise.running import alone
 from codetortoise.sequence import FileLines
 from codetortoise.services import Services
+from codetortoise.store import Store
 from codetortoise.stories import StoryDetail, StorySet
 
+log = logging.getLogger(__name__)
 VERSION = 1                           # of the stored read's form
 STORED = ("reading", "stories", "changeset", "pieces", "diffmap", "impact", "facts_before", "facts_after")
 NAMED = 5                             # files named in a note
@@ -318,7 +321,19 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
         if _ready(svc, rid) != r.c.ran:
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
     svc.store.replace_blobs(rid, [SCENES], [], {BLOB: read}, same_run)       # scenes are of the read they were drawn for
+    _drop_marks(svc.store, rid)
     return read, {f.batch.id: f for f in facts}
+
+
+def _drop_marks(store: Store, rid: int) -> None:
+    """The marks of places that the read stored now doesn't name find nothing any more (R34). The read stands without this."""
+    from codetortoise.guided.settling import own_marks  # it imports this module
+    try:
+        if mine := [k for k in store.list_marks(rid) if k.startswith(OWN_MARK)]:
+            named = own_marks(store, rid)
+            store.clear_marks(rid, [k for k in mine if k not in named])
+    except Exception:
+        log.exception("the marks of the last guided read of review %s couldn't be dropped", rid)
 
 
 # ------------------------------------------------------------------ what is printed
