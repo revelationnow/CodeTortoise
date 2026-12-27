@@ -6,7 +6,6 @@ is queued, takes the key away, and whatever is still being made for the run befo
 one job at most (`AiPool.reads`); one that is overtaken goes on with the read asked for last."""
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import secrets
@@ -87,20 +86,18 @@ def shown(raw: Any) -> GuidedRead | None:
     return read if read.version == VERSION else None
 
 
-_known: dict[bytes, bool] = {}         # by the hash of a stored read: whether it can be shown. A page asks for the state often
+_known: dict[tuple, bool] = {}         # by the review and the stamp of its read: whether it can be shown. A page asks often
 
 
 def has_read(store: Store, rid: int) -> bool:
     """Whether the review has a read that can be shown. One that can't counts as none, so that a new one is offered."""
-    text = store.blob_text(rid, BLOB)
-    if text is None:
-        return False
-    key = hashlib.sha256(text.encode()).digest()
+    key = str(store.path), rid, store.stamps(rid).get("read")
     if (known := _known.get(key)) is None:
         if len(_known) >= KNOWN:
             _known.clear()
-        known = _known[key] = shown(json.loads(text)) is not None
-        if not known:
+        raw = store.get_blob(rid, BLOB)
+        known = _known[key] = shown(raw) is not None
+        if raw is not None and not known:
             log.warning("the guided read of review %s can't be shown: it is of another version, or broken", rid)
     return known
 

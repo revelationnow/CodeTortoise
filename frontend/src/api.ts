@@ -155,13 +155,26 @@ export function errorText(e: unknown, fallback: string): string {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return (await send(method, path, body)).json() as Promise<T>;
+}
+
+/** What came with a tag; the next time, `null` stands for the same (`tagged`). */
+export interface Tagged<T> { value: T; tag: string | null }
+
+/** Asks for what is dear to send. `have`: the tag of what is here already; null: that is still so. */
+async function tagged<T>(path: string, have: string | null): Promise<Tagged<T> | null> {
+  const res = await send("GET", path, undefined, have ? { "If-None-Match": have } : {});
+  return res.status === 304 ? null : { value: (await res.json()) as T, tag: res.headers.get("ETag") };
+}
+
+async function send(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) {
+  if (!res.ok && !(res.status === 304 && "If-None-Match" in headers)) {
     let msg = res.statusText, server: string | null = null, said: unknown = null;
     try {
       const body = await res.json();
@@ -171,7 +184,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     } catch { /* not json */ }
     throw new ApiError(res.status, typeof msg === "string" ? msg : JSON.stringify(msg), server, said);
   }
-  return res.json() as Promise<T>;
+  return res;
 }
 
 export const api = {
@@ -197,8 +210,8 @@ export const api = {
     call<ReviewRow>("POST", "/api/reviews", { workspace_id, cls, title, design_context }),
   review: (id: number) => call<ReviewDetail>("GET", `/api/reviews/${id}`),
   rerun: (id: number, fresh = false) => call("POST", `/api/reviews/${id}/rerun${fresh ? "?fresh=true" : ""}`),
-  /** The review's guided read; a 404 when there is none to show. */
-  guided: (id: number) => call<ReadView>("GET", `/api/reviews/${id}/guided`),
+  /** The review's guided read; a 404 when there is none to show. `have`: the tag of the one that is here; null: it is still that one. */
+  guided: (id: number, have: string | null = null) => tagged<ReadView>(`/api/reviews/${id}/guided`, have),
   /** Make it again (the owner): refused while the review runs, while one is being made, and where the review's own run failed. */
   makeGuided: (id: number) => call<GuidedState>("POST", `/api/reviews/${id}/guided`),
   designContext: (id: number) => call<DesignContextView>("GET", `/api/reviews/${id}/design-context`),

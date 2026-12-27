@@ -2,8 +2,6 @@
 is still open, and which batches and steps a tick or a comment can still find."""
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from collections.abc import Set
 
@@ -28,7 +26,7 @@ VERDICT = {"copes": "Copes", "ignores": "Ignores it", "side_effect": "Side effec
 _HIDDEN = re.compile(HIDDEN)
 
 Steps = dict[tuple[str, int], str]    # of a chapter's scene: ("before" or "now", the step from 0) -> its sentence
-_known: dict[bytes, tuple[dict[str, Steps], frozenset[str]]] = {}            # by the hash of a stored read and its scenes
+_known: dict[tuple, tuple[dict[str, Steps], frozenset[str]]] = {}            # by the review and the stamp of its read
 
 
 def kept_in(store: Store, rid: int) -> dict[str, Steps]:
@@ -44,21 +42,18 @@ def own_marks(store: Store, rid: int) -> frozenset[str]:
 
 def _kept(store: Store, rid: int) -> tuple[dict[str, Steps], frozenset[str]]:
     """`kept_in` and `own_marks`. Remembered, since every look at the comments or the marks may ask."""
-    read, scenes = store.blob_text(rid, BLOB), store.blob_text(rid, SCENES)
-    if read is None:
-        return {}, frozenset()
-    digest = hashlib.sha256(json.dumps([read, scenes]).encode()).digest()
-    if (known := _known.get(digest)) is None:
-        chapters, own = {}, frozenset()
-        if (made := shown(json.loads(read))) is not None:
-            v = view(made, stored_scenes(json.loads(scenes or "[]"), rid))
+    key = str(store.path), rid, store.stamps(rid).get("read")
+    if (known := _known.get(key)) is None:
+        chapters, own, found = {}, frozenset(), store.get_blobs(rid, [BLOB, SCENES])
+        if (made := shown(found.get(BLOB))) is not None:
+            v = view(made, stored_scenes(found.get(SCENES) or [], rid))
             own = frozenset(k for r in v.checklist for k in r.checks if k.startswith(OWN_MARK))
             for ch in v.chapters:
                 acts = {a: getattr(ch.scene.scene, a) for a in ("before", "now")} if ch.scene is not None else {}
                 chapters[ch.key] = {(a, i): s.text for a, act in acts.items() if act for i, s in enumerate(act.steps)}
         if len(_known) >= KNOWN:
             _known.clear()
-        known = _known[digest] = chapters, own
+        known = _known[key] = chapters, own
     return known
 
 

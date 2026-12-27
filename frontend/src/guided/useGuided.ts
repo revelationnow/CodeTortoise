@@ -51,19 +51,27 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
 
   const tried = useRef(false);                             // another read is being made, or was asked for
   useEffect(() => { if (state === "waiting" || state === "making") tried.current = true; }, [state]);
-  const now = useRef({ view, latest, asReader, g });
-  now.current = { view, latest, asReader, g };
+  const newer = useMemo(() => view && latest && offerOf(view, latest), [view, latest]);      // both are compared whole
+  const now = useRef({ view, latest, asReader, g, newer });
+  now.current = { view, latest, asReader, g, newer };
+  const have = useRef<{ id: number; tag: string | null }>({ id, tag: null });      // what `latest` is, for the server not to send it again
   useEffect(() => {                                        // `state`: a try that ended may have brought another read
     if (!on || !read) return;
     let live = true;
-    api.guided(id).then((v) => {
+    api.guided(id, now.current.latest && have.current.id === id ? have.current.tag : null).then((got) => {
       if (!live) return;
       const { view: mine, asReader: as, g: how } = now.current;
       setError(null);
-      setLatest(v);
-      if (!mine ? as === "read" : !offerOf(mine, v) && JSON.stringify(mine.unjudged) !== JSON.stringify(v.unjudged)) setView(v);
+      let other = now.current.newer;                       // nothing came: what is here is what there is, and was compared before
+      if (got) {
+        const v = got.value;
+        have.current = { id, tag: got.tag };
+        other = mine && offerOf(mine, v);
+        setLatest(v);
+        if (!mine ? as === "read" : !other && JSON.stringify(mine.unjudged) !== JSON.stringify(v.unjudged)) setView(v);
+      }
       if (how!.state === "waiting" || how!.state === "making") return;
-      if (tried.current && mine && !retryFailed(how!) && !offerOf(mine, v)) setSame(true);
+      if (tried.current && mine && !retryFailed(how!) && !other) setSame(true);
       tried.current = false;
     }, (e) => {
       if (!live || now.current.view || now.current.latest) return;
@@ -96,7 +104,6 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const asked = useCallback(() => { tried.current = true; load(); }, [load]);
   const mine = view ?? latest;
   const reading = asReader === "read";
-  const newer = useMemo(() => view && latest && offerOf(view, latest), [view, latest]);      // both are compared whole
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
            offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
            load, accept, shown, same, asked };

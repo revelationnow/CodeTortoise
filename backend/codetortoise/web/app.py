@@ -21,11 +21,7 @@ from codetortoise.config import program_settings
 from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
-from codetortoise.guided import making, settling
-from codetortoise.guided.blobs import BLOB, SCENES
-from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.shapes import ReadView
-from codetortoise.guided.view import view
+from codetortoise.guided import making, served, settling
 from codetortoise.health import HealthReport
 from codetortoise.impact import ImpactModel, Node
 from codetortoise.init_config import scan
@@ -498,17 +494,23 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return {"queued": True}
 
     @app.get("/api/reviews/{rid}/guided")
-    def get_guided(rid: int, a: Access = Depends(in_review)) -> ReadView:
-        """The review's guided read with the scenes there are, as data for its page (guided/view.py). 404 when none of its last
-        run is stored, or none that this code can show; one that is made anew meanwhile changes nothing until it is there."""
-        found = store.get_blobs(rid, [BLOB, SCENES]) if making.state_in(store, rid, a.ws.cfg, a.ws.svc).read else {}
-        if (read := making.shown(found.get(BLOB))) is None:
+    def get_guided(rid: int, request: Request, a: Access = Depends(in_review)) -> Response:
+        """The review's guided read with the scenes there are, as data for its page (a `ReadView`, guided/shapes.py). 404 when none
+        of its last run is stored, or none that this code can show; one that is made anew meanwhile changes nothing until it is
+        there. 304 to a reader who has it already; whether they may have it at all was asked before."""
+        got = guided_answer(rid, a)
+        if got is None:
             raise HTTPException(404, "this review has no explanation that can be shown")
-        v = view(read, stored_scenes(found.get(SCENES) or [], rid))
-        root = canon(str(a.ws.cfg.workspace.root))
-        v.files = settling.files_of(store, rid, root, v)
-        settling.list_unjudged(store, rid, root, v)
-        return v
+        headers = {"ETag": f'W/"{got.tag}"', "Cache-Control": "private, no-cache", "Vary": "Cookie, Accept-Encoding"}
+        if served.knows(request.headers.get("if-none-match"), got.tag):
+            return Response(status_code=304, headers=headers)
+        if served.unzips(request.headers.get("accept-encoding")):
+            return Response(got.zipped, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+        return Response(got.body(), media_type="application/json", headers=headers)
+
+    def guided_answer(rid: int, a: Access) -> served.Answer | None:
+        return (served.answer(store, rid, canon(str(a.ws.cfg.workspace.root)))
+                if making.state_in(store, rid, a.ws.cfg, a.ws.svc).read else None)
 
     @app.post("/api/reviews/{rid}/guided", status_code=202)
     def make_guided(rid: int, request: Request, a: Access = Depends(owner_in_review)):
@@ -1201,12 +1203,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if store.review_mode(rid) == "changes":      # no risk or summary to give
             cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
             return f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
-        if (read := making.shown(store.get_blob(rid, BLOB))) is not None and making.state_in(store, rid, a.ws.cfg, a.ws.svc).read:
+        if making.state_in(store, rid, a.ws.cfg, a.ws.svc).read and (
+                v := served.as_shown(store, rid, canon(str(a.ws.cfg.workspace.root)))) is not None:
             marks = settling.marks_on(store, rid, Reading.model_validate(store.get_blob(rid, "reading") or {}))
             settled = {key for key, m in marks.items() if not m["changed"]}
-            v, root = view(read, []), canon(str(a.ws.cfg.workspace.root))
-            v.files = settling.files_of(store, rid, root, v)
-            settling.list_unjudged(store, rid, root, v)
             return f"{settling.summary(v, settled, store.list_comments(rid))}\n\n{link}"
         sb = store.get_blob(rid, "storyboard") or {}
         return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {sb.get('summary', '')}\n\nFull storyboard: {link}"

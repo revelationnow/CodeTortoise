@@ -68,6 +68,26 @@ WORKSPACE_FIELDS = ("name", "vcs", "p4port", "client", "p4user", "root", "compil
 _START_OVER = "DELETE FROM read_ticks WHERE review_id=? AND kind<>'batch'"
 FINDING_STATES = "finding_states"    # blob: the states people gave findings that drop_analysis deleted
 
+# What an answer that is dear to make was made from, by a name: `Store.stamps`. Triggers keep it, so that no writer can forget to,
+# an older version or another process on this database neither, and the stamp changes in the transaction of what it stands for.
+_STAMPED = {
+    "read": "{row}.key IN ('guided_read', 'guided_scenes')",
+    "code": "({row}.key IN ('board', 'changed_files') OR {row}.key GLOB 'board:*' OR {row}.key GLOB 'changed_file:*')",
+    "findings": "{row}.key = 'reading'"}
+
+
+def _stamping() -> str:
+    out = ["CREATE TABLE IF NOT EXISTS stamps(review_id INTEGER, what TEXT, stamp TEXT, PRIMARY KEY(review_id, what));"]
+    for what, table, when in [*((w, "blobs", c) for w, c in _STAMPED.items()), ("findings", "findings", "1")]:
+        for event in ("INSERT", "UPDATE", "DELETE"):
+            row = "OLD" if event == "DELETE" else "NEW"
+            # no INSERT OR REPLACE: the statement that sets a trigger off overrides how its own handle a conflict
+            out.append(f"CREATE TRIGGER IF NOT EXISTS stamp_{what}_{table}_{event.lower()} AFTER {event} ON {table} "
+                       f"WHEN {when.format(row=row)} BEGIN "
+                       f"DELETE FROM stamps WHERE review_id={row}.review_id AND what='{what}'; "
+                       f"INSERT INTO stamps(review_id, what, stamp) VALUES({row}.review_id, '{what}', hex(randomblob(16))); END;")
+    return "\n".join(out)
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -97,6 +117,7 @@ class Store:
             had_logins = self._db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_logins'").fetchone() is not None
             self._db.executescript(_SCHEMA)
+            self._db.executescript(_stamping())
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(comments)")}
             if "ai_meta" not in cols:                # databases made before @tortoise
                 self._db.execute("ALTER TABLE comments ADD COLUMN ai_meta TEXT")
@@ -239,6 +260,12 @@ class Store:
             self._db.executemany("INSERT INTO stages(review_id, name, status, message) VALUES(?,?,'pending','')",
                                  [(rid, n) for n in names])
 
+    def stamps(self, rid: int) -> dict[str, str]:
+        """Of the review's guided read ("read"), of the boards and changed files ("code") and of its findings ("findings"), each a
+        name that no earlier or later content has. One that never changed since stamps are kept has none, which is as good.
+        Whoever keeps what they made from these takes the stamp first: a change that comes between makes it one of the past."""
+        return {r["what"]: r["stamp"] for r in self._all("SELECT what, stamp FROM stamps WHERE review_id=? ORDER BY what", (rid,))}
+
     def last_call(self) -> int:
         """The newest AI call in the ledger, of any review; 0: there is none."""
         return self._all("SELECT COALESCE(MAX(id), 0) AS n FROM llm_calls")[0]["n"]
@@ -312,11 +339,6 @@ class Store:
         """Those of the blobs that the review has, read at one moment, for blobs that belong together."""
         rows = self._all(f"SELECT key, json FROM blobs WHERE review_id=? AND key IN ({','.join('?' * len(keys))})", (rid, *keys))
         return {r["key"]: json.loads(r["json"]) for r in rows}
-
-    def blob_text(self, rid: int, key: str) -> str | None:
-        """A blob as it is stored, not parsed."""
-        rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))
-        return rows[0]["json"] if rows else None
 
     def has_blob(self, rid: int, key: str) -> bool:
         """Whether the review has the blob, without reading it."""

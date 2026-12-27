@@ -324,6 +324,11 @@ Existing owner decisions stand: AI text is always visible with only a faint edge
 never changes what is flagged; everything is usable on a phone. The repo is public: fixtures and examples use no owner
 identifiers.
 
+A reader who comes back to the page asks for the read again, and a large change has 100,000 changed lines. So the server makes the
+answer once and keeps those of a few reviews; the store stamps, in the transaction of the change, what it is made from: the read with
+its scenes, the boards and changed files, and the findings. The browser names what it has (`ETag`), and gets nothing, and draws
+nothing, while that is still so. Who may have it is asked each time, before that, and nothing in it depends on who asks.
+
 **Decisions this replaces for the guided read:** the outline as main navigation, one-line flow rows, and the overview's
 order from the 2026-11-02 spec. They still hold inside Explore.
 

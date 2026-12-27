@@ -48,11 +48,12 @@ async function says(page: Page, base: string, guided: { state: string; why?: str
   return now;
 }
 
-/** Serves the review's read with `edit` applied. */
+/** Serves the review's read with `edit` applied, whole each time: the server knows only of its own. */
 async function readWith(page: Page, edit: (view: any) => void) {
   await page.route("**/api/reviews/*/guided", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const res = await route.fetch(), j = await res.json();
+    const { "if-none-match": _, ...headers } = route.request().headers();
+    const res = await route.fetch({ headers }), j = await res.json();
     edit(j);
     await route.fulfill({ response: res, json: j });
   });
@@ -428,6 +429,35 @@ test("a try that ends before the next look is noticed", async ({ page }) => {
   await line(page).getByRole("button", { name: "Try again" }).click();
   await expect(line(page)).toContainText("A new explanation is ready.");
   await expect(headline(page)).toBeVisible();
+});
+
+test("coming back to the window fetches the read again only when something changed, and draws nothing else", async ({ page }) => {
+  const base = await readReview(page), got: number[] = [];
+  page.on("response", (r) => { if (r.url().endsWith(`${api(base, "/guided")}`) && r.request().method() === "GET") got.push(r.status()); });
+  await page.goto(base);
+  await expect(headline(page)).toBeVisible();
+  expect(got).toEqual([200]);
+  /** What was drawn in the next second and a half. */
+  const drawn = () => page.evaluate(() => new Promise<string[]>((done) => {
+    const all: string[] = [];
+    const seen = new MutationObserver((some) => all.push(...some.map((m) => `${m.type} of ${(m.target as Element).className ?? m.target.nodeName}`)));
+    seen.observe(document.querySelector("main")!, { subtree: true, childList: true, characterData: true });
+    setTimeout(() => { seen.disconnect(); done(all); }, 1500);
+  }));
+  await expect.poll(drawn).toEqual([]);                    // the page is all there
+  const after = drawn();
+  await refocus(page);
+  await expect.poll(() => got).toEqual([200, 304]);
+  expect(await after).toEqual([]);
+
+  const { unjudged } = await readOf(page, base);
+  expect(unjudged.length).toBeGreaterThan(0);
+  expect((await page.request.patch(api(base, `/findings/${unjudged[0].finding}`), { data: { state: "ack" } })).ok()).toBe(true);
+  await refocus(page);
+  await expect.poll(() => got).toEqual([200, 304, 200]);
+  await expect(end(page)).not.toContainText(unjudged[0].text);
+  await refocus(page);
+  await expect.poll(() => got).toEqual([200, 304, 200, 304]);
 });
 
 test("a new read that says the same is told, until the reader goes on", async ({ page }) => {
