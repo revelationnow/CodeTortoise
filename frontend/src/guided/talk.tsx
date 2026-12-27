@@ -64,9 +64,12 @@ export function TalkProvider({ view, children }: { view: ReadView; children: Rea
     api.file(data.id, view.files[path]?.depot ?? path).then((f) => ({ before: linesOf(f.before), after: linesOf(f.after) }), () => null)
       .then((t) => setTexts((was) => new Map(was).set(path, t)));
   }, [data.id, view]);
+  const made = useRef(new WeakMap<object, { of: unknown; rows: CodeRow[] | null }>());       // the next file's text is no reason to do these again
   const wholes = useMemo(() => new Map([...texts].map(([path, t]) => {
     const of = changed.get(path);
-    return [path, of && t && wholeFile(of.rows, t.before, t.after)] as const;
+    if (!of || !t) return [path, null] as const;
+    if (made.current.get(t)?.of !== of) made.current.set(t, { of, rows: wholeFile(of.rows, t.before, t.after) });
+    return [path, made.current.get(t)!.rows] as const;
   })), [texts, changed]);
   const whole = useCallback((path: string) => wholes.get(path), [wholes]);
   const index = useMemo(() => withFiles(base, new Map([...wholes].filter(([, rows]) => rows)
@@ -170,7 +173,7 @@ function DraftBox({ box: b }: { box: Box }) {
   const on = useLineName(b.anchor), asks = !!(b.anchor.question || (b.kind === "batch" && b.anchor.text));
   useEffect(() => { if (drafts.from(b.key)) el.current!.scrollIntoView({ block: "nearest" }); }, [drafts, b.key]);        // nothing moves when it is all in sight
   return (
-    <div ref={el} className="gd-box">
+    <div ref={el} className="gd-box" data-box={b.key} data-question={b.anchor.question ? "" : undefined}>
       <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={!!drafts.from(b.key)} />
       {asks && (
         <p className="muted small">Posted as a comment on {b.kind === "line" ? on ?? "its line" : "this batch"}. The author sees it when they open this review.</p>)}
@@ -204,9 +207,10 @@ export function useAsk(ch: ChapterView, text: string, at: { path: string; row: C
   const { view, drafts } = useTalk(), { holder, boxes } = useBoxes(useMemo(() => [`${ch.key}|${cut(text)}`], [ch.key, text]));
   const ask = (start: string) => {
     const from = document.activeElement as HTMLElement | null;
-    if (at) drafts.open("line", { ...rowAnchor(at.path, at.row, view.files), question: cut(text), batch: ch.key }, start, holder, from);
-    else drafts.open("batch", batchAnchor(ch, text), start, holder, from);
-    document.querySelector<HTMLElement>(`[data-asks="${holder}"] textarea`)?.focus({ preventScroll: true });        // one that was open
+    const box = at ? drafts.open("line", { ...rowAnchor(at.path, at.row, view.files), question: cut(text), batch: ch.key }, start, holder, from)
+      : drafts.open("batch", batchAnchor(ch, text), start, holder, from);
+    const open = [...document.querySelectorAll<HTMLElement>(`[data-asks="${holder}"] .gd-box`)].find((el) => el.dataset.box === box.key);
+    open?.querySelector("textarea")?.focus({ preventScroll: true });       // one that was open; a thread above it has a box of its own
   };
   return { ask, holder, boxes };
 }

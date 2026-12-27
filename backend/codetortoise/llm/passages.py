@@ -47,14 +47,16 @@ def _items(block: str) -> list[str]:
 
 def _whole(text: str) -> list[str]:
     """The sentences of a text on one line."""
-    out: list[str] = []
+    out: list[list[str]] = []
+    depth = [0, 0]                                         # brackets the last one leaves open
     for s in sentences(text):
-        open_ = out and any(out[-1].count(a) > out[-1].count(b) for a, b in ("()", "[]"))
-        if open_ or out and (s[0].islower() or _GOES_ON.search(out[-1])):
-            out[-1] += f" {s}"
+        if out and (max(depth) > 0 or s[0].islower() or _GOES_ON.search(out[-1][-1])):
+            out[-1].append(s)
         else:
-            out.append(s)
-    return out
+            out.append([s])
+            depth = [0, 0]
+        depth = [n + s.count(a) - s.count(b) for n, (a, b) in zip(depth, ("()", "[]"), strict=True)]
+    return [" ".join(some) for some in out]
 
 
 def passage(text: str, quote: str) -> str:

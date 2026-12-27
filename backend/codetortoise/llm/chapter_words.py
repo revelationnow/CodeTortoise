@@ -143,10 +143,12 @@ _OUR_LIMIT = re.compile(r"\bthe code(?= this review has read\b)", re.I)
 
 _CODE = re.compile(r"`([^`]*)`")
 _QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')
-_END = re.compile(r"[.?!…]+[\"')\]”’]*(?=\s|$)")
+_END = re.compile(r"(?<![.?!…])[.?!…]+[\"')\]”’]*(?=\s|$)")
 _SHORT = re.compile(r"(?<![\w.])(?:e\.g|i\.e|vs|approx|cf|incl|excl|max|min|resp|ca)$", re.I)
 _AND_SO_ON = re.compile(r"(?<!\w)etc$", re.I)            # "etc. Then it stops" is two sentences
 _NUMBERED = re.compile(r"(?<![\w.])(?:nos?|fig|sec)$", re.I)           # "no. 3", but "The answer is no."
+_WORD = 12                            # longer than any of these
+_ITEM_NO, _NEXT = re.compile(r"\s*\d+\s*"), re.compile(r"\S")
 # where another clause starts, which "except" says nothing of. ", and `main`," goes on with a list
 _CLAUSE = re.compile(r"[;:]|[(—–](?! ?(?:except|apart from|besides|other than|but for)\b)"
                      r"|, (?:and|or|nor|but|so|yet|while|whereas|because|since|although|though)\b"
@@ -181,12 +183,17 @@ def sentences(text: str) -> list[str]:
     """Its sentences, each with its end mark. One inside code or a quotation ends nothing, nor does the period of an
     abbreviation or of a list number, or an ellipsis that the sentence goes on after."""
     out, start, bare = [], 0, mask(text)
+
+    def ends(word: re.Pattern, at: int) -> bool:
+        """Whether it stands before a mark. The text above that isn't read again for each."""
+        return word.search(bare, max(0, at - _WORD), at) is not None
     for m in _END.finditer(bare):
-        rest = bare[m.end():].lstrip()
-        if m.group()[0] == "." and (_SHORT.search(bare[:m.start()]) or text[start:m.start()].strip().isdecimal()
-                                    or _AND_SO_ON.search(bare[:m.start()]) and not rest[:1].isupper()
-                                    or rest[:1].isdecimal() and _NUMBERED.search(bare[:m.start()])) or \
-                ("…" in m.group() or ".." in m.group()) and rest[:1].islower():      # code is blanked to x's
+        n = _NEXT.search(bare, m.end())
+        rest = n.group() if n else ""
+        if m.group()[0] == "." and (ends(_SHORT, m.start()) or _ITEM_NO.fullmatch(text, start, m.start())
+                                    or ends(_AND_SO_ON, m.start()) and not rest.isupper()
+                                    or rest.isdecimal() and ends(_NUMBERED, m.start())) or \
+                ("…" in m.group() or ".." in m.group()) and rest.islower():          # code is blanked to x's
             continue
         out.append(text[start:m.end()].strip())
         start = m.end()

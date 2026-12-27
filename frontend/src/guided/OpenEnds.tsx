@@ -48,7 +48,7 @@ function Titled({ ch, id, title, children }: { ch: ChapterView; id: string; titl
   return <section aria-labelledby={`gd-${id}-${ch.n}`}><h3 id={`gd-${id}-${ch.n}`}>{title}</h3>{children}</section>;
 }
 
-/** The open checks of one kind; those past the first few, which are alike, fold. `titled`: the kind isn't the one above. */
+/** The open checks of one kind; those past the first few fold, and only where they say the same is that "more like this". `titled`: the kind isn't the one above. */
 function Also({ rows: a, n, titled }: { rows: AlsoRows; n: number; titled: boolean }) {
   const list = (rows: AlsoRows["rows"]) => (
     <ul className="gd-rows">
@@ -66,7 +66,7 @@ function Also({ rows: a, n, titled }: { rows: AlsoRows; n: number; titled: boole
         <div className="gd-alike" id={spotId(n, a.at)} tabIndex={-1}><Prose text={a.text} /><Settle checks={a.rows.map((r) => r.check)} what={a.text} all /></div>
       )}
       {a.shown > 0 && list(a.rows.slice(0, a.shown))}
-      {rest.length > 0 && <Fold summary={a.shown ? `${rest.length} more like this` : `Show all ${rest.length}`} has={(s) => rest.some((r) => r.at === s.id)}>{list(rest)}</Fold>}
+      {rest.length > 0 && <Fold summary={!a.shown ? `Show all ${rest.length}` : a.text ? `${rest.length} more like this` : `${rest.length} more places`} has={(s) => rest.some((r) => r.at === s.id)}>{list(rest)}</Fold>}
     </>
   );
 }

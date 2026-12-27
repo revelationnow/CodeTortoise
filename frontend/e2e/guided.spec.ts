@@ -1696,3 +1696,80 @@ test("without the file's text all changes are the changed lines, each stretch wi
   await all.getByRole("button", { name: "Side by side" }).click();
   await expect(all.locator(".gd-two")).toHaveCount(9);
 });
+
+test("what another batch removed stands in a batch's diff as another batch's, in both layouts", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => {                              // the old loop of uart.c goes to batch 4
+    const [one, , , four] = v.chapters, f = one.changes.find((x: any) => x.path === "driver/uart.c"), [first] = f.hunks;
+    const theirs = first.rows.filter((r: any) => r.mark === "del");
+    f.hunks[0] = { ...first, rows: first.rows.filter((r: any) => r.mark !== "del") };
+    four.changes.push({ path: f.path, hunks: [{ ...first, rows: theirs }], also: [1] });
+  });
+  await page.goto(base);
+  const one = chapter(page, 1), all = one.locator(".gd-changes"), gone = all.locator('.gd-line[data-key="driver/uart.c|old|14"]');
+  await fold(one, "All changes in this batch").click();
+  await expect(gone).toHaveClass(/ o/);
+  await expect(gone).toContainText("for (i = 0; i < len; i++)");
+  await expect(gone.locator(".no")).toHaveText("14");
+  await expect(gone.locator(".sg")).toHaveText("~−");
+  await expect(gone.locator(".vh")).toHaveText("changed in another batch, removed:");
+  await expect(all.locator(".gd-line.d")).toHaveCount(0);
+  await gone.click();
+  await send(all, "Why did this go?");
+  const said = await (await page.request.get(api(base, "/comments"))).json();
+  expect(said.at(-1).anchor).toMatchObject({ cl: 101, side: "old", line: 14 });
+  await all.getByRole("button", { name: "Side by side" }).click();
+  const pair = all.locator(".gd-two", { has: page.locator('[data-key="driver/uart.c|old|14"]') });
+  await expect(pair.locator(":scope > :first-child")).toHaveAttribute("data-key", "driver/uart.c|old|14");
+  await expect(pair.locator(":scope > :last-child")).toHaveClass(/ a/);
+  await expect(gone.locator(".sg")).toHaveText("~");         // on the left, where all is as it was before
+});
+
+test("a second question about the same words goes in its own box, not in a reply", async ({ page }) => {
+  await page.goto(await readReview(page));
+  const q = page.locator("#batch-1-question-1"), box = q.getByPlaceholder("Leave a comment…");
+  await q.getByRole("button", { name: "Ask the author" }).click();
+  await q.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(q.locator(".thread")).toBeVisible();
+  await q.getByRole("button", { name: "Ask the author" }).click();
+  await expect(box).toBeFocused();
+  await q.getByRole("button", { name: "Raise a problem" }).click();
+  await expect(box).toBeFocused();
+  await page.keyboard.type("this is one");
+  await expect(box).toHaveValue(/this is one$/);
+  await expect(q.getByPlaceholder("Reply…")).toHaveValue("");
+});
+
+test("more of a long file goes on at its next line, past a fold", async ({ page }) => {
+  const base = await readReview(page), after = Array.from({ length: 1200 }, (_, i) => `int v${i + 1};`), mine = (n: number) => n <= 397 || n === 1000;
+  const add = (n: number) => ({ old: null, new: n, text: after[n - 1], mark: "add", cl: 101, marks: [] });
+  await readWith(page, (v) => {
+    const f = v.chapters[0].changes.find((x: any) => x.path === "driver/uart.c"), [h] = f.hunks;
+    f.hunks = [{ ...h, rows: Array.from({ length: 397 }, (_, i) => add(i + 1)) }, { ...h, rows: [add(1000)] }];
+    v.chapters[0].changes = [f];
+  });
+  await page.route(/\/file\?/, async (r) => {
+    const res = await r.fetch(), text = (lines: string[]) => lines.join("\n") + "\n";
+    await r.fulfill({ response: res, json: { ...(await res.json()), before: text(after.filter((_, i) => !mine(i + 1))), after: text(after) } });
+  });
+  await page.goto(base);
+  const one = chapter(page, 1), all = one.locator(".gd-changes");
+  await fold(one, "All changes in this batch").click();
+  await all.locator(".gd-file > summary").click();
+  const more = all.getByRole("button", { name: /^Show \d+ more of/ });
+  await expect(all.locator('[data-line="driver/uart.c|new|400"]')).toBeVisible();
+  await more.press("Enter");
+  await expect(all.locator('[data-line="driver/uart.c|new|997"]')).toBeFocused();
+});
+
+test("checks that aren't alike are not said to be", async ({ page }) => {
+  const base = await readReview(page);
+  await readWith(page, (v) => {
+    const row = (i: number) => ({ at: `also-${20 + i}`, check: `k${i}`, text: `\`f${i}\` does its own thing`, path: "z.c", line: i + 1 });
+    v.chapters[1].also = [{ label: "To check", rows: Array.from({ length: 12 }, (_, i) => row(i)), shown: 8, at: "", text: "" }];
+  });
+  await page.goto(base);
+  await fold(chapter(page, 2), "4 more places").click();
+  await expect(chapter(page, 2).getByText("does its own thing")).toHaveCount(12);
+  await expect(chapter(page, 2).getByText("more like this")).toHaveCount(0);
+});

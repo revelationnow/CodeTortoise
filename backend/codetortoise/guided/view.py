@@ -75,7 +75,8 @@ OPEN = 3                              # places shown at once when a model connec
 NAMED = 3                             # effects named for one place
 COLORS = 4                            # that tell the numbers of effects apart
 ASKS = 3                              # questions for the creator in one chapter
-ALIKE = 3                             # checks of one kind shown before the rest fold
+ALIKE = 3                             # checks that say the same shown before the rest fold
+UNLIKE = 8                            # and of those that say different things
 TOLD = 3                              # functions without a test named before the rest fold
 INLINE = 90                           # characters of an expression named in a sentence
 WHOLE = 200                           # a sentence of an author under this is quoted whole
@@ -742,7 +743,7 @@ class _Chapter:
 
     def also(self) -> list[AlsoRows]:
         """The checks by kind. Many that say the same are one line; one of their kind that says something else stands before
-        them, by itself. The report has them by kind alone."""
+        them, by itself, in sight unless there are many of those. The report has them by kind alone."""
         by: dict[str, list[Also]] = defaultdict(list)
         for a in self.ch.also:
             by[a.label or KIND_LABEL.get(a.kind, "To check")].append(a)
@@ -754,14 +755,17 @@ class _Chapter:
                     sorts[sort].append(a)
             lines = [mine for mine in sorts.values() if len(mine) > ALIKE + 1]
             told = {id(a) for mine in lines for a in mine}
-            for mine in ([a for a in some if id(a) not in told], *lines):
+            # those of a sort of their own before those that say the same as another
+            few = sorted((a for a in some if id(a) not in told), key=lambda a: len(sorts.get(_sort(a), "1")))
+            for mine in (some if self.report else few, *lines):
                 if not mine:
                     continue
                 rows = [CheckRow(at=f"also-{n + k}", check=a.check, text=_row(a), path=a.path, line=a.line)
                         for k, a in enumerate(mine, 1)]
                 n += len(rows)
                 text = _alike(mine) if id(mine[0]) in told else ""
-                shown = ALIKE if len(rows) > ALIKE + 1 else len(rows)
+                most = ALIKE if text or self.report else UNLIKE
+                shown = most if len(rows) > most + 1 else len(rows)
                 if text and all(r.text.endswith(ANOTHERS) for r in rows):
                     shown = 0                              # three guesses say no more than their line does
                 at = f"also-group-{len(out) + 1}" if text else ""

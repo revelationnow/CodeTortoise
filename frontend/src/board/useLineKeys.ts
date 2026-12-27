@@ -20,7 +20,7 @@ export function useLineKeys(on: boolean, onOpen: (key: string) => void, onClose:
     if (opening.current === null) return;
     const thread = [...box.current!.querySelectorAll<HTMLElement>("[data-thread]")].find((el) => el.dataset.thread === opening.current);
     opening.current = null;
-    thread?.querySelector<HTMLElement>(".comments > .composer textarea")?.focus();
+    thread?.querySelector<HTMLElement>(":not([data-question]) > .comments > .composer textarea")?.focus();        // not one that asks a question
   });
 
   const onFocus = (e: FocusEvent) => {

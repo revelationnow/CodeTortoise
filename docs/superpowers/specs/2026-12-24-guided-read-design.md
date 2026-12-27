@@ -122,7 +122,9 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
    A high or medium finding that no model has judged appears here as "Not judged", instead of hidden as Confirm.
    When no chapter holds it, it is listed at the end of the page. "No test" and "ask the author" checks go under item 7.
    Rows alike stand under one line that says what they have in common and settles them all with one press, saying how many
-   (R35). Only rows with the same handling share a line: one that says something else stands before it, by itself. A line for
+   (R35). Only rows with the same handling share a line: one that says something else stands before it, by itself, and
+   only rows that say the same are "more like this". Of more than nine that say different things eight are in sight, and a fold
+   says "5 more places". A line for
    more than two functions names two and says how many more there are. The analysis knows that a place reads a field the change now writes, not that it is the same object's; the rows
    and their line say only that, and all of them are behind the line's fold.
 6. **To settle.** At most three questions, each with Looks right, Ask the author, and Raise a problem.
@@ -134,7 +136,8 @@ and analysis, so it opens sooner and can't be marked "degraded" for a stage nobo
 8. **All changes in this batch**: its full diffs, folded, with line comments as in §4 (R41). Three unchanged lines stand around
    every change; the others fold and open like on the Changes page, as far as the file's text can be had. Above a stretch
    stand the functions it changes, where they are known, and its changelist, where that isn't the one of the stretch above. Lines
-   that another batch adds keep their mark. Stacked or Side by side is one choice with the Changes page's. Only what is opened is
+   that another batch adds or removes stand there too, marked as changed in another batch: a removed one with its old number, and
+   side by side on the left. They aren't counted in this batch's lines. Stacked or Side by side is one choice with the Changes page's. Only what is opened is
    fetched and drawn, a few hundred lines at a time.
 9. **Mark as read**, private to the reader, which moves to the next batch they haven't read, and after the last one to the
    end of the page. It lasts over a re-run while the batch says and changes the same. **Comment on this batch** is beside it.

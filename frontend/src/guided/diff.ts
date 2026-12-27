@@ -33,11 +33,12 @@ export function wholeFile(changed: CodeRow[], before: string[], after: string[])
   return out;
 }
 
-/** The file as one batch has it: what others add keeps its mark, and what they remove isn't there any more. */
+/** The file as one batch has it: what others add or remove is marked as theirs. A removed line has no `new`. */
 export function asBatch(whole: CodeRow[], own: ReadonlySet<CodeRow>): CodeRow[] {
-  return whole.filter((r) => r.mark !== "del" || own.has(r)).map((r) => (r.mark && !own.has(r) ? { ...r, mark: "other" as const } : r));
+  return whole.map((r) => (r.mark && !own.has(r) ? { ...r, mark: "other" as const } : r));
 }
 
+/** Whether this batch changes the line. */
 export const isOwn = (r: CodeRow): boolean => r.mark === "add" || r.mark === "del";
 
 /** The stretches shown: the batch's changes and `keep` with three lines around them, and what was opened. */
@@ -47,30 +48,58 @@ export const stretches = (rows: CodeRow[], shown: Range[], keep: Set<number>): R
 /** What stands above a row: the functions of a stretch, and the changelist where it is another than the one above. */
 export interface Head { fns: string[]; cl: number | null | undefined }
 
-/** The function a changed line is in, the innermost; "": not known, or in none. */
-function fnOf(rows: CodeRow[], i: number, fns: FnAt[]): string {
-  const r = rows[i];
-  let k = i;
-  while (r.mark === "del" && k < rows.length && rows[k].new === null) k++;       // a removed line is where the next one stands now
-  const now = r.new ?? rows[k]?.new ?? null;
-  const has = (f: FnAt) => (f.side === "before" ? r.mark === "del" && f.first <= r.old! && r.old! <= f.last
-    : now !== null && (r.mark === "del" ? f.first < now : f.first <= now) && now <= f.last);
-  return fns.filter(has).sort((a, b) => a.last - a.first - (b.last - b.first))[0]?.name ?? "";
+/** The innermost function each changed line is in, "" where none is known: worked out once for a file, in one pass over its lines and one
+ * over its functions, since a file may have 100,000 of the ones and thousands of the others. */
+export function fnsOf(rows: CodeRow[], fns: FnAt[]): (i: number) => string {
+  if (!fns.length) return () => "";
+  const now = new Int32Array(rows.length);                 // a removed line is where the next one stands now; 0: nothing comes after it
+  let old = 0, last = 0;
+  for (let i = rows.length - 1, next = 0; i >= 0; i--) {
+    now[i] = next = rows[i].new ?? next;
+    old = Math.max(old, rows[i].old ?? 0);
+    last = Math.max(last, now[i]);
+  }
+  const size = (k: number) => fns[k].last - fns[k].first;
+  const outerFirst = fns.map((_, k) => k).sort((a, b) => size(b) - size(a) || b - a);
+  const lines = (side: FnAt["side"], n: number, past: number) => {        // for each line the function round it, one that starts `past` lines above
+    const at = new Int32Array(n + 1).fill(-1);
+    for (const k of outerFirst) if (fns[k].side === side) at.fill(k, Math.max(0, fns[k].first + past), Math.max(0, fns[k].last + 1));
+    return at;
+  };
+  const before = lines("before", old, 0), after = lines("after", last, 0), inside = lines("after", last, 1);
+  return (i) => {
+    const r = rows[i], here = now[i] ? (r.mark === "del" ? inside : after)[now[i]] : -1, was = r.mark === "del" ? before[r.old!] : -1;
+    const k = here < 0 || was < 0 ? Math.max(here, was) : size(was) - size(here) || was - here;
+    return here >= 0 && was >= 0 ? fns[k < 0 ? was : here].name : fns[k]?.name ?? "";
+  };
 }
 
-/** `named`: the changelist is named at every stretch, as where the lines between them aren't known. */
-export function headsOf(rows: CodeRow[], runs: Run[], fns: FnAt[], named = false): Map<number, Head> {
+/** The heads of the first `upTo` rows that are shown: those that are drawn. `nameAt`: `fnsOf`; `named`: the changelist is named at every
+ * stretch, as where the lines between them aren't known. */
+export function headsOf(rows: CodeRow[], runs: Run[], nameAt: (i: number) => string, named = false, upTo = Infinity): Map<number, Head> {
   const out = new Map<number, Head>();
-  let above: number | null | undefined;
+  let above: number | null | undefined, left = upTo;
   for (const run of runs) {
+    if (left <= 0) break;
     if (run.kind === "gap") continue;
-    const own: number[] = [];
-    for (let i = run.start; i < run.end; i++) if (isOwn(rows[i])) own.push(i);
+    const own: number[] = [], end = Math.min(run.end, run.start + left);
+    left -= end - run.start;
+    for (let i = run.start; i < end; i++) if (isOwn(rows[i])) own.push(i);
     if (!own.length) continue;
-    const names = [...new Set(own.map((i) => fnOf(rows, i, fns)))].filter(Boolean), first = rows[own[0]].cl;
+    const names = [...new Set(own.map(nameAt))].filter(Boolean), first = rows[own[0]].cl;
     if (names.length || named || first !== above) out.set(run.start, { fns: names, cl: named || first !== above ? first : undefined });
     above = first;
     for (const i of own) if (rows[i].cl !== above) { above = rows[i].cl; out.set(i, { fns: [], cl: above }); }
+  }
+  return out;
+}
+
+/** For each fold, by its first row, a name that stays as it opens from either end: the change after it, and how many folds are between. */
+export function gapNames(rows: CodeRow[], runs: Run[]): Map<number, string> {
+  const out = new Map<number, string>();
+  for (let r = runs.length - 1, i = rows.length, next = -1, n = 0; r >= 0; r--) {
+    for (; i > runs[r].end; i--) if (isOwn(rows[i - 1])) { next = i - 1; n = 0; }
+    if (runs[r].kind === "gap") out.set(runs[r].start, `gap${next}:${n++}`);
   }
   return out;
 }
@@ -81,8 +110,8 @@ export function pairs(rows: CodeRow[], first: number, last: number): [number | n
   for (let i = first; i < last;) {
     if (!rows[i].mark) { out.push([i, i]); i++; continue; }
     const l: number[] = [], r: number[] = [];
-    while (i < last && rows[i].mark === "del") l.push(i++);
-    while (i < last && rows[i].mark && rows[i].mark !== "del") r.push(i++);
+    while (i < last && rows[i].mark && rows[i].new === null) l.push(i++);
+    while (i < last && rows[i].mark && rows[i].new !== null) r.push(i++);
     for (let k = 0; k < Math.max(l.length, r.length); k++) out.push([l[k] ?? null, r[k] ?? null]);
   }
   return out;

@@ -87,6 +87,17 @@ def test_a_row_with_another_handling_is_no_part_of_the_line_and_is_seen():
     assert odd not in [r.text for r in alike.rows] and len({r.at for g in groups for r in g.rows}) == 6
 
 
+def test_few_rows_that_are_not_alike_all_stand_in_sight_the_odd_one_first():
+    odd = "`boot` compares the result of `send` only with `0`; it can now return `-2`"
+    some = [f"`f{i}` ignores the result of `log`, which can now return `-1`" for i in range(4)]
+    [group], listed = _also(*some, odd)
+    assert ([r.text for r in group.rows], group.shown, group.text) == ([odd, *some], 5, "") and len(listed) == 5
+    [group], _ = _also(*(f"`f{i}` compares the result of `send` only with `{i}`; it can now return `-2`" for i in range(6)))
+    assert group.shown == 6
+    [group], _ = _also(*(f"`f{i}` compares the result of `send` only with `{i % 10}`; it can now return `-2`" for i in range(12)))
+    assert group.shown == 8 and [r.text[2] for r in group.rows[:8]] == list("23456789") and group.text == ""
+
+
 def test_a_line_for_many_functions_names_two_and_counts_the_rest():
     _, listed = _also(*(f"`f{i}` calls `g{i}` and was not updated for its new signature" for i in range(6)), kind="caller")
     assert listed == ["6 places call `g0`, `g1` and 4 more functions and weren't updated for their new signatures."]
@@ -136,10 +147,11 @@ def test_a_claim_is_quoted_with_its_whole_sentence_unless_that_is_long():
     assert _claimed("nobody wrote this", "x: y")[0] == "nobody wrote this"
 
 
-def test_a_row_of_dots_in_a_description_holds_nothing_up():
+@pytest.mark.parametrize("some", [". ", "e.g. ", "so. ", "(a. ", "J. ", "1. ", ".", "`a. ", "” a. "])
+def test_an_odd_description_holds_nothing_up(some):
     start = time.monotonic()
-    said, *_ = _claimed("the limit applies", "x: y\n\n" + "so " + ". " * 1500 + "and the limit applies")
-    assert said.endswith("the limit applies") and time.monotonic() - start < 2
+    said, *_ = _claimed("the limit applies", "x: y\n\n" + "so " + some * 6400 + "and the limit applies")
+    assert said.endswith("the limit applies") and time.monotonic() - start < 1            # was 2 to 17 s
 
 
 def test_the_places_left_say_how_they_are_unlike_those_above():

@@ -165,7 +165,7 @@ class AlsoRows(BaseModel):
     rows: list[CheckRow]
     shown: int                        # how many are seen at once; 0: the line below stands for all of them
     at: str = ""                      # what an address calls the line below: "also-group-1"
-    text: str = ""                    # what they all say, in one line (R35); "": few, or not alike
+    text: str = ""                    # what they all say, in one line (R35); "": few, or not alike, which no fold says they are
 
 
 class About(BaseModel):
