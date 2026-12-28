@@ -11,6 +11,8 @@ import type { LineAt, Slide } from "./types";
 import { usePlay } from "./usePlay";
 
 const NO_LINES: LineAt[] = [];
+/** The callers come this soon, or late: until then nobody sees the code, which would jump once it is known whether there is a call path. */
+const SOON = 250;
 type Part = "left" | "film" | "code";
 
 /** One batch at one of its topics: what is told, the picture of it, and the code, all on one screen. `keys`: gets the keys that are the slide's
@@ -26,15 +28,15 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
 
   const runs = useMemo(() => (view ? linesOf(view, side) : []), [view, side]);
   const known = useMemo(() => !!view && anyPath(view, side, callers), [view, side, callers]), waits = callers === undefined, topicKey = `${s.key} ${side}`;
-  const [late, setLate] = useState("");                    // the topic that was read while its callers were on their way: what stands there keeps its height
+  const [late, setLate] = useState("");                    // the topic that is shown while its callers are on their way: what stands there keeps its height
   useEffect(() => {
     if (!waits) return;
-    const t = setTimeout(() => setLate(topicKey), 500);
+    const t = setTimeout(() => setLate(topicKey), SOON);
     return () => clearTimeout(t);
   }, [waits, topicKey]);
   const paths = known || waits || late === topicKey, run = view && act && shown && linesAt(view, side, shown.told, shown.t);
   const next: Now | null = view && act && shown && run ? {
-    lines: run.lines, ran: run.ran, reach: reachAt(view, side, shown.told, shown.t, callers), paths,
+    key: JSON.stringify([s.key, side, shown.step, run.lines, run.ran]), lines: run.lines, ran: run.ran, reach: reachAt(view, side, shown.told, shown.t, callers), paths,
     values: valuesAt(act, shown.step, shown.told, shown.t).filter((v) => v.was !== null).map((v) => ({ name: v.name, was: v.was!, value: v.value })) } : null;
   const same = useRef<{ key: string; now: Now | null }>({ key: "", now: null }), key = JSON.stringify([s.key, side, shown?.step, next]);
   if (same.current.key !== key) same.current = { key, now: next };                     // the code is drawn again when something else runs, not at every frame
@@ -51,7 +53,7 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
   const parts: [Part, string][] = [["left", "Explanation"], ...(act ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]];
   return (
     <div tabIndex={-1} onFocusCapture={(e) => { if (e.target instanceof HTMLTextAreaElement && play.playing) send({ do: "pause" }); }}
-      className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}`}>
+      className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}${act && waits && late !== topicKey ? " soon" : ""}`}>
       <div className="sl-parts" role="group" aria-label="What the slide shows">
         {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}</button>)}
       </div>

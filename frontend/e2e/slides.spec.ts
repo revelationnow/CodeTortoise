@@ -1106,3 +1106,108 @@ test("writing pauses the animation, and the code stays where it is", async ({ pa
   await page.waitForTimeout(500);
   expect(await code(page).evaluate((e) => e.scrollTop)).toBe(top);
 });
+
+test("Who calls it? asked while the callers are looked for is answered when they come", async ({ page }) => {
+  let go = () => {};
+  const wait = new Promise<void>((done) => { go = done; });
+  await page.route("**/api/reviews/*/callers", async (route) => { await wait; await route.fallback(); });
+  await slides(page, bare);
+  await page.goto(`${await review(page)}/b/1`);
+  await moment(page, 2).click();
+  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  const who = page.locator(".sl-who");
+  await expect(who).toContainText("Looking for the callers…");
+  go();
+  await expect(who).toContainText("2 functions outside tests are known to call uart_send().");
+  await moment(page, 3).click();
+  await expect(who).toHaveCount(0);
+});
+
+test("callers of older code never stand beside a new explanation", async ({ page }) => {
+  let asked = 0, edit = (_: SlidesView) => {}, answer = 200;
+  await slides(page, (v) => { bare(v); edit(v); });
+  await page.route("**/api/reviews/*/callers", async (route) => { asked++; if (answer !== 200) await route.fulfill({ status: answer, json: { detail: "no" } }); else await route.fallback(); });
+  await page.goto(`${await review(page)}/b/1`);
+  await moment(page, 2).click();
+  await expect(stack(page)).toContainText("2 known callers.");
+  answer = 500;
+  edit = (v) => { v.batches[0].issue!.title = "Told in other words"; v.batches[1].files[0].hunks[0].rows[0].text += " /* edited */"; };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("button", { name: "Show it" }).click();
+  await tabs(page).getByRole("link", { name: SHORTS[0] }).click();
+  await expect(topic(page)).toHaveText("Told in other words");
+  await expect.poll(() => asked).toBe(2);
+  await moment(page, 2).click();
+  await expect(stack(page)).not.toContainText("known callers.");
+});
+
+test("a topic without a known path never moves the code while its callers are found", async ({ page }) => {
+  await page.addInitScript(() => {
+    const highs: number[] = ((window as any).highs = []);
+    const look = () => { const e = document.querySelector<HTMLElement>(".sl-stack"); if (e && getComputedStyle(e).visibility === "visible") { const h = Math.round(e.getBoundingClientRect().height); if (highs.at(-1) !== h) highs.push(h); } requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  });
+  await page.route("**/api/reviews/*/callers", async (route) => { await new Promise((done) => setTimeout(done, 80)); await route.fallback(); });
+  await slides(page, (v) => { bare(v); v.batches[0].scene!.scene.now.steps.pop(); });
+  await page.goto(`${await review(page)}/b/1`);
+  await moment(page, 2).click();
+  await expect(stack(page)).toContainText("2 known callers.");
+  expect(await page.evaluate(() => (window as any).highs)).toHaveLength(1);
+});
+
+test("a very long name in the one row leaves room for what is known of its callers", async ({ page }) => {
+  const name = "service_layer_forward_message_with_retry_and_backoff_until_the_device_has_answered";
+  await known(page, (f) => Object.assign(f, { name, callers: [], more: 0, way: [], others: false, goes_on: false }));
+  await slides(page, bare);
+  const base = await review(page);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.goto(`${base}/b/1`);
+    if (size.width < 821) await page.getByRole("button", { name: "Animation", exact: true }).click();
+    await moment(page, 2).click();
+    if (size.width < 821) await page.getByRole("button", { name: "Code", exact: true }).click();
+    const box = (await stack(page).boundingBox())!, says = await stack(page).locator("p").evaluate((p) => {
+      const all = document.createTreeWalker(p, NodeFilter.SHOW_TEXT), r = document.createRange();
+      for (let t = all.nextNode(); t; t = all.nextNode()) if (/No known caller/.test(t.textContent!)) r.selectNodeContents(t);
+      const { x, y, width, height } = r.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    expect(says.x + says.width <= box.x + box.width && says.y >= box.y && says.y + says.height <= box.y + box.height, `${size.width}`).toBe(true);
+    await expect(stack(page).locator("b")).toHaveAttribute("title", `${name}()`);
+    expect(await fits(page)).toEqual([]);
+  }
+});
+
+test("a path that is higher than its place says how many calls are above, and shows them", async ({ page }) => {
+  await slides(page, (v) => { v.batches[0].scene = longest(); });
+  const base = await review(page);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.goto(`${base}/b/1#solution`);
+    if (size.width < 821) await page.getByRole("button", { name: "Animation", exact: true }).click();
+    await moment(page, 2).click();
+    if (size.width < 821) await page.getByRole("button", { name: "Code", exact: true }).click();
+    const up = stack(page).getByRole("button", { name: /^\d more above$/ }), frames = stack(page).locator(".sl-frame");
+    await expect(frames).toHaveCount(10);
+    const n = await stack(page).evaluate((el) => { const top = el.getBoundingClientRect().top; return [...el.querySelectorAll(".sl-frame")].filter((f) => f.getBoundingClientRect().top < top - 1).length; });
+    expect(n).toBeGreaterThan(0);
+    await expect(up).toHaveText(`${n} more above`);
+    await up.click();
+    await expect(frames.first()).toBeInViewport({ ratio: 0.9 });
+    await expect(up).toHaveCount(0);
+  }
+});
+
+test("a way that was followed no further doesn't say that it forks", async ({ page }) => {
+  const way = Array.from({ length: 6 }, (_, i) => ({ name: `f${i}`, path: "app/main.c", line: 11, lines: 1 }));
+  await known(page, (f) => Object.assign(f, { way, goes_on: true, cut: f.side === "before", callers: way.slice(-1), more: 0 }));
+  await slides(page, bare);
+  await page.goto(`${await review(page)}/b/1`);
+  await moment(page, 2).click();
+  const dots = stack(page).getByRole("listitem").first();
+  await expect(dots).toHaveText("…");
+  await expect(dots).toHaveAttribute("title", "Another call leads here. Only the last 6 are shown.");
+  await next(page).click();
+  await moment(page, 2).click();
+  await expect(dots).toHaveAttribute("title", "No single way is known from here up");
+});

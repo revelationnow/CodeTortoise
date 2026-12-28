@@ -57,12 +57,13 @@ class Called(BaseModel):
     last: int
     entry: Literal["", "main", "name"]
     # "main": the program starts there; "name": its name is one of what is called from outside the code (`entrypoint_patterns`), as
-    # a callback or an interrupt handler is
+    # a callback or an interrupt handler is. A method called `main` is neither
     callers: list[Caller]             # the functions outside tests known to call it
     more: int                         # known callers beyond these
     others: bool                      # something says that there may be others
     way: list[Caller]                 # how it is reached, the outermost first, as long as one call alone is known; without itself
     goes_on: bool                     # of the way: its first function may be called by others, or by more than one
+    cut: bool = False                 # it goes on only since it is followed no further: one call alone leads to its first function
 
 
 class Callers(BaseModel):
@@ -131,7 +132,8 @@ def _called(calls: _Calls, at: At, taken: set[str], whole: bool) -> Called:
         return not whole or calls.unsettled(of) or calls.fns[of].name in taken
 
     def entry(of: At) -> Literal["", "main", "name"]:
-        return "main" if calls.fns[of].qualname == "main" else "name" if calls.is_entry(of) else ""
+        f = calls.fns[of]
+        return "main" if f.qualname == "main" else "name" if f.name != "main" and calls.is_entry(of) else ""
 
     def caller(of: At, by: At, line: int) -> Caller:
         return Caller(name=calls.fns[by].qualname, path=rel_path(calls.x, by[0]), line=line, lines=calls.lines(of, by))
@@ -143,10 +145,12 @@ def _called(calls: _Calls, at: At, taken: set[str], whole: bool) -> Called:
         way.insert(0, caller(top, *by[0]))
         top = by[0][0]
         seen.add(top)
+    beyond = calls.callers(top)
     return Called(name=f.qualname, path=rel_path(calls.x, at[0]), side=calls.side, first=at[1], last=f.end_line, entry=entry(at),
                   callers=[caller(at, *c) for c in known[:NAMED]], more=max(0, len(known) - NAMED),
                   others=entry(at) != "main" and (entry(at) == "name" or others(at)), way=way,
-                  goes_on=entry(top) != "main" and (entry(top) == "name" or others(top) or bool(calls.callers(top))))
+                  goes_on=entry(top) != "main" and (entry(top) == "name" or others(top) or bool(beyond)),
+                  cut=len(way) == UP and entry(top) == "" and not others(top) and len(beyond) == 1)
 
 
 _ASIDE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)

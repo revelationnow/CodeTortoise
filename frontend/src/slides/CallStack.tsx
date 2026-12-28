@@ -25,12 +25,13 @@ export default function CallStack({ reach: r, line, before, asked, onWho, ...pla
   const who = r && (r.called || loading) && SOURCES.test(r.at.path) ? <button type="button" className="link sl-whob" aria-expanded={asked} onClick={onWho}>Who calls it?</button> : null;
   if (line) return <OneLine r={r} who={who} loading={loading} {...places} />;
   return (
-    <Split at={r}>{(ref, high) => (
-      <section className={`sl-stack${!r || r.when === "now" ? "" : " dim"}`} ref={ref} aria-label="Call stack" style={high === null ? undefined : { height: high }}>
+    <Split at={r}>{(ref, high, up) => (
+      <section className={`sl-stack${!r || r.when === "now" ? "" : " dim"}`} ref={ref} tabIndex={-1} aria-label="Call stack" style={high === null ? undefined : { height: high }}>
         <div>
           <h3>Call stack</h3>
           <small title={r?.found ? FOUND : undefined}>{r?.when === "last" ? "last ran" : r?.when === "first" ? "comes next" : r?.found ? "found in the code" : before ? "old code" : "new code"}</small>
           {who}
+          {up}
         </div>
         {r ? <Path r={r} onWho={onWho} loading={loading} {...places} /> : <p>No line runs yet.</p>}
       </section>)}
@@ -47,7 +48,7 @@ function Path({ r, onWho, loading, ...places }: { r: Reach; onWho: () => void; l
     <ol>
       {asks && <li>{f && known(f) ? <button type="button" className="sl-frame out sl-unknown" onClick={onWho}><b>{callersOf(f)}</b></button>
         : <span className="sl-frame out sl-unknown"><b>{loading ? "looking for callers" : callersOf(f)}</b></span>}</li>}
-      {more && <li title={r.found ? "More than one function may call it, or nobody knows who does" : "The search for callers stopped here"}>…</li>}
+      {more && <li title={!r.found ? "The search for callers stopped here" : f!.cut ? `Another call leads here. Only the last ${f!.way.length} are shown.` : "No single way is known from here up"}>…</li>}
       {frames.map((x, i) => {
         const last = i === frames.length - 1;
         return (
@@ -71,15 +72,17 @@ function OneLine({ r, who, loading, canShow, onPick }: { r: Reach | null; who: R
     <section className="sl-stack line" aria-label="Call stack">
       <div><h3>Call stack</h3>{who}</div>
       {!r ? <p>No line runs yet.</p> : (
-        <p>{r.when === "last" && "Last ran: "}{f && <>In <b>{spell(f.name)}()</b> </>}
+        <p>{(r.when === "last" || f) && <span>{r.when === "last" && "Last ran: "}{f && <>In <b title={`${f.name}()`}>{spell(f.name)}()</b> </>}</span>}<span>
           {canShow(r.at) ? <button type="button" className="link" title={`${r.at.path}, line ${r.at.line}`} onClick={() => onPick(r.at)}>{words}</button> : <span title={r.at.path}>{words}</span>}
-          {!SOURCES.test(r.at.path) ? ", not C or C++ code." : nowhere ? ", in a header. No function here." : f?.entry === "main" ? ". The program starts here." : loading ? "." : `. ${sentence(callersOf(f))}.`}</p>)}
+          {!SOURCES.test(r.at.path) ? ", not C or C++ code." : nowhere ? ", in a header. No function here." : f?.entry === "main" ? ". The program starts here." : loading ? "." : `. ${sentence(callersOf(f))}.`}</span></p>)}
     </section>
   );
 }
 
-/** What stands under the code, as high as the reader made it, as far as the code keeps the lines it needs (slides.css). `at`: what it shows. */
-function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<HTMLElement | null>, high: number | null) => ReactNode }) {
+/** What stands under the code, as high as the reader made it, as far as the code keeps the lines it needs (slides.css). `at`: what it shows.
+ * `up` says how many calls are above what is in sight, and leads there. */
+function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<HTMLElement | null>, high: number | null, up: ReactNode) => ReactNode }) {
+  const [above, setAbove] = useState(0);
   const [high, setHigh] = useState<number | null>(() => { const v = load<unknown>(keys.stackH, null); return typeof v === "number" && v >= LOW && v < HIGHEST ? v : null; });
   const box = useRef<HTMLElement>(null), bar = useRef<HTMLDivElement>(null);
   const now = () => box.current!.offsetHeight;
@@ -93,15 +96,21 @@ function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<
     bar.current!.setAttribute("aria-valuenow", String(now()));
   });
   useLayoutEffect(() => {                                  // where it is now is in sight, its callers above it; so too when it gets another size, or is shown
-    const el = box.current!, look = () => {
+    const el = box.current!, tell = () => {
+      const top = el.getBoundingClientRect().top - 1;
+      setAbove([...el.querySelectorAll(".sl-frame")].filter((f) => f.getBoundingClientRect().top < top).length);
+    }, look = () => {
       const here = [...el.querySelectorAll(".sl-frame")].at(-1);
       el.scrollTop = here ? el.scrollTop + here.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom + 7 : 0;
+      tell();
     };
     look();
     const seen = new ResizeObserver(look);
     seen.observe(el);
-    return () => seen.disconnect();
+    el.addEventListener("scroll", tell, { passive: true });
+    return () => { seen.disconnect(); el.removeEventListener("scroll", tell); };
   }, [at]);
+  const up = above > 0 && <button type="button" className="link sl-up" onClick={() => { box.current!.scrollTop = 0; box.current!.focus({ preventScroll: true }); }}>{above} more above</button>;
   const drag = (e: PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const el = e.currentTarget, y = e.clientY, was = now();
@@ -126,7 +135,7 @@ function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<
     <>
       <div className="sl-split" ref={bar} role="separator" aria-orientation="horizontal" aria-label="Height of the call stack" aria-valuemin={LOW} tabIndex={0}
            title="Drag to resize" onPointerDown={drag} onKeyDown={press} />
-      {children(box, high)}
+      {children(box, high, up)}
     </>
   );
 }

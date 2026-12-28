@@ -87,6 +87,14 @@ def test_a_callback_or_an_interrupt_handler_is_no_start_of_the_program(tmp_path)
     assert (tick.entry, tick.callers, tick.others, tick.goes_on) == ("name", [], True, True)
 
 
+@pytest.mark.parametrize("last, cut", [("f8", True), ("g", False)])
+def test_a_way_says_when_it_was_followed_no_further(tmp_path, last, cut):
+    calls = [("f1", "send"), *((f"f{i}", f"f{i - 1}") for i in range(2, 8)), (last, "f7" if cut else "f6")]
+    code = "".join(f"int {a}(int n)\n{{\n    return {b}(n);\n}}\n" for a, b in calls)
+    f = of_send(ws(tmp_path, {**SEND, "a.c": USE + code}, EDIT))
+    assert ([c.name for c in f.way], f.goes_on, f.cut) == (["f6", "f5", "f4", "f3", "f2", "f1"], True, cut)
+
+
 def test_a_way_that_begins_in_main_is_whole_behind_a_callback(tmp_path):
     base = {**SEND, "a.c": USE + "void done_callback(void)\n{\n    send(1);\n}\nint main(void)\n{\n    done_callback();\n}\n"}
     f = of_send(ws(tmp_path, base, EDIT))
@@ -96,7 +104,7 @@ def test_a_way_that_begins_in_main_is_whole_behind_a_callback(tmp_path):
 def test_a_method_called_main_is_not_where_the_program_starts(tmp_path):
     base = {"a.cpp": "struct App { int main(); };\nint App::main()\n{\n    return 1;\n}\n"}
     s = ws(tmp_path, base, {"a.cpp": base["a.cpp"].replace("return 1", "return 2")})
-    assert one(callers_of(s.facts, s.src, {"a.cpp": ({4}, {4})}), "App::main").entry == "name"
+    assert one(callers_of(s.facts, s.src, {"a.cpp": ({4}, {4})}), "App::main").entry == ""
 
 
 def test_a_caller_has_the_first_of_its_lines_and_how_many_there_are(tmp_path):

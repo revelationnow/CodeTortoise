@@ -78,7 +78,7 @@ describe("the map", () => {
 });
 
 describe("how a line is reached", () => {
-  const fn = (over: Partial<Called>): Called => ({ name: "send", path: "a.c", side: "after", first: 10, last: 23, entry: "", callers: [], more: 0, others: false, way: [], goes_on: false, ...over });
+  const fn = (over: Partial<Called>): Called => ({ name: "send", path: "a.c", side: "after", first: 10, last: 23, entry: "", callers: [], more: 0, others: false, way: [], goes_on: false, cut: false, ...over });
   const all = (...functions: Called[]) => ({ functions, included: {} });
   const bare: SceneView = { ...view, scene: { ...scene, now: { ...now, steps: now.steps.map((s) => ({ ...s, runs: s.runs?.map(({ stack: _, ...r }) => r) })) } } };
   const reach = (v: SceneView, m: typeof FIRST, known: Callers | null) => { const s = shownAt(v.scene.now, m); return reachAt(v, "now", s.told, s.t, known); };

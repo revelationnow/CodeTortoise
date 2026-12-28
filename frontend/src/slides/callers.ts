@@ -10,7 +10,7 @@ import type { Frame, SlidesView } from "./types";
 export interface Caller extends Frame { lines: number }
 export interface Called {
   name: string; path: string; side: Side; first: number; last: number; entry: "" | "main" | "name"; callers: Caller[]; more: number; others: boolean;
-  way: Caller[]; goes_on: boolean;
+  way: Caller[]; goes_on: boolean; cut: boolean;
 }
 export interface Callers { functions: Called[]; included: Record<string, string> }
 
@@ -25,13 +25,13 @@ export const CallersContext = createContext<Callers | null | undefined>(null);
 export const useCallers = () => useContext(CallersContext);
 /** What a review's slides explain, whoever has marked what of it. */
 const explained = (v: SlidesView) => JSON.stringify([v.headline, v.batches.map(({ reviewed_by: _, points: __, more: ___, scene, ...b }) => [b, scene?.key, scene?.scene])]);
-/** Those of a review, asked for once for each explanation it shows. Until the next ones are there the last ones stay. */
+/** Those of a review, asked for once for each explanation it shows. Another one has other lines, so nothing known of the last stands beside it. */
 export function useLoadCallers(review: number, v: SlidesView): Callers | null | undefined {
-  const [got, set] = useState<{ review: number; all: Callers | null } | null>(null), of = useMemo(() => explained(v), [v]);
+  const [got, set] = useState<{ of: string; all: Callers | null } | null>(null), of = useMemo(() => `${review} ${explained(v)}`, [review, v]);
   useEffect(() => {
     let here = true;
-    api.callers(review).catch(() => null).then((all) => { if (here) set((was) => ({ review, all: all ?? (was?.review === review ? was.all : null) })); });
+    api.callers(review).catch(() => null).then((all) => { if (here) set({ of, all }); });
     return () => { here = false; };
   }, [review, of]);
-  return got?.review === review ? got.all : undefined;
+  return got?.of === of ? got.all : undefined;
 }

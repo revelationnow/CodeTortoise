@@ -23,8 +23,9 @@ const FAR = 1500;
 /** Words that only name the code they stand at, which its header does. */
 const ONLY_NAMES = /^\s*`[^`]*`(\s*,\s*`[^`]*`)*\s*$/;
 
-/** What runs at this moment, and how it was reached. `paths`: whether any line of the topic has a known call path. */
-export interface Now { lines: At[]; reach: Reach | null; paths: boolean; ran: boolean; values: { name: string; was: string; value: string }[] }
+/** What runs at this moment, and how it was reached. `key`: which moment it is, whatever becomes known of it since. `paths`: whether any
+ * line of the topic has a known call path. */
+export interface Now { key: string; lines: At[]; reach: Reach | null; paths: boolean; ran: boolean; values: { name: string; was: string; value: string }[] }
 
 /** The code of a batch, every file in one scroll. It follows the animation: the line that runs is lit and in sight, with what is said of it and
  * what it changes, and under the code stands how it was reached. `now` null: nothing plays here. Until something runs, the first line
@@ -35,14 +36,15 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   const byMode = useRef(false);                            // Side by side opened Full size, which goes with it
   if (!full) byMode.current = false;
   const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set()), [names, setNames] = useState<Record<string, string>>({});
-  const [picked, setPicked] = useState<{ at: At; now: Now | null } | null>(null);          // a call that was clicked, until something else runs
-  const [who, setWho] = useState<{ at: At; now: Now | null } | null>(null);                // a line whose function's callers are told under it, as long
+  const [picked, setPicked] = useState<{ at: At; when: string } | null>(null);              // a call that was clicked, until something else runs
+  const [who, setWho] = useState<{ at: At; when: string } | null>(null);                    // a line whose function's callers are told under it, as long
+  const when = now?.key ?? "", pick = picked?.when === when ? picked.at : null, told = who?.when === when ? who.at : null;
   const box = useRef<HTMLDivElement>(null), shelves = useRef(new Map<string, Shelf>()), pinned = useRef(true);
   const { load, functions, placeOf } = useTalk(), callers = useCallers();
 
   const lit = useMemo(() => now?.lines ?? [], [now]);
-  const marked = useMemo(() => (picked && picked.now === now ? [picked.at] : now?.ran ? [] : lines.slice(0, 1)), [picked, now, lines]);
-  const goes = useMemo(() => (picked && picked.now === now ? [picked.at] : [...lit, ...marked]), [picked, now, lit, marked]);       // what it goes to
+  const marked = useMemo(() => (pick ? [pick] : now?.ran ? [] : lines.slice(0, 1)), [pick, now?.ran, lines]);
+  const goes = useMemo(() => (pick ? [pick] : [...lit, ...marked]), [pick, lit, marked]);       // what it goes to
   const keep = useMemo(() => [...runs, ...lines], [runs, lines]);
   const guests = useMemo(() => guestsOf(s).map((path) => ({ path, rows: sceneRows(s, path) })), [s]);
   useEffect(() => { if (picked) load(picked.at.path); }, [picked, load]);
@@ -93,7 +95,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   }, [where]);
   const letGo = () => { pinned.current = false; };
   const canShow = useCallback((a: At) => s.files.some((f) => f.path === a.path) || shelves.current.get(a.path)?.keyOf(a) != null, [s]);
-  const onPick = useCallback((at: At) => setPicked(now?.lines[0] && sameLine(at, now.lines[0]) ? null : { at, now }), [now]);
+  const onPick = useCallback((at: At) => setPicked(now?.lines[0] && sameLine(at, now.lines[0]) ? null : { at, when }), [now, when]);
   /** The line that stands out in a file, where it is in sight, else the one that is being read. */
   const askAt = useCallback((path: string): string | null => {
     const el = box.current!, { top, bottom } = el.getBoundingClientRect(), key = goes.filter((a) => a.path === path).map((a) => shelves.current.get(path)?.keyOf(a)).find((k) => k != null);
@@ -112,13 +114,13 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   const tip = useCallback(({ path, row }: { path: string; row: CodeRow }): ReactNode => {
     const on = (a: At) => a.path === path && (a.side === "after" ? row.new : row.old) === a.line;
     const shining = lit.some(on), says = lines.filter((l) => l.says && !ONLY_NAMES.test(l.says) && on(l));
-    const asked = who && who.now === now && on(who.at) ? <WhoCalls called={calledAt(callers, who.at)} canShow={canShow} onPick={onPick} onClose={shutWho} /> : null;
+    const asked = told && on(told) ? <WhoCalls called={calledAt(callers, told)} canShow={canShow} onPick={onPick} onClose={shutWho} /> : null;
     if (!shining && !full && !marked.some(on)) return asked;
     const values = shining && now?.lines[0] && on(now.lines[0]) ? now.values : [];
     if (!says.length && !values.length) return asked;
     return <><span className={shining ? "lit" : undefined}>{says.map((l, i) => <Fragmented key={i} text={l.says} />)}
       {values.slice(0, 2).map((v) => <b key={v.name}><Prose text={v.name} />: {v.was && `${v.was} to `}{v.value}</b>)}</span>{asked}</>;
-  }, [lit, marked, lines, now, full, who, callers, canShow, onPick, shutWho]);
+  }, [lit, marked, lines, now, full, told, callers, canShow, onPick, shutWho]);
 
   const files = (path: string) => ({ path, lit, marked, keep, split, shut: shut.has(path), tip, name: names[path] ?? "", register,
     asking: () => askAt(path), onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
@@ -142,11 +144,11 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
           {s.reached.length > 0 && <ReachedCode all={s.reached} />}
         </div>
       </div>
-      {now && <CallStack reach={now.reach} line={!now.paths} before={before} canShow={canShow} onPick={onPick} asked={!!who && who.now === now}
+      {now && <CallStack reach={now.reach} line={!now.paths} before={before} canShow={canShow} onPick={onPick} asked={!!told}
         onWho={() => {
-          const at = now.reach!.at, open = who?.now === now;
-          setWho(open ? null : { at, now });
-          if (!open && !now.lines.length) onPick(at);      // it is told under that line
+          const at = now.reach!.at;
+          setWho(told ? null : { at, when });
+          if (!told && !now.lines.length) onPick(at);      // it is told under that line
         }} />}
     </section>
     </AskContext.Provider>
