@@ -136,6 +136,8 @@ const ABOUT: Record<Exclude<AnchorKind, "line" | "file" | "review" | "batch" | "
 export function aboutOf(c: Comment): string {
   const words = (key: string) => (typeof c.anchor[key] === "string" ? spell(c.anchor[key]).trim() : "");
   const said = words("text") && `“${words("text")}”`;
+  const [, topic, title] = /^([^:]+): (.+)$/s.exec(words("text")) ?? [];
+  if (c.anchor_kind === "batch" && title && title === words("title")) return `on the batch “${title}”, ${topic.toLowerCase()}`;       // a topic that has the batch's title
   if (c.anchor_kind === "batch") return `on the batch “${words("title")}”${said && `: ${said}`}`;
   if (c.anchor_kind === "scene") return `${c.gone ? "On an earlier drawing" : "on a step of the drawing"}${said && `: ${said}`}`;
   if (c.anchor_kind !== "line" && c.anchor_kind !== "file") return ABOUT[c.anchor_kind as keyof typeof ABOUT];

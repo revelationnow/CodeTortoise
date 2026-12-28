@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { GUIDED, login, test } from "./helpers";
-import { animated, change, code, fits, forget, back, next, review, SHORTS, SIZES, slides, tabs, topic } from "./slides.helpers";
+import { GUIDED, login } from "./helpers";
+import { animated, back, change, code, fits, forget, next, review, SHORTS, SIZES, slides, tabs, test, topic } from "./slides.helpers";
 
 /** Talking in the code and under a topic: what one has just done is in sight, asking the AI is at hand, and nothing is lost by a slip. */
 

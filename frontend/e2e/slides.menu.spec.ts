@@ -1,6 +1,6 @@
 import { expect, type Page, type Route } from "@playwright/test";
-import { expectNamed, GUIDED, openAiUsage, reviewMenu, test } from "./helpers";
-import { fits, forget, next, review, SHORTS, SIZES, tabs } from "./slides.helpers";
+import { expectNamed, GUIDED, openAiUsage, reviewMenu } from "./helpers";
+import { fits, forget, next, review, SHORTS, SIZES, tabs, test } from "./slides.helpers";
 
 /** The ⋯ menu of a review that opens as slides, and the review that its owner posts to Swarm (spec 2026-12-27-issue-then-solution §4 and §6). The
  * fake Swarm has one review, #7, for two of the changelists. */
@@ -14,7 +14,7 @@ const sent = async (page: Page, base: string): Promise<string[]> =>
 const start = (page: Page) => page.getByRole("button", { name: "Post review to Swarm" });
 const text = (page: Page, n = 7) => page.getByRole("group", { name: `Summary for Swarm review #${n}` });
 /** The review with its changelists changed by `edit`. */
-const cls = (page: Page, base: string, edit: (cls: { cl: number; swarm: object | null }[]) => void) => page.route(`**${api(base)}`, async (r) => {
+const cls = (page: Page, base: string, edit: (cls: { cl: number; swarm: any }[]) => void) => page.route(`**${api(base)}`, async (r) => {
   const res = await r.fetch(), j = await res.json();
   edit(j.cls);
   await r.fulfill({ response: res, json: j });
@@ -52,20 +52,26 @@ test("a workspace with other versions of the files lights the dot, and says whic
 });
 
 for (const size of SIZES)
-  test(`Swarm… has the Swarm review of every changelist, at ${size.width} by ${size.height}`, async ({ page }) => {
+  test(`Swarm… has every Swarm review once, with one Refresh and no second way to post, at ${size.width} by ${size.height}`, async ({ page }) => {
     await page.setViewportSize(size);
-    const base = await review(page);
+    const base = await review(page), asked: string[] = [];
+    await cls(page, base, (all) => all.forEach((c) => { if (c.swarm) { c.swarm.state = "needsReview"; delete c.swarm.state_label; } }));
+    await page.route("**/swarm/refresh", (r) => { asked.push(r.request().url().match(/cls\/(\d+)/)![1]); return asked.length === 3 ? r.fulfill({ status: 502, json: { detail: "Swarm did not answer" } }) : r.fulfill({ json: {} }); });
     await page.goto(`${base}/b/1`);
     await (await reviewMenu(page)).getByRole("menuitem", { name: "Swarm…" }).click();
-    const box = page.getByRole("dialog", { name: "Swarm" }), one = (n: number) => box.getByRole("region", { name: `CL ${n}` });
+    const box = page.getByRole("dialog", { name: "Swarm" });
     await expect(box).toBeFocused();
-    await expect(box.getByRole("region")).toHaveCount(5);
-    const { cls } = await (await page.request.get(api(base))).json(), [on, off] = [cls.find((c: { swarm: object }) => c.swarm), cls.find((c: { swarm: object }) => !c.swarm)];
-    await expect(one(on.cl).getByRole("link", { name: "Review #7" })).toBeVisible();
-    await expect(one(on.cl).getByRole("button", { name: "Post summary link" })).toBeVisible();
-    await expect(one(off.cl)).toContainText("No Swarm review.");
-    await one(off.cl).getByRole("button", { name: "Refresh" }).click();
-    await expect(one(off.cl)).toContainText(/Swarm state refreshed|could not/);
+    await expect(box.getByRole("link", { name: "Review #7" })).toHaveCount(1);
+    await expect(box).toContainText("Needs review");
+    await expect(box).not.toContainText("needsReview");
+    await expect(box).toContainText("CL 101 and CL 102");
+    await expect(box).toContainText("No Swarm review");
+    await expect(box.getByRole("button", { name: "Post summary link" })).toHaveCount(0);
+    await box.getByRole("button", { name: "Refresh" }).click();                     // the one for all
+    await expect(box.getByRole("alert")).toHaveText("Swarm did not answer");
+    expect(asked.sort()).toEqual(["101", "102", "103", "104", "105"]);
+    await box.getByRole("button", { name: "Refresh" }).click();
+    await expect(box.getByRole("status")).toHaveText("Swarm state refreshed");
     expect(await fits(page)).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(box).toHaveCount(0);
@@ -73,9 +79,18 @@ for (const size of SIZES)
     await review(page, "ana");
     await page.goto(base);
     await (await reviewMenu(page)).getByRole("menuitem", { name: "Swarm…" }).click();
-    await expect(one(on.cl).getByRole("link", { name: "Review #7" })).toBeVisible();
+    await expect(box.getByRole("link", { name: "Review #7" })).toBeVisible();
     await expect(box.getByRole("button")).toHaveCount(0);                          // only its owner acts there
   });
+
+test("while an explanation is being made the owner is told why nothing can be posted to Swarm", async ({ page }) => {
+  await page.route("**/swarm/summary", (r) => r.fulfill({ status: 409, json: { detail: "The explanation of this review is being written. Post your review when it is there." } }));
+  await page.goto(await review(page));
+  await start(page).click();
+  await expect(page.locator(".sl-list").getByRole("alert")).toHaveText("The explanation of this review is being written. Post your review when it is there.");
+  await expect(text(page)).toHaveCount(0);
+  await expect(start(page)).toBeVisible();
+});
 
 test("the owner reads the review before it is posted: what they marked and what they said, and what is sent is what was shown", async ({ page }) => {
   const base = await review(page), before = (await sent(page, base)).length;

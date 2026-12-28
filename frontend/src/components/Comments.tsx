@@ -186,7 +186,7 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
       {asks && <Asks question={question} onDelete={remove} onKeep={keep} />}
       {editing ? (
         <div className="stack" ref={box}>
-          <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); save(); } }} />
+          <textarea value={body} data-draft={draft} onChange={(e) => setBody(e.target.value)} rows={3} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); save(); } }} />
           <div>
             <button disabled={!body.trim()} onClick={save}>Save</button>
             <button className="link" onClick={() => { act.clear(); shut(); }}>Cancel</button>
@@ -235,7 +235,7 @@ function Composer({ onSubmit, placeholder, small, autoFocus, draft, start = "", 
       setBusy(true);
       onSubmit(body.trim()).then((sent) => { if (sent) setBody(""); }).finally(() => setBusy(false));
     }}>
-      <MentionBox rows={small ? 1 : start ? 4 : 2} value={body} placeholder={placeholder} autoFocus={autoFocus} readOnly={busy} onChange={setBody} />
+      <MentionBox draft={draft} rows={small ? 1 : start ? 4 : 2} value={body} placeholder={placeholder} autoFocus={autoFocus} readOnly={busy} onChange={setBody} />
       <button disabled={busy || !body.trim()} title="Ctrl+Enter">{busy ? "Sending…" : send}</button>
       {turn && <button type="button" disabled={busy} onClick={turn.go}>{turn.name}</button>}
       {onCancel && <button type="button" className="link small" disabled={busy} onClick={onCancel}>{own?.() ? "Discard" : "Cancel"}</button>}
@@ -244,8 +244,8 @@ function Composer({ onSubmit, placeholder, small, autoFocus, draft, start = "", 
 }
 
 /** A comment textarea with the @ menu (spec 2026-10-03 §6): @tortoise first, then the review's people. */
-function MentionBox({ value, onChange, rows, placeholder, autoFocus, readOnly }:
-  { readOnly?: boolean; value: string; onChange: (v: string) => void; rows: number; placeholder: string; autoFocus?: boolean }) {
+function MentionBox({ value, onChange, rows, placeholder, autoFocus, readOnly, draft }:
+  { readOnly?: boolean; draft?: string; value: string; onChange: (v: string) => void; rows: number; placeholder: string; autoFocus?: boolean }) {
   const ai = useAi();
   const box = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
@@ -285,7 +285,7 @@ function MentionBox({ value, onChange, rows, placeholder, autoFocus, readOnly }:
   const track = (el: HTMLTextAreaElement) => setCaret(el.selectionStart ?? el.value.length);
   return (
     <span className="mention-box">
-      <textarea ref={box} rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus} readOnly={readOnly}
+      <textarea ref={box} rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus} readOnly={readOnly} data-draft={draft}
                 aria-autocomplete="list" aria-expanded={open}
                 onChange={(e) => {
                   onChange(e.target.value);

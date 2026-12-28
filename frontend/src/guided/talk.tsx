@@ -161,6 +161,7 @@ export const AskContext = createContext<((b: Box) => { about: string; more: Reac
 /** A box for a new comment. Sent or given up, it gives the focus back to what had it, unless the reader has gone on. */
 function DraftBox({ box: b }: { box: Box }) {
   const { data } = useWs(), { of: { said }, drafts, sent, settle } = useTalk(), ai = useAi()?.view?.llm, el = useRef<HTMLDivElement>(null);
+  const [fresh] = useState(() => drafts.fresh(b.key));
   const close = () => {
     const from = drafts.from(b.key), at = document.activeElement;
     const mine = !at || at === document.body || el.current?.contains(at);
@@ -172,10 +173,10 @@ function DraftBox({ box: b }: { box: Box }) {
   };
   const turn = (asks: boolean) => { turned.current = true; drafts.turn(b.key, asks); el.current!.querySelector("textarea")!.focus({ preventScroll: true }); }, turned = useRef(false);
   const under = useContext(AskContext)?.(b), known = b.kind === "batch" && said.get(String(b.anchor.key))?.has(String(b.anchor.text));
-  useEffect(() => { if (drafts.from(b.key) || turned.current) reveal(el.current!); }, [drafts, b.key, b.asks]);
+  useEffect(() => { drafts.drawn(b.key); if (fresh || turned.current) reveal(el.current!); }, [drafts, b.key, b.asks, fresh]);
   return (
     <div ref={el} className="gd-box" data-box={b.key}>
-      <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={!!drafts.from(b.key)} about={under?.about}
+      <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={fresh} about={under?.about}
                   onSent={sent} onTurn={b.kind === "line" && ai ? turn : undefined} />
       {b.asks && under?.more}
       {known && !b.asks && <p className="muted small">Posted as a comment on this batch. The author sees it when they open this review.</p>}

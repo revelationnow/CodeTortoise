@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { keys as stored, load, save } from "../board/prefs";
 import { Usage } from "../components/AiPill";
 import Prose from "../guided/Prose";
@@ -14,10 +14,10 @@ import ReviewMenu from "../workspace/ReviewMenu";
 import { shortcutsOn, useShortcutsOn } from "../workspace/shortcuts";
 import { CallersContext, useLoadCallers } from "./callers";
 import type { Target } from "./Change";
-import { usePlaced } from "./CommentsPanel";
+import { type From, usePlaced } from "./CommentsPanel";
 import { backOf, nextOf, OTHER, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
-import { commentOf, lineAt, mayShow, openIn, spotOf, unsentIn } from "./places";
+import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, unsentIn } from "./places";
 import SlideView from "./SlideView";
 import { talkOf } from "./talked";
 import type { SlidesView } from "./types";
@@ -52,6 +52,8 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
   const next = nextOf(v, at, done), back = backOf(v, at);
+  const { state, key: visit } = useLocation(), from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null;
+  const to = useDraftAt(v, draft, visit, asksFor) ?? asksFor ?? null, jump = useRef<{ top: number; to: string } | null>(null);
   const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.batch === null ? {} : { batch: to.batch, ...(to.topic > 0 ? { spot: "solution" } : {}) }) })), [ws]);
   useFresh();
 
@@ -63,17 +65,24 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   useEffect(() => { if (read.size) save(stored.topicsRead(data.id), [...read]); }, [read, data.id]);
 
   const main = useRef<HTMLElement>(null), tabs = useRef<HTMLElement>(null), pressed = useRef<"next" | "back" | "slide" | null>(null), keys = useRef<((key: string) => boolean) | null>(null);
-  const goal = useRef(asksFor);
-  goal.current = asksFor;
+  const goal = useRef<Target | null>(to);
+  goal.current = to;
   const toTab = () => {
     const tab = tabs.current!.querySelector<HTMLElement>("[aria-current]");
     if (tab) tabs.current!.scrollLeft = tab.offsetLeft - (tabs.current!.clientWidth - tab.offsetWidth) / 2;
   };
   const go = useCallback((to: Spot | null) => { if (to) navigate(link(to)); }, [navigate, link]);
+  /** After a jump from the list of comments, and only then, Back is the way back to it. */
+  const goBack = () => { if (from) navigate(ws.link(place({ kind: "guided", spot: "comments" }))); else go(back); };
   useLayoutEffect(() => {                                  // Next stands in another place of the page's tree now: the keyboard stays on it
     const was = pressed.current, now = document.activeElement;
     pressed.current = null;
-    if (goal.current) { /* the comment that was asked for has it */ }
+    const kept = !slide && spot === "comments" ? jump.current : null, list = kept && main.current!.querySelector<HTMLElement>(".sl-list");
+    if (list) {                                            // the list as it was left, at the comment that was gone to
+      jump.current = null;
+      list.scrollTop = kept.top;
+      [...list.querySelectorAll<HTMLAnchorElement>(".sl-comments a")].find((a) => a.getAttribute("href") === kept.to)?.focus({ preventScroll: true });
+    } else if (goal.current) { /* the comment that was asked for has it */ }
     else if (was === "slide") main.current!.querySelector<HTMLElement>(".sl-slide, .sl-overview")?.focus({ preventScroll: true });       // so that Space plays
     else if (was && (!now || now === document.body)) (main.current!.querySelector<HTMLElement>(was === "back" ? ".sl-back" : ".sl-next") ?? main.current!.querySelector<HTMLElement>(".sl-next"))?.focus({ preventScroll: true });
     toTab();
@@ -84,14 +93,14 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     greets.current = false;
     main.current!.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   }, [at]);
-  const now = useRef({ next, back, go });
-  now.current = { next, back, go };
+  const now = useRef({ next, goBack, go });
+  now.current = { next, goBack, go };
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      const el = e.target as Element | null, { next, back, go } = now.current;
+      const el = e.target as Element | null, { next, goBack, go } = now.current;
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || typing(el)) return;
       if (e.key !== "Escape" && !shortcutsOn()) return;
-      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); if (!e.repeat) go(e.key === "ArrowRight" ? next.to : back); }
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); if (!e.repeat) { if (e.key === "ArrowRight") go(next.to); else goBack(); } }
       else if (e.key === " " && el?.closest("button, a, summary, [role=button]")) return;
       else if (e.key === " " && e.repeat) e.preventDefault();
       else if (keys.current?.(e.key)) e.preventDefault();
@@ -106,7 +115,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     el.dataset.more = [left && "left", right && "right"].filter(Boolean).join(" ");
   }, []);
   useEffect(() => {
-    const seen = new ResizeObserver(() => { toTab(); edges(); });
+    const seen = new ResizeObserver(() => { if (tabs.current) { toTab(); edges(); } });       // told of its going, too
     seen.observe(tabs.current!);
     return () => seen.disconnect();
   }, [edges]);
@@ -115,9 +124,10 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const named = useShortcutsOn(), says = `${next.first}${next.first.includes(":") ? "," : ":"} ${next.second}`;
   /** Pressed with the keyboard, a control keeps the focus; the mouse leaves it to the slide. */
   const by = (e: React.MouseEvent, what: "next" | "back") => { pressed.current = e.detail === 0 ? what : "slide"; };
+  const backs = from ? "Back to Comments" : "Back";
   const nav = (
     <div className="sl-nav">
-      {slide && <button type="button" className="sl-btn sl-back" aria-label="Back" title={named ? "Back (←)" : "Back"} onClick={(e) => { by(e, "back"); go(back); }}><span aria-hidden>‹</span> Back</button>}
+      {slide && <button type="button" className={`sl-btn sl-back${from ? " list" : ""}`} aria-label={backs} title={named ? `${backs} (←)` : backs} onClick={(e) => { by(e, "back"); goBack(); }}>{from ? <>Back to Comments</> : <><span aria-hidden>‹</span> Back</>}</button>}
       {stops.length > 0 && (
         <button type="button" className={`sl-next${next.quiet ? " quiet" : ""}`} title={named ? `${says} (→)` : says} onClick={(e) => { by(e, "next"); go(next.to); }}>
           <span><small>{next.first}</small> <b><Prose text={next.second} /></b></span><span aria-hidden>›</span>
@@ -125,33 +135,50 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     </div>
   );
   return (
-    <main className="sl-page" ref={main}>
+    <main className="sl-page" ref={main} onClickCapture={(e) => {
+      const a = (e.target as Element).closest<HTMLElement>(".sl-comments a"), list = a?.closest(".sl-list");
+      if (list) jump.current = { top: list.scrollTop, to: a!.getAttribute("href")! };
+    }}>
       <header className="sl-tabs" ref={bar}>
         <nav aria-label="Batches" className={many ? "many" : undefined} ref={tabs} onScroll={edges}>
-          <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
-          {stops.map((b) => (
-            <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={many ? spell(`${b.short}. ${b.title}`) : spell(b.title)} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
-              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i>{many && b !== slide ? <>{b.n || "+"}<span className="vh"><Prose text={b.short} /></span></> : <Prose text={b.short} />}{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
-            </Link>
-          ))}
+          <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} dot={many} /></Link>
+          {stops.map((b) => { const said = tells(openIn(placed, b.n), unsentIn(placed, b.n)); return (
+            <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={many ? [spell(`${b.short}. ${b.title}`), said].filter(Boolean).join("\n") : spell(b.title)} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
+              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i>{many && b !== slide && b.n !== OTHER ? <>{b.n}<span className="vh"><Prose text={b.short} /></span></> : <Prose text={b.short} />}{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} dot={many} />
+            </Link>); })}
         </nav>
+        {line}
         {!data.ready && <span className="muted">{data.detail!.review.status}</span>}
         <ReviewMenu under={under} slides />
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       </header>
-      {line}
       <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].name}: ${all[topic].title}` : ""}` : "Overview"}</p>
-      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} read={(i) => read.has(`${slide.key}|${i}`)} onTopic={(i, byMouse) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide.n, topic: i }); }} nav={nav} keys={keys} to={asksFor} />
-        : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null}
+      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} read={(i) => read.has(`${slide.key}|${i}`)} unsent={(i) => unsentIn(placed, slide.n, i)} onTopic={(i, byMouse) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide.n, topic: i }); }} nav={nav} keys={keys} to={to} />
+        : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft}
             lost={asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : ""} />}
     </main>
   );
 }
 
-/** How much is open in a batch, and that something of the reader's own wasn't sent. */
-function Mark({ open, unsent }: { open: number; unsent: number }) {
-  const says = [open && count(open, "open comment"), unsent && `${count(unsent, "comment")} not sent`].filter(Boolean).join(", ");
-  return says ? <span className={`sl-mark${unsent ? " unsent" : ""}`} title={says}><span aria-hidden>{open || "✎"}</span><span className="vh">{says}</span></span> : null;
+const tells = (open: number, unsent: number) => [open && count(open, "open comment"), unsent && notSent(unsent)].filter(Boolean).join(", ");
+/** That something of the reader's own wasn't sent, else how much is open in a batch. Its place is kept, so that no tab moves when it comes; `dot`: among
+ * tabs that are numbers it is none. */
+function Mark({ open, unsent, dot }: { open: number; unsent: number; dot: boolean }) {
+  const says = tells(open, unsent);
+  if (!says) return dot ? null : <span className="sl-mark none" aria-hidden />;
+  return <span className={`sl-mark${unsent ? " unsent" : ""}${dot ? " dot" : ""}`} title={says}><span aria-hidden>{dot ? "" : unsent ? "✎" : open}</span><span className="vh">{says}</span></span>;
+}
+
+/** Where what the reader has written stands, when a link of the list leads to it: a reply with the comment that the address names (`on`), a new one
+ * at its line or topic. Not looked for again when it is sent. */
+function useDraftAt(v: SlidesView, key: string | null, visit: string, on: Target | null | undefined): Target | null {
+  const { drafts, index, pending } = useTalk(), reply = useMemo(() => (key && on?.id ? { ...on, draft: key } : null), [key, on]);
+  const found = useRef<{ of: string; target: Target | null }>({ of: "", target: null });
+  if (found.current.of !== visit && !pending) {
+    const box = key === null ? undefined : drafts.boxes().find((b) => b.key === key);
+    found.current = { of: visit, target: box ? { id: 0, line: box.kind === "line" ? lineAt(shownLine(box.anchor, v.files, index)) : null, draft: box.key } : null };
+  }
+  return reply ?? (found.current.of === visit ? found.current.target : null);
 }
 
 /** The comment that an address names, and where it stands. null: it names none; undefined: that isn't known yet; `id` 0: the review

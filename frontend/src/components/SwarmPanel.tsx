@@ -71,11 +71,52 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, name, begins = fals
   );
 }
 
+/** Swarm's own word for a state, as one reads it: "needsReview" is "Needs review". */
+const stateOf = (s: SwarmInfo) => { const words = (s.state_label ?? s.state).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1); };
+function Review({ swarm: s }: { swarm: SwarmInfo }) {
+  return (
+    <><a href={s.url} target="_blank" rel="noreferrer" title={`Open Swarm review ${s.id}`}>Review #{s.id}</a>{" "}
+      <span className="ws-badge">{stateOf(s)}</span>
+      {Object.keys(s.votes).length > 0 && <span className="muted small"> · votes {Object.entries(s.votes)
+        .map(([u, v]) => `${u} ${v > 0 ? "+" : ""}${v}`).join(", ")}</span>}</>
+  );
+}
+
+/** The Swarm reviews of all the changelists, each once. The owner has one Refresh for them; a review is posted from the overview. */
+export function SwarmReviews({ reviewId, cls, isOwner, onChange }: { reviewId: number; cls: ClRow[]; isOwner: boolean; onChange: () => void }) {
+  const [said, setSaid] = useState<{ text: string; failed?: boolean } | null>(null), [busy, setBusy] = useState(false);
+  const of = new Map<number, ClRow[]>(), none = cls.filter((c) => !c.swarm), names = (some: ClRow[]) => joined(some.map((c) => `CL ${c.cl}`));
+  for (const c of cls) if (c.swarm) of.set(c.swarm.id, [...(of.get(c.swarm.id) ?? []), c]);
+  const run = (all: Promise<unknown>[], ok: string, failed: string) => {
+    setSaid(null);
+    setBusy(true);
+    void Promise.allSettled(all).then((done) => {
+      const bad = done.find((d) => d.status === "rejected");
+      setSaid(bad ? { text: errorText(bad.reason, failed), failed: true } : { text: ok });
+      setBusy(false);
+      onChange();
+    });
+  };
+  return (
+    <div className="ws-swarm">
+      {[...of].map(([id, some]) => <p key={id}><Review swarm={some[0].swarm!} /> <span className="muted">for {names(some)}</span></p>)}
+      {none.length > 0 && <p className="muted">No Swarm review for {names(none)}.</p>}
+      {isOwner && (
+        <p className="ws-tools">
+          <button type="button" disabled={busy} onClick={() => run(cls.map((c) => api.swarmRefresh(reviewId, c.cl)), "Swarm state refreshed", "The Swarm state could not be refreshed.")}>Refresh</button>
+          {none.filter((c) => c.status === "pending").map((c) => <button key={c.cl} type="button" disabled={busy} onClick={() => run([api.swarmCreate(reviewId, c.cl)], "Swarm review created", "The Swarm review could not be created.")}>Create review for CL {c.cl}</button>)}
+        </p>)}
+      {said && <p className={said.failed ? "error" : "ok"} role={said.failed ? "alert" : "status"}>{said.text}</p>}
+    </div>
+  );
+}
+const joined = (all: string[]) => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
+
 const FAILED = "The summary could not be loaded.";
 
 /** A changelist's Swarm review: its state and votes, and the owner's buttons. */
-export default function SwarmPanel({ reviewId, row, isOwner, onChange, title = "Swarm" }:
-  { reviewId: number; row: ClRow; isOwner: boolean; onChange: () => void; title?: string }) {
+export default function SwarmPanel({ reviewId, row, isOwner, onChange }:
+  { reviewId: number; row: ClRow; isOwner: boolean; onChange: () => void }) {
   const cl = row.cl;
   const [msg, setMsg] = useState<{ text: string; failed?: boolean } | null>(null);
   const run = (act: () => Promise<unknown>, ok: string, failed: string) => {    // a new press clears the last answer; `failed`: said when the server says nothing
@@ -84,13 +125,10 @@ export default function SwarmPanel({ reviewId, row, isOwner, onChange, title = "
   };
   return (
     <section aria-labelledby={`ws-swarm-${cl}`} className="ws-swarm">
-      <h3 id={`ws-swarm-${cl}`}>{title}</h3>
+      <h3 id={`ws-swarm-${cl}`}>Swarm</h3>
       {msg && <div className="banner" role={msg.failed ? "alert" : undefined}>{msg.text}</div>}
       {row.swarm ? (
-        <p><a href={row.swarm.url} target="_blank" rel="noreferrer" title={`Open Swarm review ${row.swarm.id}`}>Review #{row.swarm.id}</a>{" "}
-          <span className="ws-badge">{row.swarm.state_label ?? row.swarm.state}</span>
-          {Object.keys(row.swarm.votes).length > 0 && <span className="muted small"> · votes {Object.entries(row.swarm.votes)
-            .map(([u, v]) => `${u} ${v > 0 ? "+" : ""}${v}`).join(", ")}</span>}</p>
+        <p><Review swarm={row.swarm} /></p>
       ) : <p className="muted">No Swarm review.</p>}
       {isOwner && (
         <p className="ws-tools">

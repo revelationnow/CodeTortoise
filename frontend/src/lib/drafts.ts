@@ -8,8 +8,8 @@ type Anchor = Record<string, unknown>;
 /** An open box for a new comment. `start`: what it began with, which is nobody's own words; `asks`: it is a question to the
  * AI. */
 export interface Box { key: string; kind: AnchorKind; anchor: Anchor; start: string; asks?: boolean }
-/** `wrote`: the reader did write in it, so it stays although they cleared it. */
-interface Open extends Box { holder?: number; from?: HTMLElement | null; wrote?: boolean }
+/** `wrote`: the reader did write in it, so it stays although they cleared it; `fresh`: they have just opened it, and it isn't drawn yet. */
+interface Open extends Box { holder?: number; from?: HTMLElement | null; wrote?: boolean; fresh?: boolean }
 
 const KINDS: readonly unknown[] = ["line", "batch"];       // what a box can be opened for
 const isObj = (v: unknown): v is Anchor => !!v && typeof v === "object" && !Array.isArray(v);
@@ -65,7 +65,7 @@ export class Drafts {
    * had the focus, which gets it back; `asks`: whether it is a question to the AI; left out: what it was. */
   open(kind: AnchorKind, anchor: Anchor, start: string, holder?: number, from?: HTMLElement | null, asks?: boolean): Box {
     const key = keyOf(kind, anchor), was = this.open_.find((b) => b.key === key);
-    const mine = was && this.own(was), box = { ...(mine ? was : { key, kind, anchor, start }), holder, from, asks: asks ?? (mine ? was.asks : undefined) };
+    const mine = was && this.own(was), box = { ...(mine ? was : { key, kind, anchor, start }), holder, from, fresh: true, asks: asks ?? (mine ? was.asks : undefined) };
     if (!was || !this.own(was)) { if (start) this.texts.set(key, start); else this.texts.delete(key); }
     this.open_ = was ? this.open_.map((b) => (b === was ? box : b)) : [...this.open_, box];
     this.changed();
@@ -118,6 +118,10 @@ export class Drafts {
 
   /** What had the focus when a box was opened. */
   from(key: string): HTMLElement | null { return this.open_.find((b) => b.key === key)?.from ?? null; }
+
+  /** Whether a box has just been opened, and takes the focus: only the first time that it is drawn, not when the reader comes past it again. */
+  fresh(key: string): boolean { return !!this.open_.find((b) => b.key === key)?.fresh; }
+  drawn(key: string) { const b = this.open_.find((x) => x.key === key); if (b) b.fresh = false; }
 
   /** The page opens anew: a box nobody wrote in is gone. */
   tidy() {

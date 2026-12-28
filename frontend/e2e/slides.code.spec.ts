@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { CodeRow } from "../src/guided/types";
-import { GUIDED, test } from "./helpers";
-import { change, code, file, fits, forget, next, review, SIZES, slides } from "./slides.helpers";
+import { GUIDED } from "./helpers";
+import { change, code, file, fits, forget, next, review, SIZES, slides, test } from "./slides.helpers";
 
 /** The code of a slide as a diff that is talked about (spec 2026-12-27-issue-then-solution §3), where a file is long, shared by batches, or can't be had. */
 

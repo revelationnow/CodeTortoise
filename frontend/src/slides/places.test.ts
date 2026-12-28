@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment } from "../api";
-import { commentOf, mayShow, openIn, spotOf, thingOf, unsentIn } from "./places";
+import { commentOf, isOpen, mayShow, openIn, spotOf, thingOf, unsentIn } from "./places";
 import type { Slide, SlidesView, TopicView } from "./types";
 
 const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quote: "", by: "", inferred: false, lines: [] });
@@ -45,9 +45,17 @@ it("shows a reviewer comments on what a review tells everybody, and the creator 
 });
 
 it("counts what is open and unsent in a batch, and what no batch shows", () => {
-  const root = (resolved: boolean) => ({ resolved }) as Comment, box = { key: "k", kind: "line" as const, anchor: {}, start: "" }, one = { batch: 1, topic: 0 };
-  const p = { roots: [{ root: root(false), at: one }, { root: root(true), at: one }, { root: root(false), at: null }], drafts: [{ box, own: true, at: null }, { box, own: false, at: one }], review: true };
-  expect([openIn(p, 1), openIn(p, null), openIn(p, 2), unsentIn(p, 1), unsentIn(p, null)]).toEqual([1, 1, 0, 0, 2]);
+  const root = {} as Comment, one = { batch: 1, topic: 0 }, draft = (text: string, at: typeof one | null) => ({ key: "k", kind: "line", anchor: {}, text, at });
+  const p = { roots: [{ root, open: true, at: one }, { root, open: false, at: one }, { root, open: true, at: null }], drafts: [draft("a", null), draft("", one), draft("b", { batch: 2, topic: 1 }), draft("c", null)] };
+  expect([openIn(p, 1), openIn(p, null), openIn(p, 2), unsentIn(p, 1), unsentIn(p, null), unsentIn(p, 2), unsentIn(p, 2, 0), unsentIn(p, 2, 1)]).toEqual([1, 1, 0, 0, 2, 1, 0, 1]);
+});
+
+it("takes a question that the AI answered for done, until a person goes on", () => {
+  const c = (author: string, body: string, more: object = {}) => ({ author, body, resolved: false, ai_meta: null, ...more }) as Comment, asks = c("ana", "@tortoise why?");
+  const told = c("tortoise", "Since.", { ai_meta: { pending: false } });
+  expect([isOpen(asks, [told]), isOpen(c("ana", "Why?"), [told]), isOpen(asks, []), isOpen(asks, [told, c("ana", "No.")])]).toEqual([false, true, true, true]);
+  expect([{ pending: true }, { pending: false, error: "over the budget" }].map((ai_meta) => isOpen(asks, [c("tortoise", "…", { ai_meta })]))).toEqual([true, true]);
+  expect(isOpen(c("ana", "Why?", { resolved: true }), [])).toBe(false);
 });
 
 it("reads the comment an address names", () => {

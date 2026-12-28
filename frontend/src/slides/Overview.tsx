@@ -6,6 +6,7 @@ import { count, spell } from "../guided/text";
 import { useWs } from "../workspace/context";
 import { at as place } from "../workspace/address";
 import CommentsPanel from "./CommentsPanel";
+import { toDraft } from "./draft";
 import { COLS, placed as inCells } from "./map";
 import { allReviewed, OTHER, topicsOf } from "./order";
 import type { Placed } from "./places";
@@ -19,15 +20,16 @@ const ofCls = (cls: number[]): string => {
 };
 
 /** The review in one look: what it is about, where its batches land, and what was wrong or needed in each. `comments`: what was said stands in
- * the place of the list, `comment` the one that was asked for. `lost`: what the address names and isn't here. */
-export default function Overview({ view: v, done, to, nav, lost, placed, comments, comment }:
-  { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: string; placed: Placed; comments: boolean; comment: number | null }) {
-  const ws = useWs(), { detail } = ws.data, unsent = placed.drafts.filter((d) => d.own && !d.at).length + Number(placed.review), box = useRef<HTMLDivElement>(null);
+ * the place of the list, `comment` the one that was asked for, `draft` what is written and was gone to. `lost`: what the address names and isn't here. */
+export default function Overview({ view: v, done, to, nav, lost, placed, comments, comment, draft }:
+  { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: string; placed: Placed; comments: boolean; comment: number | null; draft: string | null }) {
+  const ws = useWs(), { detail } = ws.data, unsent = placed.drafts.filter((d) => d.text).length, box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = comment === null ? null : box.current!.querySelector<HTMLElement>(`[data-comment="${comment}"]`);
     el?.scrollIntoView({ block: "nearest" });
     el?.focus({ preventScroll: true });
   }, [comment]);
+  useLayoutEffect(() => { if (draft !== null) toDraft(box.current!, draft); }, [draft, comment]);
   const [map, setMap] = useState(false), n = v.batches.length, reviewed = v.batches.filter((b) => done(b.key)).length;
   return (
     <div ref={box} tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
@@ -39,8 +41,8 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
       <section className="sl-list" aria-labelledby="sl-list">
         <div className="sl-listhead">
           <h2 id="sl-list">{comments ? "Comments" : reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
-          <Link className="sl-btn" aria-current={comments || undefined} title={comments ? "Back to the batches" : "All that was said in this review"} to={ws.link(place({ kind: "guided", ...(comments ? {} : { spot: "comments" }) }))}>
-            Comments{placed.roots.length > 0 && ` ${placed.roots.length}`}{unsent > 0 && <>, <b>{unsent} not sent</b></>}</Link>
+          <Link className="sl-btn" title={comments ? undefined : "All that was said in this review"} to={ws.link(place({ kind: "guided", ...(comments ? {} : { spot: "comments" }) }))}>
+            {comments ? "Back to the issues" : <>Comments{placed.roots.length > 0 && ` ${placed.roots.length}`}{unsent > 0 && <>, <b>{unsent} not sent</b></>}</>}</Link>
         </div>
         {comments ? <CommentsPanel view={v} placed={placed} /> : <><ol>
           {v.batches.map((b) => {

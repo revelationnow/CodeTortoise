@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, errorText } from "../api";
-import SwarmPanel from "../components/SwarmPanel";
+import { SwarmReviews } from "../components/SwarmPanel";
 import { useViewer } from "../viewer";
 import { type DriftLine, driftSummary } from "../board/drift";
 import { useAi } from "../lib/ai";
@@ -126,7 +126,7 @@ export default function ReviewMenu({ under, slides = false }: { under: () => num
         {panel === "swarm" && (
           <div className="rm-panel" role="dialog" aria-label="Swarm" tabIndex={-1} style={fits}>
             <h2>Swarm</h2>
-            {d.detail!.cls.map((c) => <SwarmPanel key={c.cl} title={`CL ${c.cl}`} reviewId={d.id} row={c} isOwner={!!me?.is_owner} onChange={d.loadDetail} />)}
+            <SwarmReviews reviewId={d.id} cls={d.detail!.cls} isOwner={!!me?.is_owner} onChange={d.loadDetail} />
           </div>
         )}
         {panel === "rerun" && (

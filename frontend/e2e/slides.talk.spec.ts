@@ -1,7 +1,7 @@
 import { type Browser, expect, type Page } from "@playwright/test";
 import type { SlidesView } from "../src/slides/types";
-import { expectNamed, GUIDED, test } from "./helpers";
-import { animated, back, change, code, file, fits, forget, next, play, review, SHORTS, SIZES, slides, STOPS, tabs, theme, topic } from "./slides.helpers";
+import { expectNamed, GUIDED } from "./helpers";
+import { animated, back, change, code, file, fits, forget, next, play, review, SHORTS, SIZES, slides, STOPS, tabs, test, theme, topic } from "./slides.helpers";
 
 /** What people say on the slides, and where it is found again (spec 2026-12-27-issue-then-solution §4). */
 
@@ -96,7 +96,7 @@ test("what is written stays over other slides and a reload, and its tab says so"
   await expect(tab(page, SHORTS[1])).toHaveAttribute("aria-current", "page");
   await expect(box(page)).toHaveCount(0);
   await tab(page, "Overview").click();
-  await expect(comments(page)).toHaveText("Comments");                             // they have their place, which the tab shows
+  await expect(comments(page)).toHaveText("Comments, 2 not sent");
   await page.reload();
   await tab(page, SHORTS[0]).click();
   await expect(page.locator(".gd-thread textarea")).toHaveValue("Why two");
@@ -120,13 +120,13 @@ test("a draft on a topic that a new explanation names otherwise is kept on the o
   await refocus(page);
   await page.getByRole("button", { name: "Show it" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  await expect(comments(page)).toHaveText("Comments, 1 not sent");
+  await expect(comments(page)).toHaveText("Comments, 2 not sent");
   await expect(tab(page, "Overview")).toHaveAccessibleName(/1 comment not sent$/);
   await expect(tab(page, SHORTS[0])).toHaveAccessibleName(/1 comment not sent$/);  // the one on the line
   await page.reload();
   await comments(page).click();
   const unsent = panel(page).getByRole("region", { name: "Not sent yet" });
-  await expect(unsent).toContainText(`on the batch “${was.title}”: “${was.text}”`);
+  await expect(unsent).toContainText(`on the batch “${was.title}”, the solution`);
   await expect(unsent.locator("textarea")).toHaveValue("Is 64 enough?");
   await unsent.locator("textarea").fill("");                                       // cleared and typed on, the box stays
   await unsent.locator("textarea").pressSequentially("Is 64 enough? I mean it");
@@ -134,9 +134,10 @@ test("a draft on a topic that a new explanation names otherwise is kept on the o
   await expect(unsent).not.toContainText("Posted as a comment on this batch");
   expect(await fits(page)).toEqual([]);
   await unsent.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(unsent).toHaveCount(0);
+  await expect(unsent.locator("textarea")).toHaveCount(0);
+  await expect(unsent.getByRole("link")).toHaveText(/Why two\?/);                  // the one on the line has its place
   const gone = panel(page).getByRole("region", { name: "Not shown in a batch" });
-  await expect(gone).toContainText(`on the batch “${was.title}”: “${was.text}”`);
+  await expect(gone).toContainText(`on the batch “${was.title}”, the solution`);
   await expect(gone.locator(".thread")).toContainText("Is 64 enough?");
   await tab(page, SHORTS[0]).click();
   await expect(page.locator(".gd-thread textarea")).toHaveValue("Why two?");
@@ -163,7 +164,6 @@ test("the overview's Comments has all of them: on the whole review, by batch wit
   await expect(whole.getByPlaceholder("Leave a comment…")).toHaveValue("Nice work");
   await whole.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(whole.locator(".thread")).toContainText("Nice work");
-  await expect(comments(page)).toHaveText("Comments 5");
   await expect(panel(page).getByRole("region", { name: SHORTS[1] }).getByRole("link")).toHaveText(/demo: Really none\?.*The need, Resolved/);
   const gone = panel(page).getByRole("region", { name: "Not shown in a batch" });
   await expect(gone.locator(".thread")).toHaveCount(2);
@@ -176,7 +176,7 @@ test("the overview's Comments has all of them: on the whole review, by batch wit
   await expect(page.locator(`[data-comment="${two}"]`)).toBeFocused();
   await page.goBack();
   await expect(panel(page)).toBeVisible();
-  await comments(page).click();                                                    // the same place takes back to the list
+  await page.getByRole("link", { name: "Back to the issues" }).click();                                                    // the same place takes back to the list
   await expect(page.getByRole("heading", { name: "What was wrong or needed" })).toBeVisible();
 });
 

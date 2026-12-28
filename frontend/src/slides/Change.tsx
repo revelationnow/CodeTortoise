@@ -25,8 +25,8 @@ const FAR = 1500;
 /** Words that only name the code they stand at, which its header does. */
 const ONLY_NAMES = /^\s*`[^`]*`(\s*,\s*`[^`]*`)*\s*$/;
 
-/** The comment an address leads to, and the line it stands on. */
-export interface Target { id: number; line: At | null }
+/** The comment an address leads to, and the line it stands on. `draft`: it goes to what the reader has written there, by its key. */
+export interface Target { id: number; line: At | null; draft?: string }
 /** What runs at this moment, and how it was reached. `key`: which moment it is, whatever becomes known of it since. `paths`: whether any
  * line of the topic has a known call path. */
 export interface Now { key: string; lines: At[]; reach: Reach | null; paths: boolean; ran: boolean; values: { name: string; was: string; value: string }[] }

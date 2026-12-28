@@ -10,13 +10,15 @@ import type { Comment } from "../api";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import { OTHER, topicsOf } from "./order";
+import { notSent } from "./places";
 import { wordsOf } from "./talked";
 import type { Slide, TopicView } from "./types";
 
 const LOOK: Record<string, string> = { "The issue": "issue", "The need": "need", "The solution": "solution" };
 
-/** The left of a slide: the batch's name, and its topics, of which one is open. `read`: whether the reader has had a topic open. */
-export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void }) {
+/** The left of a slide: the batch's name, and its topics, of which one is open. `read`: whether the reader has had a topic open; `unsent`:
+ * how much they have written there and not sent. */
+export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent: (topic: number) => number; slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void }) {
   const all = topicsOf(s), { comments, detail } = useWs().data, act = useAct(), again = detail!.guided.why ? null : act;    // else the line above offers it
   const words = useMemo(() => new Set(all.map((t) => wordsOf(t))), [s]);         // eslint-disable-line react-hooks/exhaustive-deps
   /** What was said on the batch in words that none of its topics has any more stands with the last of them. */
@@ -29,7 +31,7 @@ export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; 
         <article key={t.name} className={`sl-topic${i === at ? " open" : ""}`}>
           <button type="button" aria-expanded={i === at} onClick={(e) => onTopic(i, e.detail > 0)}>
             <span className={`sl-tag ${LOOK[t.name] ?? "solution"}`}>{t.name}</span><b><Prose text={t.title} /></b>
-            <small>{i !== at && !read(i) ? "Unread" : ""}</small>
+            <small>{i !== at && unsent(i) > 0 ? <span className="sl-mark unsent" title={notSent(unsent(i))}><span aria-hidden>✎</span><span className="vh">{notSent(unsent(i))}</span></span> : i !== at && !read(i) ? "Unread" : ""}</small>
           </button>
           {i === at && <Topic key={`${s.key}${i}`} slide={s} topic={t} asks={i > 0 ? all[0] : null} last={i === all.length - 1} roots={roots(t, i)} />}
         </article>

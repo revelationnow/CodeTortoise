@@ -2,8 +2,18 @@
  * test changes in it, and the parts of the page. The words are the fake model's (backend/tests/scripted_llm.py). */
 import { expect, type Page } from "@playwright/test";
 import type { SlidesView } from "../src/slides/types";
-import { login } from "./helpers";
+import { login, test as base } from "./helpers";
 import { LONG_WRITE } from "./slides.scenes";
+
+/** `test` of helpers.ts, which fails when a page throws an error that nothing caught, whatever else is right. */
+export const test = base.extend<{ thrown: void }>({
+  thrown: [async ({ context }, use) => {
+    const all: string[] = [];
+    context.on("weberror", (e) => all.push(String(e.error().stack ?? e.error())));
+    await use();
+    expect(all, "errors that the page threw").toEqual([]);
+  }, { auto: true }],
+});
 
 export const SIZES = [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 390, height: 760 }];
 export const DESKTOP = SIZES.slice(0, 2);

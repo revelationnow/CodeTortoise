@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type { Side } from "../scenes/Picture";
 import Change, { type Now, type Target } from "./Change";
 import { useCallers } from "./callers";
+import { toDraft } from "./draft";
 import { linesAt, linesOf, valuesAt } from "./moment";
 import { OTHER, topicsOf } from "./order";
 import Player from "./Player";
@@ -16,9 +17,10 @@ const SOON = 250;
 type Part = "left" | "film" | "code";
 
 /** One batch at one of its topics: what is told, the picture of it, and the code, all on one screen. `keys`: gets the keys that are the slide's
- * own while it stands. On a phone it shows one `part` at a time. `to`: the comment that its address leads to. */
-export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, to }:
-  { slide: Slide; topic: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void; nav: ReactNode; to: Target | null;
+ * own while it stands. On a phone it shows one `part` at a time. `to`: the comment that its address leads to. `unsent`: how
+ * much the reader has written on a topic and its code, and not sent. */
+export default function SlideView({ slide: s, topic, read, unsent, onTopic, nav, keys, to }:
+  { unsent: (topic: number) => number; slide: Slide; topic: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void; nav: ReactNode; to: Target | null;
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
   const all = topicsOf(s), t = all[topic] ?? null, lines = t?.lines ?? NO_LINES;
   const side: Side = t && t !== s.solution ? "before" : "now", view = s.scene?.scene[side] ? s.scene : null, act = view?.scene[side] ?? null;
@@ -36,6 +38,13 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, t
   }, [waits, topicKey]);
   const soon = !!act && waits && late !== topicKey, box = useRef<HTMLDivElement>(null), comment = useRef<(() => boolean) | null>(null), went = useRef<Target | null>(null);
   useLayoutEffect(() => {                                  // to the comment that the address leads to, once it can be seen
+    if (to?.draft) {                                       // its box comes with what is drawn next
+      if (soon || went.current === to) return;
+      let frame = 0, tries = 0;
+      const look = () => { if (toDraft(box.current!, to.draft!) || ++tries > 60) went.current = to; else frame = requestAnimationFrame(look); };
+      look();
+      return () => cancelAnimationFrame(frame);
+    }
     const el = to && !soon && went.current !== to && box.current!.querySelector<HTMLElement>(`[data-comment="${to.id}"]`);
     if (!el) return;
     went.current = to;
@@ -67,7 +76,7 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, t
       <div className="sl-parts" role="group" aria-label="What the slide shows">
         {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}</button>)}
       </div>
-      <Topics slide={s} at={topic} read={read} onTopic={onTopic} />
+      <Topics slide={s} at={topic} read={read} unsent={unsent} onTopic={onTopic} />
       <div className="sl-right">
         <Player view={view} side={side} play={play} nav={nav} none={s.scene ? "The animation is with the solution" : "No animation"} />
         <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull} to={to} comment={comment}

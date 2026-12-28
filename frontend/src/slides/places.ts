@@ -1,7 +1,9 @@
 /** Where in the review what people say stands (spec 2026-12-27-issue-then-solution §4): a line is told with the issue while it is one of
  * the code before, else with the solution. Pure. */
 import type { Comment } from "../api";
+import { mentionsAi, TORTOISE } from "../lib/mention";
 import { cut, type Index, lineOf, shownLine } from "../guided/anchors";
+import { count } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import type { At } from "./moment";
 import { type Spot, stopsOf, topicsOf } from "./order";
@@ -27,19 +29,29 @@ export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesV
 const FOR_ALL: ReadonlySet<string> = new Set(["line", "file", "review", "batch", "scene"]);
 export const mayShow = (root: Comment, role: SlidesView["role"]): boolean => role === "creator" || FOR_ALL.has(root.anchor_kind);
 
+/** Whether somebody still has to do something about a comment: it isn't resolved, and no question to the AI that has its answer. */
+export function isOpen(root: Comment, answers: Comment[]): boolean {
+  const last = answers.at(-1);
+  return !root.resolved && !(mentionsAi(root.body) && last?.author === TORTOISE && !last.ai_meta?.pending && !last.ai_meta?.error);
+}
+
+/** Something that is written and not sent. `box`: a new comment, which can be drawn where nothing else shows it; `to`: the comment that a reply or
+ * an edit is of. `at` null: no batch shows it. */
+export interface Unsent { key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
 /** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. */
 export interface Placed {
-  roots: { root: Comment; at: Spot | null }[];
-  /** `own`: something is written in it now. */
-  drafts: { box: Box; own: boolean; at: Spot | null }[];
-  /** One on the whole review is begun. */
-  review: boolean;
+  roots: { root: Comment; at: Spot | null; open: boolean }[];
+  drafts: Unsent[];
 }
-export const openIn = (p: Placed, batch: number | null) => p.roots.filter(({ root, at }) => !root.resolved && (at?.batch ?? null) === batch).length;
-export const unsentIn = (p: Placed, batch: number | null) => p.drafts.filter(({ own, at }) => own && (at?.batch ?? null) === batch).length + Number(batch === null && p.review);
+export const openIn = (p: Placed, batch: number | null) => p.roots.filter(({ open, at }) => open && (at?.batch ?? null) === batch).length;
+/** `topic`: in that one alone. */
+export const unsentIn = (p: Placed, batch: number | null, topic?: number) =>
+  p.drafts.filter(({ text, at }) => text && (at?.batch ?? null) === batch && (topic === undefined || at?.topic === topic)).length;
+
+export const notSent = (n: number) => `${count(n, "comment")} not sent`;
 
 /** The thing a comment is on, where a batch shows it: "uart.c, line 18", "The solution". */
-export function thingOf(c: Comment, v: SlidesView): string {
+export function thingOf(c: Pick<Comment, "anchor_kind" | "anchor">, v: SlidesView): string {
   if (c.anchor_kind !== "line") return String(c.anchor.text ?? "").split(":")[0];
   const [path, side, no] = lineOf(c.anchor, v.files)!.split("|");
   return `${path.split("/").at(-1)}, ${side === "old" ? "old " : ""}line ${no}`;

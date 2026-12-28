@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Scene } from "../src/scenes/scene";
 import type { SceneView, SlidesView } from "../src/slides/types";
-import { expectNamed, GUIDED, reviewMenu, test } from "./helpers";
-import { animated, back, bare, change, code, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, slides, stack, STOPS, tabs, theme, topic, when } from "./slides.helpers";
+import { expectNamed, GUIDED, reviewMenu } from "./helpers";
+import { animated, back, bare, change, code, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
 import { densest, longest, LONG_WRITE } from "./slides.scenes";
 
 /** A review with AI opens on one screen: each batch tells its issue, then its solution, beside its animation, its code and its call stack
@@ -1117,6 +1117,7 @@ test("a topic without a known path never moves the code while its callers are fo
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
   await expect(stack(page)).toContainText("2 known callers.");
+  await expect.poll(() => page.evaluate(() => (window as any).highs.length)).toBeGreaterThan(0);       // its first frame may be on the way
   expect(await page.evaluate(() => (window as any).highs)).toHaveLength(1);
 });
 

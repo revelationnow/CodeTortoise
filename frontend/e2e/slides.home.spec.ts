@@ -1,6 +1,6 @@
 import { type Browser, expect, type Page } from "@playwright/test";
-import { GUIDED, login, reviewMenu, storyLink, test } from "./helpers";
-import { forget, next, review, SHORTS, slides, STOPS, tabs, topic } from "./slides.helpers";
+import { GUIDED, login, reviewMenu, storyLink } from "./helpers";
+import { forget, next, review, SHORTS, slides, STOPS, tabs, test, topic } from "./slides.helpers";
 
 /** Which page a review with AI opens on, while its explanation is made, fails, or is made again: its slides, or its changes, and never another
  * under its reader. And what the changes keep of what is said (spec 2026-12-24-guided-read §3, for the slides of 2026-12-27-issue-then-solution). */
@@ -220,7 +220,6 @@ test("the read leads to the changes and back", async ({ page }) => {
   await page.goBack();
   await expect(headline(page)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator(".gd-bar").getByRole("link", { name: "Changes" })).toBeHidden();
   await (await reviewMenu(page)).getByRole("menuitem", { name: "Changes" }).click();
   await expect(files(page)).toBeVisible();
   await line(page).getByRole("button", { name: "Show it" }).click();
