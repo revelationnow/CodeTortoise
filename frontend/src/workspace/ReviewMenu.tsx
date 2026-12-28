@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, errorText } from "../api";
+import SwarmPanel from "../components/SwarmPanel";
 import { useViewer } from "../viewer";
-import { driftSummary } from "../board/drift";
+import { type DriftLine, driftSummary } from "../board/drift";
 import { useAi } from "../lib/ai";
 import { holdsFocus } from "../lib/focus";
 import { useMenu } from "../lib/useMenu";
@@ -24,18 +25,25 @@ const said = (message: string) => (message.trim() ? `: ${message}` : "");
  * checkbox item kept in this browser (`shortcuts.ts`): a pick flips it, closes the menu and gives focus back to ⋯. The menu
  * and its panels are fixed under the header's right end (`under()`), since the header itself scrolls; a re-run the server
  * refuses is told in a panel of its own, whose message is an alert and which takes focus only from ⋯ or the page (the answer
- * may come when the reader is writing a comment). On the guided read (`explore` false) it holds only what is about the review, and its changes.
+ * may come when the reader is writing a comment). On the slides (`explore` false) it holds only what is about the review, with its Swarm reviews, its changes and all its code.
  * Escape gives focus back to ⋯ only while the panel holds it. */
 export default function ReviewMenu({ under, explore = true, slides }: { under: () => number; explore?: boolean; slides?: boolean }) {
   const ws = useWs(), navigate = useNavigate(), d = ws.data, me = useViewer(), ai = useAi();
   const [open, setOpen] = useState(false);
-  const [panel, setPanel] = useState<"drift" | "notes" | "help" | "rerun" | "context" | null>(null);
+  const [panel, setPanel] = useState<"drift" | "notes" | "help" | "rerun" | "context" | "swarm" | null>(null);
   const [failed, setFailed] = useState("");                  // why the last re-run did not start
   const [keysOn, setKeysOn] = useState(shortcutsOn);          // the single-key shortcuts switch, read again each time the menu opens
   const [top, setTop] = useState(56);
   const { button, menu } = useMenu<HTMLUListElement>(open, () => setOpen(false));
   const box = useRef<HTMLDivElement>(null);
-  const drift = driftSummary(d.about?.drift ?? []).warn;
+  const [told, setTold] = useState<DriftLine[]>([]), asks = !!slides && !d.about;       // the slides load no board, which has it
+  useEffect(() => {
+    if (!asks) return;
+    let live = true;
+    api.drift(d.id).then((all) => { if (live) setTold(all); }, () => { /* the menu does without */ });
+    return () => { live = false; };
+  }, [asks, d.id, d.ready]);
+  const drift = driftSummary(d.about?.drift ?? told).warn;
   const notes = d.detail!.stages.filter((s) => s.status === "failed" || s.status === "degraded");
   const v = ai?.view;
   const state: MenuState = {
@@ -69,7 +77,7 @@ export default function ReviewMenu({ under, explore = true, slides }: { under: (
   if (!items.length) return null;
   const pick = (id: MenuId) => {
     setOpen(false);
-    if (id === "drift" || id === "notes" || id === "help" || id === "context") { setPanel(id); return; }
+    if (id === "drift" || id === "notes" || id === "help" || id === "context" || id === "swarm") { setPanel(id); return; }
     if (id === "changes") { navigate(ws.link(at({ kind: "guided", changes: true }))); return; }
     if (id === "explore") { navigate(ws.whole); return; }
     button.current?.focus();
@@ -113,6 +121,12 @@ export default function ReviewMenu({ under, explore = true, slides }: { under: (
           <div className="rm-panel" role="dialog" aria-label="Stage notes" tabIndex={-1} style={fits}>
             <h2>Stage notes</h2>
             {notes.map((s) => <div key={s.name} className={`banner ${s.status === "failed" ? "error" : "warn"}`}><strong>{s.name}</strong>{said(s.message)}</div>)}
+          </div>
+        )}
+        {panel === "swarm" && (
+          <div className="rm-panel" role="dialog" aria-label="Swarm" tabIndex={-1} style={fits}>
+            <h2>Swarm</h2>
+            {d.detail!.cls.map((c) => <SwarmPanel key={c.cl} title={`CL ${c.cl}`} reviewId={d.id} row={c} isOwner={!!me?.is_owner} onChange={d.loadDetail} />)}
           </div>
         )}
         {panel === "rerun" && (

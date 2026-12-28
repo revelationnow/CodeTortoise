@@ -222,6 +222,8 @@ export const api = {
   callers: (id: number) => call<Callers>("GET", `/api/reviews/${id}/callers`),
   /** Make it again (the owner): refused while the review runs, while one is being made, and where the review's own run failed. */
   makeGuided: (id: number) => call<GuidedState>("POST", `/api/reviews/${id}/guided`),
+  /** Where the workspace differs from what the change was made on, for a page that loads no board. */
+  drift: (id: number) => call<{ text: string; kind?: string; severity?: "warn" | "info" }[]>("GET", `/api/reviews/${id}/drift`),
   designContext: (id: number) => call<DesignContextView>("GET", `/api/reviews/${id}/design-context`),
   saveDesignContext: (id: number, c: DesignContext) =>
     call<{ queued: boolean; chars: number; context: DesignContext }>("PUT", `/api/reviews/${id}/design-context`, c),

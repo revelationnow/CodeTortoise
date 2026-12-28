@@ -150,9 +150,7 @@ export function Post() {
   return (
     <div className="gd-post">
       {reviews.map((c) => (
-        <PostSummary key={c.cl} reviewId={data.id} cl={c.cl} swarm={c.swarm ?? null} onPosted={() => void data.loadDetail()}>
-          <span className="muted">Shows you the headline and what is still open, to post to Swarm review #{c.swarm?.id}.</span>
-        </PostSummary>
+        <PostSummary key={c.cl} reviewId={data.id} cl={c.cl} swarm={c.swarm ?? null} onPosted={() => void data.loadDetail()} />
       ))}
     </div>
   );

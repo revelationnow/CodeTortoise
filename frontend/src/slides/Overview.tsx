@@ -1,7 +1,6 @@
 import { type CSSProperties, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AiName } from "../components/AiText";
-import { Post } from "../guided/End";
 import Prose from "../guided/Prose";
 import { count, spell } from "../guided/text";
 import { useWs } from "../workspace/context";
@@ -10,6 +9,7 @@ import CommentsPanel from "./CommentsPanel";
 import { COLS, placed as inCells } from "./map";
 import { allReviewed, OTHER, topicsOf } from "./order";
 import type { Placed } from "./places";
+import PostReview from "./PostReview";
 import type { SlidesView } from "./types";
 
 const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -53,7 +53,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
           })}
           {v.stray.length > 0 && <li><Link to={to(OTHER)}><span className="sl-n" aria-hidden>+</span><span className="sl-what">Changed code that is in no batch</span><small>{count(v.stray.length, "file")}</small></Link></li>}
         </ol>
-        <Post /></>}
+        <PostReview /></>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}

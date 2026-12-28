@@ -1,13 +1,14 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type ApiError, type ClRow, errorText, type SwarmInfo, type SwarmSummary } from "../api";
 import { spell } from "../guided/text";
 
 /** "Post summary link" (R27): shows the text the server would send and where to, both from its answer, and sends that text there or nothing.
  * When either changed in the meantime the owner reads the new one; when a summary went there before, it asks in the same place. `swarm`: the review
  * as the page knows it, which may be out of date, or null where the changelist has none, or none any more: then only what a press was answered
- * is left. `children`: beside the button. */
-export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
-  { reviewId: number; cl: number; swarm: SwarmInfo | null; onPosted: () => void; children?: ReactNode }) {
+ * is left. `name`: of the button, for a review that has more to say than a link. `begins`: it shows the text at once, with no button of its own: what
+ * had the focus gets it back in `onClose`. */
+export function PostSummary({ reviewId, cl, swarm, onPosted, name, begins = false, onClose }:
+  { reviewId: number; cl: number; swarm: SwarmInfo | null; onPosted: () => void; name?: string; begins?: boolean; onClose?: () => void }) {
   const [shown, setShown] = useState<{ now: SwarmSummary; was?: SwarmSummary } | null>(null), [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; failed?: boolean } | null>(null);
   const start = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null), open = shown !== null;
@@ -21,12 +22,18 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
       if ((e as ApiError).status === 409) onPosted();                         // refused: the changelist may have lost its Swarm review
     }).finally(() => setBusy(false));
   };
-  const show = async () => setShown({ now: await api.swarmSummary(reviewId, cl) });
+  const show = async () => setShown({ now: await api.swarmSummary(reviewId, cl) }), begun = useRef(false);
+  useEffect(() => {
+    if (!begins || begun.current) return;
+    begun.current = true;
+    run(show, FAILED);
+  });
   const close = () => {
     if (shown && shown.now.swarm !== swarm?.id) onPosted();                    // the page's own is out of date
     setShown(null);
     setSaid(null);
     start.current?.focus();
+    onClose?.();
   };
   const post = async (was: SwarmSummary) => {
     try {
@@ -38,14 +45,14 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
       return;
     }
     close();
-    setSaid({ text: "Summary link posted to Swarm" });
+    setSaid({ text: name ? "Posted to Swarm" : "Summary link posted to Swarm" });
     onPosted();
   };
   const answer = said && <p className={said.failed ? "error" : "ok"} role={said.failed ? "alert" : "status"}>{said.text}</p>;
   if (!swarm) return answer && <div className="sw-post">{answer}</div>;
   return (
     <div className="sw-post">
-      <div className="sw-row"><button type="button" ref={start} aria-disabled={busy || undefined} onClick={() => run(show, "The summary could not be loaded.")}>Post summary link</button>{!shown && children}</div>
+      {!begins && <button type="button" ref={start} aria-disabled={busy || undefined} onClick={() => run(show, FAILED)}>{name ?? "Post summary link"}</button>}
       {shown && (
         <div ref={box} className="sw-box" role="group" tabIndex={-1} aria-label={`Summary for Swarm review #${shown.now.swarm}`}>
           <p>This will be posted to <a href={shown.now.url} target="_blank" rel="noreferrer">Swarm review #{shown.now.swarm}</a>:</p>
@@ -54,7 +61,7 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
           {shown.was && shown.was.text !== shown.now.text && <p role="status">It has changed since you read it. This is the new text.</p>}
           {shown.now.posted && <p>A summary was already posted there. Post again?</p>}
           <div className="sw-row">
-            <button type="button" disabled={busy} onClick={() => run(() => post(shown.now), "The summary link could not be posted to Swarm.")}>{shown.now.posted ? "Post again" : "Post"}</button>
+            <button type="button" disabled={busy} onClick={() => run(() => post(shown.now), `The ${name ? "review" : "summary link"} could not be posted to Swarm.`)}>{shown.now.posted ? "Post again" : "Post"}</button>
             <button type="button" className="link" disabled={busy} onClick={close}>Cancel</button>
           </div>
         </div>
@@ -64,9 +71,11 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, children }:
   );
 }
 
+const FAILED = "The summary could not be loaded.";
+
 /** A changelist's Swarm review: its state and votes, and the owner's buttons. */
-export default function SwarmPanel({ reviewId, row, isOwner, onChange }:
-  { reviewId: number; row: ClRow; isOwner: boolean; onChange: () => void }) {
+export default function SwarmPanel({ reviewId, row, isOwner, onChange, title = "Swarm" }:
+  { reviewId: number; row: ClRow; isOwner: boolean; onChange: () => void; title?: string }) {
   const cl = row.cl;
   const [msg, setMsg] = useState<{ text: string; failed?: boolean } | null>(null);
   const run = (act: () => Promise<unknown>, ok: string, failed: string) => {    // a new press clears the last answer; `failed`: said when the server says nothing
@@ -75,7 +84,7 @@ export default function SwarmPanel({ reviewId, row, isOwner, onChange }:
   };
   return (
     <section aria-labelledby={`ws-swarm-${cl}`} className="ws-swarm">
-      <h3 id={`ws-swarm-${cl}`}>Swarm</h3>
+      <h3 id={`ws-swarm-${cl}`}>{title}</h3>
       {msg && <div className="banner" role={msg.failed ? "alert" : undefined}>{msg.text}</div>}
       {row.swarm ? (
         <p><a href={row.swarm.url} target="_blank" rel="noreferrer" title={`Open Swarm review ${row.swarm.id}`}>Review #{row.swarm.id}</a>{" "}
