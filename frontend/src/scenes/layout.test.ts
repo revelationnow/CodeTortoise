@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import limits from "./limits.json";
-import { place, planOf, type Shape, WIDTH } from "./layout";
+import { place, planOf, planWide, type Shape, WIDTH } from "./layout";
 import type { Sample } from "./samples";
 import { type Act, at, length, type Layout, type Move, type Scene, type Step, type Thing, upTo } from "./scene";
 
@@ -228,4 +228,22 @@ test("things in one cell can be linked too", () => {
   const act: Act = { things: [...many(3, (i) => ({ kind: i ? "label" : "box", label: `word ${i}`, at: "0,0" })), { id: "l", kind: "link", ends: ["t0", "t1"] }, { id: "m", kind: "link", ends: ["t0", "t2"] }], steps: nothing() };
   expect(look({ kind: "graph" }, [act])).toEqual([]);
   for (const l of place({ kind: "graph" }, act, at(act, 0), 0)) if (l.type === "line") expect(long(l)).toBeGreaterThan(17);
+});
+
+test("in a low, wide room a board of places gets fewer rows, in the order they are read, where its words come out larger", () => {
+  const board = (n: number, across: number): Layout => ({ kind: "places", slots: Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Place ${i}`, col: i % across, row: Math.floor(i / across) })) });
+  const act = (n: number): Act => ({ things: many(n, (i) => ({ kind: "box", label: `word ${i}`, at: `p${i}` })), steps: nothing() });
+  const names = (plan: ReturnType<typeof planOf>) => plan.fixed.filter((s): s is Solid => s.type === "words").map((s) => ({ x: s.x, y: s.y }));
+  const six = act(6), wide = planWide(board(6, 2), [six], 2), at = names(wide);
+  expect(wide.height).toBeLessThan(planOf(board(6, 2), [six]).height);
+  const rows = [...new Set(at.map((p) => p.y))];
+  expect(rows.length).toBeLessThan(3);
+  expect(rows).toEqual([...rows].sort((a, b) => a - b));
+  for (const y of rows) expect(at.filter((p) => p.y === y).map((p) => p.x)).toEqual(at.filter((p) => p.y === y).map((p) => p.x).sort((a, b) => a - b));
+  const two = act(2);
+  expect(planWide(board(2, 2), [two], 2).height).toBe(planOf(board(2, 2), [two]).height);
+  for (const [, s] of samples) {
+    const acts = [s.before, s.now].filter((a): a is Act => !!a);
+    expect(planWide(s.layout, acts, 2).height).toBeLessThanOrEqual(planOf(s.layout, acts).height);
+  }
 });

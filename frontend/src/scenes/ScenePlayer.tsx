@@ -3,106 +3,26 @@
  * scenes.css, which whoever shows a player has to load. */
 import { type CSSProperties, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { load, save } from "../board/prefs";
-import { place, planOf, type Plan, type Shape } from "./layout";
-import { LINE, reckon } from "./words";
-import { type Act, at, goesOn, type Layout, length, NEAR, type Row, running, runs, type Scene, shownCode, SOURCE, starts, stepAt, upTo, values, whereOf } from "./scene";
+import { Picture, type Side } from "./Picture";
+import { endOf, useFrames, useReducedMotion } from "./playing";
+import { type Act, goesOn, length, NEAR, type Row, running, runs, type Scene, shownCode, SOURCE, starts, stepAt, values, whereOf } from "./scene";
 
-export type Side = "before" | "now";
+export type { Side };
 type View = Side | "both";
 const TITLE: Record<View, string> = { before: "Before", now: "Now", both: "Both" };
 const HOW = "ct.scene.code";                    // the storage key for how the code is laid out
 
-function useReducedMotion(): boolean {
-  const query = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)"), []);
-  const [on, setOn] = useState(query.matches);
-  useEffect(() => {
-    const change = () => setOn(query.matches);
-    query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
-  }, [query]);
-  return on;
-}
-
-/** Calls `each` with the seconds since the last frame, for as long as `on`. */
-function useFrames(on: boolean, each: (seconds: number) => void) {
-  const now = useRef(each);
-  useEffect(() => { now.current = each; });
-  useEffect(() => {
-    if (!on) return;
-    let last = performance.now(), id = requestAnimationFrame(function frame(t) {
-      now.current(Math.max(0, Math.min(0.1, (t - last) / 1000)));     // a page that was hidden goes on where it was
-      last = t;
-      id = requestAnimationFrame(frame);
-    });
-    return () => cancelAnimationFrame(id);
-  }, [on]);
-}
-
-const actsOf = (scene: Scene) => [scene.before, scene.now].filter((a): a is Act => !!a);
-const usePlan = (scene: Scene) => useMemo(() => planOf(scene.layout, actsOf(scene)), [scene]);
-
-// ------------------------------------------------------------------ the picture
-const drawnAs = new Map<string, number>();      // how wide this browser draws a line, in its own font
-let pen: CanvasRenderingContext2D | null | undefined;
-
-/** A line that this browser's font makes wider than the layout reckoned is squeezed into the room it has. */
-function squeezed(line: string, { size, bold }: { size: number; bold: boolean }) {
-  const key = `${bold ? 650 : 400} ${size}px ${line}`, room = reckon(line, size, bold);
-  if (!drawnAs.has(key)) {
-    pen ??= document.createElement("canvas").getContext("2d");
-    if (pen) pen.font = `${bold ? 650 : 400} ${size * 10}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;      // --sans, ten times as large
-    drawnAs.set(key, pen ? pen.measureText(line).width / 10 : 0);
-  }
-  return drawnAs.get(key)! > room + 0.5 ? { textLength: room, lengthAdjust: "spacingAndGlyphs" } : {};
-}
-
-function Words({ text }: { text: NonNullable<Extract<Shape, { type: "thing" }>["text"]> }) {
-  return (
-    <text fontSize={text.size} textAnchor={text.middle ? "middle" : "start"} className={text.bold ? "sc-bold" : undefined}>
-      {text.lines.map((line, n) => <tspan key={n} x={text.x} y={text.y + n * text.size * LINE} dy=".35em" {...squeezed(line, text)}>{line}</tspan>)}
-    </text>
-  );
-}
-
-function Drawn({ s, hot }: { s: Shape; hot: boolean }) {
-  const cls = `sc-look-${s.look}${hot ? " sc-hot" : ""}`;
-  if (s.type === "line") {
-    const { x1, y1, x2, y2, bend } = s, l = Math.hypot(x2 - x1, y2 - y1) || 1;
-    const mx = (x1 + x2) / 2 - ((y2 - y1) / l) * bend, my = (y1 + y2) / 2 + ((x2 - x1) / l) * bend;
-    return <path className={`sc-${s.kind} ${cls}`} data-id={s.id} opacity={s.opacity} d={`M${x1} ${y1}Q${mx} ${my} ${x2} ${y2}`} />;
-  }
-  const kind = s.type === "thing" ? s.kind : s.type;
-  return (
-    <g className={`sc-${kind} ${cls}`} data-id={s.id} opacity={s.opacity}>
-      {s.type !== "words" && <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={kind === "dot" ? Math.min(s.w, s.h) / 2 : s.type === "area" ? 8 : 4} />}
-      {s.text && <Words text={s.text} />}
-    </g>
-  );
-}
-
-/** The stage at a moment. `act` is the whole act, and `told` what of it counts: all, or up to the end of a step. */
-function Stage({ layout, plan, act, told, t }: { layout: Layout; plan: Plan; act: Act; told: Act; t: number }) {
-  const hot = new Set(running(told, t).filter((r) => r.line !== null).map((r) => r.thing));
-  return (
-    <svg className={`sc-stage sc-${layout.kind}`} viewBox={`0 0 400 ${plan.height}`} aria-hidden="true">
-      {place(layout, act, at(told, t), t, plan).map((s) =>
-        <Drawn key={`${s.type} ${"kind" in s ? s.kind : ""} ${s.id}`} s={s} hot={hot.has(s.id) && (s.type === "thing" || s.type === "line")} />)}
-    </svg>
-  );
-}
-
-const endOf = (act: Act, step: number) => { const told = upTo(act, step); return { told, t: length(told) }; };
-
+// ------------------------------------------------------------------ one picture
 /** One picture, for a page of its own: the end of a step, from 0. */
 export function SceneStill({ scene, side, step }: { scene: Scene; side: Side; step: number }) {
-  const plan = usePlan(scene), act = scene[side];
+  const act = scene[side];
   if (!act?.steps[step]) throw new Error(`${scene.name} has no step ${step} in "${side}"`);
-  return <div className="sc-scene sc-still"><Stage layout={scene.layout} plan={plan} act={act} {...endOf(act, step)} /></div>;
+  return <div className="sc-scene sc-still"><Picture scene={scene} side={side} step={step} t={endOf(act, step).t} /></div>;
 }
 
 // ------------------------------------------------------------------ a preview that plays by itself
 function Preview({ scene }: { scene: Scene }) {
-  const plan = usePlan(scene), reduced = useReducedMotion(), box = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion(), box = useRef<HTMLDivElement>(null);
   const [t, setT] = useState(() => length(scene.before ?? scene.now)), [seen, setSeen] = useState(false);
   useEffect(() => {
     const eye = new IntersectionObserver(([e]) => setSeen(e.isIntersecting));
@@ -114,11 +34,11 @@ function Preview({ scene }: { scene: Scene }) {
   const first = scene.before ? length(scene.before) + 1 : 0, u = t % (first + length(scene.now) + 1);
   const side: Side = u < first ? "before" : "now", act = scene[side]!;
   // standing still it shows how the act ends: how it begins may be an empty stage
-  const shown = !plays ? endOf(act, act.steps.length - 1) : { told: act, t: Math.min(side === "now" ? u - first : u, length(act)) };
+  const shown = !plays ? { t: length(act), step: act.steps.length - 1 } : { t: Math.min(side === "now" ? u - first : u, length(act)) };
   return (
     <div className="sc-scene sc-small" ref={box}>
       <span className={`sc-side-name sc-${side}`}>{TITLE[side]}</span>
-      <Stage layout={scene.layout} plan={plan} act={act} {...shown} />
+      <Picture scene={scene} side={side} {...shown} />
     </div>
   );
 }
@@ -170,7 +90,7 @@ export function ScenePlayer({ scene, rows, small = false }: { scene: Scene; rows
 }
 
 function Player({ scene, rows }: { scene: Scene; rows: Row[] }) {
-  const plan = usePlan(scene), reduced = useReducedMotion();
+  const reduced = useReducedMotion();
   const [m, act] = useReducer(play(scene, reduced), null, (): Moment =>
     ({ view: scene.before ? "before" : "now", t: 0, playing: false, slow: false, stepwise: reduced }));
   useFrames(m.playing, (seconds) => act({ do: "tick", seconds }));
@@ -201,7 +121,7 @@ function Player({ scene, rows }: { scene: Scene; rows: Row[] }) {
           {shown.map((s) => (
             <figure key={s.side}>
               <span className={`sc-side-name sc-${s.side}`}>{TITLE[s.side]}</span>
-              <Stage layout={scene.layout} plan={plan} act={s.act} told={s.told} t={s.t} />
+              <Picture scene={scene} side={s.side} t={s.t} step={m.stepwise ? s.step : undefined} />
               <figcaption>
                 {/* the others hold the room open, so that nothing below moves when a longer sentence comes */}
                 {s.act.steps.map((x, n) => <span key={n} className="sc-hold" aria-hidden="true">{x.text}<small>Step {n + 1}</small></span>)}

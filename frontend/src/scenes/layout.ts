@@ -190,6 +190,28 @@ export function planOf(layout: Layout, acts: Act[]): Plan {
   return plan;
 }
 
+/** How large the letters of a plan come out in a room `aspect` times as wide as it is high; 0 where a word is torn. */
+function legible(plan: Plan, aspect: number): number {
+  const fits = [...plan.spells.values()].flatMap((m) => [...m.values()].flatMap((own) => [...own[0].size.fits.values()]));
+  return fits.some((f) => f.torn) ? 0 : Math.min(1, WIDTH / aspect / plan.height) * Math.min(12, ...fits.filter((f) => f.lines.length).map((f) => f.size));
+}
+
+/** The plan for a room that is low and wide, `aspect` times as wide as it is high: a board of several rows gets fewer, left to right in
+ * the order they are read, where its words come out clearly larger so. */
+export function planWide(layout: Layout, acts: Act[], aspect: number): Plan {
+  const plan = planOf(layout, acts), slots = layout.slots ?? [], rows = new Set(slots.map((s) => s.row ?? 0)).size;
+  if (layout.kind !== "places") return plan;
+  const read = [...slots].sort((a, b) => (a.row ?? 0) - (b.row ?? 0) || (a.col ?? 0) - (b.col ?? 0));
+  let best = plan, size = legible(plan, aspect) * 1.1;
+  for (let n = 1; n < rows; n++) {
+    const across = Math.ceil(read.length / n), at = new Map(read.map((s, i) => [s.id, { col: i % across, row: Math.floor(i / across) }]));
+    if (across > 8) continue;
+    const other = planOf({ ...layout, slots: slots.map((s) => ({ ...s, ...at.get(s.id) })) }, acts), now = legible(other, aspect);
+    if (now > size) { best = other; size = now; }
+  }
+  return best;
+}
+
 /** A link that goes round something may leave the stage above or below: moves everything down, or the end of it, for that. */
 function makeRoomForLinks(layout: Layout, plan: Plan, acts: Act[]) {
   let top = Infinity, bottom = plan.height;
