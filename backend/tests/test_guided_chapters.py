@@ -15,8 +15,8 @@ from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
 from codetortoise.guided import places as pl
 from codetortoise.guided.facts import ChapterFacts, Coverage, _completed, chapter_checks, gather, no_test_line
-from codetortoise.guided.gaps import Gap
-from codetortoise.guided.model import Ask, Batch, BatchCl, Chapter, Reason, Snippet, point_key
+from codetortoise.guided.gaps import Gap, gaps, nobody_says
+from codetortoise.guided.model import Ask, Batch, BatchCl, Chapter, ClReasons, Point, Reason, Snippet, point_key
 from codetortoise.guided.parts import Part
 from codetortoise.guided.places import Cause, Expr, Place
 from codetortoise.index.symbols import iter_source_files
@@ -972,7 +972,8 @@ def test_what_is_added_goes_before_anything_else(tmp_path):
         seen.append(("first word" in asked.text, "Line 0 goes" in asked.text,
                      len([i for i in asked.ids if i[0] == "L"]) == len(f.places)))
     assert seen[0] == (True, True, True) and (False, True, True) in seen and (False, False, True) in seen
-    assert seen == sorted(seen, reverse=True)
+    notes = [s[:2] for s in seen]                          # an effect may still take a place's room, but no note does
+    assert notes == sorted(notes, reverse=True) and not any(places < any(note) for *note, places in seen)
 
 
 # ------------------------------------------------------------------ our own words
@@ -1370,6 +1371,19 @@ def test_a_title_that_cannot_stand_gives_way_to_the_text_under_it(uart):
         assert ch.solution.what == good["what"] and ch.lost == []
 
 
+def test_a_title_from_the_text_keeps_its_limit(uart):
+    limited = "Nobody checked the count of `uart_errors` in any of the later versions."
+    whole = "Nobody checks `errors`."
+    for text, title in ((limited, uart.f.batch.title), (limited + " It returned 0.", "It returned 0"),
+                        ("No code outside tests checked the count of `uart_errors` after a long write.", uart.f.batch.title),
+                        (whole, uart.f.batch.title)):
+        ch, _, _ = _twice(uart, issue={**told(text, ["C1"]), "title": ""})
+        assert ch.issue.title == title and "outside tests" in ch.issue.what
+    said = "Writes failed for the users of the port that is slow, and of the one that isn't."
+    ch, _, _ = _twice(uart, issue={**told(said, ["C1", "D1"]), "title": ""})      # nor is whose claim it is a title
+    assert ch.issue.title.startswith("Writes failed for") and ch.issue.title.endswith("…")
+
+
 def test_only_a_clean_up_has_no_issue(uart):
     ch, _, llm = _write(uart, _with(uart, kind="cleanup", issue=None))
     assert (ch.kind, ch.issue, len(llm.prompts)) == ("cleanup", None, 1)
@@ -1377,6 +1391,7 @@ def test_only_a_clean_up_has_no_issue(uart):
         ch, _, llm = _twice(uart, kind=kind, issue=None)
         assert (ch.kind, ch.issue, len(llm.prompts), ch.source) == (kind, None, 2, "model")
         assert "- issue: is missing" in llm.prompts[1]
+        assert 'For "changed", tell neutrally what the old code did, and leave "hit" empty' in llm.prompts[1]
     ch, _, llm = _twice(uart, kind="bug")
     assert ch.kind == "changed" and '- kind: has to be one of' in llm.prompts[1]
     ch, _, _ = _write(uart, _with(uart, kind="bug"), {"kind": "fix"})
@@ -1432,6 +1447,23 @@ def test_what_is_kept_of_an_ask_is_its_question(uart):
         assert ch.points[0].ask == kept and any("cut" in d for d in ch.dropped)
 
 
+def test_two_harms_that_rest_on_one_check_are_two_points(uart):
+    one = _point(uart, title="The exit status changes")
+    two = _point(uart, title="The write is lost", what="A long write returns `-2`.", hit="", cites=[uart.refused], places=[])
+    wrong = {**two, "hit": "`uart_reset` runs."}
+    ch, _, _ = _write(uart, _with(uart, points=[one, wrong]), {"points": [two]})
+    assert [p.title for p in ch.points] == [one["title"], two["title"]] and ch.dropped == []
+    ch, _, _ = _write(uart, _with(uart, points=[one, wrong]), {"points": [{**two, "cites": [uart.refused, "C2"]}]})
+    assert [p.title for p in ch.points] == [one["title"], two["title"]]          # it may cite more than it did
+    ch, _, _ = _write(uart, _with(uart, points=[one, wrong]), {"points": [{**one, "what": "`main` returns the count."}]})
+    assert [p.title for p in ch.points] == [one["title"]]                        # the right one again is no second one
+    ch, _, _ = _write(uart, _with(uart, points=[one, {**two, "ask": ""}]), {"points": [{**one, "cites": ["C2"]}]})
+    assert ch.points[1].title == two["title"]                                    # nor does it take the place of a mere slip
+    slip = {**one, "ask": ""}
+    ch, _, _ = _write(uart, _with(uart, points=[wrong, slip]), {"points": [one]})
+    assert [p.title for p in ch.points] == [one["title"]] and ch.points[0].ask   # the wording of itself goes before another's
+
+
 def test_a_connection_that_does_harm_stays_when_no_point_names_it(uart):
     ch, _, _ = _write(uart, _with(uart, points=[]))
     assert ch.points == [] and "side_effect" in [c.verdict for c in ch.connections]
@@ -1468,10 +1500,55 @@ def test_a_point_is_known_by_the_code_it_cites(uart):
     ch, _ = _check(uart, _good(uart))
     assert point_key(ch, ch.points[0]) == ch.points[0].key
 
+    a, b = _point(uart), _point(uart, ask="Is it?", checks=[uart.k["reader"]])
+    one, two = ({p.ask: p.key for p in _check(uart, _with(uart, points=said))[0].points} for said in ([a, b], [b, a]))
+    assert one == two and len(set(one.values())) == 2      # whichever the model gives first
+
+
+def test_a_missing_reason_is_known_by_its_changelist_and_what_is_asked(uart):
     def missing(ask, cl=101):
         gap = Gap("", [Ask(text=ask, about="trigger")], [cl], cl)
         return plain_chapter(uart.f.model_copy(update={"gaps": [gap]})).points[0].key
     assert missing("Why?") == missing("What made you do it?") != missing("Why?", 102)
+    two = uart.f.model_copy(deep=True)
+    two.batch.cls.append(BatchCl(cl=102))
+    two.gaps = [Gap("", [Ask(text="Why?", about="trigger")], [101], 101)]         # the same is asked in a batch of several
+    [p] = plain_chapter(two).points
+    assert p.title.startswith("CL 101") and p.key == missing("Why?")
+
+
+def test_points_on_the_same_words_are_told_apart_by_where_they_are():
+    ch = Chapter(batch="B1", snippets=[
+        Snippet(id=f"C{n}", path="a.c", side="after", first=n, rows=["    go();"], cls=[None]) for n in (9, 20)])
+    ch.points = [Point(key="", kind="check", title="", what="", hit="", cites=[i], checks=[], places=[]) for i in ("C20", "C9")]
+    keys = {p.cites[0]: point_key(ch, p) for p in ch.points}
+    ch.points.reverse()
+    assert keys == {p.cites[0]: point_key(ch, p) for p in ch.points} and keys["C20"] == keys["C9"] + "-2"
+    ch.points = [p.model_copy() for p in [ch.points[0]] * 3]
+    assert len({point_key(ch, p) for p in ch.points}) == 3                       # nothing at all tells these apart
+
+
+def test_a_change_that_explains_itself_asks_for_no_reason(uart):
+    def asked(*found):
+        batch = uart.f.batch.model_copy(update={"cls": [BatchCl(cl=c.cl) for c in found]})
+        return [p.ask for p in plain_chapter(uart.f.model_copy(update={"batch": batch, "gaps": gaps(batch, list(found))})).points]
+    plain, ask = ClReasons(cl=7, plain=True), Ask(text="Why now?", about="trigger")
+    assert asked(plain) == asked(plain, ClReasons(cl=8, plain=True)) == []
+    assert asked(plain, ClReasons(cl=8, questions=[ask])) == ["Why now?"]
+    assert asked(ClReasons(cl=8)) == ["What made you change this?"]
+
+
+def test_a_disputes_point_knows_its_changelist_and_quotes_in_short(uart):
+    f = uart.f.model_copy(deep=True)
+    f.batch.cls[0].author_text = "uart: keeps `errors` as it was " + "and so on " * 20
+    u = SimpleNamespace(**{**vars(uart), "f": f, "asked": prompt(f)})
+    for quote in ("keeps errors as it was", "`errors` as it was " + ("and so on " * 20).strip()):
+        wrong = {"quote": quote, "text": "`uart_send` adds 1 to `errors`.", "cites": ["C2"]}
+        ch, problems = _check(u, _with(u, disputes=[wrong]))
+        p = ch.points[-1]
+        assert problems == [] and p.kind == "reason" and p.cl == 101 and ch.disputes[0].quote == quote
+        assert len(p.ask) <= 120 + len("Is “” still right?") and p.ask.count("`") % 2 == 0
+    assert p.ask.endswith("…” still right?")
 
 
 # ------------------------------------------------------------------ an issue is honest
@@ -1485,7 +1562,11 @@ def _because(uart, **kw):
 @pytest.mark.parametrize("text", [
     "Users complained that writes got lost.", "`uart_send` always returned 0. A customer reported lost lines.",
     "Somebody noticed that `errors` stayed 0.", "The loss was noticed by users.", "Complaints about lost lines came in.",
-    "A bug report told of lost lines."])
+    "A bug report told of lost lines.", "Support got many tickets about lost lines.", "A customer hit this in the field.",
+    "This broke a production device last week.", "The team needed a limit for a security audit.", "It was reported in the field.",
+    "Slow writes broke the nightly build.", "Lost lines were reported from the field.", "We wanted a count of lost lines.",
+    "Two customer tickets asked for it.", "The driver failed in production.", "This bug hit customers.", "It failed last week.",
+    "An auditor asked for a limit."])
 def test_a_cause_that_nobody_gave_is_refused(uart, text):
     for part in ("issue", "solution"):
         _refused(uart, _with(uart, **{part: told(text, ["C1", uart.counted])}), part, "no reason")
@@ -1501,9 +1582,25 @@ def test_a_cause_that_nobody_gave_is_refused(uart, text):
 
 
 @pytest.mark.parametrize("text", [
-    "Users who asked for 65 lines got 64.", "The driver reported an error to its caller.", "Callers never noticed it."])
+    "Users who asked for 65 lines got 64.", "The driver reported an error to its caller.", "Callers never noticed it.",
+    "Writes in the field `errors` were lost.", "A caller needed a second call.", "The value in the field was stale.",
+    "The failure stayed in the field `errors`.", "The write that failed in the field of the struct was lost.",
+    "The ticket was freed twice.", "Support for long lines got lost.", "Asserts failed in production builds.",
+    "The problem was reported to the caller.", "Users hit the limit after 64 bytes.", "The team id needed a prefix.",
+    "The nightly flag was ignored.", "It was reported as 0.", "The count reported in the field was stale.",
+    "The write failed in production mode.", "It stopped before the last week of the year."])
 def test_what_the_code_did_to_people_is_no_complaint(uart, text):
     assert not any("no reason" in p.reason for p in _check(uart, _with(uart, issue=told(text, ["C1"])))[1])
+
+
+def test_what_the_author_is_said_to_tell_of_others_stands_in_their_words(uart):
+    said = _with(uart, issue=told("The author says users complained that writes got lost.", ["C1", "D1"]))
+    _refused(uart, said, "issue", "no reason")                                   # D1 says no such thing
+    f = uart.f.model_copy(deep=True)
+    f.batch.cls[0].author_text = "uart: count tx stats\n\nTwo customers\nreported lost lines."
+    assert _check(SimpleNamespace(**{**vars(uart), "f": f, "asked": prompt(f)}), said)[1] == []
+    u = _because(uart, text="A customer hit this in the field.")                  # the reason itself, whatever it is marked as
+    assert _check(u, _with(u, issue=told("The author says a customer hit this in the field.", ["R1"])))[1] == []
 
 
 def test_an_issue_rests_on_old_code_or_a_reason(uart):
@@ -1527,6 +1624,16 @@ def test_the_lines_a_function_had_already_are_old_code_too(split, demo):
     assert all(s.side == "after" for s in f.code) and _check(u, answer)[1] == []
 
 
+def test_lines_that_another_batch_adds_are_no_old_code(uart):
+    [new] = [s for s in uart.f.code if s.side == "after"]
+    lines = range(new.first, new.first + len(new.rows))
+    s = new.model_copy(update={"changed": list(lines)[:3], "others": list(lines)[3:]})
+    f = uart.f.model_copy(update={"code": [s]})
+    u = SimpleNamespace(**{**vars(uart), "f": f, "asked": prompt(f)})
+    _refused(u, {"kind": "new", "issue": told("It returned 0.", [s.id]), "solution": told("It returns `-2`.", [u.refused])},
+             "issue", "neither old code")
+
+
 def test_an_issue_is_told_in_the_past(uart):
     ch, _, llm = _twice(uart, issue=told("`uart_send` always returns 0.", ["C1"]))
     assert "past tense" in llm.prompts[1] and ch.issue.what == "`uart_send` always returns 0."        # a slip of style
@@ -1547,10 +1654,35 @@ def test_the_prompt_asks_for_an_issue_then_its_solution_and_for_points(uart):
     said = " ".join(ASK.split())
     for text in ("what the old code did and whom that hurt", "Never tell it as what the change does",
                  "how the change answers that same issue",
-                 '"fix" only when the code shown proves', "1 question", "Nobody says why", "Never supply a reason",
+                 '"fix" only when the code shown proves', "1 question", "Never supply a reason",
+                 "nobody need have been hurt", 'leave "hit" empty for "changed"',
+                 "for any kind when nothing below shows how it was before",
                  "60 characters or fewer", "at most 2 sentences and 220 characters", "at most 3"):
         assert text in said, text
     assert [int(n) for n in re.findall(r"^(\d+)\. ", ASK, re.M)] == list(range(1, 16))
+    assert "names the trouble" not in said and "had to change" not in said and "whom that hurt, if anybody" in said
+    assert "unless a reason (R) says so" not in said
     assert "WHY THE CHANGE WAS MADE (R)" in uart.asked.text and "R1" not in uart.asked.ids
     u = _because(uart)
     assert "R1 | What went wrong before | CL 101's description | Overflows went unseen." in u.asked.text and "R1" in u.asked.ids
+
+
+NOBODY = "Nobody says why. Tell what the old code did, and give no reason."
+UNSURE = "No reason was confirmed. If D gives one, tell it as the author's and cite D."
+
+
+@pytest.mark.parametrize("found, silent", [
+    ([ClReasons(cl=7), ClReasons(cl=8, plain=True)], True), ([ClReasons(cl=7)], False), ([], False),
+    ([ClReasons(cl=7), ClReasons(cl=8, unsure=True)], False), ([ClReasons(cl=7, told_by_owner=True), ClReasons(cl=8)], False)])
+def test_nobody_says_why_only_when_that_is_known(uart, found, silent):
+    batch = uart.f.batch.model_copy(update={"cls": [BatchCl(cl=7), BatchCl(cl=8)]})
+    assert nobody_says(batch, found) is silent
+    text = prompt(uart.f.model_copy(update={"silent": silent})).text
+    assert (NOBODY in text, UNSURE in text) == (silent, not silent)
+
+
+def test_reasons_cut_for_room_are_not_said_to_be_none(uart):
+    why = Reason(cl=101, kind="problem", text="Overflows went unseen. " * 12, quote="q", source="description", parts=["P1"])
+    f = uart.f.model_copy(update={"why": [why], "silent": True})
+    asked = prompt(f, len(ASK) + 1200 + 16 * 200)
+    assert "R1" not in asked.ids and UNSURE in asked.text and NOBODY not in asked.text

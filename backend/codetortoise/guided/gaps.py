@@ -1,6 +1,7 @@
 """What the descriptions of a batch's changelists leave unsaid about why it exists (spec 2026-12-24-guided-read §5.6)."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from codetortoise.guided.model import Ask, Batch, ClReasons
@@ -13,6 +14,7 @@ class Gap:
     questions: list[Ask]
     cls: list[int]                    # whose creator each of the questions is for
     cl: int | None = field(default=None, compare=False)    # whose description it is about; None: that of several
+    plain: bool = field(default=False, compare=False)      # the changes explain themselves: nobody has to be asked
 
 
 def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
@@ -21,12 +23,19 @@ def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
     nobody looked at has no row."""
     found = {c.cl: c for c in reasons}
     mine = [found[c.cl] for c in b.cls if c.cl in found]
-    if len(mine) == len(b.cls) > 0 and not any(c.given() or c.unsure or c.told_by_owner for c in mine):
+    if nobody_says(b, reasons) and not any(c.given() for c in mine):
         return [Gap("No reason given.", [q for c in mine for q in c.questions], [c.cl for c in mine for _ in c.questions],
-                    mine[0].cl if len(mine) == 1 else None)]
+                    mine[0].cl if len(mine) == 1 else None, all(c.plain for c in mine))]
     rows = [Gap(_unsaid(c, set(b.parts), len(b.cls) > 1), c.questions, [c.cl] * len(c.questions), c.cl)
             for c in mine if not c.plain]
     return [g for g in rows if g.text or g.questions]
+
+
+def nobody_says(b: Batch, reasons: Sequence[ClReasons]) -> bool:
+    """Whether a batch without a reason has none that anybody gave: each of its changelists was looked at, and nothing in its
+    description, or in the text of the review's owner, may be one."""
+    found = {c.cl: c for c in reasons}
+    return bool(b.cls) and all(c.cl in found and not found[c.cl].unsure and not found[c.cl].told_by_owner for c in b.cls)
 
 
 def _unsaid(c: ClReasons, parts: set[str], named: bool) -> str:

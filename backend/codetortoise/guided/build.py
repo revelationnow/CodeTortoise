@@ -21,7 +21,7 @@ from codetortoise.gates import Sources
 from codetortoise.guided.background import Analysed, with_background
 from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
-from codetortoise.guided.gaps import gaps
+from codetortoise.guided.gaps import gaps, nobody_says
 from codetortoise.guided.lookup import Look
 from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
@@ -104,7 +104,8 @@ class Change:
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
         facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
-        facts = facts.model_copy(update={"why": why(batch, reasons), "gaps": gaps(batch, list(reasons))})
+        facts = facts.model_copy(update={"why": why(batch, reasons), "gaps": gaps(batch, list(reasons)),
+                                         "silent": nobody_says(batch, reasons)})
         changed: dict[tuple[str, str], set[int]] = defaultdict(set)
         for r in self.runs:
             if r.part in batch.parts:

@@ -50,6 +50,7 @@ class ChapterFacts(BaseModel):
     context: str = ""                 # what the review's owner says the change is for
     why: list[Reason] = Field(default_factory=list)        # why the change exists: R1… in the prompt
     gaps: list[Gap] = Field(default_factory=list)          # what the descriptions leave unsaid of that
+    silent: bool = False                                   # when `why` is empty: nobody says why, so far as is known
     code: list[Snippet] = Field(default_factory=list)      # C1…: the old and new code of its changes
     extra: dict[str, list[int]] = Field(default_factory=dict)        # the lines of `code` and `around` that only complete a
                                                            # comment, by snippet: the first to go when a prompt is too long

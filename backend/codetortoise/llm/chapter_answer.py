@@ -4,7 +4,7 @@ on what a text may say (`Checker`) hold for the read's opening too."""
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal
@@ -66,6 +66,7 @@ MAX_POINTS = 3                        # by the model; those on missing reasons c
 MAX_TO_CHECK = 2
 MAX_UNKNOWN = 2
 TITLE, TEXT = 60, 220                 # characters of a title, and of each text under it: a slide has room for no more
+QUOTED = 120                          # characters of an author's words in a question
 TOLD = 2                              # sentences of each text under a title
 SOLUTION_WORDS = 25                   # in a sentence of the solution
 KINDS = ("fix", "new", "changed", "cleanup")
@@ -172,7 +173,8 @@ class _Point(_Topic):
 
     @property
     def key(self) -> tuple:
-        return tuple(sorted(set(self.checks))) or super().key
+        """Two harms may rest on one check: then the code tells them apart."""
+        return (*sorted(set(self.checks)), "", *sorted({*self.cites, *self.places})) if self.checks else super().key
 
     def each(self, change: Callable[[str], str]) -> _Point:
         return super().each(change).model_copy(update={"ask": change(self.ask)})
@@ -232,6 +234,7 @@ class Piece:
     cut: str = ""                     # which of its sentences were taken out, and why
     title: str = ""                   # as the reader sees it; "": the text under it has to give one
     ask: str = ""                     # a point's question, as the reader sees it
+    shares: bool = False              # another point of its answer rests on the same checks
 
     @property
     def rank(self) -> int:
@@ -284,6 +287,8 @@ class Piece:
         if self.slot != other.slot or self.said is None or other.said is None:
             return self.slot == other.slot
         if self.slot in ALONE or self.same == other.same:
+            return True
+        if self.slot == "point" and self.said.checks and not other.shares and set(self.said.checks) == set(other.said.checks):
             return True
         return all(s.key == (s.text,) for s in (self.said, other.said)) and set(self.said.cites) == set(other.said.cites)
 
@@ -409,7 +414,8 @@ class Checker:
         # what shows the code as it was: old lines, those that a changed function had already, and what it returned
         had = {(s.path, s.label) for s in facts.code if s.side == "before"}
         self.old = asked.ids & {*(s.id for s in facts.code if s.side == "before" or (s.path, s.label) not in had
-                                  and len(s.changed) < len(s.rows)), *(a.id for a in facts.covered if a.kind == "returns")}
+                                  and len({*s.changed, *s.others}) < len(s.rows)),
+                                *(a.id for a in facts.covered if a.kind == "returns")}
 
     def pieces(self, out: Answer) -> list[Piece]:
         found = [Piece("kind", "kind", Statement(text=out.kind))]
@@ -422,8 +428,10 @@ class Checker:
         for slot, items in (("point", out.points), ("connection", out.connections), ("dispute", out.disputes),
                             ("to_check", out.to_check), ("unknown", out.unknown)):
             found += [Piece(slot, f"{slot} {i}", said) for i, said in enumerate(items, 1)]
+        rests = Counter(frozenset(p.said.checks) for p in found if p.slot == "point")
         seen: set[tuple] = set()
         for p in found:
+            p.shares = p.slot == "point" and rests[frozenset(p.said.checks)] > 1
             if p.said is not None:
                 p.said = p.said.each(self.shown.plain)
             self.check(p)
@@ -448,7 +456,8 @@ class Checker:
                 self.wrong(p, f"has to be one of {', '.join(KINDS)}")
             return
         if said is None and p.slot == "issue":
-            self.wrong(p, 'is missing, it has no text: only a "cleanup" can go without')
+            self.wrong(p, 'is missing, it has no text. Only a "cleanup" whose old code did nothing wrong can go without. For '
+                          '"changed", tell neutrally what the old code did, and leave "hit" empty')
             return
         if said is None or not (said.what if isinstance(said, _Topic) else said.text):
             self.wrong(p, "it has no text")
@@ -483,11 +492,12 @@ class Checker:
         self.prose(p, cause)
 
     def complaint(self, p: Piece, said: Statement | _Topic, text: str, title: bool = False) -> bool:
-        """That somebody complained or asked is told only when a cited reason tells of them, or as the author's own claim.
-        Whether `text`, one of the entry's, tells it without."""
+        """That somebody complained or asked is told only when a cited reason tells of that, or as what the author says in a
+        cited text that does. Whether `text`, one of the entry's, tells it without."""
         who = complaint(text)
-        given = any(self.reasons[i].names_who or self.reasons[i].kind == "noticed" for i in said.cites if i in self.reasons)
-        if not who or given or as_theirs(said.text) and any(i[0] == "D" for i in said.cites):
+        given = any(r.names_who or r.kind == "noticed" or complaint(r.text) or complaint(r.quote)
+                    for i, r in self.reasons.items() if i in said.cites)
+        if not who or given or as_theirs(said.text) and any(complaint(self.asked.people.get(i, "")) for i in said.cites):
             return False
         self.wrong(p, f'says "{who}", but it cites no reason (R) that tells of that', title=title)
         return True
@@ -858,26 +868,31 @@ def _more(facts: ChapterFacts, opened: list[Connection]) -> Iterator[More]:
         yield More(places=by[shape], differs=shape not in like)
 
 
-def _under(p: Piece, ch: Chapter) -> tuple[str, str, str]:
-    """A topic's or a point's title and texts, within their limits. What that leaves out is told to whoever works on the read."""
+def _under(p: Piece, ch: Chapter, batch: str) -> tuple[str, str, str]:
+    """A topic's or a point's title and texts, within their limits. What that leaves out is told to whoever works on the read.
+    Without a title of its own it gets the first sentence that a cut leaves true, else the title of its batch, `batch`."""
     what, hit = p.told()
     ask = getattr(p.said, "ask", "")
     if any(s not in f"{what} {hit}" for s in p.rows()) or len(p.title) > TITLE or ask[:-1] not in p.ask:
         ch.dropped.append(f"{p.name}: too long, so the end of a text or a title is cut")
-    first = next(iter(sentences(what)), "")
-    return first_words(p.title or first.removesuffix("."), TITLE), what, hit
+    rows = [s.removesuffix(".") for s in (*sentences(what), *sentences(hit)) if s != RESTS]
+    fit = next((s for s in rows if len(s) <= TITLE or READ not in s and READ_NOT_TESTS not in s), batch)
+    return first_words(p.title or fit, TITLE), what, hit
 
 
 def _missing(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
     """What the creator is asked for the reason's sake: about each message that the code contradicts, and what the descriptions
-    leave unsaid. Where nobody worded a question and no reason is given, code asks."""
+    leave unsaid. Where nobody worded a question and no reason is given, code asks, unless the changes explain themselves."""
     for d in disputes:
-        cl = next((c.cl for c in facts.batch.cls if d.quote in _spaced(c.author_text)), None)
+        bare = _spaced(d.quote.replace("`", ""))
+        cl = next((c.cl for c in facts.batch.cls if bare in _spaced(c.author_text.replace("`", ""))), None)
         yield Point(key="", kind="reason", title="The code doesn't do what the message says", what=_fitted(sentences(d.text)),
-                    ask=f"Is “{d.quote}” still right?", cites=d.cites, cl=cl)
+                    ask=f"Is “{first_words(d.quote, QUOTED)}” still right?", cites=d.cites, cl=cl)
     for g in facts.gaps:
         given = any(r.source == "description" and r.kind != "noticed" and g.cl in (None, r.cl) for r in facts.why)
-        asks = list(zip(g.questions, g.cls, strict=True)) or [(Ask(text=ASKED, about="trigger"), g.cl)] * (not given)
+        asks = list(zip(g.questions, g.cls, strict=True))
+        if not asks and not given and not g.plain:
+            asks = [(Ask(text=ASKED, about="trigger"), g.cl)]
         for q, cl in asks:
             whose, about = f"CL {cl}, missing" if len(facts.batch.cls) > 1 and cl else "Missing", KIND_TOLD[q.about]
             yield Point(key="", kind="reason", title=f"{whose}: {about[0].lower()}{about[1:]}", ask=q.text, cl=cl,
@@ -903,7 +918,7 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
         if p.slot == "point" and len(ch.points) == MAX_POINTS:
             ch.dropped.append(f"{p.name}: past the first {MAX_POINTS}")
             continue
-        title, what, hit = _under(p, ch) if isinstance(s, _Topic) else ("", "", "")
+        title, what, hit = _under(p, ch, facts.batch.title) if isinstance(s, _Topic) else ("", "", "")
         if isinstance(s, _Topic) and not what:             # its one sentence has no room for the limit it needs
             ch.lost += [p.slot] * (p.slot != "point")
             continue

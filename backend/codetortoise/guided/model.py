@@ -220,20 +220,27 @@ class Chapter(BaseModel):
 
 def point_key(chapter: Chapter, p: Point) -> str:
     """What a point is known by in the chapter, and in a read made anew: the code it rests on, and not its kind or a model's
-    wording. A missing reason goes by its changelist and what is asked, which `title` tells in code's words, and a contradicted
-    message by the author's words in `ask`. Of two alike the second ends in "-2"."""
-    cited = {*p.cites, *p.places}
-    if p.kind == "reason":
-        rests: list[tuple] = [("reason", str(p.cl), p.ask if p.cites else p.title)]
-    else:
-        rests = [(s.path, s.side, "\n".join(s.rows)) for s in (*chapter.snippets, *chapter.behind)
-                 if s.id in cited and s.id not in {q.id for q in chapter.places}]
-        rests += [(x.at.path, x.at.text) for x in (*chapter.causes, *chapter.places) if x.id in cited]
-    key = "point-" + hashlib.sha256(repr(sorted(set(rests), key=repr)).encode("utf-8", "replace")).hexdigest()[:20]
-    taken, n, own = {q.key for q in chapter.points if q is not p}, 2, key
-    while own in taken:
-        own, n = f"{key}-{n}", n + 1
-    return own
+    wording. A missing reason goes by its changelist and by what is asked, as code words that at the end of `title`, and a
+    contradicted message by the author's words in `ask`. Of two alike the second ends in "-2": by their checks, then by where the
+    code is, since a model gives them in any order."""
+    def rests(q: Point) -> list[tuple]:
+        if q.kind == "reason":
+            return [("reason", str(q.cl), q.ask if q.cites else q.title.partition(": ")[2])]
+        return sorted({(path, side, text) for path, side, text, _ in _cited(chapter, q)})
+    mine = rests(p)
+    every = chapter.points if any(q is p for q in chapter.points) else [*chapter.points, p]
+    alike = [q for q in every if q is p or rests(q) == mine]
+    order = sorted(alike, key=lambda q: (sorted(q.checks), sorted((path, line) for path, _, _, line in _cited(chapter, q))))
+    n = next(i for i, q in enumerate(order, 1) if q is p)
+    return "point-" + hashlib.sha256(repr(mine).encode("utf-8", "replace")).hexdigest()[:20] + (f"-{n}" if n > 1 else "")
+
+
+def _cited(chapter: Chapter, p: Point) -> list[tuple[str, str, str, int]]:
+    """The code a point rests on: path, side, text and line of each."""
+    cited, places = {*p.cites, *p.places}, {q.id for q in chapter.places}
+    return [*((s.path, s.side, "\n".join(s.rows), s.first) for s in (*chapter.snippets, *chapter.behind)
+              if s.id in cited - places),
+            *((x.at.path, "", x.at.text, x.at.line) for x in (*chapter.causes, *chapter.places) if x.id in cited)]
 
 
 # ------------------------------------------------------------------ the whole read (§5.1)

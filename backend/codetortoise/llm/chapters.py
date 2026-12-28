@@ -126,11 +126,12 @@ def _mend(first: list[Piece], second: list[Piece]) -> list[Piece]:
     pool = [p for p in second if p.said is not None and p.same not in right]
     better: dict[int, Piece] = {}
     todo = [p for p in first if p.problems]
-    for again in (True, False):                             # the same part again first, then one put in a wrong one's place
+    fits: list[Callable[[Piece, Piece], bool]] = [lambda q, p: q.same == p.same, Piece.answers, lambda q, p: q.slot == p.slot]
+    for n, fit in enumerate(fits):                          # the same part again first, then one put in a wrong one's place
         for p in todo:
-            if id(p) in better or not again and p.rank < 3:
+            if id(p) in better or n == 2 and p.rank < 3:
                 continue
-            new = next((q for q in pool if (q.answers(p) if again else q.slot == p.slot)), None)
+            new = next((q for q in pool if fit(q, p)), None)
             if new is not None:
                 pool.remove(new)
                 better[id(p)] = new
