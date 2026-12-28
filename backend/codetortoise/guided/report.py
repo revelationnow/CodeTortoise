@@ -317,7 +317,7 @@ def _reasons(mine: list[ReasonRow]) -> str:
                        + f'<p class="quote">“{_e(r.quote)}” <span>'
                        f"{_whose(r)}"
                        "</span></p>" for r in some)
-        out.append(f"<li><b>{told}</b>{said}</li>")
+        out.append(f"<li><b>{_e(told)}</b>{said}</li>")
     return f'<ul class="reasons">{"".join(out)}</ul>' if out else ""
 
 

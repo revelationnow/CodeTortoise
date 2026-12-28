@@ -162,6 +162,7 @@ class PointIn(BaseModel):
 
 
 class ReasonIn(BaseModel):
+    point: str | None = None          # the key of the point that it answers; none: why the changelist was made
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
@@ -565,6 +566,11 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return making.state_of(svc, rid).told(a.is_owner)
 
     # ---- the creator's points (spec 2026-12-27-issue-then-solution §5); their slides show what became of each ---------------
+    def coming(a: Access) -> bool:
+        """Whether a new read is on its way, or the run it follows."""
+        return store.get_review(a.rid)["status"] not in TERMINAL or \
+            making.state_in(store, a.rid, a.ws.cfg, a.ws.svc).state in ("waiting", "making")
+
     @app.put("/api/reviews/{rid}/points/{key}")
     def settle_point(rid: int, key: str, body: PointIn, a: Access = Depends(owner_in_review)) -> points.Became:
         """ "I'll fix it", "Fine as it is" with an optional sentence, which marks its checks too, or a question to the reviewers,
@@ -573,10 +579,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if body.state == "asked" and not text:
             raise HTTPException(422, "write what you want to ask")
         state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
-        coming = store.get_review(rid)["status"] not in TERMINAL or state.state in ("waiting", "making")
         try:
             became = points.settle(store, rid, canon(str(a.ws.cfg.workspace.root)), key, body.state, a.user, text,
-                                   served.state_notes(state), coming)
+                                   served.state_notes(state), coming(a))
         except points.NoPoint:
             raise HTTPException(404, NO_POINT) from None
         except points.CantAsk as e:
@@ -595,13 +600,19 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.put("/api/reviews/{rid}/reasons/{cl}", status_code=202)
     def give_reason(rid: int, cl: int, body: ReasonIn, request: Request, a: Access = Depends(owner_in_review)):
-        """Why a changelist was made, in its creator's words: kept, and its batches get new texts in the background. `queued`:
-        whether they do; not where no model explains the review, and not after a run that failed."""
+        """What its creator answers on a changelist: why it was made, or, to a `point` on words of its message that the code
+        contradicts, what is right of these. It is kept, and its batches get new texts in the background. `queued`: whether they
+        do; not where no model explains the review, and not after a run that failed."""
         cl_row(rid, cl)
         reg.settle(a.ws)                             # waited for without its guard, as a re-run is
         with reg.guard(a.ws.id):
             a = owner_in_review(in_review(rid, request))
-            said = store.give_reason(rid, cl, a.user, body.text)       # first, so that whatever read comes next has it
+            try:                                     # kept first, so that whatever read comes next has it
+                said = points.answer(store, rid, cl, body.point, a.user, body.text, coming(a))
+            except points.NoPoint:
+                raise HTTPException(404, NO_POINT) from None
+            except points.NotOfIt:
+                raise HTTPException(422, f"this point asks nothing about CL {cl}") from None
             svc = a.ws.svc
             follows = svc is not None and read_follows(svc.cfg, svc) and store.review_mode(rid) != "changes"
             status = store.get_review(rid)["status"]               # as it is since that was kept: a run may just have ended

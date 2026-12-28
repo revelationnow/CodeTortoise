@@ -20,12 +20,13 @@ from codetortoise.cltext import prompt_text
 from codetortoise.components import build_components
 from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
+from codetortoise.guided.answers import on_messages, questions, settle
 from codetortoise.guided.background import Analysed, with_background
-from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
+from codetortoise.guided.blobs import ASKED, BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.gaps import ask_once, gaps, nobody_says, with_given
 from codetortoise.guided.lookup import Look
-from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
+from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead, Reason
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
 from codetortoise.guided.scenes import scenes_on
@@ -109,13 +110,16 @@ class Change:
         """The calls of both versions, for the paths that lead to a batch's code."""
         return FactSet(self.x, self.index)
 
-    def facts(self, batch: Batch, reasons: Sequence[ClReasons] = (), paths: bool = False) -> ChapterFacts:
-        """Everything the batch's chapter may rest on. `paths`: with the call paths, which only a scene needs."""
+    def facts(self, batch: Batch, reasons: Sequence[ClReasons] = (), paths: bool = False,
+              answers: Sequence[Reason] = ()) -> ChapterFacts:
+        """Everything the batch's chapter may rest on. `answers`: from `on_messages`. `paths`: with the call paths, which only a
+        scene needs."""
         checks = chapter_checks(batch, self.reading, self.x.c.findings, self.parts, self.ps.node_piece)
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
         facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
-        facts = facts.model_copy(update={"why": why(batch, reasons), "gaps": gaps(batch, list(reasons)),
+        reasons_given = [*why(batch, reasons), *(r for r in answers if r.cl in {c.cl for c in batch.cls})]
+        facts = facts.model_copy(update={"why": reasons_given, "gaps": gaps(batch, list(reasons)),
                                          "silent": nobody_says(batch, reasons)})
         changed: dict[tuple[str, str], set[int]] = defaultdict(set)
         for r in self.runs:
@@ -333,13 +337,15 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     if not batches:
         raise ReadFailed(f"review {rid} changes nothing to explain")
     # what their creators were asked for joins them only here, so that neither the reasons nor the batches are asked about again
-    reasons = with_given(reasons, r.c.parts, svc.store.reasons_given(rid))
-    facts = [r.c.facts(b, reasons, paths=scenes_on(svc)) for b in batches]
+    given = svc.store.reasons_given(rid)
+    reasons, answers = with_given(reasons, r.c.parts, given), on_messages(given, batches)
+    facts = [r.c.facts(b, reasons, paths=scenes_on(svc), answers=answers) for b in batches]
     done = {f.batch.id: r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
             for f in sorted(facts, key=lambda f: -f.batch.reach)}
     chapters = [done[b.id] for b in batches]
     ask_once(batches, chapters, r.c.runs)
     r.told("points", lambda: r.points(chapters, facts))    # before the opening, which rests on them
+    settle(batches, chapters, r.c.runs, given)
     first = r.told("opening", lambda: r.opening(_opening_facts(r.c, batches, chapters, facts)))
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))
     read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, reasons=reasons,
@@ -349,7 +355,8 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     def same_run() -> None:
         if _ready(svc, rid) != r.c.ran:
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
-    svc.store.replace_blobs(rid, [SCENES], [], {BLOB: read}, same_run)       # scenes are of the read they were drawn for
+    # scenes are of the read they were drawn for
+    svc.store.replace_blobs(rid, [SCENES], [], {BLOB: read, ASKED: questions(read)}, same_run)
     _drop_marks(svc.store, rid)
     _carry_over(svc.store, rid, read)
     return read, {f.batch.id: f for f in facts}

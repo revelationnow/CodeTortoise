@@ -378,5 +378,5 @@ def _place(r: Reason) -> tuple[int, int]:
 def why(batch: Batch, found: list[ClReasons]) -> list[Reason]:
     """The reasons a batch's chapter opens with: those about parts it holds, a person's words before those read from the code."""
     mine = [r for c in found for r in c.reasons if set(r.parts) & set(batch.parts)]
-    mine = list({(r.kind, r.quote): r for r in reversed(mine)}.values())[::-1]
+    mine = list({(r.kind, r.quote, r.cl if r.by else None): r for r in reversed(mine)}.values())[::-1]
     return sorted(mine, key=_place)

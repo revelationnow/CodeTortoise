@@ -3,7 +3,7 @@ import type { Comment } from "../api";
 import { commentOf, isOpen, mayShow, openIn, spotOf, thingOf, unsentIn } from "./places";
 import type { Slide, SlidesView, TopicView } from "./types";
 
-const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quote: "", by: "", inferred: false, lines: [] });
+const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quotes: [], inferred: false, lines: [] });
 const slide = (n: number, issue: TopicView | null, solution: TopicView | null) => ({ n, key: `slide-${n}`, short: `S${n}`, issue, solution }) as Slide;
 const view = { stray: [], batches: [slide(1, topic("The issue", "Lost"), topic("The solution", "Kept")), slide(2, null, null)],
   files: { "src/a.c": { depot: "//d/src/a.c", cls: [], maps: {}, functions: [] } } } as unknown as SlidesView;

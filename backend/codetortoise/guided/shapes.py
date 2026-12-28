@@ -126,7 +126,7 @@ class ReasonRow(BaseModel):
     quote: str
     cl: int
     source: Literal["creator", "description", "code"]      # "code": shown apart, as "Inferred from the code"
-    by: str = ""                      # the creator who gave it
+    by: str = ""                      # the creator who gave it, who may have been asked about their message: `told` says of what
 
 
 class GapRow(BaseModel):

@@ -49,7 +49,7 @@ test("the arrow keys go on and back, and every slide has an address and a step i
 
 test("a topic tells what was wrong and whose words say so; one that wasn't opened yet says it is unread", async ({ page }) => {
   await slides(page, (v) => {
-    Object.assign(v.batches[0].issue!, { quote: "Writes longer than the FIFO were dropped in silence.", by: "CL 101", inferred: false });
+    Object.assign(v.batches[0].issue!, { quotes: [{ text: "Writes longer than the FIFO were dropped in silence.", by: "", cl: 101, about: "" }], inferred: false });
   });
   await page.goto(`${await review(page)}/b/1`);
   const cards = page.locator(".sl-topic");
@@ -121,7 +121,7 @@ test("the longest texts, names and call paths fit too", async ({ page }) => {
         t.title = long(60, "Every write that was too long ");
         t.what = `${long(108, "The driver sends more than fits ")}. ${long(108, "It says nothing ")}.`;
         t.hit = `${long(108, "Messages arrive cut short ")}. ${long(108, "Nobody hears of it ")}.`;
-        Object.assign(t, { quote: long(300, "This is what the author wrote about it "), by: "CL 101", inferred: false });
+        Object.assign(t, { quotes: [{ text: long(300, "This is what the author wrote about it "), by: "", cl: 101, about: "" }], inferred: false });
       }
       b.scene = longest();
     }
@@ -141,6 +141,55 @@ test("the longest texts, names and call paths fit too", async ({ page }) => {
       expect(await tell.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
       await expect(stack(page).locator(".sl-frame.here")).toBeInViewport({ ratio: 0.9 });       // where it is now, of ten calls
     }
+  }
+});
+
+const answer = (cl: number, text: string, about = "") => ({ text, by: "owner", cl, about });
+
+test("every answer of a batch's creators stands in its issue as text, with its name, its changelist and what it is about", async ({ page }) => {
+  await slides(page, (v) => {
+    const [first, second] = v.batches;
+    first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, about: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
+      answer(102, "It counts from 1.", "uart: `add` flags\u202e")];
+    first.issue!.inferred = false;
+    second.issue = { name: "The issue", title: "What the change's creator says", what: "", hit: "", quotes: [answer(103, "Users asked."), answer(105, "Users asked.")], inferred: false, lines: [] };
+  });
+  await page.goto(`${await review(page)}/b/1`);
+  const quotes = page.locator(".sl-topic.open blockquote");
+  await expect(quotes).toHaveText(["Support reported it.From the description of CL 101", "<img src=x onerror=alert(1)> **Users** asked. Twice.Written by owner, on CL 101",
+    "It counts from 1.Written by owner, on “uart: `add` flags‹U+202E›” in the description of CL 102"]);
+  await expect(quotes.locator("img, strong")).toHaveCount(0);
+  await next(page).click();
+  await next(page).click();
+  await expect(topic(page)).toHaveText("What the change's creator says");
+  await expect(quotes).toHaveText(["Users asked.Written by owner, on CL 103", "Users asked.Written by owner, on CL 105"]);
+  await expect(page.locator(".sl-topic.open .ai-text")).toHaveCount(0);                    // no model wrote any of it
+  await next(page).click();
+  await expect(topic(page)).toHaveText(STOPS[3][0]);
+});
+
+test("three answers of 1,000 characters scroll in the issue's own place, and move no button", async ({ page }) => {
+  let quotes: ReturnType<typeof answer>[] = [];
+  await slides(page, (v) => { animated(v); Object.assign(v.batches[0].issue!, { quotes, inferred: false }); });
+  const base = await review(page), whole = "A customer's log stopped after one long line. ".repeat(22).slice(0, 994);
+  const places = async () => [await next(page).boundingBox(), await back(page).boundingBox(), await play(page).isVisible() && await play(page).boundingBox()];
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    quotes = [];
+    await page.goto(`${base}/b/1`);
+    await expect(topic(page)).toHaveText(STOPS[0][0]);
+    const were = await places();
+    quotes = [answer(101, `${whole}First.`), answer(102, `${whole}Second`, "uart: add flags field"), answer(103, `${whole}Third.`)];
+    await page.reload();
+    await expect(page.locator(".sl-topic.open blockquote")).toHaveCount(3);
+    expect(await fits(page)).toEqual([]);
+    expect(await places()).toEqual(were);
+    const last = page.locator(".sl-topic.open blockquote small").last();
+    await expect(last).not.toBeInViewport();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await fits(page)).toEqual([]);
+    expect(await places()).toEqual(were);
   }
 });
 

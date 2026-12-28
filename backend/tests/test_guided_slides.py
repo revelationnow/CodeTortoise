@@ -133,18 +133,21 @@ def _reason(cl=7, kind="trigger", **more):
 
 def test_a_quote_says_whose_words_it_is():
     t = _why(_read(), _reason(text="By a model"))
-    assert (t.quote, t.by, t.inferred) == ("A client saw it.", "CL 7", False)
-    t = _why(_read(), _reason(by="dana", quote="We saw it."))
-    assert (t.quote, t.by, t.inferred) == ("We saw it.", "dana", False)
+    assert (_said(t), t.inferred) == ([("A client saw it.", "", 7, "")], False)
+    t = _why(_read(), _reason(by="dana", quote="We saw it.", source="creator"))
+    assert (_said(t), t.inferred) == ([("We saw it.", "dana", 7, "")], False)
     t = _why(_read(), _reason(kind="noticed"), _reason(8, "problem", quote="It broke."),
              _reason(8, quote="It is old.", source="code"))
-    assert (t.quote, t.by) == ("It broke.", "CL 8")
-    assert _of(_read()).batches[0].solution.quote == ""
+    assert _said(t) == [("It broke.", "", 8, "")] and _of(_read()).batches[0].solution.quotes == []
+
+
+def _said(t):
+    return [(q.text, q.by, q.cl, q.about) for q in t.quotes]
 
 
 def test_what_is_read_from_the_code_says_so_only_when_no_description_gives_a_reason():
     t = _why(_read(), _reason(source="code"))
-    assert (t.quote, t.by, t.inferred) == ("", "", True)
+    assert (t.quotes, t.inferred) == ([], True)
     assert _why(_read()).inferred
     assert not _why(_read(), unsure=True).inferred and not _why(_read(), told_by_owner=True).inferred
     assert not _of(_read(reasons=[])).batches[0].issue.inferred                               # nobody looked
@@ -255,7 +258,8 @@ def test_nothing_of_the_creators_is_in_a_reviewers_answer(demo, which):
     read, scenes = _tainted(demo.read if which == "demo" else _read())
     his = _of(read, scenes, "reviewer", **_people())
     assert MARKER not in his.model_dump_json() and all((b.points, b.more) == (None, None) for b in his.batches)
-    assert his.batches[0].issue.quote == "A client saw it."                                  # beside a text that is the creator's
+    # beside a text that is the creator's
+    assert [q.text for q in his.batches[0].issue.quotes] == ["A client saw it."]
     mine = _of(read, scenes, "creator", **_people()).model_dump_json()
     shown = {*PLANTED} - {"place", "dispute", "dropped", "rewritten", "reason", "question", "scene note", "none_because", "note"}
     assert [k for k in shown if _bad(k) not in mine] == []
@@ -271,7 +275,7 @@ def test_the_fields_a_reviewer_gets_are_known(demo):
     v.files = {}
     known = set("""role headline systems passes batches files stray notes does src dst n title short changelists reached issue
         solution reviewed_by points more cl part elsewhere author_text hunks also rows mark marks from how changed folds first last
-        what hit quote inferred lines side says""".split())
+        what hit quotes by about inferred lines side says""".split())
     scene = set("""key scene stacks by name pitch layout code before now confirm kind slots cells counts panel id col row path old
         new things steps label look at ends shown text takes source moves runs values thing after do to actor excerpt line stack
         value""".split())

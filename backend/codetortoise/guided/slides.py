@@ -75,6 +75,7 @@ Role = Literal["creator", "reviewer"]
 PointState = Literal["open", "fixing", "fine", "asked"]
 KEY = "slide-"                        # how a slide's key begins
 ORDER: tuple[PointKind, ...] = ("fix", "check", "reason", "note")
+ANSWERED = "What the change's creator says"                 # the title of an issue that is only that
 FAR_OFF = 3                           # `Own.far` of a finding that nothing of the batch is near
 TOLD = 3                              # functions without a test named in a line
 
@@ -114,15 +115,22 @@ class LineAt(BaseModel):
     says: str                         # by code: the effect that starts there, what is done there, or the function
 
 
+class Quote(BaseModel):
+    """What somebody says of a change, word for word."""
+    text: str
+    by: str                           # the creator who was asked; "": the description of the changelist says it
+    cl: int
+    about: str                        # the words of the changelist's message that they were asked about; "": why it was made
+
+
 class TopicView(BaseModel):
     """What a reviewer is told: what was wrong or missing, or how the change answers it."""
     name: str                         # "The issue", "The need" or "The solution"
     title: str
     what: str
     hit: str
-    quote: str                        # why the change was made, in the words of its description or of a person; "": none
-    by: str                           # whose words these are: "CL 104", or a person
-    inferred: bool                    # there is no quote since no description gives a reason: this was read from the code
+    quotes: list[Quote]               # why the change was made, in the words of its description, then of its creators
+    inferred: bool                    # nobody says why the change was made: this was read from the code
     lines: list[LineAt]
 
 
@@ -311,20 +319,30 @@ class _Slide:
 
     def topic(self, name: str, t: Topic | None, first: bool = False) -> TopicView | None:
         """`first`: it says why the change was made, so it has the words of whoever says so."""
+        quotes = self.quotes() if first else []
         if t is None:
-            return None
-        why = self.ch.told(self.read.mostly(self.b)) if first else None
-        texts = [words(c.author_text) for c in self.b.cls if why and c.cl == why.cl]
-        quote = "" if why is None else why.quote if why.by else _quoted(why.quote, texts)
-        return TopicView(name=name, title=t.title, what=t.what, hit=t.hit, quote=quote,
-                         by=(why.by or f"CL {why.cl}") if why else "",
-                         inferred=first and why is None and nobody_says(self.b, self.read.reasons),
+            if not any(q.by for q in quotes):
+                return None
+            t = Topic(title=ANSWERED, what="")             # no model tells of it, so that is what a reader hears
+        unsaid = first and t.what != "" and all(q.about for q in quotes) and nobody_says(self.b, self.read.reasons)
+        return TopicView(name=name, title=t.title, what=t.what, hit=t.hit, quotes=quotes, inferred=unsaid,
                          lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first))
 
+    def quotes(self) -> list[Quote]:
+        """Why a description says the change was made, and then every answer of its creators."""
+        main = self.read.mostly(self.b)
+        why = self.ch.told(main)
+        texts = [words(c.author_text) for c in self.b.cls if why and c.cl == why.cl]
+        return [*([Quote(text=_quoted(why.quote, texts), by="", cl=why.cl, about="")] if why else []),
+                *(Quote(text=r.quote, by=r.by, cl=r.cl, about=r.about) for r in self.ch.answers(main))]
+
     def key(self, issue: TopicView | None, solution: TopicView | None, paths: list[str], seen: set[str]) -> str:
-        """Made from the kind, the texts, the quote and the changed code: a mark lasts while these stay, and nothing that a reviewer
-        can't see ends it. Slides that say the same get one each."""
-        said = repr((self.ch.kind, [t and (t.title, t.what, t.hit, t.quote) for t in (issue, solution)],
+        """Made from the kind, the texts, the quotes and the changed code: a mark lasts while these stay, and nothing that a
+        reviewer can't see ends it. Slides that say the same get one each."""
+        def told(t: TopicView) -> tuple:                   # as it was while there was one quote at most, where nobody was asked
+            theirs = [(q.text, q.by, q.cl, q.about) for q in t.quotes if q.by]
+            return t.title, t.what, t.hit, next((q.text for q in t.quotes if not q.by), ""), *([theirs] if theirs else [])
+        said = repr((self.ch.kind, [t and told(t) for t in (issue, solution)],
                      [(p, [(r.side, r.rows) for r in self.lines.of(p, self.n)]) for p in sorted(paths)]))
         return _new_key(KEY, said, seen)
 

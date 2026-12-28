@@ -31,6 +31,7 @@ from codetortoise.facts.runner import build_requests, parse_summary, run_extract
 from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
+from codetortoise.guided.blobs import ASKED as READ_ASKED
 from codetortoise.guided.blobs import BLOB as GUIDED_READ
 from codetortoise.guided.blobs import CALLERS as READ_CALLERS
 from codetortoise.guided.blobs import CALLS_FROM, OWN_MARK
@@ -271,8 +272,8 @@ def run_mode(svc: Services) -> Mode:
 
 
 # the blobs a changes run keeps, beside each file's: its own, what people wrote or chose, and the guided read's answers,
-# which are looked up by what they were asked, so an old one is never shown for new code
-CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen"}
+# which are looked up by what they were asked, so an old one is never shown for new code, and what it asked the creator
+CHANGES_KEEP = {"mode", "changeset", filestore.LISTING, CONTEXT, PINS, "design_chosen", READ_ASKED}
 CHANGES_KEEP_PREFIXES = (filestore.FILE, READ_REPLIES)
 
 

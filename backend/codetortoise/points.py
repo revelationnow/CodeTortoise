@@ -1,5 +1,6 @@
 """What the creator of a review does with the points of its guided read (spec 2026-12-27-issue-then-solution §5): "I'll fix it",
-"Fine as it is", ask the reviewers, and Undo. All of it is for the creator alone, but for the comment that asking makes.
+"Fine as it is", ask the reviewers, "Write the reason", and Undo. All of it is for the creator alone, but for the comment that
+asking makes and the reasons, which stand in the issues.
 
 A mark goes by the point's key, which comes from the code it rests on (`model.point_key`), so a read made anew finds it again. Reads
 are made in the background, so each mark is written only while the read it was looked up in is still the review's."""
@@ -12,7 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from codetortoise.guided.blobs import BLOB
+from codetortoise.guided.answers import Question, questions, same_words
+from codetortoise.guided.blobs import ASKED, BLOB
 from codetortoise.guided.drawing import _Lines
 from codetortoise.guided.making import shown
 from codetortoise.guided.model import GuidedRead, Point
@@ -30,6 +32,10 @@ To = Literal["fixing", "fine", "asked"]
 
 class NoPoint(Exception):
     """The review has no such point."""
+
+
+class NotOfIt(Exception):
+    """The point asks nothing about that changelist."""
 
 
 class CantAsk(Exception):
@@ -53,7 +59,6 @@ class _Found:
     read: GuidedRead | None = None    # None: there is none that can be shown
     point: Point | None = None
     lines: dict[str, str] = field(default_factory=dict)    # the open checks the point rests on -> the line of code each is at
-    heirs: dict[str, str] = field(default_factory=dict)    # of these, those that another fine point rests on too -> its key
 
 
 def _points(read: GuidedRead | None) -> dict[str, Point]:
@@ -73,11 +78,9 @@ def _lines(p: Point, r: Reading) -> dict[str, str]:
 def _look(store: Store, rid: int, key: str) -> _Found:
     stamp = store.stamps(rid).get("read")                  # before what it stands for is read
     read = shown(store.get_blob(rid, BLOB))
-    points = _points(read)
-    if (p := points.get(key)) is None:
+    if (p := _points(read).get(key)) is None:
         return _Found(stamp, read)
-    fine = [q for k, m in store.point_marks(rid).items() if m["state"] == "fine" and k != key and (q := points.get(k))]
-    return _Found(stamp, read, p, _lines(p, _reading(store, rid)), {k: q.key for q in fine for k in q.checks if k in p.checks})
+    return _Found(stamp, read, p, _lines(p, _reading(store, rid)))
 
 
 def settle(store: Store, rid: int, root: str, key: str, to: To, user: str, text: str, notes: list[str], coming: bool) -> Became:
@@ -93,7 +96,7 @@ def settle(store: Store, rid: int, root: str, key: str, to: To, user: str, text:
                 raise CantAsk("the review is being explained anew; ask when that is done")
             if (anchor := _anchor(store, rid, root, found.read, key, notes)) is None:
                 raise CantAsk("this point names no line of code, so there is none to ask at")
-        written, cid = store.mark_point(rid, key, to, user, text, found.lines, found.heirs, found.stamp, anchor)
+        written, cid = store.mark_point(rid, key, to, user, text, found.lines, found.stamp, anchor)
         if written:                                        # else another read came meanwhile: look there
             return Became(key=key, state=to, by=user, said=text, comment=store.get_comment(cid) if cid is not None else None)
 
@@ -101,13 +104,36 @@ def settle(store: Store, rid: int, root: str, key: str, to: To, user: str, text:
 def reopen(store: Store, rid: int, key: str) -> Became:
     """Undo: takes back what the creator did with a point, or, of one that was settled through its checks, their marks. Raises
     NoPoint."""
-    found, had = _look(store, rid, key), key in store.point_marks(rid)
+    had = key in store.point_marks(rid)                    # before the rest is looked up: another Undo may come between
+    found = _look(store, rid, key)
     if found.point is None and not had:
         raise NoPoint
     rests = found.point.checks if found.point is not None else []
     if had or stands(rests, None, _marked(store, rid)) != "open":
-        store.reopen_point(rid, key, rests, found.heirs)
+        store.reopen_point(rid, key, rests, had)
     return Became(key=key, state=stands(rests, None, _marked(store, rid)))
+
+
+def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: str, coming: bool) -> dict:
+    """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: why it was made. `coming`: as for
+    `settle`; what the read before asked is still known then. An answer to the same question goes. Raises NotOfIt, or NoPoint when
+    there is no read; nothing is changed then."""
+    read = shown(store.get_blob(rid, BLOB))
+    kept = store.get_blob(rid, ASKED) if read is None else None                # None too after a read of an older version
+    if read is None and key is not None and (kept is None or not coming):
+        raise NoPoint
+    asked = [q for q in (questions(read) if read is not None else [Question.model_validate(q) for q in kept or []]) if q.cl == cl]
+    before = [g for g in store.reasons_given(rid) if g["cl"] == cl]             # these aren't asked any more
+    if key is None:
+        q = next((q for q in asked if not q.about), Question(cl=cl))
+    else:
+        q = next((q for q in asked if key in q.points), None) or next(
+            (Question(cl=cl, about=g["about"], points=g["points"], places=g["places"]) for g in before if key in g["points"]), None)
+        if q is None:
+            raise NotOfIt
+    if (had := next((g for g in before if same_words(g["about"], q.about)), None)) is not None and not q.places:
+        q = q.model_copy(update={"points": had["points"], "places": had["places"]})
+    return store.give_reason(rid, user, text, q.cl, q.about, q.points, q.places, had["about"] if had is not None else None)
 
 
 def _marked(store: Store, rid: int) -> set[str]:

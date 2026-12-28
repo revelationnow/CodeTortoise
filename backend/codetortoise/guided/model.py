@@ -48,6 +48,8 @@ class Reason(BaseModel):
     parts: list[str]                  # the changelist's parts it is about
     names_who: bool = False           # its passage says who noticed, reported or asked for it, or nobody could rule that out
     by: str = ""                      # the person who gave it, word for word; "": the changelist's description or lines
+    about: str = ""                   # what a creator answered on these words of the message, which the code contradicts. It is no
+                                      # reason for the change, whatever `kind` says
 
 
 class Ask(BaseModel):
@@ -231,15 +233,19 @@ class Chapter(BaseModel):
         return ""
 
     def told(self, main: int | None = None) -> Reason | None:
-        """The reason that somebody gave, those of the changelist `main` before any other's, and what its creator was asked for
-        before its description; None: nobody did."""
-        return next((r for some in ([r for r in self.why if r.cl == main], self.why) for source in ("creator", "description")
-                     for r in _by_kind(some, source)), None)
+        """The reason that a description gives, that of the changelist `main` before any other's; None: none does."""
+        mine = _by_kind([r for r in self.why if r.cl == main], "description")
+        return next(iter(mine or _by_kind(self.why, "description")), None)
+
+    def answers(self, main: int | None = None) -> list[Reason]:
+        """All that creators answered, that on the changelist `main` first, and of each why it was made first."""
+        return sorted((r for r in self.why if r.source == "creator"), key=lambda r: (r.cl != main, r.cl, r.about))
 
 
 def _by_kind(reasons: list[Reason], source: str) -> list[Reason]:
     """Those of one source that say why, what triggered the change first."""
-    return [r for kind in ("trigger", "problem", "origin") for r in reasons if (r.source, r.kind) == (source, kind)]
+    return [r for kind in ("trigger", "problem", "origin") for r in reasons
+            if (r.source, r.kind) == (source, kind) and not r.about]
 
 
 def point_key(chapter: Chapter, p: Point) -> str:

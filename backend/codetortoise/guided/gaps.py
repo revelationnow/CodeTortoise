@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, Point, Reason, point_key
@@ -20,12 +20,14 @@ class Gap:
     of: list[int] = field(default_factory=list, compare=False)       # the changelists that it is about and don't explain themselves
 
 
-def with_given(found: list[ClReasons], parts: Sequence[Part], given: Mapping[int, dict]) -> list[ClReasons]:
+def with_given(found: list[ClReasons], parts: Sequence[Part], given: Sequence[dict]) -> list[ClReasons]:
     """What was found on each changelist, with why its creator says it was made (`Store.reasons_given`): word for word, of all its
-    parts, before anything else, and nothing is left to ask of it. A new list; `found` stays as it is."""
+    parts, before anything else, and nothing is left to ask of that. What was answered about its message isn't among it. A new
+    list; `found` stays as it is."""
     out = {c.cl: c for c in found}
-    for cl, g in given.items():
-        if mine := [p.id for p in parts if cl in p.cls]:
+    for g in given:
+        cl = g["cl"]
+        if not g["about"] and (mine := [p.id for p in parts if cl in p.cls]):
             said = Reason(cl=cl, kind="trigger", text="", quote=g["text"], source="creator", parts=mine, by=g["user"])
             c = out.get(cl) or ClReasons(cl=cl, parts=mine)
             out[cl] = c.model_copy(update={"reasons": [said, *c.reasons], "questions": [], "unsure": False})
@@ -46,21 +48,32 @@ def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
     return [g for g in rows if g.text or g.questions]
 
 
+def lines_of(runs: Sequence[Run]) -> Counter[tuple[int | None, str]]:
+    """How many lines of each part a changelist changes."""
+    lines: Counter[tuple[int | None, str]] = Counter()
+    for r in runs:
+        lines[(r.cl, r.part)] += r.last - r.first + 1
+    return lines
+
+
+def rank(b: Batch, ch: Chapter, cl: int | None, lines: Counter[tuple[int | None, str]], n: int) -> tuple[bool, int, int]:
+    """How fit the `n`th batch is for a question on a changelist's reason; the least is the fittest."""
+    return ch.kind == "cleanup", -sum(lines[(cl, i)] for i in b.parts), n
+
+
 def ask_once(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence[Run]) -> None:
     """Leaves each question on a changelist's reason in one chapter alone, of those that ask it: where most of the changelist's
     changed lines are, of equals the first in reading order. A clean-up asks only when no other batch would. What `gaps` says
     of a batch stays with each."""
-    lines: Counter[tuple[int | None, str]] = Counter()
-    for r in runs:
-        lines[(r.cl, r.part)] += r.last - r.first + 1
+    lines = lines_of(runs)
 
     def asks(p: Point) -> bool:
         return p.kind == "reason" and not p.cites and p.cl is not None         # one with cites is about a contradicted message
     best: dict[tuple[int | None, str], tuple] = {}
     for n, (b, ch) in enumerate(zip(batches, chapters, strict=True)):
         for p in filter(asks, ch.points):
-            rank = ch.kind == "cleanup", -sum(lines[(p.cl, i)] for i in b.parts), n
-            best[(p.cl, p.ask)] = min(rank, best.get((p.cl, p.ask), rank))
+            here = rank(b, ch, p.cl, lines, n)
+            best[(p.cl, p.ask)] = min(here, best.get((p.cl, p.ask), here))
     for n, ch in enumerate(chapters):
         ch.points = [p for p in ch.points if not asks(p) or best[(p.cl, p.ask)][2] == n]
         for p in ch.points:
@@ -69,9 +82,10 @@ def ask_once(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequen
 
 def nobody_says(b: Batch, reasons: Sequence[ClReasons]) -> bool:
     """Whether a batch without a reason has none that anybody gave: each of its changelists was looked at, and nothing in its
-    description, or in the text of the review's owner, may be one."""
+    description, or in the text of the review's owner, may be one, nor did its creator give one, which may stand elsewhere."""
     found = {c.cl: c for c in reasons}
-    return bool(b.cls) and all(c.cl in found and not found[c.cl].unsure and not found[c.cl].told_by_owner for c in b.cls)
+    return bool(b.cls) and all(c.cl in found and not found[c.cl].unsure and not found[c.cl].told_by_owner
+                               and all(r.source != "creator" for r in found[c.cl].reasons) for c in b.cls)
 
 
 def _unsaid(c: ClReasons, parts: set[str], named: bool) -> str:

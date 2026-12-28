@@ -115,10 +115,11 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     el.dataset.more = [left && "left", right && "right"].filter(Boolean).join(" ");
   }, []);
   /** Whether every name fits: as wide as they are at most, whichever is open or reviewed, so that only a change of the room or of the batches
-   * can turn names into numbers and back. Not while the reader writes: no tab moves then. */
+   * can turn names into numbers and back. Not while the reader writes, or during the click that ends it: no tab moves then. It is `owed` after. */
+  const owed = useRef(false), held = useRef(false);
   const measure = useCallback(() => {
     const el = tabs.current!, last = el.lastElementChild as HTMLElement;
-    if (document.activeElement instanceof HTMLTextAreaElement) return;
+    if (owed.current = held.current || document.activeElement instanceof HTMLTextAreaElement) return;
     const was = el.className;
     el.className = "widest";
     const needs = last.offsetLeft + last.offsetWidth;
@@ -126,6 +127,15 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     setRoomy(needs <= el.clientWidth);
   }, []);
   useLayoutEffect(measure, [measure, stops, at]);
+  useEffect(() => { if (owed.current) measure(); });                                // a box that was sent goes without a word
+  useEffect(() => {
+    const press = () => { held.current = document.activeElement instanceof HTMLTextAreaElement; };
+    const after = () => setTimeout(() => { if (owed.current && tabs.current) measure(); });       // once the click itself is through
+    const release = () => { held.current = false; after(); };
+    const on = [["mousedown", press], ["mouseup", release], ["dragend", release], ["focusout", after]] as const;
+    for (const [name, f] of on) window.addEventListener(name, f, true);
+    return () => { for (const [name, f] of on) window.removeEventListener(name, f, true); };
+  }, [measure]);
   useLayoutEffect(() => { toTab(); edges(); }, [many, edges]);
   useEffect(() => {
     const seen = new ResizeObserver(() => { if (tabs.current) { measure(); toTab(); edges(); } });       // told of its going, too

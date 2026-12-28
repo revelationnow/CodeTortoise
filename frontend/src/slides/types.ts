@@ -5,8 +5,11 @@ import type { Row, Scene } from "../scenes/scene";
 
 /** A line a topic speaks of, and what is said there: "" when only its place matters. */
 export interface LineAt { path: string; side: Side; line: number; says: string }
-/** `by`: whose words the quote is, "CL 104" or a person. `inferred`: no description says it, it was read from the code. */
-export interface TopicView { name: string; title: string; what: string; hit: string; quote: string; by: string; inferred: boolean; lines: LineAt[] }
+/** What somebody says of a changelist, word for word. `by`: its creator, who was asked; "": its description says it. `about`: the words of its
+ * description that they were asked about; "": why it was made. */
+export interface Quote { text: string; by: string; cl: number; about: string }
+/** `what` is empty where nobody but the creators explains it. `inferred`: nobody says why, it was read from the code. */
+export interface TopicView { name: string; title: string; what: string; hit: string; quotes: Quote[]; inferred: boolean; lines: LineAt[] }
 /** One call on the way to a line. "3 more" stands for calls left out, with no path; "" is a place outside any function. `line`: where it
  * calls the next one; null in the last. */
 export interface Frame { name: string; path: string; line: number | null }

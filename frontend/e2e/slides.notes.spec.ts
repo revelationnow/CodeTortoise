@@ -196,6 +196,41 @@ test("names that don't fit give way to numbers, at one width and whatever is ope
   expect(await lefts(page), "a number that gets its first dot").toEqual(were);
 });
 
+test("tabs whose names stopped fitting while one wrote become numbers when the writing ends, and not under the click that ends it", async ({ page }) => {
+  await slides(page, (v) => { seven(v); v.batches.forEach((b, i) => { b.key = `slide-${String(i).padStart(20, "0")}`; }); });     // as one that takes comments
+  const base = await review(page), box = page.locator(".sl-topic.open .gd-box textarea");
+  const write = async () => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto(`${base}/b/2`);
+    await expect.poll(() => numbered(page)).toBe(false);
+    await page.locator(".sl-topic.open .sl-btn").filter({ hasText: /^Comment$/ }).click();       // where a draft may stand already
+    await box.fill("Which");
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await page.waitForTimeout(400);
+    expect([await numbered(page), await over(page) > 0]).toEqual([false, true]);
+  };
+  await write();
+  await page.keyboard.press("Tab");                                               // with the keyboard, on to the next button
+  await expect.poll(() => numbered(page)).toBe(true);
+  expect(await over(page)).toBeLessThanOrEqual(0);
+
+  await write();                                                                  // with a click on a tab, however long it takes
+  const third = tabs(page).getByRole("link").nth(3), at = (await third.boundingBox())!, were = await lefts(page);
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await expect(box).not.toBeFocused();
+  await page.waitForTimeout(400);
+  expect(await lefts(page)).toEqual(were);
+  await page.mouse.up();
+  await expect(third).toHaveAttribute("aria-current", "page");
+  await expect.poll(() => numbered(page)).toBe(true);
+
+  await write();                                                                  // and by sending it
+  await box.press("Control+Enter");
+  await expect(box).toHaveCount(0);
+  await expect.poll(() => numbered(page)).toBe(true);
+});
+
 for (const size of SIZES)
   test(`a newer explanation is offered without moving anything, at ${size.width} by ${size.height}`, async ({ page }) => {
     await page.setViewportSize(size);

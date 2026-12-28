@@ -6,20 +6,23 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import make_app
 from scripted_llm import READ_TITLES, read_step
+from test_guided_build import _described, _run_again, _steps, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_build import _read as built
-from test_guided_build import _run_again, _steps, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import Held, Inline, _idle, _login, _run, answered
 
 from codetortoise import filestore
 from codetortoise.guided import gaps, making
-from codetortoise.guided.blobs import BLOB
+from codetortoise.guided.answers import same_words
+from codetortoise.guided.blobs import ASKED, BLOB
 from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, Reason
 from codetortoise.guided.parts import Part
+from codetortoise.guided.report import render
 from codetortoise.guided.settling import _line_of, files_at
 from codetortoise.guided.shapes import FileAt
 from codetortoise.guided.slides import LineAt
+from codetortoise.llm.client import LlmError
 from codetortoise.paths import canon
-from codetortoise.pipeline import JobRunner
+from codetortoise.pipeline import CHANGES_KEEP, CHANGES_KEEP_PREFIXES, JobRunner
 from codetortoise.points import carry_over, on_line
 from codetortoise.sequence import ClLines
 from codetortoise.store import Store
@@ -203,7 +206,6 @@ def test_a_point_that_is_gone_takes_its_mark_with_it(server):
 
 
 def test_a_batch_that_could_not_be_explained_loses_no_mark(server):
-    from codetortoise.llm.client import LlmError
     _put(server, "fine", "Rare.")
     server.store.replace_blobs(1, [], ["guided_answer:"], {})
     _again(server, lambda system, user: LlmError("busy") if read_step(user) == READ_TITLES[0] else _two()(system, user))
@@ -357,7 +359,7 @@ def test_only_the_creator_may(server, method, url, body):
     url = url.format(key=_point(server)["key"])
     assert server.bob.request(method, url, json=body).status_code == 403
     assert TestClient(server.app).request(method, url, json=body).status_code == 401
-    assert server.store.point_marks(1) == server.store.reasons_given(1) == {}
+    assert (server.store.point_marks(1), server.store.reasons_given(1)) == ({}, [])
 
 
 def _all_that(svc, who):
@@ -400,9 +402,9 @@ def test_a_database_from_before_opens_with_its_marks(tmp_path):
         db.execute("ALTER TABLE check_marks DROP COLUMN point")
     db.close()
     s = Store(path)
-    assert s.list_marks(1)["k"]["user"] == "bob" and s.point_marks(1) == s.reasons_given(1) == {}
-    s.give_reason(1, 7, "owner", "Because.")
-    assert s.reasons_given(1)[7]["text"] == "Because."
+    assert s.list_marks(1)["k"]["user"] == "bob" and (s.point_marks(1), s.reasons_given(1)) == ({}, [])
+    s.give_reason(1, "owner", "Because.", 7)
+    assert [(g["cl"], g["text"]) for g in s.reasons_given(1)] == [(7, "Because.")]
 
 
 # ------------------------------------------------------------------ the reasons they give
@@ -426,13 +428,14 @@ def _alone(read):
 def test_a_reason_given_is_the_issues_quote_and_asks_only_for_its_batches(server):
     cl, title = _alone(server.read)
     assert any(p["title"].startswith("Missing") and p["kind"] == "reason" for p in _slides(server, "owner")[title]["points"])
-    assert _slides(server)[title]["issue"]["inferred"] and _slides(server)[title]["issue"]["quote"] == ""
+    assert _slides(server)[title]["issue"]["inferred"] and _quotes(_slides(server)[title]["issue"]) == []
     n = len(server.big.prompts)
     r = _give(server, cl, f"  {ANSWER}\n")
     assert r.status_code == 202
-    assert {k: v for k, v in r.json().items() if k != "at"} == {"cl": cl, "text": ANSWER, "by": "owner", "queued": True}
+    said = {k: v for k, v in r.json().items() if k != "at"}
+    assert said == {"cl": cl, "about": "", "text": ANSWER, "by": "owner", "queued": True}
     now = _slides(server)[title]["issue"]
-    assert (now["quote"], now["by"], now["inferred"]) == (ANSWER, "owner", False)
+    assert (_quotes(now), now["inferred"]) == ([(ANSWER, "owner", cl, "")], False)
     assert _steps(server.big, n) == [*_batches_of(server.read, cl), "points", "opening"]              # none of them twice
     assert not [p for p in _slides(server, "owner")[title]["points"] if p["kind"] == "reason"]
     [prompt] = [p for p in server.big.prompts[n:] if read_step(p) == title]
@@ -442,7 +445,7 @@ def test_a_reason_given_is_the_issues_quote_and_asks_only_for_its_batches(server
     _again(server)                                         # it stands after a re-run, and nobody is asked for it again
     assert _slides(server)[title]["issue"] == now and len(server.big.prompts) == n
     assert _give(server, cl, "No, it was a request.").json()["queued"] is True
-    assert _slides(server)[title]["issue"]["quote"] == "No, it was a request."
+    assert _slides(server)[title]["issue"]["quotes"][0]["text"] == "No, it was a request."
 
 
 def test_a_reason_given_while_the_read_is_made_or_the_review_runs_is_not_lost(open_):  # noqa: F811
@@ -455,13 +458,13 @@ def test_a_reason_given_while_the_read_is_made_or_the_review_runs_is_not_lost(op
     assert _give(svc, cl, ANSWER).json()["queued"] is True          # the chapters of the one under way are written already
     held.go.set()
     _idle(svc.runner)
-    assert _slides(svc)[title]["issue"]["quote"] == ANSWER and making.state_of(svc, 1).state == "ready"
+    assert _slides(svc)[title]["issue"]["quotes"][0]["text"] == ANSWER and making.state_of(svc, 1).state == "ready"
 
     load, said = svc.source.load, []
     svc.source.load = lambda cls: (said.append(_give(svc, cl, "It was asked for.").json()["queued"]), load(cls))[1]
     _run(svc.runner)
     _idle(svc.runner)
-    assert said == [True] and _slides(svc)[title]["issue"]["quote"] == "It was asked for."
+    assert said == [True] and _slides(svc)[title]["issue"]["quotes"][0]["text"] == "It was asked for."
 
 
 def test_a_reason_given_as_a_run_ends_is_not_lost(server, monkeypatch):
@@ -470,7 +473,7 @@ def test_a_reason_given_as_a_run_ends_is_not_lost(server, monkeypatch):
     give = server.store.give_reason
     server.store.set_review_status(1, "running")
     monkeypatch.setattr(server.store, "give_reason", lambda *a: (server.store.set_review_status(1, "done"), give(*a))[1])
-    assert _give(server, cl, ANSWER).json()["queued"] is True and _slides(server)[title]["issue"]["quote"] == ANSWER
+    assert _give(server, cl, ANSWER).json()["queued"] is True and _slides(server)[title]["issue"]["quotes"][0]["text"] == ANSWER
 
 
 def test_a_reason_is_kept_where_nothing_can_be_written(server):
@@ -479,9 +482,244 @@ def test_a_reason_is_kept_where_nothing_can_be_written(server):
     n = len(server.big.prompts)
     r = _give(server, cl, ANSWER)
     assert (r.status_code, r.json()["queued"]) == (202, False) and len(server.big.prompts) == n
-    assert server.store.reasons_given(1)[cl]["text"] == ANSWER
+    assert [(g["cl"], g["text"]) for g in server.store.reasons_given(1)] == [(cl, ANSWER)]
     assert _give(server, cl, " \n").status_code == _give(server, cl, "x" * 1001).status_code == 422
-    assert _give(server, 999, ANSWER).status_code == 404 and [*server.store.reasons_given(1)] == [cl]
+    assert _give(server, 999, ANSWER).status_code == 404 and len(server.store.reasons_given(1)) == 1
+
+
+# ------------------------------------------------------------------ several of them, and other questions
+LOGGER, ENGINE = READ_TITLES[1], READ_TITLES[3]           # of 103, 104 and 105; of the rest of 104
+FIRST = {"quote": "logger: start at log level 1", "cites": ["C1"], "text": "`logger_init` sets `level` to 2."}       # by 103
+STEP = {"quote": "engine: step by three", "cites": ["C1"], "text": "`svc::Engine::step` adds 3 to `r.n` once."}     # by 104
+
+
+def _demo(edit):
+    """The demo's read with some chapters as `edit` leaves them: a batch's title -> what is other in its answer."""
+    def answer(system, user):
+        out = answered(system, user)
+        return {**out, **edit.get(read_step(user), {})} if isinstance(out, dict) else out
+    return answer
+
+
+def _quotes(issue):
+    """Whose words stand in an issue: the words, who said them, of which changelist, and about which words of its message."""
+    if issue is None:
+        return None
+    return [(q["text"], q["by"], q["cl"], q["about"]) for q in issue["quotes"]]
+
+
+def _asks(svc, title):
+    """The open questions of a batch's reason points: their keys, by changelist and whether they are about a message."""
+    return {(p["title"].partition(",")[0], p["title"].startswith("The code doesn't")): p["key"]
+            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason"}
+
+
+def _answer(svc, cl, text, point):
+    return svc.owner.put(f"/api/reviews/1/reasons/{cl}", json={"text": text, "point": point})
+
+
+def _anew(svc, answer):
+    """The review is run again, and the model asked anew for all of it."""
+    svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+    _again(svc, answer)
+
+
+def test_every_answer_of_a_batch_stands_in_its_issue(server):
+    b = _slides(server)[LOGGER]
+    assert len(_asks(server, LOGGER)) == 3 and _quotes(b["issue"]) == []
+    given, keys = [], [b["key"]]
+    for cl in (103, 104, 105):
+        n = len(server.big.prompts)
+        assert _give(server, cl, f"Because of {cl}.").json()["queued"]
+        given.append((f"Because of {cl}.", "owner", cl, ""))
+        b = _slides(server)[LOGGER]
+        assert sorted(_quotes(b["issue"])) == given and len(_asks(server, LOGGER)) == 3 - len(given)
+        assert b["issue"]["what"] and b["issue"]["title"] == "No log level" and not b["issue"]["inferred"]
+        keys.append(b["key"])
+        asked = [s for s in _steps(server.big, n) if s in READ_TITLES]
+        assert sorted(asked) == sorted(_batches_of(server.read, cl))
+    assert len(set(keys)) == 4                             # "Looks good" was said of fewer words
+    n = len(server.big.prompts)
+    _again(server)
+    assert _slides(server)[LOGGER]["issue"] == b["issue"] and len(server.big.prompts) == n
+    _give(server, 103, "Because of 105.")                  # the same words of another changelist are said twice
+    assert len(_quotes(_slides(server)[LOGGER]["issue"])) == 3
+
+
+def test_an_answer_stands_beside_a_reason_that_a_description_gives(open_):  # noqa: F811
+    svc = open_(_two())
+    why = "Support reported that the boot log says too much."
+    _described(svc, cl104=f"logger: read the level back; engine: step by three\n\n{why}")
+    svc = _served(svc)
+    main = _slides(svc)[LOGGER]["issue"]
+    assert _quotes(main)[0][0] == why
+    _give(svc, 103, ANSWER)
+    got = _quotes(_slides(svc)[LOGGER]["issue"])
+    assert [q[0] for q in got] == [why, ANSWER] and [q[1] for q in got][1] == "owner"
+
+
+@pytest.mark.parametrize("edit", [{"kind": "cleanup", "issue": None}, {"kind": "changed", "issue": None}, None])
+def test_an_answer_stands_in_a_batch_without_an_issue(open_, edit):  # noqa: F811
+    lost = lambda system, user: LlmError("busy") if read_step(user) == LOGGER else answered(system, user)          # noqa: E731
+    svc = _served(open_(_demo({LOGGER: edit}) if edit else lost))
+    b = _slides(svc)[LOGGER]
+    assert b["issue"] is None and _asks(svc, LOGGER)
+    for cl in (103, 105):
+        _give(svc, cl, f"Because of {cl}.")
+    now = _slides(svc)[LOGGER]
+    assert sorted(_quotes(now["issue"]) or []) == [("Because of 103.", "owner", 103, ""), ("Because of 105.", "owner", 105, "")]
+    issue = now["issue"]
+    assert 0 < len(issue["title"]) <= 60 and (issue["what"], issue["hit"], issue["lines"], issue["inferred"]) == ("", "", [], False)
+    assert now["solution"] == b["solution"] and now["key"] != b["key"]
+
+
+def test_a_question_about_a_message_is_answered_alone(open_):  # noqa: F811
+    svc = _served(open_(_demo({LOGGER: {"disputes": [FIRST]}})))
+    asks = _asks(svc, LOGGER)
+    message = asks.pop(("The code doesn't do what the message says", True))
+    assert len(asks) == 3
+    n = len(svc.big.prompts)
+    r = _answer(svc, 103, "It counted from 1 then.", message)
+    assert (r.status_code, r.json()["queued"]) == (202, True)
+    assert _asks(svc, LOGGER) == asks                      # why 103 was made is still asked
+    said = ("It counted from 1 then.", "owner", 103, FIRST["quote"])
+    assert _quotes(_slides(svc)[LOGGER]["issue"]) == [said]
+    assert [s for s in _steps(svc.big, n) if s in READ_TITLES] == [LOGGER]
+    assert _slides(svc)[LOGGER]["issue"]["inferred"] is True        # nobody has said why the change was made
+    _answer(svc, 103, "Users asked.", asks["CL 103", False])
+    why = ("Users asked.", "owner", 103, "")
+    assert sorted(_quotes(_slides(svc)[LOGGER]["issue"])) == sorted([said, why]) and len(_asks(svc, LOGGER)) == 2
+    _answer(svc, 103, "It starts at 2 now.", message)      # the page may still have the point
+    _give(svc, 103, "Two users asked.")
+    said, why = ("It starts at 2 now.", *said[1:]), ("Two users asked.", *why[1:])
+    assert sorted(_quotes(_slides(svc)[LOGGER]["issue"])) == sorted([said, why])
+
+    _again(svc)                                            # the same question comes again, and stays answered
+    assert sorted(_quotes(_slides(svc)[LOGGER]["issue"])) == sorted([said, why]) and len(_asks(svc, LOGGER)) == 2
+    _anew(svc, _demo({}))                                  # the model finds nothing wrong in the message now
+    assert sorted(_quotes(_slides(svc)[LOGGER]["issue"])) == sorted([said, why])
+    _described(svc, cl103="logger: start at level 2")
+    svc.read = built(svc)                                  # and now it doesn't say those words any more
+    assert _quotes(_slides(svc)[LOGGER]["issue"]) == [why]
+
+
+def test_an_answer_stands_only_where_its_question_was_asked(open_):  # noqa: F811
+    """104 is of two batches."""
+    svc = _served(open_(_demo({ENGINE: {"disputes": [STEP]}})))
+    assert ("CL 104", False) in _asks(svc, LOGGER) and [k[1] for k in _asks(svc, ENGINE)] == [True]
+    [message] = _asks(svc, ENGINE).values()
+    _give(svc, 104, "Users asked.")
+    now = _slides(svc)
+    assert _quotes(now[LOGGER]["issue"]) == [("Users asked.", "owner", 104, "")] and _quotes(now[ENGINE]["issue"]) == []
+    assert now[ENGINE]["issue"]["inferred"] is False       # what it tells may rest on the answer
+    assert _answer(svc, 104, "By three each time.", message).status_code == 202
+    said = [("By three each time.", "owner", 104, STEP["quote"])]
+    assert _quotes(_slides(svc)[ENGINE]["issue"]) == said and len(_quotes(_slides(svc)[LOGGER]["issue"])) == 1
+    _anew(svc, _demo({}))
+    assert _quotes(_slides(svc)[ENGINE]["issue"]) == said and len(_quotes(_slides(svc)[LOGGER]["issue"])) == 1
+    more = {"quote": "logger: read the level back; engine: step by three", "cites": ["C2"],
+            "text": "`logger_level` returns `level`."}
+    _anew(svc, _demo({LOGGER: {"disputes": [more]}}))      # the same words are asked about in the other batch now
+    now = _slides(svc)
+    assert _quotes(now[ENGINE]["issue"]) == said and said[0] in _quotes(now[LOGGER]["issue"])
+    assert not any(about for _, about in _asks(svc, LOGGER))
+
+
+def test_a_point_that_is_not_of_the_changelist_takes_no_answer(open_):  # noqa: F811
+    svc = _served(open_(_demo({LOGGER: {"disputes": [FIRST]}})))
+    asks, was = _asks(svc, LOGGER), _slides(svc)
+    fix = next(p["key"] for p in _slides(svc, "owner")[READ_TITLES[0]]["points"] if p["title"] == POINT)
+    for key in (asks["CL 105", False], fix, "point-" + "0" * 20, "nonsense"):
+        assert _answer(svc, 103, ANSWER, key).status_code == 422, key
+    assert _answer(svc, 105, ANSWER, asks["The code doesn't do what the message says", True]).status_code == 422
+    assert _slides(svc) == was
+
+
+def test_an_answer_to_a_message_given_while_the_review_runs_is_kept(open_):  # noqa: F811
+    svc = _served(open_(_demo({LOGGER: {"disputes": [FIRST]}})))
+    asks, load, said = _asks(svc, LOGGER), svc.source.load, []
+    message = asks.pop(("The code doesn't do what the message says", True))
+
+    def loading(cls):
+        assert svc.store.get_blob(1, BLOB) is None
+        said.extend([_answer(svc, 103, "It counted from 1 then.", message), _answer(svc, 105, "No.", message)])
+        return load(cls)
+    svc.source.load = loading
+    _run_again(svc)
+    svc.source.load, svc.read = load, built(svc)
+    assert [r.status_code for r in said] == [202, 422] and _asks(svc, LOGGER) == asks
+    assert _quotes(_slides(svc)[LOGGER]["issue"]) == [("It counted from 1 then.", "owner", 103, FIRST["quote"])]
+    svc.store.replace_blobs(1, [BLOB], [], {})
+    assert _answer(svc, 103, "No.", message).status_code == 404                 # none is on its way, as for a mark
+    svc.store.set_review_status(1, "running")              # a run of the changelists alone keeps what was asked
+    svc.store.drop_analysis(1, CHANGES_KEEP, CHANGES_KEEP_PREFIXES)
+    assert svc.store.get_blob(1, BLOB) is None and svc.store.get_blob(1, ASKED)
+    assert _answer(svc, 103, "Maybe.", message).status_code == 202 and _answer(svc, 105, "No.", message).status_code == 422
+    svc.store.replace_blobs(1, [ASKED], [], {})            # as with a read of a version that didn't keep that
+    svc.store.replace_blobs(1, [BLOB], [], {})
+    assert _answer(svc, 105, "No.", asks["CL 105", False]).status_code == 404
+    assert _give(svc, 105, "Yes.").status_code == 202
+
+
+def test_an_answer_is_text_in_the_report_too(open_):  # noqa: F811
+    svc = _served(open_(_demo({LOGGER: {"disputes": [FIRST]}})))
+    message = _asks(svc, LOGGER)["The code doesn't do what the message says", True]
+    _answer(svc, 103, "<img src=x onerror=alert(1)> of 103", message)
+    _give(svc, 105, "<b>bold</b> of 105")
+    page = render(making.shown(svc.store.get_blob(1, BLOB)), "T")
+    assert "<img src=x" not in page and "<b>bold" not in page
+    assert page.count("&lt;img src=x onerror=alert(1)&gt; of 103") >= 1 and page.count("&lt;b&gt;bold&lt;/b&gt; of 105") >= 1
+    assert "owner, on CL 103" in page and f"“{FIRST['quote']}”" in page
+
+
+# ------------------------------------------------------------------ at the same time
+def test_two_undos_at_once_leave_somebody_elses_marks(server, monkeypatch):
+    from codetortoise import points
+    first, second = _point(server)["checks"]
+    _look_fine(server, "bob", first)
+    _put(server, "fine")
+    real, met = points._look, []
+
+    def look(*args):
+        out = real(*args)
+        if not met:                                        # the other Undo is through before this one writes
+            met.append(1)
+            _undo(server, args[2])
+            _look_fine(server, "bob", second)
+        return out
+    monkeypatch.setattr(points, "_look", look)
+    _undo(server, _point(server)["key"])
+    assert _marks(server) == {first: "bob", second: "bob"}
+
+
+def test_a_shared_check_stays_marked_also_while_the_review_runs(server):
+    ch = server.read.chapters[0]
+    p = next(p for p in ch.points if p.title == POINT)
+    ch.points.append(p.model_copy(update={"key": "point-" + "0" * 20, "title": "Another", "checks": p.checks[:1]}))
+    server.store.put_blob(1, BLOB, server.read)
+    for key in (p.key, ch.points[-1].key):
+        assert _put(server, "fine", key=key).status_code == 200
+    server.store.replace_blobs(1, [BLOB], [], {})
+    server.store.set_review_status(1, "running")
+    assert _put(server, "fixing", key=p.key).status_code == 200
+    assert {k: m["user"] for k, m in server.store.list_marks(1).items()} == {p.checks[0]: "owner"}
+
+
+def test_a_database_with_one_answer_for_each_changelist_opens(tmp_path):
+    path = tmp_path / "old.db"
+    Store(path)._db.close()
+    db = sqlite3.connect(path)
+    with db:                                               # as 8e62d7d made it
+        db.execute("DROP TABLE reasons_given")
+        db.execute("CREATE TABLE reasons_given(review_id INTEGER, cl INTEGER, user TEXT, at TEXT, text TEXT, "
+                   "PRIMARY KEY(review_id, cl))")
+        db.execute("INSERT INTO reasons_given VALUES(1, 7, 'ann', '2026-12-28T10:00:00+00:00', 'Because.')")
+    db.close()
+    for _ in range(2):
+        s = Store(path)
+        [g] = s.reasons_given(1)
+        assert (g["cl"], g["about"], g["user"], g["at"], g["text"]) == (7, "", "ann", "2026-12-28T10:00:00+00:00", "Because.")
+        s._db.close()
 
 
 # ------------------------------------------------------------------ among the other reasons
@@ -494,7 +732,7 @@ def test_an_answer_joins_what_was_found_and_leaves_nothing_to_ask():
     parts = [Part(id=i, kind="functions", names=[], files=["a.c"], cls=cls) for i, cls in (("P1", [1]), ("P2", [1, 2]))]
     found = [ClReasons(cl=1, reasons=[_reason(1, "description", "It failed.")], parts=["P1", "P2"], unsure=True,
                        questions=[Ask(text="Why?", about="trigger")])]
-    given = {n: {"text": f"Of {n}.", "user": "ann", "at": ""} for n in (1, 2, 9)}
+    given = [{"cl": n, "about": about, "text": f"Of {n}.", "user": "ann"} for n, about in ((1, ""), (2, ""), (2, "x y z"), (9, ""))]
     one, two = gaps.with_given(found, parts, given)                             # 9 has no part: nothing to say it of
     assert [(r.source, r.quote, r.by, r.parts) for r in one.reasons] == [
         ("creator", "Of 1.", "ann", ["P1", "P2"]), ("description", "It failed.", "", ["P1"])]
@@ -503,13 +741,20 @@ def test_an_answer_joins_what_was_found_and_leaves_nothing_to_ask():
         "(for part of the change)"
     b = Batch(id="B1", title="T", parts=["P1", "P2"], cls=[BatchCl(cl=1), BatchCl(cl=2)])
     assert gaps.gaps(b, [one, two]) == [] and gaps.gaps(b, found) != []
-    assert gaps.with_given(found, parts, {}) == found
+    assert gaps.with_given(found, parts, []) == found
 
 
-def test_the_creators_words_go_before_the_descriptions_of_their_changelist():
-    ch = Chapter(batch="B1", why=[_reason(1, "description", "Desc 1"), _reason(1, "creator", "Said 1", by="ann"),
-                                  _reason(2, "creator", "Said 2", by="ann")])
-    assert [ch.told(main).quote for main in (1, 2, None)] == ["Said 1", "Said 2", "Said 1"]
-    assert ch.reason(1) == "Why: “Said 1”"
-    ch.why = ch.why[:1] + ch.why[2:]
-    assert ch.told(1).quote == "Desc 1"                    # what the changelist it mostly is says itself
+def test_the_answers_of_a_batch_stand_in_order_and_an_answer_on_a_message_is_no_reason():
+    said = _reason(2, "creator", "Of its words", by="ann").model_copy(update={"about": "a b c"})
+    ch = Chapter(batch="B1", why=[said, _reason(1, "creator", "Said 1", by="ann"), _reason(2, "creator", "Said 2", by="ann"),
+                                  _reason(3, "description", "Desc 3")])
+    assert [r.quote for r in ch.answers(2)] == ["Said 2", "Of its words", "Said 1"]
+    assert [r.quote for r in ch.answers()] == ["Said 1", "Said 2", "Of its words"]
+    assert ch.told(2).quote == "Desc 3" and ch.reason(2) == "Why: “Said 2”"
+    ch.why = [said]
+    assert ch.told(2) is None and ch.reason(2) == ""
+
+
+def test_words_of_a_message_are_the_same_though_a_model_quotes_more_of_them():
+    assert same_words("engine:  step by `three`", "read it back; engine: step by three") and same_words("", "")
+    assert not same_words("", "engine: step") and not same_words("engine: step by two", "engine: step by three")

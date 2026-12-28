@@ -12,7 +12,7 @@ import { useWs } from "../workspace/context";
 import { OTHER, topicsOf } from "./order";
 import { notSent } from "./places";
 import { wordsOf } from "./talked";
-import type { Slide, TopicView } from "./types";
+import type { Quote, Slide, TopicView } from "./types";
 
 const LOOK: Record<string, string> = { "The issue": "issue", "The need": "need", "The solution": "solution" };
 
@@ -47,13 +47,16 @@ export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent
   );
 }
 
+const whose = (q: Quote) => !q.by ? `From the description of CL ${q.cl}`
+  : `Written by ${spell(q.by)}, on ${q.about ? `“${spell(q.about)}” in the description of ` : ""}CL ${q.cl}`;
+
 function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
   const talk = useAsk(s, wordsOf(t)), ai = useAi()?.view?.llm;
   return (
     <div className="sl-told">
-      <AiText as="div"><p><Prose text={t.what} /></p>{t.hit && <p><Prose text={t.hit} /></p>}</AiText>
-      {t.quote ? <blockquote>{spell(t.quote)}<small>{/^CL \d/.test(t.by) ? `From the description of ${t.by}` : `Written by ${t.by}`}</small></blockquote>
-        : t.inferred && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
+      {t.what && <AiText as="div"><p><Prose text={t.what} /></p>{t.hit && <p><Prose text={t.hit} /></p>}</AiText>}
+      {t.inferred && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
+      {t.quotes.map((q, i) => <blockquote key={i}>{spell(q.text)}<small>{whose(q)}</small></blockquote>)}
       {first && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
       <div className="sl-acts">
         <button type="button" className="sl-btn" onClick={() => talk.ask("")}>Comment</button>
