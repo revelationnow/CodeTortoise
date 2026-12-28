@@ -372,7 +372,7 @@ class Own:
         self.points = [(p, s.cited([*p.cites, *p.places], f"{p.title} {p.what} {p.hit} {p.ask}"), drawn.get((s.b.id, p.key)))
                        for p in sorted(ch.points, key=lambda p: ORDER.index(p.kind))]
         self.behind = [_unworded(k, s, c.place) for c in ch.connections for k in c.checks]   # by this if the review has no words
-        named = {i for p in ch.points for i in (*p.places, *p.cites)}
+        named = {i for p in ch.points for i in p.places}   # what a point only cites is not said to do harm there (R18)
         self.effects = [_effect_row(k, c, s.places.get(c.place)) for c, k in zip(ch.connections, own_keys(ch, key), strict=True)
                         if k and c.place not in named]
         self.changed = [(f.path, r.first, r.last) for f in v.files for r in s.lines.of(f.path, s.n) if r.side == "after"]
@@ -386,7 +386,7 @@ class Own:
 
     def added(self, people: People) -> Added:
         """Each open check stands once: in the first point that rests on it, else among the other places. Each verdict of harm is
-        in a point, behind a check, or among the effects."""
+        at a place that a point names, behind a check, or among the effects."""
         ch, taken = self.ch, set()
 
         def left(keys: Iterable[str]) -> list[str]:

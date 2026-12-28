@@ -11,6 +11,7 @@ is left was there before. What was wrong is kept for the creator, in `Chapter.ta
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, get_args
@@ -364,12 +365,11 @@ def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = No
 
         def under(slot: Literal["issue", "solution"], title: str) -> list[str]:
             """What was judged before of the text under a title that is asked about again, and stands."""
-            t: Topic | None = getattr(b.chapter, slot)
-            if only is None or t is None:
-                return []
-            out = {e.text for e in b.entries if e.slot == slot and e.where != "title" and (e.id in only or e.id in gone)}
-            rows = [s for s in sentences(f"{t.what} {t.hit}") if s not in out]
-            return [f'  {title}, judged already: "{flat(" ".join(rows))}"'] if any(s != RESTS for s in rows) else []
+            rows = [e.text for e in b.entries if only is not None and e.slot == slot and e.where != "title"
+                    and e.id not in only and e.id not in gone]
+            if rows and _rests(getattr(b.chapter, slot)):
+                rows.append(RESTS)
+            return [f'  {title}, judged already: "{flat(" ".join(rows))}"'] if rows else []
         out = ["", "", f"WRITTEN OF BATCH {b.id}, to be judged:"]
         if names := [e for e in asked if e.slot == "batch"]:
             out += ["What the batch is called, for what the change does:", *(f"{e.id} | {e.where} | {flat(e.text)}" for e in names),
@@ -465,7 +465,10 @@ def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, Chapter
         def make(only: set[str] | None, first: Answer | None, blocks: list[_Block] = blocks) -> str:
             if only is None or first is None:
                 return _text(blocks)
-            said = {v.id: [v] for v in first.sentences if v.whole}
+            said: dict[str, list[_OnSentence]] = defaultdict(list)          # an id may be judged twice
+            for v in first.sentences:
+                if v.whole:
+                    said[v.id].append(v)
             return _text([_block(b.batch, much, room, only, _gone(b.batch, said)) for b in blocks if only & {*b.ids}])
         try:
             first, more, said = ask_all(asker, call, ids, make, _judged)

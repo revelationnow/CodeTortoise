@@ -363,7 +363,9 @@ def test_every_verdict_of_harm_is_in_a_point_has_a_check_or_stands_by_itself():
     marks = [k for of, said in chapter_keys(read, _Lines(read)) for k in own_keys(of, said) if k]
     [first, _] = _of(read, role="creator").batches
     assert [(e.label, e.path, e.line, e.verdict, e.text) for e in first.more.effects] == [
-        ("main", "b.c", 31, "side_effect", "The program fails."), (NO_PLACE, "", None, "unclear", "Nobody knows where.")]
+        ("main", "b.c", 31, "side_effect", "The program fails."),
+        ("user", "b.c", 40, "unclear", "Cited by a point."),                 # no point says that it does harm there
+        (NO_PLACE, "", None, "unclear", "Nobody knows where.")]
     keys = [e.key for e in first.more.effects]
     assert "own" in _checks(first) and len(marks) == 4 and set(keys) < set(marks) and all(k.startswith(OWN_MARK) for k in marks)
     assert first.more.marked == [] and _of(read, role="creator", marked=set(keys[:1])).batches[0].more.marked == keys[:1]

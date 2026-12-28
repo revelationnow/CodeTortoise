@@ -779,6 +779,24 @@ def test_what_was_refused_is_not_under_a_title_that_is_asked_about_again(uart): 
     assert "Writes over 64" not in again.split("WRITTEN OF")[1] and "They return" not in again.split("WRITTEN OF")[1]
 
 
+def test_a_refused_sentence_without_an_end_mark_is_not_under_a_title_either(uart):  # noqa: F811
+    ch, f = _solution(uart, "Writes over 64 bytes fail", cites=("C2",))
+    ch.solution.hit = "Short writes pass."                 # read on from the first, it is one sentence with it
+    again = _look([(ch, f)], _said_first(_without(TITLES[1]), {"Writes over 64 bytes fail": FALSE})).prompts[1]
+    assert again.count('judged already: "Short writes pass."') == 1 and "Writes over 64" not in again.split("WRITTEN OF")[1]
+
+
+def test_what_was_refused_in_one_of_two_verdicts_is_not_under_a_title(uart):  # noqa: F811
+    ch, f = _solution(uart, "Writes over 64 bytes fail.", "They return an error.")
+
+    def judge(user):
+        out, rows = _without(TITLES[1])(user), _rows(user)
+        twice = [{**v, **FALSE} for v in out["sentences"] if v["id"] == rows.get("Writes over 64 bytes fail.")]
+        return {**out, "sentences": [*twice, *out["sentences"]]}                # the last of the two agrees
+    again = _look([(ch, f)], judge).prompts[1]
+    assert again.count('judged already: "They return an error."') == 1 and "Writes over 64" not in again.split("WRITTEN OF")[1]
+
+
 def test_a_title_asked_about_again_has_nothing_under_it_when_all_was_refused(uart):  # noqa: F811
     ch, f = _solution(uart, "Writes over 64 bytes fail.")
     r = _look([(ch, f)], _said_first(_without(TITLES[1]), {"Writes over 64 bytes fail.": FALSE}))
