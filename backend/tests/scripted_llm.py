@@ -111,7 +111,7 @@ def agreed(user: str) -> dict:
     return {"sentences": [{"id": i, "why": "The code shows it.", "right": True, "invented": False, "alone": True}
                           for i in re.findall(r"^(S\d+) \| ", user, re.M)],
             "points": [{"id": i, "why": "The code shows it.", "right": True, "lines": [int(line[1])] if line else [],
-                        "proven": True} for i in re.findall(r"^(P\d+) \| ", user, re.M)]}
+                        "proven": True, "question": True, "question_why": ""} for i in re.findall(r"^(P\d+) \| ", user, re.M)]}
 
 
 def _reasons(user: str) -> dict:

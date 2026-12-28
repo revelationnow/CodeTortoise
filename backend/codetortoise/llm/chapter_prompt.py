@@ -35,6 +35,11 @@ SYSTEM = ("You are a senior C/C++ reviewer who explains a change to a colleague 
           '"connections": [{"cause", "place", "verdict", "text", "checks", "cites"}], '
           '"disputes": [{"quote", "text", "cites"}], "to_check": [{"text", "cites"}], "unknown": [{"text", "cites"}]}. ' + STYLE)
 
+# for whoever writes a title, and for whoever checks it
+TITLE_RULE = ('It may leave out what the text under it tells, also a condition that the text under it states, unless the title '
+              'says "all", "every", "always", "never" or the like. It says nothing that the text doesn\'t bear out: not "Every '
+              'alarm survives a restart" when 2 of 5 kinds do.')
+
 ASK = f"""Explain the batch of changes below to a reviewer who half knows this code, as you would at a whiteboard. When they \
 have read it, they can say what the issue was, how the change solves it, and who notices. Explain why things happen and what \
 follows from them. Don't tell the reviewer what to do, except for "to_check", "unclear" and a point's "ask".
@@ -82,8 +87,7 @@ nothing else; it may be empty for a "note". "cites" holds the code (C, H, E or L
 does harm, and "checks" the open checks (K) that the answer would settle, and no others. A missing reason, or a message that the \
 code contradicts, is no point: the page asks about those itself.
 - In "issue", "solution" and "points", a title is a short sentence or phrase of 60 characters or fewer, without a final period. \
-It may leave out what the text under it tells, but never claims more than that text: not "Every alarm survives a restart" when 2 \
-of 5 kinds do. \
+{TITLE_RULE} \
 "what" and "hit" have at most 2 sentences and 220 characters each. What is longer gets cut off.
 - "connections": where other code meets the change. Each joins 1 effect (E) to 1 place (L) that lists that effect. Pick at \
 most 4, and no 2 that behave alike. Choose by what they do to someone who uses this code: first new failures, security checks \

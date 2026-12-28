@@ -5,8 +5,9 @@ cites. Word rules can't tell whether a sentence is true, or whether code proves 
 The other texts on a batch that a page shows are held against it too: its title and short name, what contradicts an author's
 message, the places worth checking and what isn't known. Those of the connections aren't, since no page of slides shows them.
 
-A sentence that isn't so goes, and so does any other text. Only a point whose harm the code shown proves stays one to fix. Nothing
-is written anew: what is left was there before. What was wrong is kept for the creator, in `Chapter.taken_out`."""
+A sentence that isn't so goes, and so does any other text. Only a point whose harm the code shown proves stays one to fix. What
+a right point asks can take for granted what isn't so: then code asks something neutral. A model writes nothing anew: all else that
+is left was there before. What was wrong is kept for the creator, in `Chapter.taken_out`."""
 from __future__ import annotations
 
 import re
@@ -33,7 +34,7 @@ from codetortoise.llm.chapter_answer import (
     settle,
     yes_or_no,
 )
-from codetortoise.llm.chapter_prompt import CODE_ROW, NOT_JUDGED, Asked, check_ids, flat
+from codetortoise.llm.chapter_prompt import CODE_ROW, NOT_JUDGED, TITLE_RULE, Asked, check_ids, flat
 from codetortoise.llm.chapter_prompt import prompt as chapter_prompt
 from codetortoise.llm.chapter_words import leans, sentences
 from codetortoise.llm.ledger import Refused
@@ -47,12 +48,15 @@ NAME = "second look"                  # in a note
 SAID = 200                            # characters of a text or a verdict in a note
 ENDS = 1000                           # characters kept for the ids that are asked for
 UNSAID = "nothing was said of it"
+NEUTRAL = "Does this need to change?"                     # instead of a refused question: it takes nothing for granted
 NO_LINES = "it names no lines of the new code shown that prove it"
 
 SYSTEM = ("You check, for a careful editor, what somebody wrote about changes in C and C++ code. You weren't there when it was "
           "written, and you trust none of it. Reply with one JSON object: "
-          '{"sentences": [{"id", "why", "right", "invented", "alone"}], "points": [{"id", "why", "right", "lines", "proven"}]}. '
-          '"why" is 1 short sentence, written before you decide; "lines" is a list of line numbers; the other values are '
+          '{"sentences": [{"id", "why", "right", "invented", "alone"}], "points": [{"id", "why", "right", "lines", "proven", '
+          '"question_why", "question"}]}. '
+          '"why" and "question_why" are 1 short sentence each, written before you decide; "lines" is a list of line numbers; the '
+          'other values are '
           'true or false.')
 
 ASK = f"""Check what somebody wrote about the batches of changes below. Judge each batch by what stands under its own \
@@ -62,12 +66,11 @@ somebody reads your "why" without this page: say what the code does instead, and
 "sentences": 1 entry for each S, with its id. These stand in the issue, which tells what the old code did and whom that hurt, \
 and in the solution, which tells what the new code does. Everyone who reviews the change believes them. Hold an issue against \
 the old code, and a solution against the new. Read a sentence with those before it under the same heading, but judge each by \
-itself: when 1 of them is wrong, only that one is. A title is judged as a sentence is. It may be short, and leave out what \
-the text under it tells, but it may not claim more than that text and the code bear out. "Every alarm survives a restart" is false \
-when 2 of 5 kinds of alarm do, and when they do only under a condition that the title leaves out as if there were none.
+itself: when 1 of them is wrong, only that one is. A title is judged as a sentence is, but for this. \
+{TITLE_RULE} The text under the title or the short name of a batch is its issue and its solution.
   Some of the entries stand by themselves, and a line above each says what it is. "alone" is true for them, and "right" is false \
 in these cases too:
-  the title or the short name of a batch, which says what the change does: it claims more than the change does;
+  the title or the short name of a batch, which says what the change does: it claims more than a title may;
   what the code shows instead of an author's quoted words: the code doesn't contradict those words;
   a place worth checking, which sends the reader to code that may not be shown here, and that is no fault: something it takes for \
 granted isn't so, or the code and facts below already answer it;
@@ -99,8 +102,7 @@ longer than 64 bytes fails", the sentence "The caller gets an error" isn't "alon
 write. For a title, and for the first sentence after it, "alone" is true.
 
 "points": 1 entry for each P, with its id. A point tells the change's creator of a harm: something that goes wrong, or may go \
-wrong, in the new code. Judge its title, what happens and whom it hurts together. Its question claims only \
-what it takes for granted.
+wrong, in the new code. Judge its title, what happens and whom it hurts together, without its question.
 - "right": false only when the harm itself doesn't happen, because the code below rules it out: an earlier check or return, \
 the arguments of the call it speaks of, or a later line keeps it from happening. In every other case "right" is true, also \
 when the code below doesn't settle it. When the harm can happen but the point tells a detail wrong, such as a line, a value, \
@@ -127,13 +129,18 @@ after that line has freed it; or a comment or a description says so. Then the li
 when the code kept it and frees it later, unless a comment, a description or the code shown says that ownership \
 passes. Without such a sign the code may be meant to take the memory over, so the harm isn't proven. A function whose \
 job is to free what it is handed does no harm by it. Keeping a pointer, without a line that frees it, proves nothing.
+- "question": false only when what the point asks, after "it asks", takes for granted something that the code and facts below \
+show isn't so. "Should the alarms that nobody hears keep ringing?" is false when each alarm shown is heard. "question_why" then \
+says what is so instead. Both are about the question alone: a right point can ask a wrong question, and a point that isn't \
+proven a right one. In every other case, also when the point asks nothing, "question" is true and "question_why" is "".
 
 WHAT THE FACTS MEAN
 - Numbered lines after a C, H or L heading are code. "+" marks a line that the batch adds, "-" one that it removes, and "~" \
 one that another batch changes; the others were there before and still are. "OLD" and "NEW" say which version the numbers \
 count. H is code that the batch leaves alone, L a place that uses what it changes.
 - E is an effect of the change. "When" gives its condition: a sentence that tells of the effect without it, as if it always \
-happened, is false, unless a sentence before it gives the condition; then it isn't "alone". "Only under conditions not \
+happened, is false, unless a sentence before it gives the condition; then it isn't "alone". A title may leave the condition \
+to the text under it, as said above. "Only under conditions not \
 listed" means that something more decides it: a sentence may say that it can happen, not when.
 - An effect that can happen isn't one that does. "If a write is refused" is right where "a write is refused here" is false, \
 unless a listed call proves it.
@@ -201,6 +208,8 @@ class _OnPoint(BaseModel):
     lines: Annotated[list[int], BeforeValidator(_numbers), WithJsonSchema({"type": "array", "items": {"type": "integer"}})] = \
         Field(default_factory=list)
     proven: YesNo = None
+    question_why: Text = ""
+    question: YesNo = None            # what it asks takes nothing false for granted. Without a word on that the question stays
 
     @property
     def refused(self) -> bool:
@@ -219,9 +228,10 @@ class Answer(BaseModel):
 # ------------------------------------------------------------------ what is judged
 @dataclass
 class _Entry:
-    """A title or a sentence of an issue or a solution, a name of the batch, a point, or another text that stands by itself."""
+    """A title or a sentence of an issue or a solution, a name of the batch, a point, what it asks, or another text that stands by
+    itself."""
     id: str
-    slot: Literal["batch", "issue", "solution", "point", "dispute", "to_check", "unknown"]
+    slot: Literal["batch", "issue", "solution", "point", "question", "dispute", "to_check", "unknown"]
     where: Literal["title", "short name", "what", "hit", ""]         # "": the whole of it
     text: str                         # a point's title
     point: Point | None = None
@@ -231,8 +241,8 @@ class _Entry:
     def of(self) -> str:
         """What it is, in a note."""
         return f"the {self.slot}'s {self.where}" if self.where in ("title", "short name") else {
-            "point": "a point", "dispute": "what contradicts the message", "to_check": "a place worth checking",
-            "unknown": "what isn't known"}.get(self.slot, f"the {self.slot}")
+            "point": "a point", "question": "a point's question", "dispute": "what contradicts the message",
+            "to_check": "a place worth checking", "unknown": "what isn't known"}.get(self.slot, f"the {self.slot}")
 
 
 @dataclass
@@ -348,14 +358,22 @@ def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = No
         def rests(on: list[str]) -> str:
             gone = [i for i in on if i not in known]
             return ", ".join(on) + (f", of which {', '.join(gone)} can't be shown here" if gone else "")
+
+        def under(slot: Literal["issue", "solution"], title: str) -> list[str]:
+            """The text under a title that is asked about again without it."""
+            if only is None or any(e.slot == slot and e.where != "title" for e in asked) or not (t := getattr(b.chapter, slot)):
+                return []
+            return [f'  {title}, judged already: "{flat(f"{t.what} {t.hit}".strip())}"']
         out = ["", "", f"WRITTEN OF BATCH {b.id}, to be judged:"]
         if names := [e for e in asked if e.slot == "batch"]:
-            out += ["What the batch is called, for what the change does:", *(f"{e.id} | {e.where} | {flat(e.text)}" for e in names)]
+            out += ["What the batch is called, for what the change does:", *(f"{e.id} | {e.where} | {flat(e.text)}" for e in names),
+                    *under("issue", "The issue"), *under("solution", "The solution")]
         for slot, what in (("issue", "The issue, on the old code"), ("solution", "The solution, on the new code")):
             if slot in cited:
                 topic: Topic = getattr(b.chapter, slot)
                 out.append(f"{what}. It rests on {rests(cited[slot])}:")
                 out += [f"{e.id} | {'title | ' * (e.where == 'title')}{flat(e.text)}" for e in asked if e.slot == slot]
+                out += under(slot, "The text under it")
                 if _rests(topic):
                     out.append(f'  The page says under it: "{RESTS}"')
         for e in (e for e in asked if e.said is not None):
@@ -497,7 +515,14 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
                 tell(e, "is to check, not to fix", why or "it isn't proven", gone=False)
         elif not said:
             tell(e, "stays as it was", UNSAID, gone=False)
-    ch.taken_out += _taken_out(block, {e.id: [v.why for v in verdicts.get(e.id, []) if v.right is False] for e in b.entries})
+    against = [(e, [v.why for v in verdicts.get(e.id, []) if v.right is False]) for e in b.entries]
+    for e in (e for e in b.entries if e.point is not None and e.point.ask and e.id not in refused):
+        if whys := [v.question_why for v in verdicts.get(e.id, []) if v.question is False]:
+            q = replace(e, slot="question", text=e.point.ask, point=None)
+            against.append((q, whys))
+            e.point.ask = "" if e.point.kind == "note" else NEUTRAL
+            tell(q, "gave way to another" if e.point.ask else "is left out", next(filter(None, whys), "it wasn't confirmed"))
+    ch.taken_out += _taken_out(block, against)
     of = b.facts.batch
     title = of.title
     for e in (e for e in b.entries if e.slot == "batch" and e.id in refused):
@@ -530,19 +555,19 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
     return notes
 
 
-def _taken_out(block: _Block, against: dict[str, list[str]]) -> list[TakenOut]:
-    """What a batch's texts got wrong, by what was said against each entry, "" where that is all. What the look says is a model's
+def _taken_out(block: _Block, against: list[tuple[_Entry, list[str]]]) -> list[TakenOut]:
+    """What a batch's texts got wrong, by what was said against each, "" where that is all. What the look says is a model's
     text as the others are: a sentence that names what wasn't shown, or an id, goes with those after it, and a claim about all
     code gets its limit."""
     b, out = block.batch, []
-    if not any(against.values()):
+    if not any(whys for _, whys in against):
         return out
-    written = "\n".join([*(e.text for e in b.entries), *(t for e in b.entries if e.point for t in (e.point.what, e.point.hit))])
+    written = "\n".join([*(e.text for e, _ in against), *(t for e in b.entries if e.point for t in (e.point.what, e.point.hit))])
     asked = replace(block.asked, own=f"{block.asked.own}\n{written}", shown=f"{block.asked.shown}\n{written}",
                     ids=block.asked.ids | {*block.ids})
     checker = Checker(b.facts, asked)
-    for e in b.entries:
-        if not (whys := against[e.id]):
+    for e, whys in against:
+        if not whys:
             continue
         rows = []
         for s in sentences(checker.shown.plain(next((w for w in whys if w), "")))[:TOLD]:

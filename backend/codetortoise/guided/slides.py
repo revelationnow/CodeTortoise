@@ -20,7 +20,6 @@ from codetortoise.guided.drawing import (
     _effect,
     _Lines,
     _named,
-    _note,
     _quoted,
     _result,
     _seen_of,
@@ -30,6 +29,7 @@ from codetortoise.guided.drawing import (
     folds_of,
     met_by,
     system_rows,
+    told_notes,
     words,
 )
 from codetortoise.guided.facts import no_test_line
@@ -192,8 +192,7 @@ def slides(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: Peo
         for s, v in zip(mine, out, strict=True):
             s.creators(v, drawn, people)
         _place_unjudged(out, lines, people)
-        number = {b.id: n for n, b in enumerate(read.batches, 1)}
-        notes += [_note(t, number) for t in read.notes]
+        notes += told_notes(read)
     return SlidesView(role="creator" if role == "creator" else "reviewer", headline=read.headline, systems=system_rows(read),
                       passes=read.passes, batches=out, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
                       notes=notes)

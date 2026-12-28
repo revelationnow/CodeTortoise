@@ -20,6 +20,7 @@ from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, Guided
 from codetortoise.guided.parts import Run
 from codetortoise.guided.scenes import ChapterScene
 from codetortoise.guided.shapes import ReadView
+from codetortoise.guided.slides import People, slides
 from codetortoise.guided.view import NO_REASON, view
 from codetortoise.llm.client import LlmError
 from codetortoise.scenes.model import Scene
@@ -367,6 +368,30 @@ def _plain(v):
 def test_a_note_is_told_without_ids_or_the_servers_words(note, told):
     v = _of(_read(notes=[note]))
     assert v.notes == [told]
+
+
+LOOKED = [f'chapter B1: {what}: "it leaks {k}": Line 18 says "otherwise".' for k, what in enumerate([
+    "the batch's title gave way to another", "a point is left out", "the issue lost a sentence", "a point is to check, not to fix",
+    "what isn't known stays as it was", "what isn't known stays as it was", "a point's question gave way to another"])]
+
+
+@pytest.mark.parametrize("notes, told", [
+    (LOOKED, ["batch 1: a second look replaced 2 texts", "batch 1: a second look took out 2 texts",
+              "batch 1: a second look found no proof for 1 text", "batch 1: a second look said nothing of 2 texts"]),
+    ([LOOKED[1], "opening: x: 1 answer", LOOKED[2].replace("B1", "B2"), LOOKED[2]],
+     ["batch 1: a second look took out 2 texts", "opening: x: 1 answer", "batch 2: a second look took out 1 text"]),
+    (["second look: big: it leaks; nobody checked the issues, solutions and points"],
+     ["Nobody checked the issues, solutions and points."]),
+    (["second look at B1, B2: big: it leaks; nobody checked the issues, solutions and points"],
+     ["Nobody checked the issues, solutions and points of batch 1, batch 2."]),
+    (["second look at B2: asked again: it leaks; the first answer's verdicts stand"],
+     ["The second look at batch 2 was not finished; what its first answer says stands."]),
+    (["second look: big: it leaks; small checked what was written"],
+     ["The second look was made by another model than the first."])])
+def test_a_note_on_the_second_look_says_what_happened_and_to_how_many_texts(notes, told):
+    """The texts and what the look says of them are in `taken_out` and `dropped`, which no reviewer gets."""
+    read = _read(notes=notes)
+    assert _of(read).notes == told == slides(read, [], "creator", People()).notes
 
 
 def test_what_a_server_said_is_for_the_owner():

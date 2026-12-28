@@ -21,7 +21,6 @@ from codetortoise.guided.drawing import (
     _left_out,
     _Lines,
     _lost,
-    _note,
     _quoted,
     _result,
     _seen_of,
@@ -33,6 +32,7 @@ from codetortoise.guided.drawing import (
     met_by,
     spelled,
     system_rows,
+    told_notes,
     words,
 )
 from codetortoise.guided.facts import no_test_line
@@ -531,7 +531,6 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
     the rulings R18, R20 and R21 are for the page alone."""
     by = {c.batch: c for c in reversed(read.chapters)}
     drawn = {s.batch: s for s in scenes if not s.point}      # a point is for the creator alone, and so is its scene
-    number = {b.id: n for n, b in enumerate(read.batches, 1)}
     lines, seen, asked = _Lines(read), set(), {}
     batches, chapters = [], []
     for n, b in enumerate(read.batches, 1):
@@ -552,5 +551,5 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
         why=NO_REASONS if none else "", passes=read.passes,
         systems=system_rows(read),
         batches=batches, chapters=chapters, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
-        unlisted=unlisted, notes=[_note(t, number) for t in read.notes],
+        unlisted=unlisted, notes=told_notes(read),
         checklist=_checklist([*((ch.n, ch) for ch in chapters), *((-1 - i, ch) for i, ch in enumerate(unlisted))]))

@@ -210,6 +210,7 @@ _CHAPTER = re.compile(r"chapter (B\d+)(?=:)")           # the start of a note on
 _UNASKED = re.compile(r"(?<=; no explanation for )(?:B\d+|the opening)(?:, (?:B\d+|the opening))*$")
 _JUDGED = re.compile(r'(reasons: CL \d+, \w+, (?:only its passage is shown|left out): ".*?"): .*', re.S)
 _ABOUT = {"opening": "the opening", "reasons": "the reasons", "batches": "the batches"}
+_LOOKS = re.compile(r"second look(?: at ([^:]*))?:")   # the start of a note on a second look's call
 # how a note ends whose middle holds a server's or a model's own words -> what a reader is told; {} is what it is about. The
 # first five say that something is missing
 _ENDS = {"it has no explanation": "{} could not be explained.",
@@ -220,11 +221,19 @@ _ENDS = {"it has no explanation": "{} could not be explained.",
              "The reasons that were found couldn't be checked, so none of them is shown.",
          "no explanation for ": "Nothing more could be asked, so there is no explanation for {}.",
          "the first answer's valid parts stand": "{} {} not written anew; what was right in the first answer stands.",
-         "the first answer stands": "{} {} not made anew; the first answer stands."}
+         "the first answer stands": "{} {} not made anew; the first answer stands.",
+         "the first answer's verdicts stand": "{} {} not finished; what its first answer says stands.",
+         "nobody checked the issues, solutions and points": "Nobody checked the issues, solutions and points{2}."}
 _MISSING = tuple(_ENDS)[:5]
 _DONE = {"explained the batch": "explained", "wrote the opening": "written", "grouped the changes": "made",
-         "checked the reasons": "checked", "looked for the reasons": "looked for"}
+         "checked the reasons": "checked", "looked for the reasons": "looked for", "checked what was written": "made"}
 _BY_ANOTHER = re.compile(rf"; [^;]* ({'|'.join(_DONE)})(?: on a fresh try)?$")
+
+
+# what a second look did to a text, which stands in the note with what was said of it -> what everybody is told of so many
+_DID = {"gave way to another": "replaced", "lost a sentence": "took out", "is left out": "took out",
+        "is to check, not to fix": "found no proof for", "stays as it was": "said nothing of"}
+_LOOK = re.compile(rf'chapter (B\d+): [^":]* ({"|".join(_DID)}): "')
 
 
 def troubles(read: GuidedRead) -> list[str]:
@@ -241,18 +250,34 @@ def _numbered(text: str, number: dict[str, int]) -> str:
     return _UNASKED.sub(lambda m: re.sub(r"(B\d+)", batch, m[0]), text)
 
 
+def told_notes(read: GuidedRead) -> list[str]:
+    """The notes on how a read was made, for a reader. Of a second look only what it did, and to how many texts of a batch: what
+    it refused, and why, is the creator's alone and stands in the chapter."""
+    number = {b.id: n for n, b in enumerate(read.batches, 1)}
+    looks = [(m[1], _DID[m[2]]) if (m := _LOOK.match(t)) else None for t in read.notes]
+    out: dict[object, str] = {}
+    for i, (text, look) in enumerate(zip(read.notes, looks, strict=True)):
+        out[look or i] = _numbered(f"chapter {look[0]}: a second look {look[1]} {many(looks.count(look), 'text')}", number
+                                   ) if look else _note(text, number)
+    return list(out.values())
+
+
 def _note(text: str, number: dict[str, int]) -> str:
     """A note on how the read was made, for a reader: without ids, what a model or a check says in ids, or why a call failed
     (`troubles` has that). All else, such as a quoted text, stays."""
     told = _numbered(text, number)
     about = told.partition(":")[0]
+    of = ""
+    if m := _LOOKS.match(text):
+        some = ", ".join(_numbered(f"chapter {i}:", number)[:-1] for i in re.findall(r"B\d+", m[1] or ""))
+        about, of = "the second look" + f" at {some}" * bool(some), f" of {some}" * bool(some)
     about, were = _ABOUT.get(about, about), "were" if about in ("reasons", "batches") else "was"
     about = about[0].upper() + about[1:]
     if m := _BY_ANOTHER.search(told):
         return f"{about} {were} {_DONE[m[1]]} by another model than the first."
     for end, plain in _ENDS.items():
         if f"; {end}" in told and (told.endswith(end) or end.endswith(" ")):
-            return plain.format(told.rpartition(end)[2] if end.endswith(" ") else about, were)
+            return plain.format(told.rpartition(end)[2] if end.endswith(" ") else about, were, of)
     for details, told in _DETAILS.items():
         if details in text:
             text = text.partition(details)[0] + told

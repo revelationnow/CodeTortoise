@@ -3,7 +3,6 @@ and new code, what the change does that other code may notice, the places that n
 for certain about all callers or readers. A model picks from these by id; what isn't here can't be cited."""
 from __future__ import annotations
 
-import fnmatch
 import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable
@@ -13,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from codetortoise import linediff
 from codetortoise.board import _Ctx, is_test_path
-from codetortoise.cparse import is_header, norm_ws
+from codetortoise.cparse import norm_ws
 from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
 from codetortoise.guided.gaps import Gap
@@ -71,9 +70,6 @@ class ChapterFacts(BaseModel):
     offered: list[Check] = Field(default_factory=list)     # K1…: the open checks a connection or point may name
     unknown: list[Check] = Field(default_factory=list)     # those for "Not known", their text as the reader sees it
     covered: list[Coverage] = Field(default_factory=list)  # A1…
-    uncalled: dict[str, bool] = Field(default_factory=dict)          # the batch's functions that nothing outside tests calls, by
-                                                           # name; True: a test does. One whose callers may not all be known, or
-                                                           # that is there for others to call, isn't here
     touched: dict[str, list[tuple[int, int]]] = Field(default_factory=dict)        # by path: the new lines that the whole review
                                                            # changes, first and last of each edit
     texts: dict[str, tuple[list[str], list[str]]] = Field(default_factory=dict)    # by path: every line of each file above, old and
@@ -421,55 +417,35 @@ def _covered(x: _Ctx, src: Sources, causes: list[Cause], complete: Collection[st
     return out
 
 
-_MARKED = re.compile(r"\b__\w+|\[\[")                  # "__attribute__((constructor))", "[[gnu::used]]", "__irq"
-
-
-def _uncalled(x: _Ctx, src: Sources, complete: Collection[str], files: Collection[str]) -> dict[str, bool]:
-    """The functions in `complete` that no code calls but tests and themselves, by name, and whether a test does. Left out is what
-    others may well call: an entry point, one with an attribute, and one that a header names, which code outside this
-    workspace can include."""
-    out: dict[str, bool] = {}
-    for n in sorted(complete):
-        key = x.im.nodes[n].key
-        fn = x.fa.get(key)
-        if fn is None or not files or any(fnmatch.fnmatchcase(fn.name, p) for p in x.c.cfg.entrypoint_patterns):
-            continue
-        by = [e for e in x.calls_after if e.callee == key and e.caller != key]
-        if any(not is_test_path(rel_path(x, e.file)) for e in by):
-            continue
-        word, rows = re.compile(rf"\b{re.escape(fn.name)}\b"), src.rows(fn.file)
-        if any(_MARKED.search(near) for i, row in enumerate(rows) if word.search(row) for near in rows[max(0, i - 1):i + 1]):
-            continue
-        if is_header(fn.file) or not fn.is_static and any(
-                word.search(src.text(f)) for f in {*files, *x.texts} if is_header(f)):
-            continue
-        out[fn.qualname] = bool(by)
-    return out
-
-
 def _touched(x: _Ctx) -> dict[str, list[tuple[int, int]]]:
     edits = {rel_path(x, f.local) or f.depot: linediff.edits(f.before, f.after, "after") for f in x.c.cs.files}
     return {path: list(spans) for path, spans in edits.items() if spans}
 
 
+CALLED = ("caller", "result", "target", "unanalysed")       # checks on a call in the new code. One from a finding may be on a line
+                                                           # of the old code, and nothing in it says so
+
+
+def _on_new(k: Check, places: list[Place]) -> bool:
+    """Whether the line of a check is known to be one of the new code. A reader's is where a place has it too."""
+    return k.line is not None and (k.kind in CALLED or k.kind == "reader" and any(
+        (q.at.path, q.at.line) == (k.path, k.line) for q in places))
+
+
 def known_of(p: Point, facts: ChapterFacts) -> list[str]:
-    """What code knows of the lines a point rests on, for its creator: that nothing calls the changed function they lie in, and that
-    the review changes none of them. Nothing is said when it isn't certain."""
+    """What code knows of the lines a point rests on, for its creator: that the review changes none of them. Nothing is said when it
+    isn't certain, as when one of them may be a line of the old code."""
     ids = {*p.cites, *p.places}
     checks = [k for i, k in enumerate(facts.offered, 1) if k.key in p.checks or f"K{i}" in ids]
     code = [s for s in (*facts.code, *facts.behind) if s.id in ids]
-    causes, places = [c for c in facts.causes if c.id in ids], [q for q in facts.places if q.id in ids]
-    changed = [*(n for s in code if s.id[0] == "C" for n in s.label.split(", ") if n),
-               *(facts.names.get(c.node, "") for c in causes), *(q.label for q in places if q.changed)]
-    names = list(dict.fromkeys(changed))
-    out = [f"Nothing in the code read calls `{n}`{' outside tests' * facts.uncalled[n]}." for n in names
-           ] if all(n in facts.uncalled for n in names) else []
-    lines = [*((s.path, s.first, s.first + len(s.rows) - 1) for s in code),
-             *((q.at.path, q.at.line, q.at.end_line) for q in places), *((k.path, k.line, k.line) for k in checks if k.line)]
-    if lines and not causes and not any(s.side == "before" for s in code) and not any(
-            a <= last and first <= b for path, first, last in lines for a, b in facts.touched.get(path, ())):
-        out.append("This change doesn't touch these lines.")
-    return out
+    if any(c.id in ids for c in facts.causes) or any(s.side == "before" for s in code) or not all(
+            _on_new(k, facts.places) for k in checks):
+        return []
+    lines = [*((s.path, s.first, s.first + len(s.rows) - 1) for s in code), *((k.path, k.line, k.line) for k in checks),
+             *((q.at.path, q.at.line, q.at.end_line) for q in facts.places if q.id in ids)]
+    if not lines or any(a <= last and first <= b for path, first, last in lines for a, b in facts.touched.get(path, ())):
+        return []
+    return ["This change doesn't touch these lines."]
 
 
 def _new_type(x: _Ctx, causes: list[Cause]) -> list[str]:
@@ -493,11 +469,10 @@ def _new_type(x: _Ctx, causes: list[Cause]) -> list[str]:
 
 def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Cause], places: list[Place],
            checks: tuple[list[Check], list[Check]], complete: Collection[str], lines: dict[str, FileLines],
-           context: str = "", files: Collection[str] = ()) -> ChapterFacts:
+           context: str = "") -> ChapterFacts:
     """The facts of one batch. `runs`: the whole change's. `causes` and `places`: `find_causes` and `find_places` for the
     batch's functions and declarations. `checks`: from `chapter_checks`. `complete`: the node ids of its functions
-    that `complete` holds for. `lines`: `sequence.file_lines`. `files`: every C and C++ file of the workspace, without which no
-    function is known to be uncalled."""
+    that `complete` holds for. `lines`: `sequence.file_lines`."""
     rows = _Rows(x, src, batch, runs)
     offered, unknown = checks
     open_keys = {k.key for k in (*offered, *unknown)}
@@ -510,7 +485,7 @@ def gather(x: _Ctx, src: Sources, batch: Batch, runs: list[Run], causes: list[Ca
         places=[p.model_copy(update={"checks": [k for k in p.checks if k in open_keys]}) for p in places],
         around=around, fuller=fuller,
         rewritten=_rewritten(rows, batch, runs, lines), offered=offered, unknown=unknown,
-        covered=_covered(x, src, causes, complete, names), uncalled=_uncalled(x, src, complete, files), touched=_touched(x),
+        covered=_covered(x, src, causes, complete, names), touched=_touched(x),
         texts=_texts(rows, [*code, *around, *fuller]))
 
 

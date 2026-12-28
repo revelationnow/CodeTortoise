@@ -124,7 +124,8 @@ class Point(BaseModel):
 class TakenOut(BaseModel):
     """A text that a second look found wrong, and what it says the code does instead: for the review's creator alone, and
     unconfirmed, since a model says so. A reviewer never sees one."""
-    of: Literal["batch", "issue", "solution", "point", "dispute", "to_check", "unknown"]       # where it stood; "batch": its name
+    of: Literal["batch", "issue", "solution", "point", "question", "dispute", "to_check", "unknown"]
+                                      # where it stood; "batch": its name; "question": what a point asks, though the point is right
     text: str                         # as it stood there
     why: str = ""                     # at most 2 sentences and 220 characters; "": it said nothing that can be shown
 

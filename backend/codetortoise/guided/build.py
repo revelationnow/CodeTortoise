@@ -114,7 +114,7 @@ class Change:
         checks = chapter_checks(batch, self.reading, self.x.c.findings, self.parts, self.ps.node_piece)
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
-        facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context, self.files)
+        facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
         facts = facts.model_copy(update={"why": why(batch, reasons), "gaps": gaps(batch, list(reasons)),
                                          "silent": nobody_says(batch, reasons)})
         changed: dict[tuple[str, str], set[int]] = defaultdict(set)

@@ -1,7 +1,7 @@
-"""What code, not a model, sees to in the creator's points: a reason is asked for once a review, and two facts stand with a point
+"""What code, not a model, sees to in the creator's points: a reason is asked for once a review, and a fact stands with a point
 (spec 2026-12-27-issue-then-solution §5)."""
 import pytest
-from guided_workspace import CALLER, LONG, USER, _on_disk
+from guided_workspace import _on_disk
 from test_guided_chapters import _check, _point, _with, split, uart  # noqa: F401
 from test_guided_parts import _change
 
@@ -10,9 +10,8 @@ from codetortoise.guided.facts import ChapterFacts, gather, known_of
 from codetortoise.guided.gaps import Gap, ask_once, gaps
 from codetortoise.guided.model import Ask, Batch, BatchCl, Chapter, ClReasons, Point, Snippet
 from codetortoise.guided.parts import Run
-from codetortoise.guided.places import complete
-from codetortoise.index.symbols import iter_source_files
 from codetortoise.llm.chapters import plain_chapter
+from codetortoise.reading import Check, build_checks
 
 WHY, WHO = Ask(text="Why now?", about="trigger"), Ask(text="Who saw it?", about="noticed")
 
@@ -51,6 +50,12 @@ def test_what_code_asks_is_asked_of_each_changelist_once():
     assert _asked([{7: 3, 8: 1}], [ClReasons(cl=7, plain=True), ClReasons(cl=8)]) == [[(8, ask)]]
 
 
+def test_in_a_shared_batch_each_silent_changelist_is_asked():
+    ask = "What made you change this?"
+    assert _asked([{7: 3, 8: 1}], [ClReasons(cl=7, questions=[WHY]), ClReasons(cl=8)]) == [[(7, WHY.text), (8, ask)]]
+    assert _asked([{7: 3, 8: 1}], [ClReasons(cl=7, questions=[WHY]), ClReasons(cl=8, plain=True)]) == [[(7, WHY.text)]]
+
+
 def test_a_cleanup_asks_only_when_nobody_else_would():
     found = [ClReasons(cl=7, questions=[WHY])]
     assert _asked([{7: 9}, {7: 2}, {7: 3}], found, ["cleanup", "fix", "changed"]) == [[], [], [(7, WHY.text)]]
@@ -78,75 +83,15 @@ def test_only_the_asking_is_once():
     assert [gaps(x, [ClReasons(cl=7, questions=[WHY])])[0].text for x in b] == ["No reason given."] * 2
 
 
-# ------------------------------------------------------------------ nothing calls it
-def _uncalled(tmp_path, base, change):
-    """What the facts of a batch that holds the whole change say nothing calls."""
-    s = _change(tmp_path, base, change)
-    x, src, files = s.x, Sources(s.x, _on_disk), iter_source_files(tmp_path / "ws")
-    nodes = [n for n in x.changed if x.im.nodes[n].kind == "function"]
-    known = {n for n in nodes if complete(x, n, src, files)}
-    batch = Batch(id="B1", title="t", parts=["P1"], files=[])
-    return gather(x, src, batch, [], [], [], ([], []), known, {}, files=files).uncalled
-
-
-OWN = "int send(int n)\n{\n    return %s;\n}\n"
-
-
-@pytest.mark.parametrize("more, found", [
-    ({}, {"send": False}), ({"b.c": "int send(int n);\nvoid b(void)\n{\n    send(1);\n}\n"}, {}),
-    ({"tests/b.c": "int send(int n);\nvoid b(void)\n{\n    send(1);\n}\n"}, {"send": True}),        # true: tests call it
-    ({"b.c": "int send(int n);\nint (*op)(int) = send;\n"}, {}),                                  # its address is taken
-    ({"send.h": "int send(int n);\n"}, {}),                                                       # public
-    ({"other.h": "/* what `sender` is for */\nint sender;\n"}, {"send": False})])
-def test_what_nothing_calls_is_known_when_every_caller_is(tmp_path, more, found):
-    assert _uncalled(tmp_path, {"s.c": OWN % "0", **more}, {"s.c": OWN % "n"}) == found
-
-
-@pytest.mark.parametrize("head", ["int main(int n)", "int tick_isr(int n)", "__attribute__((constructor)) int send(int n)",
-                                  "[[gnu::used]] int send(int n)", "__attribute__((used))\nint send(int n)"])
-def test_an_entry_point_is_not_called_by_nothing(tmp_path, head):
-    body = head + "\n{\n    return %s;\n}\n"
-    assert _uncalled(tmp_path, {"s.c": body % "0"}, {"s.c": body % "n"}) == {}
-
-
-def test_a_static_function_and_one_that_only_calls_itself(tmp_path):
-    text = "static int send(int n)\n{\n    return n > %s ? send(n - 1) : 0;\n}\n"
-    assert _uncalled(tmp_path, {"s.c": text % "0", "x.h": "int send;\n"}, {"s.c": text % "1"}) == {"send": False}
-
-
-def test_nothing_is_said_when_the_callers_are_not_all_known(tmp_path):
-    assert _uncalled(tmp_path, {**CALLER, "c.c": USER + "#define S(n) send(n)\n"}, LONG) == {}
-
-
-NOTHING = "Nothing in the code read calls `uart_send`."
+# ------------------------------------------------------------------ the change doesn't touch these lines
 UNTOUCHED = "This change doesn't touch these lines."
 
 
-def _known(u, uncalled=None, touched=None, **point):
-    f = u.f.model_copy(update={"uncalled": uncalled or {}, "touched": u.f.touched if touched is None else touched})
-    u = type(u)(**{**vars(u), "f": f})
+def _known(u, touched=None, **point):
+    u = type(u)(**{**vars(u), "f": u.f.model_copy(update={"touched": u.f.touched if touched is None else touched})})
     return _check(u, _with(u, points=[_point(u, **point)]))[0].points[0].known
 
 
-def test_a_point_says_that_nothing_calls_its_function(uart):  # noqa: F811
-    at = {"cites": ["C2"], "checks": [], "places": []}
-    assert _known(uart, **at) == []
-    assert _known(uart, {"uart_send": False}, **at) == [NOTHING]
-    assert _known(uart, {"uart_send": True}, **at) == [NOTHING[:-1] + " outside tests."]
-    assert _known(uart, {"uart_send": False}, cites=[uart.counted], checks=[]) == [NOTHING]      # `main` isn't changed
-    assert _known(uart, {"other": False}, **at) == []
-
-
-def test_a_point_on_a_called_function_too_says_nothing_of_callers(uart):  # noqa: F811
-    two = uart.f.model_copy(deep=True)
-    next(s for s in two.code if s.id == "C2").label = "uart_send, uart_open"
-    u = type(uart)(**{**vars(uart), "f": two})
-    assert _known(u, {"uart_send": False}, cites=["C2"], checks=[], places=[]) == []
-    assert _known(u, {"uart_send": False, "uart_open": False}, cites=["C2"], checks=[], places=[]) == [
-        NOTHING, "Nothing in the code read calls `uart_open`."]
-
-
-# ------------------------------------------------------------------ the change doesn't touch these lines
 def test_a_point_on_lines_that_nobody_changed_says_so(uart):  # noqa: F811
     place = uart.f.place(uart.at["main"])
     only = {"cites": [place.id], "checks": [], "places": [place.id]}
@@ -159,12 +104,43 @@ def test_a_point_on_lines_that_nobody_changed_says_so(uart):  # noqa: F811
         assert _known(uart, cites=cites, checks=[], places=[]) == []
 
 
-def test_a_point_s_checks_count_as_its_lines(uart):  # noqa: F811
-    place, k = uart.f.place(uart.at["main"]), next(c for c in uart.f.offered if c.kind == "confirm")
-    only = {"cites": [place.id], "places": [], "checks": [uart.k["confirm"]]}
-    assert k.line and (_known(uart, **only) == []) == any(a <= k.line <= b for a, b in uart.f.touched.get(k.path, ()))
-    assert _known(uart, touched={k.path: [(k.line, k.line)]}, **only) == []
-    assert _known(uart, touched={}, **only) == [UNTOUCHED]
+CHECKED = Check(key="caller|b.c|b|send", kind="caller", path="b.c", line=11, text="`b` calls `send`")
+
+
+def _of_check(k, touched, places=()):
+    f = ChapterFacts(batch=Batch(id="B1", title="t", parts=["P1"]), offered=[k], places=list(places), touched=touched)
+    return known_of(Point(key="", kind="check", title="x", what="y", checks=[k.key]), f)
+
+
+def test_a_call_that_a_check_is_about_counts_as_a_line():
+    assert _of_check(CHECKED, {}) == [UNTOUCHED] and _of_check(CHECKED, {"b.c": [(11, 11)]}) == []
+
+
+@pytest.mark.parametrize("other", [{"kind": "hazard", "finding": "f1"}, {"kind": "confirm", "finding": "f1"}, {"line": None},
+                                   {"kind": "reader"}])
+def test_nothing_is_said_of_a_check_whose_line_may_be_an_old_one(other):
+    assert _of_check(CHECKED.model_copy(update=other), {}) == []
+
+
+def test_a_reader_s_line_is_known_to_be_new_where_a_place_has_it(uart):  # noqa: F811
+    place = uart.f.place(uart.at["main"])
+    k = CHECKED.model_copy(update={"kind": "reader", "path": place.at.path, "line": place.at.line})
+    assert _of_check(k, {}, [place]) == [UNTOUCHED] and _of_check(k.model_copy(update={"line": 1}), {}, [place]) == []
+
+
+def test_a_deleted_line_is_not_called_untouched(tmp_path):
+    """`p->busy = 0;` was line 11 of the old code. In the new code, where 3 lines came in at the top, line 11 is another's."""
+    was = ("struct port {\n    int busy;\n    int n;\n};\n\nvoid done(struct port *p, int n)\n{\n    if (n < 0)\n        n = 0;\n"
+           "    p->n = n;\n    p->busy = 0;\n}\n")
+    now = "/* one */\n/* two */\n/* three */\n" + was.replace("    p->busy = 0;\n", "")
+    s = _change(tmp_path, {"s.c": was}, {"s.c": now})
+    [f] = [f for f in s.c.findings if "no longer writes" in f.title]
+    f.verdict = "hazard"
+    [k] = [k for k in build_checks(s.ss, [], [], s.x)[0] if k.finding == f.id]
+    batch = Batch(id="B1", title="t", parts=[p.id for p in s.parts])
+    facts = gather(s.x, Sources(s.x, _on_disk), batch, s.runs, [], [], ([k], []), set(), {})
+    assert (k.path, k.line) == ("s.c", 11) and not any(a <= 11 <= b for a, b in facts.touched["s.c"])
+    assert known_of(Point(key="", kind="check", title="x", what="y", checks=[k.key]), facts) == []
 
 
 def test_code_behind_the_change_that_another_batch_cut_into_is_touched(uart):  # noqa: F811

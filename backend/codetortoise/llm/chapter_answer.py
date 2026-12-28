@@ -908,13 +908,14 @@ def contradicted(d: Dispute, facts: ChapterFacts) -> Point:
 
 def _missing(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
     """What the creator is asked for the reason's sake: about each message that the code contradicts, and what the descriptions
-    leave unsaid. Where nobody worded a question and no reason is given, code asks, unless the changes explain themselves."""
+    leave unsaid. Of a changelist that nobody worded a question for and no reason is given for, code asks, unless its
+    changes explain themselves."""
     yield from (contradicted(d, facts) for d in disputes)
     for g in facts.gaps:
         given = any(r.source == "description" and r.kind != "noticed" and g.cl in (None, r.cl) for r in facts.why)
         asks = list(zip(g.questions, g.cls, strict=True))
-        if not asks and not given and not g.plain:
-            asks = [(Ask(text=ASKED, about="trigger"), cl) for cl in g.of or [g.cl]]
+        if not given and not g.plain:
+            asks += [(Ask(text=ASKED, about="trigger"), cl) for cl in g.of or [g.cl][:not asks] if cl not in g.cls]
         for q, cl in asks:
             whose, about = f"CL {cl}, missing" if len(facts.batch.cls) > 1 and cl else "Missing", KIND_TOLD[q.about]
             yield Point(key="", kind="reason", title=f"{whose}: {about[0].lower()}{about[1:]}", ask=q.text, cl=cl,

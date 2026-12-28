@@ -554,9 +554,9 @@ def test_the_facts_know_both_versions_of_each_file(split, demo):  # noqa: F811
 
 def test_the_chapter_prompt_did_not_change(split, demo):  # noqa: F811
     """Kept replies are found by the prompt they answered. The hashes were taken when a title was
-    held to the text under it; change them only with the prompt, on purpose."""
-    for ids, want in ((["P1"], "1b35dc919371f61b12d0f01507a751a409e5dcce6c77ea2c5eaa173460a6bbdd"),
-                      ([p.id for p in split.parts], "4ce78023b3b82430776a2214e7e0893d45f133e13e525d70b47d6ffb11874189")):
+    first let off a condition that the text under it states; change them only with the prompt, on purpose."""
+    for ids, want in ((["P1"], "f545767657a8c670c07888350c5690f60bd41eff2a6e1cb38f1cfb15ae899920"),
+                      ([p.id for p in split.parts], "83e2ebb8a75036c1faacee77d36c57af28af78b72eb60f2e72dc02f161f22eb9")):
         assert hashlib.sha256(chapter_prompt.prompt(_demo(split, demo, ids)).text.encode()).hexdigest() == want
 
 

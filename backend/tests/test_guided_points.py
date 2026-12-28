@@ -13,11 +13,12 @@ from codetortoise.guided.model import Chapter, GuidedRead, Reason, Said, Snippet
 from codetortoise.guided.report import render
 from codetortoise.guided.view import view
 from codetortoise.llm.chapter_answer import RESTS
-from codetortoise.llm.chapter_prompt import ASK
+from codetortoise.llm.chapter_prompt import ASK, TITLE_RULE
 from codetortoise.llm.chapter_words import sentences
 from codetortoise.llm.chapters import Answer, check_answer, plain_chapter, prompt
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger
+from codetortoise.llm.points import ASK as LOOK
 from codetortoise.llm.points import check_points
 from codetortoise.llm.replies import Asker
 from codetortoise.store import Store
@@ -179,6 +180,35 @@ def test_a_point_judged_false_goes_and_gives_its_checks_back(uart):  # noqa: F81
     [note] = r.notes
     assert "One long line fails the whole program" in note and "Line 18 says otherwise." in note and "B1" in note
     assert any("One long line" in d for d in ch.dropped)
+
+
+# ------------------------------------------------------------------ a point's question
+QUESTION = {"question": False, "question_why": "`main` checks the result it gets."}
+
+
+@pytest.mark.parametrize("kind, ask", [("fix", "Does this need to change?"), ("check", "Does this need to change?"), ("note", "")])
+def test_a_question_that_takes_something_false_for_granted_gives_way(uart, kind, ask):  # noqa: F811
+    ch, f = _chapter(uart, points=[_point(uart, kind=kind)])
+    was = ch.points[0].model_copy()
+    assert was.ask.startswith("Should one long log line")
+    r = _look([(ch, f)], _saying(One_long_line=QUESTION))
+    assert ch.points[0] == was.model_copy(update={"ask": ask})             # the point itself is right, and stays what it is
+    assert [(t.of, t.text, t.why) for t in ch.taken_out] == [("question", was.ask, QUESTION["question_why"])]
+    assert len(r.notes) == 1 and any(was.ask in d and QUESTION["question_why"] in d for d in ch.dropped)
+
+
+@pytest.mark.parametrize("said", [{"question": None}, {"question": "perhaps"}, {"question": True}])
+def test_a_question_that_nobody_refuses_stays(uart, said):  # noqa: F811
+    ch, f = _chapter(uart)
+    was = [p.ask for p in ch.points]
+    r = _look([(ch, f)], _saying(One_long_line=said))
+    assert [p.ask for p in ch.points] == was and (ch.taken_out, r.notes, len(r.prompts)) == ([], [], 1)
+
+
+def test_a_refused_point_takes_its_question_along(uart):  # noqa: F811
+    ch, f = _chapter(uart)
+    r = _look([(ch, f)], _saying(One_long_line=FALSE | QUESTION))
+    assert _kinds(ch) == [] and [t.of for t in ch.taken_out] == ["point"] and len(r.notes) == 1
 
 
 def test_a_point_that_lost_its_twin_is_known_as_if_alone(uart):  # noqa: F811
@@ -697,13 +727,25 @@ def test_the_prompt_asks_what_can_be_answered_from_the_code(uart):  # noqa: F811
     for said in ("a pointer to const", "uses or frees it after that line has freed it", "Without such a sign",         # N1
                  "whose job is to free",
                  "Keeping a pointer", "that isn't shown here, and no E, L, A, R or D bears that out",                         # N2
-                 "may not claim more than that text", "Its question claims only", "the code doesn't contradict those words",
+                 "a condition that the text under it states", '"every", "always", "never"',
+                 "The text under the title or the short name of a batch is its issue and its solution",
+                 '"question"', "takes for granted", "the code doesn't contradict those words",
                  "already answer it", "name no id in it",
                  "that nothing written here cites", "hidden from the writer too", 'The exception is an issue\'s "nobody could'):
         assert said in rules, said
     assert "The writer saw some code that isn't here" not in rules and "though the writer saw some of it" not in rules
 
 
-def test_the_writer_is_told_that_a_title_claims_no_more_than_its_text():
-    text = " ".join(ASK.split())
-    assert "It may leave out what the text under it tells, but never claims more than that text" in text
+def test_the_writer_and_the_look_have_one_rule_on_titles():
+    assert TITLE_RULE in ASK and TITLE_RULE in LOOK
+    assert "a condition that the text under it states" in TITLE_RULE and '"all", "every", "always", "never"' in TITLE_RULE
+
+
+def test_a_title_that_is_asked_about_again_comes_with_the_text_under_it(uart):  # noqa: F811
+    ch, f = _chapter(uart)
+    f.batch.title, f.batch.short = "Long writes count as errors", "Long writes"
+    r = _look([(ch, f)], _without(*TITLES, f.batch.title))
+    again = r.prompts[1]
+    assert [*_rows(again)] == [f.batch.title, *TITLES]
+    assert again.count(f'"{ch.solution.what} {ch.solution.hit}"') == again.count(f'"{ch.issue.what} {ch.issue.hit}"') == 2
+    assert "judged already" not in r.prompts[0]
