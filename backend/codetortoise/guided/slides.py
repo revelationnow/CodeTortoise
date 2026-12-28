@@ -2,13 +2,12 @@
 its code and its scene, and for the review's creator what they should look at.
 
 A reviewer gets no finding, open check, verdict or point, no word on what became of one, and no text that a model wrote for the
-creator. So `_Slide.shared` makes a slide by naming each thing that everybody may see, and `_Slide.creators` adds to it. Nothing is
-made whole first and then cut. Whatever is new in a read stays unseen until somebody names it here.
+creator. So `_Slide.shared` makes a slide by naming each thing that everybody may see, and `Own.added` makes what is added to
+it. Nothing is made whole first and then cut. Whatever is new in a read stays unseen until somebody names it here.
 
 Texts are data, raw, and shown as text, as `shapes.py` says."""
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterable
 from typing import Literal
 
@@ -18,16 +17,20 @@ from codetortoise.guided import shapes
 from codetortoise.guided.drawing import (
     _changelists,
     _effect,
+    _left_out,
     _Lines,
     _named,
+    _new_key,
     _quoted,
     _result,
     _seen_of,
     also_rows,
+    chapter_keys,
     closest,
     code_round,
     folds_of,
     met_by,
+    own_keys,
     system_rows,
     told_notes,
     words,
@@ -39,16 +42,31 @@ from codetortoise.guided.model import (
     Batch,
     Chapter,
     ChapterKind,
+    Connection,
     GuidedRead,
     Passes,
     Point,
     PointKind,
     TakenOut,
     Topic,
+    Verdict,
 )
 from codetortoise.guided.parts import Side
+from codetortoise.guided.places import Place
 from codetortoise.guided.scenes import ChapterScene
-from codetortoise.guided.shapes import AlsoRows, CheckRow, ClRow, CodeRow, FileAt, FileRow, Fold, SystemRow, UnjudgedRow, UnknownRow
+from codetortoise.guided.shapes import (
+    NO_PLACE,
+    AlsoRows,
+    CheckRow,
+    ClRow,
+    CodeRow,
+    FileAt,
+    FileRow,
+    Fold,
+    SystemRow,
+    UnjudgedRow,
+    UnknownRow,
+)
 from codetortoise.guided.stacks import Stack
 from codetortoise.reading import KIND_LABEL
 from codetortoise.scenes.model import Scene
@@ -56,6 +74,7 @@ from codetortoise.scenes.model import Scene
 Role = Literal["creator", "reviewer"]
 KEY = "slide-"                        # how a slide's key begins
 ORDER: tuple[PointKind, ...] = ("fix", "check", "reason", "note")
+FAR_OFF = 3                           # `Own.far` of a finding that nothing of the batch is near
 TOLD = 3                              # functions without a test named in a line
 
 
@@ -141,13 +160,25 @@ class PointView(BaseModel):
     again: bool
 
 
+class EffectRow(BaseModel):
+    """What a model says goes wrong, or may, at a place that no check and no point is about. Nobody confirmed it."""
+    key: str                          # what a "Looks fine" on it goes by
+    label: str                        # its function, else its file; NO_PLACE: the read doesn't describe it
+    path: str
+    line: int | None
+    verdict: Verdict                  # "side_effect" or "unclear"
+    text: str
+
+
 class More(BaseModel):
     """What no point holds: more places to look over."""
     rows: list[AlsoRows]              # open checks
+    effects: list[EffectRow]
     unjudged: list[UnjudgedRow]
     look: list[str]                   # where to look for what the model wasn't shown
+    left_out: list[str]               # what that is: "12 more callers of `uart_send`"
     unknown: list[UnknownRow]         # what the descriptions leave unsaid
-    marked: list[str]                 # those of the checks above that somebody marked "Looks fine"
+    marked: list[str]                 # those of the checks and effects above that somebody marked "Looks fine"
     taken_out: list[TakenOut]         # what a second look took out, which is no place to look over: nobody confirmed it
 
 
@@ -168,6 +199,12 @@ class Slide(BaseModel):
     more: More | None = None
 
 
+class Added(BaseModel):
+    """What only the creator gets of a slide."""
+    points: list[PointView]
+    more: More
+
+
 class SlidesView(BaseModel):
     role: Role
     headline: str
@@ -182,34 +219,65 @@ class SlidesView(BaseModel):
 # ------------------------------------------------------------------ the whole
 def slides(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: People) -> SlidesView:
     """The read as one of the two may see it. Any role but the creator's gets what a reviewer gets."""
+    v, own = halves(read, scenes, role, people)
+    for b, a in zip(v.batches, added(own, people)):        # noqa: B905  (a reviewer has none)
+        b.points, b.more = a.points, a.more
+    return v
+
+
+def halves(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: People) -> tuple[SlidesView, list[Own]]:
+    """The slides without `points` and `more`, which stay as they are whatever becomes of findings, checks and marks; and for the
+    creator what `added` makes these two from, for each slide."""
     chapters = {c.batch: c for c in reversed(read.chapters)}
     lines, seen, drawn = _Lines(read), set(), {(s.batch, s.point): s for s in scenes}
     mine = [_Slide(read, n, b, chapters.get(b.id) or Chapter(batch=b.id, source="none"), lines)
             for n, b in enumerate(read.batches, 1)]
-    out = [s.shared(seen, drawn.get((s.b.id, "")), people) for s in mine]
-    notes = list(people.notes)
+    out, own, notes = [s.shared(seen, drawn.get((s.b.id, "")), people) for s in mine], [], list(people.notes)
     if role == "creator":
+        keys = chapter_keys(read, lines)                   # the batches' come first
+        own = [Own(s, v, drawn, key) for s, v, (_, key) in zip(mine, out, keys[:len(mine)], strict=True)]
         for s, v in zip(mine, out, strict=True):
-            s.creators(v, drawn, people)
-        _place_unjudged(out, lines, people)
+            if v.scene is not None:                        # with what it asks them to confirm
+                v.scene.scene = drawn[(s.b.id, "")].scene
         notes += told_notes(read)
     return SlidesView(role="creator" if role == "creator" else "reviewer", headline=read.headline, systems=system_rows(read),
                       passes=read.passes, batches=out, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
-                      notes=notes)
+                      notes=notes), own
+
+
+def added(own: list[Own], people: People) -> list[Added]:
+    """`points` and `more` of each of the creator's slides. A finding that no model judged goes to the batch that changes its line,
+    else its file, else that reaches the file, else to the last: one that seemed to belong nowhere would be hidden."""
+    out = [o.added(people) for o in own]
+    for u in people.unjudged if out else ():
+        far = [o.far(u) for o in own]
+        more = out[far.index(min(far)) if min(far) < FAR_OFF else -1].more
+        more.unjudged.append(u)
+        more.marked += [k for k in u.checks if k in people.marked]
+    return out
 
 
 def paths_of(v: SlidesView) -> set[str]:
     """The files that these slides name, and no other: which files the creator's points are in is theirs too."""
     out = {f.path for f in v.stray}
     for b in v.batches:
-        points = b.points or []
-        for s in filter(None, (b.scene, *(p.scene for p in points))):
-            out |= {e.path for e in s.scene.code} | {f.path for k in s.stacks for f in k.frames}
-        out |= {x.path for t in (b.issue, b.solution, *points) if t for x in t.lines}
+        out |= _scene_paths(b.scene) | {x.path for t in (b.issue, b.solution) if t for x in t.lines}
         out |= {x.path for x in (*b.files, *b.reached)}
-        if b.more is not None:
-            out |= {x.path for x in (*(r for a in b.more.rows for r in a.rows), *b.more.unjudged)}
+        if b.points is not None and b.more is not None:
+            out |= paths_added(Added(points=b.points, more=b.more))
     return out - {""}
+
+
+def paths_added(a: Added) -> set[str]:
+    """The files that the creator's part of a slide names."""
+    out = {x.path for x in (*(r for rows in a.more.rows for r in rows.rows), *a.more.unjudged, *a.more.effects)}
+    for p in a.points:
+        out |= _scene_paths(p.scene) | {x.path for x in p.lines}
+    return out - {""}
+
+
+def _scene_paths(s: SceneView | None) -> set[str]:
+    return {e.path for e in s.scene.code} | {f.path for k in s.stacks for f in k.frames} if s is not None else set()
 
 
 def held_by(read: GuidedRead) -> set[str]:
@@ -217,19 +285,6 @@ def held_by(read: GuidedRead) -> set[str]:
     listed = {b.id for b in read.batches}
     return {k for c in read.chapters if c.batch in listed for k in (
         *(k for x in (*c.points, *c.connections, *c.unknown) for k in x.checks), *(a.check for a in (*c.also, *c.untested)))}
-
-
-def _place_unjudged(out: list[Slide], lines: _Lines, people: People) -> None:
-    """Each finding that no model judged goes to the batch that changes its line, else its file, else that reaches the file, else to
-    the last: one that seemed to belong nowhere would be hidden."""
-    for u in people.unjudged if out else ():
-        run = lines.owner.get((u.path, "after"), {}).get(u.line)
-        near = [*(b for b in out if run is not None and b.n == lines.batch.get(run.part)),
-                *(b for b in out if u.path in {f.path for f in b.files}),
-                *(b for b in out if u.path in {r.path for r in b.reached})]
-        more = (near or out[-1:])[0].more
-        more.unjudged.append(u)
-        more.marked += [k for k in u.checks if k in people.marked]
 
 
 # ------------------------------------------------------------------ one slide
@@ -270,11 +325,7 @@ class _Slide:
         can't see ends it. Slides that say the same get one each."""
         said = repr((self.ch.kind, [t and (t.title, t.what, t.hit, t.quote) for t in (issue, solution)],
                      [(p, [(r.side, r.rows) for r in self.lines.of(p, self.n)]) for p in sorted(paths)]))
-        i = 0
-        while (key := KEY + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]) in seen:
-            i += 1
-        seen.add(key)
-        return key
+        return _new_key(KEY, said, seen)
 
     def reached(self) -> list[Reached]:
         """Every place of the batch, with nothing that a model said of it."""
@@ -309,56 +360,83 @@ class _Slide:
                 out.setdefault((x.path, x.side, x.line), x)
         return list(out.values())
 
-    # -------------------------------------------------------------- for the creator alone
-    def creators(self, v: Slide, drawn: dict[tuple[str, str], ChapterScene], people: People) -> None:
-        """Adds what only the creator may see. Each open check stands once: in the first point that rests on it, else among the
-        other places."""
-        if v.scene is not None:                            # with what it asks them to confirm
-            v.scene.scene = drawn[(self.b.id, "")].scene
-        taken: set[str] = set()
+
+# ------------------------------------------------------------------ for the creator alone
+class Own:
+    """What the creator's part of a slide is made from, as far as the read tells it. It is kept while people settle checks, so it
+    holds none of the changed lines."""
+
+    def __init__(self, s: _Slide, v: Slide, drawn: dict[tuple[str, str], ChapterScene], key: str):
+        """`key`: the chapter's, from `chapter_keys`."""
+        ch = self.ch = s.ch
+        self.points = [(p, s.cited([*p.cites, *p.places], f"{p.title} {p.what} {p.hit} {p.ask}"), drawn.get((s.b.id, p.key)))
+                       for p in sorted(ch.points, key=lambda p: ORDER.index(p.kind))]
+        self.behind = [_unworded(k, s, c.place) for c in ch.connections for k in c.checks]   # by this if the review has no words
+        named = {i for p in ch.points for i in (*p.places, *p.cites)}
+        self.effects = [_effect_row(k, c, s.places.get(c.place)) for c, k in zip(ch.connections, own_keys(ch, key), strict=True)
+                        if k and c.place not in named]
+        self.changed = [(f.path, r.first, r.last) for f in v.files for r in s.lines.of(f.path, s.n) if r.side == "after"]
+        self.files, self.reached = {f.path for f in v.files}, {r.path for r in v.reached}
+
+    def far(self, u: UnjudgedRow) -> int:
+        """How far a finding is from what the batch changes: up to FAR_OFF, where it has nothing to do with it."""
+        return next((i for i, near in enumerate((
+            any(path == u.path and first <= u.line <= last for path, first, last in self.changed) if u.line else False,
+            u.path in self.files, u.path in self.reached)) if near), FAR_OFF)
+
+    def added(self, people: People) -> Added:
+        """Each open check stands once: in the first point that rests on it, else among the other places. Each verdict of harm is
+        in a point, behind a check, or among the effects."""
+        ch, taken = self.ch, set()
 
         def left(keys: Iterable[str]) -> list[str]:
             out = [k for k in dict.fromkeys(keys) if k not in taken]
             taken.update(out)
             return out
-        v.points = [self.point(p, left(p.checks), drawn.get((self.b.id, p.key)), people)
-                    for p in sorted(self.ch.points, key=lambda p: ORDER.index(p.kind))]
+        points = [_point(p, lines, left(p.checks), scene, people) for p, lines, scene in self.points]
         of_points = set(taken)
-        unknown = [UnknownRow(at=f"unknown-{i}", text=s.text, checks=left(s.checks)) for i, s in enumerate(self.ch.unknown, 1)]
-        untested = [a for a in self.ch.untested if left([a.check])]
-        behind = [(k, c.place) for c in self.ch.connections for k in c.checks]       # a verdict isn't shown, its checks are
-        rows = also_rows([a for a in (*self.ch.also, *(people.checks.get(k) or self.unworded(k, i) for k, i in behind))
-                          if left([a.check])])
+        unknown = [UnknownRow(at=f"unknown-{i}", text=s.text, checks=left(s.checks)) for i, s in enumerate(ch.unknown, 1)]
+        untested = [a for a in ch.untested if left([a.check])]
+        rows = also_rows([a for a in (*ch.also, *(people.checks.get(a.check) or a for a in self.behind)) if left([a.check])])
         if untested:
             rows.append(AlsoRows(label=KIND_LABEL["untested"], at="untested-1", text=no_test_line([a.text for a in untested]),
                                  rows=[CheckRow(check=a.check, text=a.text, path=a.path, line=a.line) for a in untested],
                                  shown=min(TOLD, len(untested))))
-        v.more = More(rows=rows, unjudged=[], look=[s.text for s in self.ch.to_check], unknown=unknown,
-                      marked=sorted((taken - of_points) & people.marked), taken_out=self.ch.taken_out)
-
-    def unworded(self, check: str, place: str) -> Also:
-        """An open check whose words the review doesn't have any more: where it is, and what is done there."""
-        p, kind = self.places.get(place), check.partition("|")[0]
-        how = self.how(place) if p else ""
-        return Also(check=check, kind=kind, text=(f"{_named(p.label)}: {how}." if how else f"{_named(p.label)}.") if p else
-                    KIND_LABEL.get(kind, "To check"), path=p.at.path if p else "", line=p.at.line if p else None)
-
-    def point(self, p: Point, checks: list[str], drawn: ChapterScene | None, people: People) -> PointView:
-        lines = self.cited([*p.cites, *p.places], f"{p.title} {p.what} {p.hit} {p.ask}")
-        if not lines:
-            lines = [LineAt(path=k.path, side="after", line=k.line, says=k.text) for key in p.checks
-                     if (k := people.checks.get(key)) and k.path and k.line]
-        mark = people.points.get(p.key)
-        settled = mark is None and bool(p.checks) and people.marked >= set(p.checks)
-        state = mark.state if mark and not mark.again else "fine" if settled else "open"
-        scene = _scene(drawn, people)
-        if scene is not None:
-            scene.scene = drawn.scene
-        return PointView(key=p.key, kind=p.kind, title=p.title, what=p.what, hit=p.hit, ask=p.ask, lines=lines, checks=checks,
-                         known=p.known, scene=scene, state=state, by=mark.user if mark else "", said=mark.text if mark else "",
-                         again=bool(mark and mark.again))
+        here = (taken - of_points) | {e.key for e in self.effects}
+        return Added(points=points, more=More(
+            rows=rows, effects=self.effects, unjudged=[], look=[s.text for s in ch.to_check], left_out=_left_out(ch.left_out),
+            unknown=unknown, marked=sorted(here & people.marked), taken_out=ch.taken_out))
 
 
+def _effect_row(key: str, c: Connection, p: Place | None) -> EffectRow:
+    return EffectRow(key=key, label=p.label if p else NO_PLACE, path=p.at.path if p else "", line=p.at.line if p else None,
+                     verdict=c.verdict, text=c.text)
+
+
+def _unworded(check: str, s: _Slide, place: str) -> Also:
+    """An open check whose words the review doesn't have any more: where it is, and what is done there."""
+    p, kind = s.places.get(place), check.partition("|")[0]
+    how = s.how(place) if p else ""
+    return Also(check=check, kind=kind, text=(f"{_named(p.label)}: {how}." if how else f"{_named(p.label)}.") if p else
+                KIND_LABEL.get(kind, "To check"), path=p.at.path if p else "", line=p.at.line if p else None)
+
+
+def _point(p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene | None, people: People) -> PointView:
+    if not lines:
+        lines = [LineAt(path=k.path, side="after", line=k.line, says=k.text) for key in p.checks
+                 if (k := people.checks.get(key)) and k.path and k.line]
+    mark = people.points.get(p.key)
+    settled = mark is None and bool(p.checks) and people.marked >= set(p.checks)
+    state = mark.state if mark and not mark.again else "fine" if settled else "open"
+    scene = _scene(drawn, people)
+    if scene is not None:
+        scene.scene = drawn.scene
+    return PointView(key=p.key, kind=p.kind, title=p.title, what=p.what, hit=p.hit, ask=p.ask, lines=lines, checks=checks,
+                     known=p.known, scene=scene, state=state, by=mark.user if mark else "", said=mark.text if mark else "",
+                     again=bool(mark and mark.again))
+
+
+# ------------------------------------------------------------------ lines and scenes
 def _line_of(rows: list[CodeRow], text: str, names: set[str], old: bool) -> tuple[Side, int] | None:
     """The line of some code that a text is about: a changed one where there is any, and on the side it tells of where the code has
     one there."""

@@ -14,10 +14,9 @@ from test_guided_making import Inline, _login
 from test_guided_slides import _tainted
 from test_scene_ideas import idea
 
-from codetortoise.guided import making, served, settling
+from codetortoise.guided import drawing, making, served, settling
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.scenes import ChapterScene, stored_scenes
-from codetortoise.guided.slides import slides
 from codetortoise.guided.view import view
 from codetortoise.paths import canon
 from codetortoise.scenes.model import Scene
@@ -390,18 +389,60 @@ def test_the_creators_answer_has_every_open_check_and_finding_nobody_judged(serv
     assert mine and sorted(mine) == sorted(u["finding"] for u in _fresh(server)["unjudged"])
 
 
-def test_a_tick_renews_the_slides_and_makes_nothing_again(server, monkeypatch):
+def _costly(monkeypatch):
+    """What takes long in making slides, each time it is done: the files, and the lines of one file in one batch."""
     n = []
-    monkeypatch.setattr(served, "slides", lambda *a: n.append(a[2]) or slides(*a))
+    monkeypatch.setattr(served, "files_at", lambda *a: n.append("files") or settling.files_at(*a))
+    of_file = drawing._Lines.file
+    monkeypatch.setattr(drawing._Lines, "file", lambda *a: n.append("lines") or of_file(*a))
+    return n
+
+
+def test_a_mark_makes_only_the_points_and_the_other_places_again(server, monkeypatch):
+    first, n = _slides(server.owner).json(), _costly(monkeypatch)
+    server.store.set_mark(1, first["batches"][0]["points"][0]["checks"][0], "owner", "x")
+    _settle(server.store)
+    now = _slides(server.owner).json()
+    assert now != first and n == []
+    served._slides.clear()
+    assert _slides(server.owner).json() == now and "files" in n                               # as if it were made anew
+
+
+def test_what_is_kept_is_given_while_another_is_being_made(server):
+    root, got = canon(str(server.cfg.workspace.root)), []
+    want = served.slides_answer(server.store, 1, root, "reviewer", [])
+    asks = threading.Thread(target=lambda: got.append(served.slides_answer(server.store, 1, root, "reviewer", [])), daemon=True)
+    with served._lock:
+        asks.start()
+        asks.join(5)
+        assert got == [want]
+
+
+def test_a_verdict_without_a_check_is_settled_and_says_so(server):
+    ch = server.read.chapters[0]
+    [c] = [c for c in ch.connections if c.verdict == "side_effect"]
+    c.checks, ch.points = [], []
+    server.store.put_blob(1, BLOB, server.read)
+    was = _slides(server.owner).json()["batches"][0]["more"]
+    [e] = was["effects"]
+    assert (e["label"], e["text"], was["marked"]) == ("main", c.text, []) and e["key"] in settling.own_marks(server.store, 1)
+    server.store.set_mark(1, e["key"], "owner", "")
+    assert _slides(server.owner).json()["batches"][0]["more"]["marked"] == [e["key"]]
+    assert c.text not in _slides(server.bob).text
+
+
+def test_a_tick_renews_the_slides_and_makes_nothing_again(server, monkeypatch):
+    n = _costly(monkeypatch)
     old = _ask(server.owner)
     was = {c: _slides(c) for c in (server.owner, server.bob)}
+    lines = n.count("lines")
     key = was[server.bob].json()["batches"][1]["key"]
     assert server.bob.put(f"/api/reviews/1/ticks/batch/{key}").status_code == 200
     server.store.set_tick(1, "dana", "batch", key)
     for c, r in was.items():
         now = _slides(c, r.headers["etag"])
         assert now.status_code == 200 and [b["reviewed_by"] for b in now.json()["batches"]] == [[], ["bob", "dana"], [], []]
-    assert n == ["creator", "reviewer"] and _ask(server.owner, old.headers["etag"]).status_code == 304
+    assert n.count("files") == 2 and n.count("lines") == lines and _ask(server.owner, old.headers["etag"]).status_code == 304
     server.store.clear_tick(1, "dana", "batch", key)
     server.bob.delete(f"/api/reviews/1/ticks/batch/{key}")
     assert all(_slides(c, r.headers["etag"]).status_code == 304 for c, r in was.items())

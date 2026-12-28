@@ -3,11 +3,13 @@ are whose, and the code round a place. The page's slides (`slides.py`), the page
 Nothing here chooses who may see what."""
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 
-from codetortoise.guided.model import Also, Batch, Chapter, GuidedRead, Snippet
+from codetortoise.guided.blobs import OWN_MARK
+from codetortoise.guided.model import Also, Batch, Chapter, Connection, GuidedRead, Point, Snippet
 from codetortoise.guided.parts import Run, Side
 from codetortoise.guided.places import Cause, Expr, Place, joins
 from codetortoise.guided.shapes import AlsoRows, CheckRow, ClRow, CodeRow, FileRow, Fold, Hunk, Mark, SystemRow
@@ -532,3 +534,80 @@ def code_round(p: Place, s: Snippet | None, lines: _Lines, numbers: Iterable[int
     for k in numbers or [0]:
         _highlight(rows, "after", spans, k)
     return rows, bool(spans)
+
+
+# ------------------------------------------------------------------ what marks go by
+def _asking(ch: Chapter) -> list[Point]:
+    """The points this page lists as questions. One on a missing reason stands with the reasons, and one that is only good to know
+    is left out, unless open checks rest on it: those stand nowhere else."""
+    return [p for p in ch.points if p.kind in ("fix", "check") or p.kind == "note" and p.checks]
+
+
+def _asks(p: Point) -> str:
+    return p.ask or p.title
+
+
+def chapter_key(title: str, b: Batch, ch: Chapter, lines: _Lines, n: int, seen: set[str], report: bool = False) -> str:
+    """What a reader's marks on this chapter are kept under: what the chapter says, so that they last while it says the
+    same, and `title`, for a place that several reviews share. Ids, line numbers and the batch's place in the list change
+    without it. `n`: the batch's place, for its lines. `seen`: the keys given so far; chapters that say the same get one each.
+    The report keeps the keys it has, which don't tell of `_unseen`."""
+    causes, places = {c.id: c for c in ch.causes}, {p.id: p for p in ch.places}
+    own = [s for s in ch.snippets if s.id not in places]
+
+    def effect(c: Cause | None) -> tuple:
+        return (c.kind, c.at.path, c.at.text, c.when, c.conditional) if c else ()
+
+    def place(p: Place | None) -> tuple:
+        return (p.label, p.at.path, p.at.text, p.kind, p.handling, p.changed) if p else ()
+    said = repr((
+        title, b.title, ch.source, ch.kind, [t and (t.title, t.what, t.hit) for t in (ch.issue, ch.solution)],
+        [(c.verdict, c.text, effect(causes.get(c.cause)), place(places.get(c.place))) for c in ch.connections],
+        [(m.differs, [place(places.get(i)) for i in m.places]) for m in ch.more],
+        [(a.kind, a.text, a.path, a.label) for a in ch.also], [_asks(p) for p in _asking(ch)], [s.text for s in ch.unknown],
+        ch.rewritten, ch.left_out, *([unseen] if not report and (unseen := _unseen(own, lines, n)) else []),
+        *([ch.lost] if ch.lost else []),
+        *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
+        *([[(r.kind, r.text, r.quote, r.source) for r in ch.why]] if ch.why else []),
+        *([[(d.quote, d.text) for d in ch.disputes]] if ch.disputes else []),
+        [(s.path, s.side, s.rows, [n - s.first for n in s.changed]) for s in own]))
+    return _new_key("guided-read-", said, seen)
+
+
+def _unseen(own: list[Snippet], lines: _Lines, n: int) -> list[tuple[str, Side, str]]:
+    """The batch's changed lines outside its code above, which only "All changes in this batch" shows: a reader who has read the
+    chapter hasn't read them once they change."""
+    shown = {(s.path, s.side, k) for s in own for k in s.changed}
+    return [(r.path, r.side, text) for path in sorted(lines.runs) for r in lines.of(path, n)
+            for k, text in enumerate(r.rows, r.first) if (r.path, r.side, k) not in shown]
+
+
+def _new_key(prefix: str, said: str, seen: set[str]) -> str:
+    """A key made from what is said, and put among those `seen`: what says the same gets another."""
+    i = 0
+    while (key := prefix + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]) in seen:
+        i += 1
+    seen.add(key)
+    return key
+
+
+def chapter_keys(read: GuidedRead, lines: _Lines) -> list[tuple[Chapter, str]]:
+    """Each batch's chapter with its key, in the order of the batches, then the chapters of no batch with theirs."""
+    by, seen = {c.batch: c for c in reversed(read.chapters)}, set()
+    listed = [(n, b, by.get(b.id) or Chapter(batch=b.id, source="none")) for n, b in enumerate(read.batches, 1)]
+    used = {id(ch) for _, _, ch in listed}
+    rest = [(0, Batch(id="", title="", parts=[]), ch) for ch in read.chapters if id(ch) not in used]
+    return [(ch, chapter_key("", b, ch, lines, n, seen)) for n, b, ch in (*listed, *rest)]
+
+
+def own_keys(ch: Chapter, key: str) -> list[str]:
+    """For each connection of a chapter with this key, the key of the mark that settles it when it tells of harm and has no check
+    (R34), else "". It is made from what is said, without a line number, so a new read that says the same keeps the mark. Two that
+    say the same get one each."""
+    places, seen = {p.id: p for p in ch.places}, set()
+
+    def said(c: Connection) -> str:
+        p = places.get(c.place)
+        return repr((key, p and (p.label, p.at.path, p.at.text), c.verdict, c.text))
+    return [_new_key(OWN_MARK, said(c), seen) if c.verdict in ("side_effect", "unclear") and not c.checks else ""
+            for c in ch.connections]

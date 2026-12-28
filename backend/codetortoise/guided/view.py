@@ -3,14 +3,14 @@
 data looks like, and what whoever draws it has to do, is in `shapes.py`."""
 from __future__ import annotations
 
-import hashlib
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 
 from codetortoise.guided import model
-from codetortoise.guided.blobs import OWN_MARK
 from codetortoise.guided.drawing import (
     NAMED,
+    _asking,
+    _asks,
     _change,
     _changelists,
     _effect,
@@ -25,11 +25,13 @@ from codetortoise.guided.drawing import (
     _result,
     _seen_of,
     also_rows,
+    chapter_key,
     closest,
     code_round,
     folds_of,
     many,
     met_by,
+    own_keys,
     spelled,
     system_rows,
     told_notes,
@@ -50,7 +52,6 @@ from codetortoise.guided.model import (
     Point,
     Snippet,
 )
-from codetortoise.guided.parts import Side
 from codetortoise.guided.places import MOST_REACHED, Cause, Place
 from codetortoise.guided.scenes import ChapterScene
 from codetortoise.guided.shapes import (
@@ -107,7 +108,7 @@ class _Chapter:
     def __init__(self, n: int, b: Batch, ch: Chapter, lines: _Lines, left_open: list[Gap], main: int | None,
                  asked: dict[tuple[int, str], int], report: bool):
         self.n, self.b, self.ch, self.lines, self.gaps, self.report = n, b, ch, lines, left_open, report
-        self.main, self.asked, self.marked = main, asked, set()
+        self.main, self.asked = main, asked
         self.causes = {c.id: c for c in ch.causes}
         self.places = {p.id: p for p in ch.places}
         self.around = {s.id: s for s in ch.snippets if s.id in self.places}
@@ -187,19 +188,9 @@ class _Chapter:
     def connected(self, c: Connection) -> PlaceRow:
         cause, p, k = self.causes.get(c.cause), self.places.get(c.place), self.number[c.cause]
         row = self.place(p, [k]) if p is not None else PlaceRow(label=NO_PLACE)
-        checks = c.checks or ([self.own_mark(c, p)] if c.verdict in ("side_effect", "unclear") and not self.report else [])
+        checks = c.checks or [k for k in (self.own_keys.get(id(c)),) if k]
         return row.model_copy(update={"verdict": c.verdict, "text": c.text, "cut": c.cut, "checks": checks,
                                       "effect": Effect(n=k, text=_effect(cause)) if cause is not None else None})
-
-    def own_mark(self, c: Connection, p: Place | None) -> str:
-        """The key of the mark that settles a place without a check (R34): made from what is said of it, without a line number, so a
-        new read that says the same keeps the mark. Two that say the same get one each."""
-        said = repr((self.said, p and (p.label, p.at.path, p.at.text), c.verdict, c.text))
-        i = 0
-        while (key := OWN_MARK + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]) in self.marked:
-            i += 1
-        self.marked.add(key)
-        return key
 
     def told(self, g: _Met, places: list[Place], shown: int | None = None, folded: str = "") -> PlaceSet:
         numbers = [k for c in g.met[:NAMED] if (k := self.number.get(c.id))]
@@ -329,43 +320,6 @@ class _Chapter:
         rows = [_check(a) for a in self.ch.untested]
         return Untested(text=no_test_line([r.text for r in rows]), rows=rows, shown=min(TOLD, len(rows))) if rows else None
 
-    def key(self, title: str, seen: set[str]) -> str:
-        """What a reader's marks on this chapter are kept under: what the chapter says, so that they last while it says the
-        same, and `title`, for a place that several reviews share. Ids, line numbers and the batch's place in the list change
-        without it. `seen`: the keys given so far; chapters that say the same get one each."""
-        ch = self.ch
-
-        def effect(c: Cause | None) -> tuple:
-            return (c.kind, c.at.path, c.at.text, c.when, c.conditional) if c else ()
-
-        def place(p: Place | None) -> tuple:
-            return (p.label, p.at.path, p.at.text, p.kind, p.handling, p.changed) if p else ()
-        said = repr((
-            title, self.b.title, ch.source, ch.kind, [t and (t.title, t.what, t.hit) for t in (ch.issue, ch.solution)],
-            [(c.verdict, c.text, effect(self.causes.get(c.cause)), place(self.places.get(c.place))) for c in ch.connections],
-            [(m.differs, [place(self.places.get(i)) for i in m.places]) for m in ch.more],
-            [(a.kind, a.text, a.path, a.label) for a in ch.also], [_asks(p) for p in _asking(ch)], [s.text for s in ch.unknown],
-            ch.rewritten, ch.left_out, *([unseen] if (unseen := self.unseen()) else []), *([ch.lost] if ch.lost else []),
-            *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
-            *([[(r.kind, r.text, r.quote, r.source) for r in ch.why]] if ch.why else []),
-            *([[(d.quote, d.text) for d in ch.disputes]] if ch.disputes else []),
-            [(s.path, s.side, s.rows, [n - s.first for n in s.changed]) for s in self.own]))
-        for i in range(len(seen) + 1):
-            key = "guided-read-" + hashlib.sha256(f"{i}{said}".encode("utf-8", "replace")).hexdigest()[:20]
-            if key not in seen:
-                break
-        seen.add(key)
-        return key
-
-    def unseen(self) -> list[tuple[str, Side, str]]:
-        """The batch's changed lines outside its code above, which only "All changes in this batch" shows: a reader who has read the
-        chapter hasn't read them once they change. The report keeps the keys it has."""
-        if self.report:
-            return []
-        shown = {(s.path, s.side, n) for s in self.own for n in s.changed}
-        return [(r.path, r.side, text) for path in sorted(self.lines.runs) for r in self.lines.of(path, self.n)
-                for n, text in enumerate(r.rows, r.first) if (r.path, r.side, n) not in shown]
-
     def evidence(self, cites: list[str]) -> Iterator[tuple[Cite, str, set[str]]]:
         """The lines that facts mark: a place, where an effect starts, and the changed lines of the batch's code. With the text of
         each, and the functions it stands in: they say where, not which line."""
@@ -410,13 +364,14 @@ class _Chapter:
         return next((at for at, *_ in self.evidence(cites)), None)
 
     def view(self, title: str, seen: set[str], cls: list[ClRow], drawn: ChapterScene | None) -> ChapterView:
-        ch, self.said = self.ch, self.key(title, seen)
+        ch, key = self.ch, chapter_key(title, self.b, self.ch, self.lines, self.n, seen, self.report)
+        self.own_keys = {} if self.report else {id(c): k for c, k in zip(ch.connections, own_keys(ch, key), strict=True)}
         paths = dict.fromkeys([*self.b.files, *(p for p in self.lines.runs if self.lines.of(p, self.n))])
         changes = [self.lines.file(p, self.n) for p in paths]
         marks = [r.mark for f in changes for h in f.hunks for r in h.rows]
         scene = SceneView(scene=drawn.scene, rows=drawn.rows) if drawn is not None and drawn.scene is not None else None
         return ChapterView(
-            n=self.n, key=self.said, title=self.b.title, ai=not self.b.other, changelists=cls, files=self.b.files,
+            n=self.n, key=key, title=self.b.title, ai=not self.b.other, changelists=cls, files=self.b.files,
             source=ch.source, why=self.why(), first="The need" if ch.kind == "new" else "The issue",
             issue=_topic(ch.issue), solution=_topic(ch.solution), lost=ch.lost,
             left_out=_left_out(ch.left_out), rewritten=ch.rewritten, numbers=len(self.number), groups=self.groups(),
@@ -441,16 +396,6 @@ def _check(a: Also) -> CheckRow:
 
 def _topic(t: model.Topic | None) -> TopicRow | None:
     return t and TopicRow(title=t.title, what=t.what, hit=t.hit)
-
-
-def _asking(ch: Chapter) -> list[Point]:
-    """The points this page lists as questions. One on a missing reason stands with the reasons, and one that is only good to know
-    is left out, unless open checks rest on it: those stand nowhere else."""
-    return [p for p in ch.points if p.kind in ("fix", "check") or p.kind == "note" and p.checks]
-
-
-def _asks(p: Point) -> str:
-    return p.ask or p.title
 
 
 def _about(q: Point) -> list[About]:

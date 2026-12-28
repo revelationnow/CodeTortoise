@@ -14,15 +14,16 @@ import hashlib
 import json
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import dataclass, replace
 
 from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.making import State, shown
-from codetortoise.guided.model import Also, GuidedRead
+from codetortoise.guided.model import Also
 from codetortoise.guided.scenes import stored_scenes
 from codetortoise.guided.settling import files_at, files_of, list_unjudged, marks_on, unjudged
 from codetortoise.guided.shapes import OpenRow, ReadView
-from codetortoise.guided.slides import People, Role, held_by, paths_of, slides
+from codetortoise.guided.slides import Added, Own, People, Role, added, halves, held_by, paths_added, paths_of
 from codetortoise.guided.view import view
 from codetortoise.llm.chapter_prompt import label_of
 from codetortoise.reading import Reading
@@ -31,7 +32,9 @@ from codetortoise.store import Store
 MOST = 4                              # reviews whose read is kept; one of 100,000 changed lines takes some 13 MB
 _FINDINGS = {"unjudged", "checklist"}            # the fields that change with what people do to findings
 _OF_READ = ("read", "code", "findings")          # the stamps of what `ReadView` is made from
-_OF_SLIDES: dict[Role, tuple[str, ...]] = {"creator": ("read", "code", "findings", "marks"), "reviewer": ("read", "code")}
+_OF_SLIDES = ("read", "code")                    # and those of what everybody gets of the slides,
+_OF_ADDED: dict[Role, tuple[str, ...]] = {"creator": ("findings", "marks"), "reviewer": ()}      # and of what is added to it
+_NOTHING = b'"points":null,"more":null'                 # what is added to a slide for a reviewer
 
 
 @dataclass
@@ -50,12 +53,17 @@ class Answer:
         return gzip.decompress(self.zipped)
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Slides:
-    made_of: tuple
-    rest: bytes                       # the view as JSON, all but its slides
-    each: list[tuple[str, bytes]]     # the slides, by their keys, without who reviewed them: that changes the most
-    ticks: str | None                 # the stamp of the ticks that `answer` has
+    now: tuple | None                 # what `answer` is of: `made_of`, then the stamps of `_OF_ADDED`, then that of the ticks
+    made_of: tuple                    # what the next four are of
+    rest: bytes                       # the view as JSON, all but its files and slides
+    each: list[tuple[str, bytes]]     # the slides, by their keys, without who reviewed them and what the creator alone gets
+    paths: set[str]                   # the files that these name
+    own: tuple[list[Own], set[str]] | None       # for the creator: what their part is made from, and the checks the slides hold
+    added: list[bytes]                # the creator's part of each slide, as the rest of its JSON
+    named: set[str]                   # the files that `paths` and `added` name
+    files: tuple[set[str], bytes]     # `files` as JSON, and which it is of
     answer: Answer
 
 
@@ -126,46 +134,76 @@ def as_shown(store: Store, rid: int, root: str) -> ReadView | None:
 # ------------------------------------------------------------------ the slides
 def slides_answer(store: Store, rid: int, root: str, role: Role, notes: list[str]) -> Answer | None:
     """The slides as this role gets them; any but the creator's gets a reviewer's. `notes`: from `state_notes`. None: there is no
-    read that this code can show."""
+    read that this code can show. When somebody settles a check, only the creator's part of the slides is made again."""
     role = "creator" if role == "creator" else "reviewer"
     key = str(store.path), rid, role
-    with _lock:
+
+    def stamped() -> tuple[tuple, tuple]:
         stamps = store.stamps(rid)
-        made_of, ticks = (root, tuple(notes), *(stamps.get(s) for s in _OF_SLIDES[role])), stamps.get("ticks")
+        made_of = (root, tuple(notes), *(stamps.get(s) for s in _OF_SLIDES))
+        return made_of, (*made_of, *(stamps.get(s) for s in _OF_ADDED[role]), stamps.get("ticks"))
+    if (had := _slides.get(key)) is not None and had.now == stamped()[1]:
+        with suppress(KeyError):                           # another reader's may just have pushed it out
+            _slides.move_to_end(key)
+        return had.answer
+    with _lock:
+        made_of, now = stamped()                           # who waited finds what was made meanwhile
         had = _slides.get(key)
         if had is None or had.made_of != made_of:
             _slides.pop(key, None)
-            found = store.get_blobs(rid, [BLOB, SCENES])
-            if (read := shown(found.get(BLOB))) is None:
+            if (had := _whole_slides(store, rid, role, notes, made_of)) is None:
                 return None
-            people = _of_creator(store, rid, root, read) if role == "creator" else People()
-            people.notes = notes
-            v = slides(read, stored_scenes(found.get(SCENES) or [], rid), role, people)
-            v.files = files_at(store, rid, root, paths_of(v))
-            rest = v.model_dump_json(by_alias=True, exclude={"batches"}).encode()
-            each = [(b.key, b.model_dump_json(by_alias=True, exclude={"reviewed_by"}).encode()) for b in v.batches]
-            had = _slides[key] = _Slides(made_of, rest, each, ticks, _with_ticks(store, rid, rest, each))
+        if had.now != now:
+            if role == "creator" and (had.now is None or had.now[:-1] != now[:-1]):
+                had = _with_added(store, rid, root, had)
+            if had.files[0] != had.named:
+                files = {p: f.model_dump(by_alias=True) for p, f in files_at(store, rid, root, had.named).items()}
+                had = replace(had, files=(had.named, _json(files)))
+            _slides[key] = had = replace(had, now=now, answer=_with_ticks(store, rid, had))
             while len(_slides) > 2 * MOST:
                 _slides.popitem(last=False)
-        elif had.ticks != ticks:
-            had.answer, had.ticks = _with_ticks(store, rid, had.rest, had.each), ticks
         _slides.move_to_end(key)
         return had.answer
+def _whole_slides(store: Store, rid: int, role: Role, notes: list[str], made_of: tuple) -> _Slides | None:
+    """The part that stays while people settle checks. Nothing of the findings or marks is read here."""
+    found = store.get_blobs(rid, [BLOB, SCENES])
+    if (read := shown(found.get(BLOB))) is None:
+        return None
+    v, own = halves(read, stored_scenes(found.get(SCENES) or [], rid), role, People(notes=notes))
+    paths = paths_of(v)
+    each = [(b.key, b.model_dump_json(by_alias=True, exclude={"reviewed_by", *Added.model_fields}).encode()) for b in v.batches]
+    rest = v.model_dump_json(by_alias=True, exclude={"batches", "files"}).encode()
+    return _Slides(now=None, made_of=made_of, rest=rest, each=each, paths=paths,
+                   own=(own, held_by(read)) if role == "creator" else None, added=[_NOTHING] * len(each), named=paths,
+                   files=(set(), b"{}"), answer=Answer(b"", ""))
 
 
-def _of_creator(store: Store, rid: int, root: str, read: GuidedRead) -> People:
-    """What only the creator's slides are made from."""
+def _with_added(store: Store, rid: int, root: str, had: _Slides) -> _Slides:
+    """With the creator's part as the findings and marks are now."""
+    own, held = had.own
+    parts = added(own, _of_creator(store, rid, root, held))
+    return replace(had, added=[a.model_dump_json(by_alias=True).encode()[1:-1] for a in parts],
+                   named=had.paths.union(*map(paths_added, parts)))
+
+
+def _of_creator(store: Store, rid: int, root: str, held: set[str]) -> People:
+    """What only the creator's slides are made from. `held`: from `held_by`."""
     r = Reading.model_validate(store.get_blob(rid, "reading") or {})
     return People(marked={k for k, m in marks_on(store, rid, r).items() if not m["changed"]},
-                  unjudged=unjudged(store, rid, root, held_by(read)),
+                  unjudged=unjudged(store, rid, root, held),
                   checks={k.key: Also(check=k.key, kind=k.kind, text=k.text, path=k.path, line=k.line, label=label_of(k))
                           for k in r.checks})
 
 
-def _with_ticks(store: Store, rid: int, rest: bytes, each: list[tuple[str, bytes]]) -> Answer:
+def _with_ticks(store: Store, rid: int, s: _Slides) -> Answer:
     who = store.all_ticks(rid, "batch")
-    batches = [b[:-1] + b',"reviewed_by":' + json.dumps(who.get(key, []), ensure_ascii=False).encode() + b"}" for key, b in each]
-    return _packed(rest[:-1] + b',"batches":[' + b",".join(batches) + b"]}")
+    batches = [b[:-1] + b"," + more + b',"reviewed_by":' + _json(who.get(key, [])) + b"}"
+               for (key, b), more in zip(s.each, s.added, strict=True)]
+    return _packed(s.rest[:-1] + b',"files":' + s.files[1] + b',"batches":[' + b",".join(batches) + b"]}")
+
+
+def _json(what: object) -> bytes:
+    return json.dumps(what, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def state_notes(state: State) -> list[str]:

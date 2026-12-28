@@ -7,8 +7,8 @@ from collections.abc import Set
 
 from codetortoise import filestore
 from codetortoise.boardstore import PREFIX
-from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
-from codetortoise.guided.drawing import where
+from codetortoise.guided.blobs import BLOB, SCENES
+from codetortoise.guided.drawing import _Lines, chapter_keys, own_keys, where
 from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
@@ -50,7 +50,7 @@ def _kept(store: Store, rid: int) -> tuple[dict[str, Steps], frozenset[str]]:
         if (made := shown(found.get(BLOB))) is not None:
             drawn = stored_scenes(found.get(SCENES) or [], rid)
             v = view(made, drawn)
-            own = frozenset(k for r in v.checklist for k in r.checks if k.startswith(OWN_MARK))
+            own = frozenset(k for ch, key in chapter_keys(made, _Lines(made)) for k in own_keys(ch, key) if k)
             for ch in (*v.chapters, *slides(made, drawn, "reviewer", People()).batches):
                 acts = {a: getattr(ch.scene.scene, a) for a in ("before", "now")} if ch.scene is not None else {}
                 chapters[ch.key] = {(a, i): s.text for a, act in acts.items() if act for i, s in enumerate(act.steps)}

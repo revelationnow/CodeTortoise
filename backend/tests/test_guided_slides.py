@@ -9,12 +9,28 @@ from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_report import SEND, _cause, _place, _read, _snip, _topic
 from test_scene_ideas import idea
 
-from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, Point, Reason, Said, TakenOut
+from codetortoise.guided.blobs import OWN_MARK
+from codetortoise.guided.drawing import _Lines, chapter_keys, own_keys
+from codetortoise.guided.model import (
+    Also,
+    Ask,
+    Batch,
+    BatchCl,
+    Chapter,
+    ClReasons,
+    Connection,
+    Dispute,
+    Point,
+    Reason,
+    Said,
+    TakenOut,
+)
 from codetortoise.guided.parts import Run
 from codetortoise.guided.scenes import ChapterScene
-from codetortoise.guided.shapes import UnjudgedRow
+from codetortoise.guided.shapes import NO_PLACE, UnjudgedRow
 from codetortoise.guided.slides import People, PointMark, SceneMark, SlidesView, slides
 from codetortoise.guided.stacks import Frame, Stack
+from codetortoise.guided.view import view
 from codetortoise.llm.client import LlmError
 from codetortoise.scenes.model import Scene
 
@@ -187,31 +203,44 @@ def test_what_a_scene_asks_and_the_scene_of_a_point_are_the_creators():
 
 
 # ------------------------------------------------------------------ a reviewer's bytes
+# the kinds of text that only the creator may see: each stands somewhere in what `_tainted` gives
+PLANTED = ("point", "known", "connection", "effect", "place", "dispute", "also", "to_check", "unknown", "untested", "dropped",
+           "left_out", "rewritten", "taken_out", "reason", "question", "note", "confirm", "scene note", "none_because")
+
+
+def _bad(kind):
+    return f"{MARKER} {kind} it leaks"
+
+
 def _tainted(read):
     """The read with the marker in every text that only its creator may see, and scenes with it."""
-    bad = f"{MARKER} it leaks"
     for ch in read.chapters:
-        ch.points = [Point(key=f"{MARKER}-{k}", kind=k, title=bad, what=bad, hit=bad, ask=bad, checks=[f"{MARKER}|{k}"],
-                           known=[bad]) for k in ("fix", "check", "reason", "note")]
-        for c in ch.connections:
-            c.text, c.checks = bad, [bad]
+        point = {f: _bad("point") for f in ("title", "what", "hit", "ask")}
+        ch.points = [Point(key=f"{MARKER}-{k}", kind=k, **point, checks=[f"{MARKER}|{k}"], known=[_bad("known")])
+                     for k in ("fix", "check", "reason", "note")]
+        for i, c in enumerate(ch.connections):             # the first has no check: it stands by itself
+            c.verdict, c.text, c.checks = "side_effect", _bad("connection" if i else "effect"), [_bad("connection")] * bool(i)
         for p in ch.places:
-            p.checks, p.shape = [bad], bad
-        ch.disputes = [d.model_copy(update={"text": bad, "quote": bad}) for d in ch.disputes]
-        ch.also += [a.model_copy(update={"text": bad, "check": bad, "label": bad}) for a in ch.also]
-        ch.to_check, ch.unknown = [Said(text=bad)], [Said(text=bad, checks=[bad])]
-        ch.untested = [a.model_copy(update={"text": bad, "check": bad}) for a in ch.untested]
-        ch.dropped, ch.left_out, ch.rewritten = [bad], [bad], [bad]
-        ch.taken_out = [TakenOut(of="issue", text=bad, why=bad)]
-        for r in ch.why:
-            r.text = bad
+            p.checks, p.shape = [_bad("place")], _bad("place")
+        ch.disputes = [Dispute(quote="uart: refuse", text=_bad("dispute"), cites=["C1"])]
+        ch.also += [Also(check=_bad("also"), kind="caller", text=_bad("also"), path="a.c", line=3, label=_bad("also"))]
+        ch.to_check, ch.unknown = [Said(text=_bad("to_check"))], [Said(text=_bad("unknown"), checks=[_bad("unknown")])]
+        ch.untested = [Also(check=_bad("untested"), kind="untested", text=_bad("untested"), path="a.c", line=1)]
+        ch.dropped, ch.left_out, ch.rewritten = [_bad("dropped")], [_bad("left_out")], [_bad("rewritten")]
+        ch.taken_out = [TakenOut(of="issue", text=_bad("taken_out"), why=_bad("taken_out"))]
+        ch.why = [Reason(cl=read.batches[0].cls[0].cl, kind="trigger", text=_bad("reason"), quote="A client saw it.",
+                         source="description", parts=["P1"])]
     read.chapters.append(read.chapters[0].model_copy(update={"batch": "B99"}))
+    bad = _bad("note")
     read.notes = [bad, f"chapter B1: left out of the answer: {bad}", f"points: {bad}; the first answer stands"]
-    read.reasons = [c.model_copy(update={"questions": [q.model_copy(update={"text": bad}) for q in c.questions]})
-                    for c in read.reasons]
-    scene = Scene.model_validate(idea("One", ("confirm", [bad])))
-    scenes = [_drawn("B1", notes=[bad]).model_copy(update={"scene": scene}), _drawn("B1", f"{MARKER}-fix", notes=[bad]),
-              ChapterScene(batch="B2", key="k", none_because=bad, notes=[bad])]
+    read.reasons = [ClReasons(cl=c.cl, questions=[Ask(text=_bad("question"), about="trigger")], parts=["P1"])
+                    for c in read.batches[0].cls]
+    scene = Scene.model_validate(idea("One", ("confirm", [_bad("confirm")])))
+    note = [_bad("scene note")]
+    scenes = [_drawn("B1", notes=note).model_copy(update={"scene": scene}), _drawn("B1", f"{MARKER}-fix", notes=note),
+              ChapterScene(batch="B2", key="k", none_because=_bad("none_because"), notes=note)]
+    every = read.model_dump_json() + "".join(s.model_dump_json() for s in scenes)
+    assert [k for k in PLANTED if _bad(k) not in every] == []
     return read, scenes
 
 
@@ -227,7 +256,10 @@ def test_nothing_of_the_creators_is_in_a_reviewers_answer(demo, which):
     read, scenes = _tainted(demo.read if which == "demo" else _read())
     his = _of(read, scenes, "reviewer", **_people())
     assert MARKER not in his.model_dump_json() and all((b.points, b.more) == (None, None) for b in his.batches)
-    assert MARKER in _of(read, scenes, "creator", **_people()).model_dump_json()
+    assert his.batches[0].issue.quote == "A client saw it."                                  # beside a text that is the creator's
+    mine = _of(read, scenes, "creator", **_people()).model_dump_json()
+    shown = {*PLANTED} - {"place", "dispute", "dropped", "rewritten", "reason", "question", "scene note", "none_because", "note"}
+    assert [k for k in shown if _bad(k) not in mine] == []
 
 
 def test_the_fields_a_reviewer_gets_are_known(demo):
@@ -317,6 +349,43 @@ def test_what_was_taken_out_stands_apart():
     assert more.taken_out == read.chapters[0].taken_out and more.look == ["Check who reads the count."]
     assert [u.text for u in more.unknown] == ["Why the limit is 64.", "Nothing ties these changes to the rest."]
     assert more.marked == ["k1"]
+
+
+def test_every_verdict_of_harm_is_in_a_point_has_a_check_or_stands_by_itself():
+    read = _read()
+    ch = read.chapters[0]
+    ch.connections = [Connection(cause="E1", place="L3", verdict="side_effect", text="The program fails."),
+                      Connection(cause="E2", place="L1", verdict="unclear", text="With a check.", checks=["own"]),
+                      Connection(cause="E2", place="L2", verdict="side_effect", text="In a point."),
+                      Connection(cause="E2", place="L4", verdict="unclear", text="Cited by a point."),
+                      Connection(cause="E2", place="L5", verdict="copes", text="No harm."),
+                      Connection(cause="E2", place="L99", verdict="unclear", text="Nobody knows where.")]
+    ch.points = [Point(key="p", kind="check", title="T", what="W", places=["L2"], cites=["L4"])]
+    marks = [k for r in view(read, []).checklist for k in r.checks if k.startswith(OWN_MARK)]
+    [first, _] = _of(read, role="creator").batches
+    assert [(e.label, e.path, e.line, e.verdict, e.text) for e in first.more.effects] == [
+        ("main", "b.c", 31, "side_effect", "The program fails."), (NO_PLACE, "", None, "unclear", "Nobody knows where.")]
+    keys = [e.key for e in first.more.effects]
+    assert "own" in _checks(first) and len(marks) == 4 and set(keys) < set(marks)             # those of the page before
+    assert set(marks) == {k for of, said in chapter_keys(read, _Lines(read)) for k in own_keys(of, said) if k}
+    assert first.more.marked == [] and _of(read, role="creator", marked=set(keys[:1])).batches[0].more.marked == keys[:1]
+    assert "The program fails." not in _of(read).model_dump_json()
+
+
+def test_a_mark_from_before_the_slides_still_finds_its_verdict():
+    [e] = _of(_read(), role="creator").batches[0].more.effects
+    assert e.key == "guided-place-43609632e574ea0b69b1"
+
+
+def test_two_verdicts_that_say_the_same_are_settled_apart():
+    read = _read()
+    read.chapters[0].connections = [Connection(cause=c, place="L3", verdict="unclear", text="Hm.") for c in ("E1", "E2")]
+    one, two = _of(read, role="creator").batches[0].more.effects
+    assert one.key != two.key
+
+
+def test_the_creator_is_told_what_the_model_was_not_shown():
+    assert _of(_read(), role="creator").batches[0].more.left_out == ["12 more callers of `send`", "1 more excerpt"]
 
 
 def test_a_finding_nobody_judged_stands_with_the_batch_it_is_nearest_to():
