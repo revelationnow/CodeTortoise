@@ -88,11 +88,11 @@ class _Fn:
     name: str
 
 
-def functions(code: _Code) -> list[FuncDef]:
+def functions(path: str, text: str) -> list[FuncDef]:
     """A file's functions. Behind a macro, one may be read with its type before its name: the type is dropped."""
     def last(name: str) -> str:
         return (name.split() or [""])[-1]
-    return [replace(f, qualname=last(f.qualname), name=last(f.name)) for f in parse_source(code.path, code.text, "auto").functions]
+    return [replace(f, qualname=last(f.qualname), name=last(f.name)) for f in parse_source(path, text, "auto").functions]
 
 
 _DEFINE = re.compile(r"[ \t]*#[ \t]*define[ \t]+(\w+)")
@@ -267,7 +267,8 @@ class _Finder:
     def in_file(self, path: str) -> list[_Fn]:
         if path not in self.fns:
             code = self.look.code(path)
-            self.fns[path] = [*(_Fn(path, f.start_line, f.end_line, f.qualname) for f in functions(code)), *_macros(code)]
+            fns = functions(code.path, code.text)
+            self.fns[path] = [*(_Fn(path, f.start_line, f.end_line, f.qualname) for f in fns), *_macros(code)]
         return self.fns[path]
 
     def holder(self, h: Hit) -> _Fn:

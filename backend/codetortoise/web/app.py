@@ -853,12 +853,14 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return filestore.listing(store, rid)
 
     @app.get("/api/reviews/{rid}/file")
-    def changed_file(rid: int, path: str, a: Access = Depends(in_review)):
+    def changed_file(rid: int, path: str, functions: bool = False, a: Access = Depends(in_review)):
         """A changed file's text before and after, and each CL's, with who wrote each line of a file several CLs edit
-        (phase 2 §4)."""
+        (phase 2 §4). `functions`: also where each function of it is, which takes reading the file."""
         f = filestore.one(store, rid, path)
         if f is None:
             raise HTTPException(404, f"{path} is not a changed file of this review")
+        if functions:
+            f = {**f, "functions": settling.functions_in(path, f["before"] or "", f["after"] or "")}
         lines = store.get_blob(rid, "lines") or {}
         return {**f, "lines": lines[path]} if path in lines else f
 

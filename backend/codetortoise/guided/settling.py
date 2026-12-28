@@ -7,6 +7,8 @@ from collections.abc import Set
 
 from codetortoise import filestore
 from codetortoise.boardstore import PREFIX
+from codetortoise.cparse import is_source
+from codetortoise.guided.background import functions
 from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.drawing import _Lines, chapter_keys, own_keys, where
 from codetortoise.guided.making import shown
@@ -114,6 +116,12 @@ def files_at(store: Store, rid: int, root: str, paths: Set[str]) -> dict[str, Fi
                 if fn not in at.functions:                 # a node may stand on several boards
                     at.functions.append(fn)
     return {p: out.get(p) or FileAt(depot=p) for p in sorted(paths)}
+
+
+def functions_in(path: str, before: str, after: str) -> list[FnAt]:
+    """Every function of a changed file, for the page to name the one that is being read. `files_at` knows only those on a board."""
+    return [FnAt(name=f.qualname, side=side, first=f.start_line, last=f.end_line)
+            for side, text in (("before", before), ("after", after)) if is_source(path) for f in functions(path, text)]
 
 
 # ------------------------------------------------------------------ what is still open

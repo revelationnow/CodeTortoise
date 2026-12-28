@@ -306,6 +306,18 @@ def test_a_changed_files_text_comes_from_its_own_record(env, monkeypatch):
     assert r.status_code == 404 and r.json()["detail"] == "//fixture/service/logger.c is not a changed file of this review"
 
 
+def test_a_changed_files_text_can_come_with_every_function_in_it(env):
+    _, app, _ = env
+    owner, rid = _review(app)
+    get = lambda **more: owner.get(f"/api/reviews/{rid}/file", params={"path": "//fixture/driver/uart.c", **more}).json()  # noqa: E731
+    assert "functions" not in get()
+    f = get(functions=True)
+    for side, text in (("before", f["before"]), ("after", f["after"])):
+        lines, mine = text.split("\n"), [x for x in f["functions"] if x["side"] == side]
+        assert [x["name"] for x in mine] == ["uart_init", "uart_send", "uart_errors"][:len(mine)] and len(mine) >= 2
+        assert all(x["name"] in lines[x["first"] - 1] and lines[x["last"] - 1] == "}" for x in mine)
+
+
 def test_a_review_stored_before_the_file_records_gets_them_on_first_use(env):
     from codetortoise import filestore
     svc, app, _ = env
