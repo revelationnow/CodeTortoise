@@ -1,0 +1,134 @@
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { expandRange, type Range, type Run } from "../board/fold";
+import { rowKey } from "../guided/anchors";
+import { Lines, type Look, useRows } from "../guided/Code";
+import { asBatch, fnsOf, gapNames, headsOf, stretches } from "../guided/diff";
+import { useLineBox, useTalk } from "../guided/talk";
+import { count, spell } from "../guided/text";
+import type { CodeRow, FileRow } from "../guided/types";
+import { useAi } from "../lib/ai";
+import type { At } from "./moment";
+
+/** What a file under "The change" tells the panel it is in. */
+export interface Shelf {
+  /** The function that a line is in, by its key; "": in none. */
+  nameAt: (key: string) => string;
+  /** The key of a line that the file shows; null: it has no such line. */
+  keyOf: (at: At) => string | null;
+}
+export interface FileProps {
+  path: string; lit: At[]; keep: At[]; split: boolean; shut: boolean; onShut: () => void;
+  tip: (at: { path: string; row: CodeRow }) => ReactNode;
+  /** The function at the reading line; `reading`: the key of that line. */
+  name: string; reading: () => string | null;
+  register: (path: string, shelf: Shelf | null) => void;
+}
+
+const NO_HUNKS: number[] = [];
+const has = (r: CodeRow, a: At) => (a.side === "after" ? r.new : r.old) === a.line && (a.side === "after" ? r.new !== null : r.old !== null);
+
+/** One file of the batch: its header, which stays in sight and names the function that is being read, and its lines. What is unchanged is folded
+ * once the file's text is here. */
+export function FileDiff({ file: f, several, ...p }: { file: FileRow; several: boolean } & FileProps) {
+  const own = useMemo(() => f.hunks.flatMap((h) => h.rows), [f]), hunks = useMemo(() => f.hunks.map((h) => h.rows.length), [f]);
+  const { whole, load } = useTalk(), box = useRef<HTMLElement>(null), [near, setNear] = useState(false);
+  const wanted = p.keep.some((a) => a.path === f.path);
+  useEffect(() => {
+    if (near) return;
+    const seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setNear(true); }, { rootMargin: "600px" });
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, [near]);
+  useEffect(() => { if (near || wanted) load(f.path); }, [near, wanted, load, f.path]);
+  const text = whole(f.path), rows = useMemo(() => (text ? asBatch(text, new Set(own)) : own), [text, own]);
+  const [added, removed] = useMemo(() => [own.filter((r) => r.mark === "add").length, own.filter((r) => r.mark === "del").length], [own]);
+  return (
+    <section className="sl-file" aria-label={f.path} data-path={f.path} ref={box}>
+      <Body {...p} rows={rows} whole={!!text} hunks={hunks} several={several} note={<><span className="ok">+{added}</span> <span className="gone">−{removed}</span></>}
+            hover={f.also.length ? `${f.path}, also changed in ${count(f.also.length, "other batch")}` : f.path} />
+    </section>
+  );
+}
+
+/** Code of a file the batch leaves alone, where the animation goes through it. */
+export function Guest({ rows: parts, ...p }: { rows: CodeRow[][] } & FileProps) {
+  const rows = useMemo(() => {                             // two places may overlap
+    const all = new Map(parts.flat().map((r) => [rowKey(p.path, r), r]));
+    return [...all.values()].sort((a, b) => (a.new ?? a.old!) - (b.new ?? b.old!));
+  }, [parts, p.path]);
+  const hunks = useMemo(() => {
+    const out: number[] = [];
+    rows.forEach((r, i) => { const was = rows[i - 1]; if (was && (r.new ?? r.old!) - (was.new ?? was.old!) <= 1) out[out.length - 1]++; else out.push(1); });
+    return out;
+  }, [rows]);
+  return (
+    <section className="sl-file" aria-label={p.path} data-path={p.path}>
+      <Body {...p} rows={rows} whole={false} hunks={hunks} several={false} note="not changed in this batch" hover={p.path} />
+    </section>
+  );
+}
+
+function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, keep, split, shut, onShut, tip, name, reading, register }:
+  FileProps & { rows: CodeRow[]; whole: boolean; hunks?: number[]; several: boolean; note: ReactNode; hover: string }) {
+  const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), ask = useLineBox(path, of.holder), ai = useAi()?.view?.llm;
+  const [shown, setShown] = useState<Range[]>([]);
+  const at = useMemo(() => new Map(keys.map((k, i) => [k, i])), [keys]);
+  const find = useCallback((a: At) => (a.path === path ? rows.findIndex((r) => has(r, a)) : -1), [path, rows]);
+  // what the animation goes through is open from the start: nothing moves while it plays
+  const held = useMemo(() => new Set([...of.said, ...keep.map(find).filter((i) => i >= 0)]), [of.said, keep, find]);
+  const now = useMemo(() => lit.map(find).filter((i) => i >= 0), [lit, find]);
+  const runs = useMemo(() => {
+    if (whole) return stretches(rows, shown, new Set([...held, ...now]));
+    let from = 0;
+    return hunks.map((n): Run => ({ kind: "show", start: from, end: (from += n) }));
+  }, [whole, rows, shown, held, now, hunks]);
+  const nameAt = useMemo(() => fnsOf(rows, functions(path)), [rows, functions, path]), names = useMemo(() => gapNames(rows, runs), [rows, runs]);
+  // the header names the function; a stretch says which changelist it is of, where the batch has several, and where it is in the file isn't known
+  const heads = useCallback((upTo: number) => headsOf(rows, runs, whole ? () => "" : nameAt, !whole && several, upTo), [rows, runs, nameAt, whole, several]);
+  useLayoutEffect(() => {
+    register(path, { nameAt: (key) => (at.has(key) ? nameAt(at.get(key)!) : ""), keyOf: (a) => { const i = find(a); return i < 0 ? null : keys[i]; } });
+    return () => register(path, null);
+  }, [register, path, at, nameAt, find, keys]);
+  const look: Look = useMemo(() => ({ lit: new Set(now.map((i) => keys[i])), tip: (key) => tip({ path, row: rows[at.get(key)!] }) }), [now, keys, tip, path, rows, at]);
+  return (
+    <>
+      <header className="sl-head">
+        <button type="button" className="sl-shut" aria-expanded={!shut} aria-label={`${shut ? "Show" : "Hide"} ${path}`} onClick={onShut}>{shut ? "▸" : "▾"}</button>
+        <h3 title={hover}>{spell(path)}</h3>
+        <span className="sl-counts">{note}</span>
+        {shown.length > 0 && <button type="button" className="link" onClick={() => setShown([])}>Collapse lines</button>}
+        <span className="sl-fn" title={name || undefined}>{name && <>in <b>{spell(name)}()</b></>}</span>
+        {ai && !shut && <button type="button" className="link sl-ask" title="Ask about the line you are reading" onClick={(e) => {
+          const i = at.get(reading() ?? "") ?? now[0] ?? 0;
+          ask.toggle(rows[i], e.currentTarget, true, "@tortoise ");
+        }}>Ask AI</button>}
+      </header>
+      {!shut && (
+        <Lines of={of} runs={runs} side={null} split={split} heads={several || !whole ? heads : undefined} label={`Changes to ${path}`} look={look} need={now[0]} gap={(run, then) => {
+          const before = run.start ? nameAt(run.start - 1) : "", after = run.end < rows.length ? nameAt(run.end) : "";
+          return <Gap key={names.get(run.start)} hidden={run.end - run.start} name={after === before ? "" : after} first={!run.start} last={run.end === rows.length}
+            onOpen={(how, n) => { const range = expandRange(run, how, n); then(range[0]); setShown([...shown, range]); }} />;
+        }} />
+      )}
+    </>
+  );
+}
+
+/** Unchanged lines that are folded: how many, what comes after them, and what opens some or all. */
+function Gap({ hidden, name, first, last, onOpen }:
+  { hidden: number; name: string; first: boolean; last: boolean; onOpen: (how: "up" | "down" | "all", n?: number) => void }) {
+  const some = (how: "up" | "down") => (
+    <span className="sl-some"><i aria-hidden>{how === "down" ? "↓" : "↑"}</i>
+      {[5, 10].filter((n) => n < hidden).map((n) =>
+        <button key={n} type="button" aria-label={`Show ${n} more lines, ${how}ward`} title={`Show ${n} more lines, ${how}ward`} onClick={() => onOpen(how, n)}>{n}</button>)}
+    </span>);
+  return (
+    <div className="sl-gap">
+      <span>{count(hidden, "unchanged line")}{name && `, then ${spell(name)}()`}</span>
+      <span>
+        {!first && hidden > 5 && some("down")}{!last && hidden > 5 && some("up")}
+        <button type="button" aria-label={`Show all ${hidden} lines`} onClick={() => onOpen("all")}>All</button>
+      </span>
+    </div>
+  );
+}

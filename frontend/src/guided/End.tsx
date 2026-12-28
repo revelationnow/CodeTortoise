@@ -143,7 +143,7 @@ const short = (body: string) => { const t = spell(body.replace(/\s+/g, " ").trim
 
 /** The owner's "Post summary link", one for each Swarm review the changelists have; for a changelist without one, nothing but why its
  * button went, if it was there. */
-function Post() {
+export function Post() {
   const { data } = useWs(), me = useViewer();
   const { cls } = data.detail!, reviews = cls.filter((c, i) => !c.swarm || cls.findIndex((x) => x.swarm?.id === c.swarm!.id) === i);
   if (!me?.is_owner) return null;

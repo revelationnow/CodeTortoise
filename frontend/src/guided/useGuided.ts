@@ -1,14 +1,14 @@
 /** The guided read a reader has on the screen, and the one made since (spec 2026-12-24-guided-read §3): the page never swaps under
  * its reader, so a new one is an offer. */
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorText } from "../api";
+import { api, errorText, type Tagged } from "../api";
 import type { ReviewData } from "../workspace/useReview";
-import { type Offer, offerOf, retryFailed } from "./state";
-import type { ReadView } from "./types";
+import { oldPage } from "./old";
+import { type Offer, offerOf, retryFailed, type Shown } from "./state";
 
 export interface Guided {
   /** The read on the screen; null: the changes are, or it is on its way (`opening`). */
-  view: ReadView | null;
+  view: Shown | null;
   opening: boolean;
   /** Why the read there is could not be loaded. */
   error: string | null;
@@ -31,8 +31,8 @@ export const Asked = createContext<() => void>(() => { /* outside the page nobod
  * own (`changes`). `at` changes with every step the reader takes. */
 export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: string): Guided {
   const { id, look } = data, g = data.detail?.guided;
-  const [view, setView] = useState<ReadView | null>(null);
-  const [latest, setLatest] = useState<ReadView | null>(null);
+  const [view, setView] = useState<Shown | null>(null);
+  const [latest, setLatest] = useState<Shown | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(0);
   const [tries, setTries] = useState(0);
@@ -42,7 +42,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const without = data.detail?.mode === "changes";         // a review without AI, on its Changes page
   const bare = useRef(false);                              // it was one until now: a read there is at once is an offer too
   if (!on) bare.current = without;
-  const known = !!g, read = !!g?.read, state = g?.state;
+  const known = !!g, read = !!g?.read, state = g?.state, scenes = g?.scenes;
   const lost = opened === "read" && !view && !read;        // run again before it was here
   const own = !on || !known ? null : lost ? "changes" : opened ?? (read && !bare.current ? "read" : "changes");
   const asReader = own && changes ? "changes" : own;
@@ -55,10 +55,11 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const now = useRef({ view, latest, asReader, g, newer });
   now.current = { view, latest, asReader, g, newer };
   const have = useRef<{ id: number; tag: string | null }>({ id, tag: null });      // what `latest` is, for the server not to send it again
-  useEffect(() => {                                        // `state`: a try that ended may have brought another read
+  useEffect(() => {                                        // `state`, `scenes`: a try that ended may have brought another read, or its scenes
     if (!on || !read) return;
     let live = true;
-    api.guided(id, now.current.latest && have.current.id === id ? have.current.tag : null).then((got) => {
+    const ask: (id: number, have: string | null) => Promise<Tagged<Shown> | null> = oldPage() ? api.guided : api.slides;
+    ask(id, now.current.latest && have.current.id === id ? have.current.tag : null).then((got) => {
       if (!live) return;
       const { view: mine, asReader: as, g: how } = now.current;
       setError(null);
@@ -68,7 +69,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
         have.current = { id, tag: got.tag };
         other = mine && offerOf(mine, v);
         setLatest(v);
-        if (!mine ? as === "read" : !other && JSON.stringify(mine.unjudged) !== JSON.stringify(v.unjudged)) setView(v);
+        if (!mine ? as === "read" : !other && JSON.stringify(mine) !== JSON.stringify(v)) setView(v);
       }
       if (how!.state === "waiting" || how!.state === "making") return;
       if (tried.current && mine && !retryFailed(how!) && !other) setSame(true);
@@ -79,7 +80,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
       setOpened("changes");                                // there is something to work with, and it stays when the read comes
     });
     return () => { live = false; };
-  }, [id, on, read, state, tries]);
+  }, [id, on, read, state, scenes, tries]);
   const load = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {                                        // a read made for another window: no stream tells of it
     if (!on && !without) return;

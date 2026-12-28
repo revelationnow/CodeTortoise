@@ -1,6 +1,7 @@
 /** Which page a review opens on, and what it says of the explanation being made (spec 2026-12-24-guided-read §3). Pure. */
 import type { GuidedState, ReviewDetail } from "../api";
 import type { Home } from "../workspace/address";
+import type { SlidesView } from "../slides/types";
 import type { ReadView } from "./types";
 
 /** What the review's own address opens: the guided read's page, which is the Changes page while there is no read. */
@@ -53,14 +54,22 @@ export function stateLine(g: GuidedState, { owner, failed, shown, same = false }
 }
 
 /** What a page that never swaps under its reader offers to show. */
-export type Offer = "read";
+export type Offer = "read" | "scenes";
+/** What a review opens on: its slides, or the page they take the place of. */
+export type Shown = SlidesView | ReadView;
 export const OFFERED: Record<Offer, { first: string; again: string }> = {
   read: { first: "The explanation is ready.", again: "A new explanation is ready." },
+  scenes: { first: "The explanation is ready.", again: "The animations are ready." },
 };
 
-/** What `next` has that the read on the screen (null: none yet) doesn't; null: nothing worth a word. Scenes are left out of the
- * comparison as long as the page shows none, and so is what people did to a finding: that is shown without a word (`useGuided`). */
-export function offerOf(shown: ReadView | null, next: ReadView): Offer | null {
-  const bare = (v: ReadView) => JSON.stringify(v, (k, x) => (k === "scene" || k === "none_because" || k === "state" ? undefined : x));
-  return shown && bare(shown) === bare(next) ? null : "read";
+/** What people do while the page is open, which is shown without a word (`useGuided`): a finding's state, who reviewed a batch, who confirmed
+ * something, and all that the creator alone gets. */
+const DONE = new Set(["state", "reviewed_by", "by", "points", "more"]);
+
+/** What `next` has that the read on the screen (null: none yet) doesn't; null: nothing worth a word. The long page shows no scenes, so it
+ * leaves them out. */
+export function offerOf(shown: Shown | null, next: Shown): Offer | null {
+  const bare = (v: Shown, scenes = false) => JSON.stringify(v, (k, x) => (DONE.has(k) || (!scenes && (k === "scene" || k === "none_because")) ? undefined : x));
+  if (!shown || bare(shown) !== bare(next)) return "read";
+  return "role" in next && bare(shown, true) !== bare(next, true) ? "scenes" : null;
 }

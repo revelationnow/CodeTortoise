@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Mark, type Names, type Overview,
   type Reading, type ReviewDetail, type StoryDetail, type StorySet } from "../api";
+import { oldPage } from "../guided/old";
 import { homeOf } from "../guided/state";
 import { useAiState } from "../lib/ai";
 import { pollLoop } from "../lib/poll";
@@ -71,7 +72,7 @@ export function useReview(id: number) {
   const loadChanges = useCallback(() => Promise.all([
     api.files(id).then((now) => setFiles((was) => (JSON.stringify(was) === JSON.stringify(now) ? was : now))),   // the same list draws nothing anew
     loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
-    guided.current && loadMarks(),
+    guided.current && oldPage() && loadMarks(),
   ]).catch(fail), [id, loadComments, loadTicks, loadMarks, fail]);
   const loadResults = useCallback(() => (setReload((k) => k + 1), apart || setFiles(undefined), Promise.all([
     loadReading(), loadStories(), apart || api.files(id).then(setFiles),
@@ -125,7 +126,7 @@ export function useReview(id: number) {
   const look = useCallback(() => api.review(id).then(setDetail, (e) => {
     if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setRefused(true);
   }), [id]);
-  const writing = !!status && TERMINAL.has(status) && !refused && (detail?.guided?.state === "waiting" || detail?.guided?.state === "making");
+  const writing = !!status && TERMINAL.has(status) && !refused && (detail?.guided?.state === "waiting" || detail?.guided?.state === "making" || detail?.guided?.scenes === "making");
   useEffect(() => {
     if (!writing) return;
     return pollLoop(look, 2000);

@@ -9,7 +9,7 @@ import { askOf, batchAnchor, changedIn, cut, type Index, indexRows, lineOf, plac
 import { linesOf, wholeFile } from "./diff";
 import { useBatchLink } from "./links";
 import { spell } from "./text";
-import type { ChapterView, CodeRow, ReadView } from "./types";
+import type { ChapterView, CodeRow, FileAt, FnAt, ReadView } from "./types";
 
 /** Something on the page to go to, which a shut row may hold. `row`: a line's key; `text`: the words of the batch a
  * comment is on; `n`: the batch it is in, if any. */
@@ -20,8 +20,18 @@ export interface Seek {
   lost: () => void;
 }
 
+/** What a page shows that can be talked about. `base`: every line it has from the start; `changed`: the changed lines of each file, and
+ * the first batch that has any; `said`: the words of each batch, by its key, that a comment can stand under. */
+export interface Talked {
+  files: Record<string, FileAt>; batches: Pick<ChapterView, "n" | "key" | "title">[]; base: Index;
+  changed: ReadonlyMap<string, { rows: CodeRow[]; n: number | null }>; said: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The guided read, where that is the page. */
+  read: ReadView | null;
+}
+interface FileText { before: string[]; after: string[]; functions: FnAt[] }
+
 interface Talk {
-  view: ReadView; index: Index; drafts: Drafts;
+  of: Talked; index: Index; drafts: Drafts;
   /** The root comments on each line, by its key. */
   lines: ReadonlyMap<string, Comment[]>;
   placeOf: (b: Box) => string | null;
@@ -31,6 +41,8 @@ interface Talk {
   go: (s: Seek) => void;
   /** A changed file's lines, all of them; null: its text couldn't be had, or isn't that of the read. `load` asks for it. */
   whole: (path: string) => CodeRow[] | null | undefined;
+  /** Every function of a file whose text is here, else those the page came with. */
+  functions: (path: string) => FnAt[];
   load: (path: string) => void;
   /** A file's text is on its way that a comment may be on. */
   pending: boolean;
@@ -42,6 +54,22 @@ export function useTalk(): Talk {
   if (!t) throw new Error("useTalk outside the guided page");
   return t;
 }
+/** The guided read whose page this is on. */
+export function useRead(): ReadView {
+  const { read } = useTalk().of;
+  if (!read) throw new Error("outside the guided page");
+  return read;
+}
+
+const NO_FNS: FnAt[] = [];
+const ofRead = (view: ReadView): Talked => ({
+  files: view.files, batches: view.chapters, base: indexRows(view), changed: changedIn(view), read: view,
+  said: new Map([...view.chapters, ...view.unlisted].map((ch) => [ch.key, spoken(ch)])) });
+/** The comments of the guided page. */
+export function ReadTalk({ view, children }: { view: ReadView; children: ReactNode }) {
+  return <TalkProvider of={useMemo(() => ofRead(view), [view])}>{children}</TalkProvider>;
+}
+
 /** The chapter that a row stands in; null: the page's opening or end. */
 export const ChapterContext = createContext<ChapterView | null>(null);
 
@@ -51,55 +79,56 @@ export function useWanted(has: ((s: Seek) => boolean) | undefined, level = 1): b
   return !!s && !!has && talk.reach >= level && (s.n === null || s.n === ch?.n) && has(s);
 }
 
-/** The comments, drafts and searches of the guided page, for everything on it. */
-export function TalkProvider({ view, children }: { view: ReadView; children: ReactNode }) {
+/** The comments, drafts and searches of a page of batches, for everything on it. */
+export function TalkProvider({ of, children }: { of: Talked; children: ReactNode }) {
   const { data } = useWs(), user = useViewer()?.user ?? "";
   const drafts = useMemo(() => draftsOf(data.id, user), [data.id, user]);
   useLayoutEffect(() => { drafts.tidy(); }, [drafts]);
-  const base = useMemo(() => indexRows(view), [view]), changed = useMemo(() => changedIn(view), [view]);
-  const [texts, setTexts] = useState<ReadonlyMap<string, { before: string[]; after: string[] } | null>>(() => new Map()), sent = useRef(new Set<string>());
+  const { files, base, changed, said } = of;
+  const [texts, setTexts] = useState<ReadonlyMap<string, FileText | null>>(() => new Map()), sent = useRef(new Set<string>());
   const load = useCallback((path: string) => {
     if (sent.current.has(path)) return;
     sent.current.add(path);
-    api.file(data.id, view.files[path]?.depot ?? path).then((f) => ({ before: linesOf(f.before), after: linesOf(f.after) }), () => null)
+    api.fileFunctions(data.id, files[path]?.depot ?? path).then((f) => ({ before: linesOf(f.before), after: linesOf(f.after), functions: f.functions ?? NO_FNS }), () => null)
       .then((t) => setTexts((was) => new Map(was).set(path, t)));
-  }, [data.id, view]);
+  }, [data.id, files]);
   const made = useRef(new WeakMap<object, { of: unknown; rows: CodeRow[] | null }>());       // the next file's text is no reason to do these again
   const wholes = useMemo(() => new Map([...texts].map(([path, t]) => {
-    const of = changed.get(path);
-    if (!of || !t) return [path, null] as const;
-    if (made.current.get(t)?.of !== of) made.current.set(t, { of, rows: wholeFile(of.rows, t.before, t.after) });
+    const own = changed.get(path);
+    if (!own || !t) return [path, null] as const;
+    if (made.current.get(t)?.of !== own) made.current.set(t, { of: own, rows: wholeFile(own.rows, t.before, t.after) });
     return [path, made.current.get(t)!.rows] as const;
   })), [texts, changed]);
   const whole = useCallback((path: string) => wholes.get(path), [wholes]);
+  const functions = useCallback((path: string) => (wholes.get(path) && texts.get(path)?.functions.length ? texts.get(path)!.functions : files[path]?.functions ?? NO_FNS), [wholes, texts, files]);
   const index = useMemo(() => withFiles(base, new Map([...wholes].filter(([, rows]) => rows)
     .map(([path]) => [path, { after: texts.get(path)!.after, n: changed.get(path)!.n }]))), [base, wholes, texts, changed]);
   // what was said on a line that only a file's whole diff has: that file is asked for
   const wants = useMemo(() => [...new Set([...data.comments.filter((c) => c.parent_id === null && c.anchor_kind === "line"), ...drafts.boxes().filter((b) => b.kind === "line")]
-    .map((c) => lineOf(c.anchor, view.files)).filter((key): key is string => !!key && !base.has(key))
-    .map((key) => key.replace(/\|(old|new)\|\d+$/, "")).filter((path) => changed.has(path)))], [data.comments, drafts, view, base, changed]);
+    .map((c) => lineOf(c.anchor, files)).filter((key): key is string => !!key && !base.has(key))
+    .map((key) => key.replace(/\|(old|new)\|\d+$/, "")).filter((path) => changed.has(path)))], [data.comments, drafts, files, base, changed]);
   useEffect(() => { wants.forEach(load); }, [wants, load]);
   const pending = wants.some((path) => !texts.has(path));
   const lines = useMemo(() => {
     const at = new Map<string, Comment[]>();
     for (const c of data.comments) {
-      const key = c.parent_id === null && c.anchor_kind === "line" ? shownLine(c.anchor, view.files, index) : null;
+      const key = c.parent_id === null && c.anchor_kind === "line" ? shownLine(c.anchor, files, index) : null;
       if (key !== null) at.set(key, [...(at.get(key) ?? []), c]);
     }
     return at;
-  }, [data.comments, view, index]);
+  }, [data.comments, files, index]);
   const placeOf = useMemo(() => {
-    const known = new Map<string, string | null>(), said = new Map([...view.chapters, ...view.unlisted].map((ch) => [ch.key, spoken(ch)]));
+    const known = new Map<string, string | null>();
     const place = ({ kind, anchor: a }: Box) => {
       if (kind !== "line") return `${a.key}|${a.text}`;
-      const line = shownLine(a, view.files, index);       // a question's box stands under the question, though it goes on a line
+      const line = shownLine(a, files, index);       // a question's box stands under the question, though it goes on a line
       return line !== null && said.get(String(a.batch))?.has(String(a.question)) ? `${a.batch}|${a.question}` : line;
     };
     return (b: Box) => {
       if (!known.has(b.key)) known.set(b.key, place(b));
       return known.get(b.key)!;
     };
-  }, [view, index]);
+  }, [files, said, index]);
   const [{ seek, reach }, look] = useState<{ seek: Seek | null; reach: number }>({ seek: null, reach: 0 });
   const go = useCallback((s: Seek) => look({ seek: s, reach: 0 }), []);
   useLayoutEffect(() => {                                  // after every draw of a search: what it opened has been drawn with it
@@ -109,8 +138,8 @@ export function TalkProvider({ view, children }: { view: ReadView; children: Rea
     look({ seek: null, reach: 0 });
     if (el) seek.then(el); else seek.lost();
   }, [seek, reach]);
-  const talk = useMemo(() => ({ view, index, drafts, lines, placeOf, seek, reach, go, whole, load, pending }),
-                       [view, index, drafts, lines, placeOf, seek, reach, go, whole, load, pending]);
+  const talk = useMemo(() => ({ of, index, drafts, lines, placeOf, seek, reach, go, whole, functions, load, pending }),
+                       [of, index, drafts, lines, placeOf, seek, reach, go, whole, functions, load, pending]);
   return <TalkContext.Provider value={talk}><DraftsContext.Provider value={drafts}>{children}</DraftsContext.Provider></TalkContext.Provider>;
 }
 
@@ -186,11 +215,11 @@ function DraftBox({ box: b }: { box: Box }) {
 /** The line a comment or a draft is on, by name, and where one that asks something stands under its words, a link to it; null: the page has
  * no such line. `id`: the comment's. */
 function useLineName(a: Comment["anchor"], id?: number): ReactNode {
-  const { view, index } = useTalk(), to = useBatchLink(), key = shownLine(a, view.files, index);
+  const { of: { files, read }, index } = useTalk(), to = useBatchLink(), key = shownLine(a, files, index);
   if (key === null) return null;
   const [path, , no] = key.split("|"), name = `${spell(path.split("/").at(-1)!)}, line ${no}`;
   if (id !== undefined) return <Link to={to(index.get(key)!.n, `line-comment-${id}`)}>{name}</Link>;
-  const ch = view.chapters.find((c) => c.key === a.batch);
+  const ch = read?.chapters.find((c) => c.key === a.batch);
   const at = ch && [...ch.questions, ...placesOf(ch)].map((x) => x.at).find((x) => {
     const of = x ? askOf(ch, x) : null;
     return of?.row && cut(of.text) === a.question && rowKey(of.row.path, of.row.row) === key;
@@ -205,11 +234,11 @@ function OnLine({ root }: { root: Comment }) {
 
 /** Asking the author about these words of a batch: `ask` opens a comment box that begins with `start` under the button that was pressed,
  * where `Under` stands, and nothing scrolls. The comment goes on the line `at`, else on the batch. */
-export function useAsk(ch: ChapterView, text: string, at: { path: string; row: CodeRow } | null = null) {
-  const { view, drafts } = useTalk(), { holder, boxes } = useBoxes(useMemo(() => [`${ch.key}|${cut(text)}`], [ch.key, text]));
+export function useAsk(ch: Pick<ChapterView, "key" | "title">, text: string, at: { path: string; row: CodeRow } | null = null) {
+  const { of: { files }, drafts } = useTalk(), { holder, boxes } = useBoxes(useMemo(() => [`${ch.key}|${cut(text)}`], [ch.key, text]));
   const ask = (start: string) => {
     const from = document.activeElement as HTMLElement | null;
-    const box = at ? drafts.open("line", { ...rowAnchor(at.path, at.row, view.files), question: cut(text), batch: ch.key }, start, holder, from)
+    const box = at ? drafts.open("line", { ...rowAnchor(at.path, at.row, files), question: cut(text), batch: ch.key }, start, holder, from)
       : drafts.open("batch", batchAnchor(ch, text), start, holder, from);
     const open = [...document.querySelectorAll<HTMLElement>(`[data-asks="${holder}"] .gd-box`)].find((el) => el.dataset.box === box.key);
     open?.querySelector("textarea")?.focus({ preventScroll: true });       // one that was open; a thread above it has a box of its own
@@ -224,24 +253,26 @@ export function Under({ roots, of: { holder, boxes } }: { roots: Comment[]; of: 
 
 /** A line's own box, opened or, when nothing was written in it, shut. */
 export function useLineBox(path: string, holder: number) {
-  const { view, drafts, placeOf } = useTalk();
+  const { of: { files }, drafts, placeOf } = useTalk();
   const plain = (key: string) => drafts.boxes().find((b) => b.kind === "line" && !b.anchor.question && placeOf(b) === key);
   return {
-    toggle: (row: CodeRow, from: HTMLElement | null, force = false) => {
+    /** `start`: what the box begins with. */
+    toggle: (row: CodeRow, from: HTMLElement | null, force = false, start = "") => {
       const was = plain(rowKey(path, row));
       if (was && !force && !drafts.own(was)) { drafts.drop(was.key); return; }
-      drafts.open("line", was?.anchor ?? rowAnchor(path, row, view.files), "", holder, from);
+      drafts.open("line", was?.anchor ?? rowAnchor(path, row, files), start, holder, from);
     },
     shut: (key: string) => { for (const b of drafts.boxes()) if (placeOf(b) === key && !drafts.text(b.key)?.trim()) drafts.drop(b.key); },
   };
 }
 
-/** The comments, marks and ticks again when the reader comes back to the window; one that fails is asked for the next time. */
-export function useFresh() {
+/** The comments and ticks, and the `marks` of a page that shows them, again when the reader comes back to the window; one that fails is asked
+ * for the next time. */
+export function useFresh(marks: boolean) {
   const { loadComments, loadTicks, loadMarks } = useWs().data;
   useEffect(() => {
-    const back = () => { void Promise.allSettled([loadComments(), loadTicks(), loadMarks()]); };
+    const back = () => { void Promise.allSettled([loadComments(), loadTicks(), marks && loadMarks()]); };
     window.addEventListener("focus", back);
     return () => window.removeEventListener("focus", back);
-  }, [loadComments, loadTicks, loadMarks]);
+  }, [marks, loadComments, loadTicks, loadMarks]);
 }

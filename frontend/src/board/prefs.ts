@@ -25,6 +25,9 @@ export const keys = {
   viewerView: "ct.viewer.view",
   /** Stacked or side by side, on the Changes page and in the guided read. */
   viewerMode: "ct.viewer.mode",
+  /** How high the call stack is under the slides' code, and the topics that were read. */
+  stackH: "ct.slides.stackH",
+  topicsRead: (reviewId: number) => `ct.slides.${reviewId}.read`,
   lens: "ct.lens",
   /** The workspace's rail and detail panel widths and which rail sections are open (review workspace §2.2). */
   railW: "ct.ws.railW",

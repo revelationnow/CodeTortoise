@@ -6,14 +6,14 @@ import { nextUnread } from "../reading/plan";
 import { useWs } from "../workspace/context";
 import { batchAnchor, spoken } from "./anchors";
 import { useBatchLink } from "./links";
-import { Threads, useBoxes, useTalk } from "./talk";
+import { Threads, useBoxes, useRead, useTalk } from "./talk";
 import { spell } from "./text";
 import type { ChapterView } from "./types";
 
 /** The end of a chapter (§5.3): Mark as read, which is the reader's own and goes to the next batch they haven't read, and what was said
  * on the batch as a whole, or on words of it that the page has no place for any more, which stand above it then. */
 export default function Foot({ ch }: { ch: ChapterView }) {
-  const { data } = useWs(), { view, drafts } = useTalk(), navigate = useNavigate(), to = useBatchLink();
+  const { data } = useWs(), view = useRead(), { drafts } = useTalk(), navigate = useNavigate(), to = useBatchLink();
   const [busy, setBusy] = useState(false), [refused, setRefused] = useState("");
   const [ended, setEnded] = useState(0);                   // counts the times it was the last to be read
   useEffect(() => {                                        // once the end is drawn that knows of it

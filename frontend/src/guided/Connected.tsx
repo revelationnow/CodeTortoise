@@ -6,7 +6,7 @@ import Fold from "./Fold";
 import { BatchLinks, spotId } from "./links";
 import Prose from "./Prose";
 import { AtPlace } from "./Settle";
-import { type Seek, useTalk } from "./talk";
+import { type Seek, useRead } from "./talk";
 import { colorOf, spell } from "./text";
 import type { ChangedCode, ChapterView, CodeRow, Effect, Group, PlaceRow, PlaceSet, Verdict } from "./types";
 import { useJoins } from "./useJoins";
@@ -22,7 +22,7 @@ const hasPlace = (s: Seek, places: PlaceRow[]) => places.some((p) => (!!s.id && 
  * The places like those shown, and those unlike them, fold below. */
 export default function Connected({ ch }: { ch: ChapterView }) {
   const open = ch.groups.filter((g) => !g.title), folded = ch.groups.filter((g) => g.title);
-  const { view } = useTalk(), first = view.chapters.find((c) => c.numbers > 0)?.n;        // what the numbers mean is said once
+  const view = useRead(), first = view.chapters.find((c) => c.numbers > 0)?.n;        // what the numbers mean is said once
   if (!ch.groups.length) return null;
   return (
     <section aria-labelledby={`gd-code-${ch.n}`}>

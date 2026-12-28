@@ -1,10 +1,16 @@
-import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { expectNamed, GUIDED, login, openAiUsage, reviewMenu, sideways, storyLink, test } from "./helpers";
 
 /** A review with AI opens as a guided read (spec 2026-12-24-guided-read §3, §5), here by the fake model: what each chapter says is
  * backend/tests/scripted_llm.py's. */
 
 test.use({ baseURL: GUIDED, viewport: { width: 1280, height: 900 } });
+// the long page, which reviews opened on before the slides (e2e/slides.spec.ts), until it goes: src/guided/old.ts
+async function long(context: BrowserContext): Promise<BrowserContext> {
+  await context.addInitScript(() => localStorage.setItem("ct.guided.old", "true"));
+  return context;
+}
+test.beforeEach(async ({ context }) => { await long(context); });
 
 const HEADLINE = "Sending over 64 bytes to the UART now fails, and the failure is counted";
 const TITLES = ["Long writes are refused and counted", "The logger gets a level", "The UART struct grows, and registers become unsigned",
@@ -280,7 +286,7 @@ test("an explanation that failed says why, and only the owner can try again", as
   await line(page).getByRole("button", { name: "Try again" }).click();
   await expect(line(page).getByRole("alert")).toContainText("the review is running");
 
-  const other = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  const other = await (await long(await browser.newContext({ baseURL: GUIDED }))).newPage();
   await login(other, "guest");
   await says(other, base, { state: "failed", why: "the model didn't answer", read: false });
   await other.goto(base);
@@ -550,7 +556,7 @@ for (const [state, text] of [["waiting", "The explanation is being written."], [
 }
 
 test("a guest is told that another try failed, without the server's words", async ({ page, browser }) => {
-  const base = await readReview(page), other = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  const base = await readReview(page), other = await (await long(await browser.newContext({ baseURL: GUIDED }))).newPage();
   await login(other, "guest");
   const now = await says(other, base, { state: "making", read: true });
   await other.goto(base);
@@ -906,7 +912,7 @@ test("Mark as read is the reader's own, and goes to the next batch they haven't 
   await chapter(page, 1).getByRole("button", { name: "Mark as read" }).click();
   await expect(page.locator("#batch-3-title")).toBeFocused();                                   // 2 is read
   await expect(page.locator(".gd-batches > li").first()).toContainText("Read");
-  const other = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  const other = await (await long(await browser.newContext({ baseURL: GUIDED }))).newPage();
   await login(other, "guest");
   await other.goto(base);
   await expect(other.locator(".gd-bar")).toContainText("0 of 4 batches read");
@@ -1021,7 +1027,7 @@ test("the owner reads the summary before it is sent, what is sent is what was sh
   await start.click();
   await box.getByRole("button", { name: "Post again" }).click();
   await expect.poll(() => sent(page, base)).toEqual([now, now]);
-  const guest = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  const guest = await (await long(await browser.newContext({ baseURL: GUIDED }))).newPage();
   await login(guest, "guest");
   await guest.goto(base);
   await expect(headline(guest)).toBeVisible();
@@ -1181,7 +1187,7 @@ test("a finding no model has judged and no batch holds is listed at the end, and
   await page.reload();
   await expect(page.locator("#batch-0-unjudged-1")).toBeInViewport();
 
-  const guest = await (await browser.newContext({ baseURL: GUIDED })).newPage();        // only the owner can settle it
+  const guest = await (await long(await browser.newContext({ baseURL: GUIDED }))).newPage();        // only the owner can settle it
   await login(guest, "guest");
   await guest.goto(base);
   await expect(guest.getByRole("region", { name: "Not judged" }).getByRole("link", { name: "See it in Explore" })).toHaveCount(3);
@@ -1336,7 +1342,7 @@ test("a message the code contradicts is open: in the list of batches and at the 
 test("Looks right names everybody who marked a check, says how many are done, and whose marks Reopen takes", async ({ page, browser }) => {
   const base = await readReview(page), keys = (await readOf(page, base)).checklist.flatMap((r: any) => r.checks).slice(0, 3) as string[];
   await readWith(page, (v) => { v.chapters[0].questions[0].checks = keys; });
-  const other = await (await browser.newContext({ baseURL: GUIDED })).newPage();
+  const other = await (await long(await browser.newContext({ baseURL: GUIDED }))).newPage();
   await login(other, "guest");
   await markAll(other, base, [keys[0]]);
   await page.goto(base);

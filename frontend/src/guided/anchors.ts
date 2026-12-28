@@ -112,9 +112,9 @@ export function aboutHere(c: Comment): string {
   return pathOf(c) !== undefined || ["line", "file", "batch", "scene"].includes(c.anchor_kind) ? aboutOf(c) : "made in Explore";
 }
 
-export const batchAnchor = (ch: ChapterView, text: string): Anchor => ({ key: ch.key, title: cut(ch.title, 1000), text: cut(text) });
+export const batchAnchor = (ch: Pick<ChapterView, "key" | "title">, text: string): Anchor => ({ key: ch.key, title: cut(ch.title, 1000), text: cut(text) });
 /** The comments on these words of the batch; "": on the batch itself. */
-export const aboutBatch = (ch: ChapterView, text: string) => (c: Comment): boolean =>
+export const aboutBatch = (ch: Pick<ChapterView, "key">, text: string) => (c: Comment): boolean =>
   c.anchor_kind === "batch" && c.anchor.key === ch.key && c.anchor.text === cut(text);
 
 /** The line a question cites, where the chapter shows it. */

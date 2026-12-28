@@ -7,7 +7,7 @@ import { useWs } from "../workspace/context";
 import useMarks from "../workspace/useMarks";
 import { asksAt, cut, findRow, rowOf } from "./anchors";
 import { askedAt, askedOn, questionOpen } from "./end";
-import { Under, useAsk, useTalk } from "./talk";
+import { Under, useAsk, useRead, useTalk } from "./talk";
 import { spell } from "./text";
 import type { ChapterView, PlaceRow, QuestionRow } from "./types";
 
@@ -45,7 +45,7 @@ export function AtPlace({ ch, place: p }: { ch: ChapterView; place: PlaceRow }) 
 }
 
 function AskAt({ ch, place: p }: { ch: ChapterView; place: PlaceRow }) {
-  const { data } = useWs(), { view, index } = useTalk(), asks = useAsk(ch, p.text, rowOf(p));
+  const { data } = useWs(), view = useRead(), { index } = useTalk(), asks = useAsk(ch, p.text, rowOf(p));
   const open = !data.marks || !p.checks.length || p.checks.some((k) => placeOpen(k, data.marks!)), asked = askedAt(ch, p, data.comments, view, index);
   return (
     <>
@@ -93,7 +93,7 @@ export function AskAuthor({ ch, text, start = text }: { ch: ChapterView; text: s
 
 /** What a resolved thread that came of a question offers, while the question is open: nothing is pressed for the reader. */
 export function Offer({ root }: { root: Comment }) {
-  const { view } = useTalk(), { marks } = useWs().data, text = root.anchor.question;
+  const view = useRead(), { marks } = useWs().data, text = root.anchor.question;
   const q = typeof text === "string" ? view.chapters.filter((c) => (root.anchor.batch ?? c.key) === c.key).flatMap((c) => c.questions)
     .find((x) => cut(x.text) === text) : undefined;
   const open = !!q && !!marks && q.checks.some((k) => placeOpen(k, marks)), [offered] = useState(open);

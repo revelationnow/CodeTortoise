@@ -12,14 +12,14 @@ import End from "./End";
 import { spotId, useBatchLink } from "./links";
 import Opening from "./Opening";
 import Rest from "./Rest";
-import { bring, lineSelector, seen, show, TalkProvider, useFresh, useTalk } from "./talk";
+import { bring, lineSelector, seen, ReadTalk, show, useFresh, useTalk } from "./talk";
 import { count } from "./text";
 import type { ReadView } from "./types";
 
 /** A review explained (spec 2026-12-24-guided-read §5): the opening, then a chapter for each batch. `line`: how far a newer one is.
  * `asked`: the reader has just asked for this read, so the focus goes to its headline. */
 export default function GuidedPage(props: { view: ReadView; line: ReactNode; asked: boolean }) {
-  return <TalkProvider view={props.view}><Page {...props} /></TalkProvider>;
+  return <ReadTalk view={props.view}><Page {...props} /></ReadTalk>;
 }
 
 function Page({ view, line, asked }: { view: ReadView; line: ReactNode; asked: boolean }) {
@@ -63,7 +63,7 @@ function Page({ view, line, asked }: { view: ReadView; line: ReactNode; asked: b
            then: (el) => { bring(el); (el.querySelector<HTMLElement>("h4[tabindex]") ?? el).focus({ preventScroll: true }); } });
     was.current = batch;
   }, [batch, spot, key, waits, go]);
-  useFresh();
+  useFresh(true);
   return (
     <main className="gd-page" ref={main}>
       <Bar view={view} />

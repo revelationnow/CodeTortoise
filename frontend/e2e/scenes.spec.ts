@@ -542,9 +542,9 @@ test("the ordinary build has no scenes page", ({}, info) => {
   execFileSync("npx", ["vite", "build", "--outDir", out], { stdio: "pipe" });
   const files = (readdirSync(out, { recursive: true }) as string[]).filter((f) => /\.(js|css|html)$/.test(f));
   expect(files.length).toBeGreaterThan(2);
-  // names that the page of scenes keeps when it is built, as its own build shows
+  // names that the page of scenes keeps when it is built, as its own build shows (the picture itself, `sc-stage`, is in the slides too)
   const own = readFileSync(new URL("../dist-scenes/scenes.js", import.meta.url), "utf8");
-  for (const word of ["sceneStill", "sc-stage"]) {
+  for (const word of ["sceneStill", "ct.scenes.answers"]) {
     expect(own).toContain(word);
     expect(files.filter((f) => readFileSync(`${out}/${f}`, "utf8").includes(word)), word).toEqual([]);
   }

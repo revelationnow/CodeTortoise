@@ -47,7 +47,7 @@ export function Files({ files }: { files: FileRow[] }) {
 /** A file's diff: its changed lines at once, and what is around them when its text is here, which is asked for as it comes near the window.
  * `named`: the row it is in has its name. */
 function File({ file: f, split, named = false }: { file: FileRow; split: boolean; named?: boolean }) {
-  const box = useRef<HTMLDivElement>(null), { view, whole, load } = useTalk(), [near, setNear] = useState(false);
+  const box = useRef<HTMLDivElement>(null), { of: { files }, whole, load } = useTalk(), [near, setNear] = useState(false);
   const own = useMemo(() => f.hunks.flatMap((h) => h.rows), [f]), hunks = useMemo(() => f.hunks.map((h) => h.rows.length), [f]);
   useEffect(() => {
     if (near) return;
@@ -60,7 +60,7 @@ function File({ file: f, split, named = false }: { file: FileRow; split: boolean
   return (
     <div className="gd-snip" ref={box}>
       {(!named || f.also.length > 0) && <header>{!named && <h4>{spell(f.path)}</h4>}{f.also.length > 0 && <span>also changed in <BatchLinks ns={f.also} /></span>}</header>}
-      {rows.length ? <Diff path={f.path} rows={rows} whole={!!text} hunks={hunks} fns={view.files[f.path]?.functions ?? NO_FNS} split={split} label={`Changes to ${f.path}`} />
+      {rows.length ? <Diff path={f.path} rows={rows} whole={!!text} hunks={hunks} fns={files[f.path]?.functions ?? NO_FNS} split={split} label={`Changes to ${f.path}`} />
         : <p className="gd-from">No changed lines to show.</p>}
     </div>
   );

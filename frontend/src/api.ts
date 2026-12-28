@@ -93,6 +93,8 @@ export interface FileChange {
   depot: string; local: string; action: string; before: string; after: string; base_rev: string | null; per_cl: PerCl[];
   /** Who wrote each line, for a file several CLs of the review edit (spec 2026-10-07-review-reading-phase2 §4). */
   lines?: FileLines;
+  /** Where its functions are, where they were asked for. */
+  functions?: FnAt[];
 }
 export type AnchorKind = "line" | "function" | "finding" | "chapter" | "review" | "story" | "flow" | "file" | "check" | "batch" | "scene";
 export interface Comment {
@@ -137,7 +139,8 @@ export interface Health { checks: HealthCheck[]; ready: boolean; index_generatio
 export type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board/types";
 import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board/types";
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
-import type { ReadView } from "./guided/types";
+import type { FnAt, ReadView } from "./guided/types";
+import type { SlidesView } from "./slides/types";
 import type { ReadTicks } from "./reading/plan";
 import type { FileLines, Headline, Mark, Reading } from "./reading/types";
 export type { Headline, Mark, Reading } from "./reading/types";
@@ -212,6 +215,8 @@ export const api = {
   rerun: (id: number, fresh = false) => call("POST", `/api/reviews/${id}/rerun${fresh ? "?fresh=true" : ""}`),
   /** The review's guided read; a 404 when there is none to show. `have`: the tag of the one that is here; null: it is still that one. */
   guided: (id: number, have: string | null = null) => tagged<ReadView>(`/api/reviews/${id}/guided`, have),
+  /** The same as slides: what a review opens on. */
+  slides: (id: number, have: string | null = null) => tagged<SlidesView>(`/api/reviews/${id}/slides`, have),
   /** Make it again (the owner): refused while the review runs, while one is being made, and where the review's own run failed. */
   makeGuided: (id: number) => call<GuidedState>("POST", `/api/reviews/${id}/guided`),
   designContext: (id: number) => call<DesignContextView>("GET", `/api/reviews/${id}/design-context`),
@@ -254,6 +259,8 @@ export const api = {
   files: (id: number) => call<ChangedFile[]>("GET", `/api/reviews/${id}/files`),
   /** A changed file's text before and after, each CL's, and who wrote each line of a file several CLs edit. */
   file: (id: number, path: string) => call<FileChange>("GET", `/api/reviews/${id}/file?${new URLSearchParams({ path })}`),
+  /** The same, with every function of it. */
+  fileFunctions: (id: number, path: string) => call<FileChange>("GET", `/api/reviews/${id}/file?${new URLSearchParams({ path, functions: "true" })}`),
   comments: (id: number) => call<Comment[]>("GET", `/api/reviews/${id}/comments`),
   addComment: (id: number, body: string, anchor_kind: AnchorKind, anchor: Record<string, unknown>, parent_id?: number) =>
     call<Comment>("POST", `/api/reviews/${id}/comments`, { body, anchor_kind, anchor, parent_id }),

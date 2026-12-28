@@ -164,6 +164,9 @@ describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)",
   it("opens on the read, at a batch where the address names one", () => {
     expect(read("")).toEqual({ kind: "guided" });
     expect(read("/b/3")).toEqual({ kind: "guided", batch: 3 });
+    expect(read("/b/3", "", "solution")).toEqual({ kind: "guided", batch: 3, spot: "solution" });
+    expect(href("/r/7", at({ kind: "guided", batch: 3, spot: "solution" }), G)).toBe("/r/7/b/3#solution");
+    expect(read("", "", "solution")).toEqual({ kind: "guided" });
     expect(read("/b/0")).toEqual({ kind: "guided", batch: 0 });                     // the page says that there is none
     expect(read("/b/1", "", "place-2")).toEqual({ kind: "guided", batch: 1, spot: "place-2" });
     expect(read("/b/1", "", "question-1")).toEqual({ kind: "guided", batch: 1, spot: "question-1" });

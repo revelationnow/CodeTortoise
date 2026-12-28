@@ -71,6 +71,7 @@ export default function ReviewMenu({ under, explore = true }: { under: () => num
     setOpen(false);
     if (id === "drift" || id === "notes" || id === "help" || id === "context") { setPanel(id); return; }
     if (id === "changes") { navigate(ws.link(at({ kind: "guided", changes: true }))); return; }
+    if (id === "explore") { navigate(ws.whole); return; }
     button.current?.focus();
     if (id === "keys") { setShortcutsOn(!keysOn); setKeysOn(shortcutsOn()); }   // shows what the keys will do, which blocked storage keeps on
     else if (id === "ai") ai?.setUsageOpen(true);

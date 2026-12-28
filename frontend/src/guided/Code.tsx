@@ -1,6 +1,7 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CONTEXT, expandRange, type Range, type Run } from "../board/fold";
 import GapBar from "../board/GapBar";
+import { tokens } from "../board/highlight";
 import { useLineKeys } from "../board/useLineKeys";
 import type { Comment } from "../api";
 import type { Box } from "../lib/drafts";
@@ -13,8 +14,12 @@ import type { CodeFold, CodeRow, FnAt, Side } from "./types";
 
 const SIGN = { add: ["+", " a", "added"], del: ["−", " d", "removed"], other: ["~", " o", "changed in another batch"], "": ["", "", ""] } as const;
 /** Rows drawn at once: a file of many thousand changed lines opens as quickly as a small one. */
-const STEP = 400;
+const STEP = 400, MANY = 4000;
 const NO_FOLDS: CodeFold[] = [], NONE: Comment[] = [], NO_HEADS = (_upTo: number): ReadonlyMap<number, Head> => EMPTY, EMPTY = new Map<number, Head>();
+
+/** What the slides add to lines of code: both numbers, the colours of the language, and lines that stand out. `lit`: the keys of those;
+ * `tip`: what is said under a line, by its key. */
+export interface Look { lit: ReadonlySet<string>; tip: (key: string) => ReactNode }
 
 /** An effect's number, as it stands at a change and at every place the change reaches. */
 export function Num({ n }: { n: number }) {
@@ -23,7 +28,7 @@ export function Num({ n }: { n: number }) {
 
 /** Rows of a file with what stands on them: `said`, those with a comment or a box, which never fold away, and `wanted`, the one that is
  * looked for; -1: none here. */
-function useRows(path: string, rows: CodeRow[]) {
+export function useRows(path: string, rows: CodeRow[]) {
   const keys = useMemo(() => rows.map((r) => rowKey(path, r)), [path, rows]);
   const at = useMemo(() => new Map(keys.map((k, i) => [k, i] as const).reverse()), [keys]);
   const { lines, seek, placeOf } = useTalk(), { holder, boxes } = useBoxes(keys);
@@ -34,8 +39,8 @@ function useRows(path: string, rows: CodeRow[]) {
 
 /** Lines of code in a box that scrolls sideways, without the indentation they share, numbered as in the version `side`. The expressions an
  * effect starts from, or meets, carry its number. Any line takes a comment, and what was said on a line stands under it. */
-export default function Code({ path, rows, side = "after", folds = NO_FOLDS, label }:
-  { path: string; rows: CodeRow[]; side?: Side; folds?: CodeFold[]; label: string }) {
+export default function Code({ path, rows, side = "after", folds = NO_FOLDS, label, look }:
+  { path: string; rows: CodeRow[]; side?: Side | null; folds?: CodeFold[]; label: string; look?: Look }) {
   const of = useRows(path, rows), { wanted, said } = of;
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   const inFold = folds.find((f) => f.first <= wanted && wanted < f.last);
@@ -52,7 +57,7 @@ export default function Code({ path, rows, side = "after", folds = NO_FOLDS, lab
     return from < rows.length ? [...out, { kind: "show" as const, start: from, end: rows.length }] : out;
   }, [folds, open, said, rows]);
   return (
-    <Lines of={of} runs={runs} side={side} label={label} gap={(run, then) => (
+    <Lines of={of} runs={runs} side={side} label={label} look={look} gap={(run, then) => (
       <button key={`fold${run.start}`} type="button" className="gd-lines" onClick={() => { then(run.start); setOpen(new Set(open).add(run.start)); }}>
         {folds.find((f) => f.first === run.start)!.text}
       </button>)} />
@@ -84,16 +89,16 @@ export function Diff({ path, rows, whole, hunks, fns, split, label }:
 }
 
 /** The box itself: the rows of the runs shown, and a control for each that is folded. `side`: null: each row is numbered as in its own
- * version. `gap`: draws that control, which says where it opens (`then`) before it does. */
-function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, side, split = false, heads: headsUpTo = NO_HEADS, label, gap }:
+ * version. `need`: a row that has to be drawn, however far down. `gap`: draws that control, which says where it opens (`then`) before it does. */
+export function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, side, split = false, heads: headsUpTo = NO_HEADS, label, look, need: asked = -1, gap }:
   { of: ReturnType<typeof useRows>; runs: Run[]; side: Side | null; split?: boolean; heads?: (upTo: number) => ReadonlyMap<number, Head>; label: string;
-    gap: (run: Run, then: (row: number) => void) => ReactNode }) {
+    look?: Look; need?: number; gap: (run: Run, then: (row: number) => void) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null), goTo = useRef<string | null>(null);
-  const [wide, setWide] = useState(false), [upTo, setUpTo] = useState(STEP);
+  const [wide, setWide] = useState(false), step = look ? MANY : STEP, [upTo, setUpTo] = useState(step);
   const cut = useMemo(() => lead(rows), [rows]), { lines, placeOf } = useTalk(), own = useLineBox(path, holder);
   const byLine = useLineKeys(true, (key) => own.toggle(rows[keys.indexOf(key)], null, true), own.shut);
   const all = runs.reduce((n, r) => n + (r.kind === "gap" ? 0 : r.end - r.start), 0);
-  const must = [wanted, ...boxes.map((b) => keys.indexOf(placeOf(b)!))];               // drawn, however far down they are
+  const must = [wanted, asked, ...boxes.map((b) => keys.indexOf(placeOf(b)!))];               // drawn, however far down they are
   const need = Math.max(...must.map((i) => (i < 0 ? 0 : runs.reduce((n, r) => n + (r.kind === "gap" ? 0 : Math.max(0, Math.min(r.end, i + 1) - r.start)), 0))));
   if (need > upTo) setUpTo(need);
   const heads = useMemo(() => headsUpTo(upTo), [headsUpTo, upTo]);
@@ -111,12 +116,17 @@ function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, side, sp
   });
   const then = (row: number) => { goTo.current = keys[row]; };
   const out: ReactNode[] = [];
-  const said = (i: number) => {
+  const said = (i: number, right = false) => {
     const key = keys[i], roots = lines.get(key) ?? NONE, here = boxes.filter((b) => placeOf(b) === key);
+    const tip = look?.tip(key);
+    if (tip) out.push(<div key={`tip${key}`} className={`gd-tip${right ? " right" : ""}`}>{tip}</div>);
     if (roots.length || here.length) out.push(<Said key={`said${key}`} at={key} roots={roots} boxes={here} />);
   };
+  const press = useRef((_i: number, _from: HTMLElement) => { /* set below */ });
+  press.current = (i, from) => own.toggle(rows[i], from);
+  const onPress = useCallback((i: number, from: HTMLElement) => press.current(i, from), []);        // a line is drawn again for itself alone
   const line = (i: number, of: Side | null = side, twin = false) => (
-    <Row key={`${keys[i]}${twin ? "twin" : ""}`} row={rows[i]} side={of} cut={cut} at={keys[i]} twin={twin} onPress={(from) => own.toggle(rows[i], from)} />);
+    <Row key={`${keys[i]}${twin ? "twin" : ""}`} row={rows[i]} side={of} cut={cut} at={keys[i]} i={i} twin={twin} look={!!look} lit={!!look?.lit.has(keys[i])} onPress={onPress} />);
   let left = upTo, next = -1;                              // the first row that isn't drawn yet, and is in no fold
   for (const run of runs) {
     if (!left && upTo < all) {                             // with every line drawn, a last fold still has its place
@@ -139,7 +149,7 @@ function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, side, sp
           out.push(<div key={`two${keys[(r ?? l)!]}`} className="gd-two">
             {l === null ? <div className="none" /> : line(l, "before", same)}{r === null ? <div className="none" /> : line(r, "after")}</div>);
           if (l !== null && !same) said(l);
-          if (r !== null) said(r);
+          if (r !== null) said(r, !same);
         }
       else { out.push(line(i)); said(i); }
       i = to;
@@ -147,12 +157,12 @@ function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, side, sp
   }
   const digits = useMemo(() => String(rows.reduce((n, r) => Math.max(n, r.old ?? 0, r.new ?? 0), 0)).length, [rows]);
   return (
-    <div className={`gd-code${split ? " split" : ""}`} ref={box} data-holder={holder} style={{ "--no": `${Math.max(4, digits + 1)}ch` } as React.CSSProperties}
+    <div className={`gd-code${split ? " split" : ""}${look ? " look" : ""}`} ref={box} data-holder={holder} style={{ "--no": `${Math.max(4, digits + 1)}ch` } as React.CSSProperties}
          {...(wide ? { tabIndex: 0, role: "group", "aria-label": label } : {})}>
       <div {...byLine}>{out}</div>
       {upTo < all && (
-        <button type="button" className="gd-lines" onClick={() => { then(next); setUpTo(upTo + STEP); }}>
-          Show {Math.min(STEP, all - upTo)} more of {all - upTo} lines
+        <button type="button" className="gd-lines" onClick={() => { then(next); setUpTo(upTo + step); }}>
+          Show {Math.min(step, all - upTo)} more of {all - upTo} lines
         </button>
       )}
     </div>
@@ -172,27 +182,36 @@ function HeadRow({ head: { fns, cl } }: { head: Head }) {
 
 /** What was said on a line, as wide as the box the code scrolls in. */
 function Said({ at, roots, boxes }: { at: string; roots: Comment[]; boxes: Box[] }) {
-  return <div className="gd-thread" data-thread={at}><Threads roots={roots} boxes={boxes} after={(root) => <Offer root={root} />} /></div>;
+  const { read } = useTalk().of;
+  return <div className="gd-thread" data-thread={at}><Threads roots={roots} boxes={boxes} after={read ? (root) => <Offer root={root} /> : undefined} /></div>;
+}
+
+/** A line in the colours of the language. What goes on a comment begun above is known by its star. */
+function Tinted({ text }: { text: string }) {
+  if (/^\s*\*(\s|\/|$)/.test(text)) return <span className="hl-cm">{text}</span>;
+  return <>{tokens(text).map((t, i) => (t.cls ? <span key={i} className={`hl-${t.cls}`}>{t.text}</span> : t.text))}</>;
 }
 
 /** `at`: the line's key; `onPress` opens its box, given what had the focus. `twin`: the left half of an unchanged line, whose right half says
- * the same and is the one that is reached. */
-function Row({ row, side, cut, at, twin, onPress }:
-  { row: CodeRow; side: Side | null; cut: number; at: string; twin: boolean; onPress: (from: HTMLElement) => void }) {
-  const [sign, cls, said] = SIGN[row.mark], gone = row.mark === "other" && row.new === null;
+ * the same and is the one that is reached. `look`: as the slides show it. */
+const Row = memo(function Row({ row, side, cut, at, i: index, twin, look, lit, onPress }:
+  { row: CodeRow; side: Side | null; cut: number; at: string; i: number; twin: boolean; look: boolean; lit: boolean; onPress: (i: number, from: HTMLElement) => void }) {
+  const [sign, cls, said] = SIGN[row.mark], gone = row.mark === "other" && row.new === null, both = look && side === null;
   const no = side === "before" ? row.old : side ? row.new : row.new ?? row.old;
-  const press = (el: HTMLElement) => onPress((twin ? el.nextElementSibling! : el).querySelector<HTMLElement>("[data-line]")!);
+  const press = (el: HTMLElement) => onPress(index, (twin ? el.nextElementSibling! : el).querySelector<HTMLElement>("[data-line]")!);
+  const words = lineSegments(row, cut).map((s, i) => (
+    <span key={i}>
+      {s.starts.map((n) => <Num key={n} n={n} />)}
+      {s.n !== null ? <mark className={colorOf(s.n)} data-ns={s.starts.join(" ") || undefined}>{s.text}</mark> : look ? <Tinted text={s.text} /> : s.text}
+    </span>
+  ));
   return (
-    <div className={`gd-line${cls}`} {...(twin ? { "aria-hidden": true } : { "data-key": at, "data-old": row.old ?? undefined, "data-new": row.new ?? undefined })}
-         onClick={(e) => { if (!window.getSelection()?.toString()) press(e.currentTarget); }}>
-      <span className="no" {...(twin ? {} : { role: "button", tabIndex: -1, "data-line": at, "aria-label": `Comment on line ${no ?? row.old ?? row.new}` })}>{no}</span><span className="sg" aria-hidden>{sign}{gone && side === null && "−"}</span>
+    <div className={`gd-line${cls}${lit ? " lit" : ""}`} {...(twin ? { "aria-hidden": true } : { "data-key": at, "data-old": row.old ?? undefined, "data-new": row.new ?? undefined })}
+         {...(lit && !twin ? { "aria-current": true } : {})} onClick={(e) => { if (!window.getSelection()?.toString()) press(e.currentTarget); }}>
+      {both && <span className="was" aria-hidden>{row.old}</span>}
+      <span className={`no${both && row.new === null ? " gone" : ""}`} {...(twin ? {} : { role: "button", tabIndex: -1, "data-line": at, "aria-label": `Comment on line ${no ?? row.old ?? row.new}` })}>{no}</span><span className="sg" aria-hidden>{sign}{gone && side === null && "−"}</span>
       {said && <span className="vh">{said}{gone && ", removed"}: </span>}
-      {lineSegments(row, cut).map((s, i) => (
-        <span key={i}>
-          {s.starts.map((n) => <Num key={n} n={n} />)}
-          {s.n === null ? s.text : <mark className={colorOf(s.n)} data-ns={s.starts.join(" ") || undefined}>{s.text}</mark>}
-        </span>
-      ))}
+      {look ? <span className="tx">{words}</span> : words}
     </div>
   );
-}
+});

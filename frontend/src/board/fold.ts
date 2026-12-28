@@ -32,11 +32,11 @@ export function foldRuns(lines: Line[], shown: Range[], keep: Set<number> = new 
   return runs;
 }
 
-/** The lines a gap's control opens: "up" the STEP lines just above what follows it, "down" the STEP lines just
+/** The lines a gap's control opens: "up" the `n` lines just above what follows it, "down" the `n` lines just
  * below what precedes it, "all" the whole gap. */
-export function expandRange(gap: Run, how: "up" | "down" | "all"): Range {
+export function expandRange(gap: Run, how: "up" | "down" | "all", n = STEP): Range {
   if (how === "all") return [gap.start, gap.end];
-  return how === "up" ? [Math.max(gap.start, gap.end - STEP), gap.end] : [gap.start, Math.min(gap.end, gap.start + STEP)];
+  return how === "up" ? [Math.max(gap.start, gap.end - n), gap.end] : [gap.start, Math.min(gap.end, gap.start + n)];
 }
 
 /** The range that shows new-side line `n` with STEP lines around it, or null if the file has no such line. */

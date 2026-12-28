@@ -4,6 +4,7 @@ import { useWs } from "../workspace/context";
 import { useAct } from "./Again";
 import GuidedPage from "./GuidedPage";
 import Line from "./Line";
+import SlidesPage from "../slides/SlidesPage";
 import { Asked, type Guided } from "./useGuided";
 import "./guided.css";
 
@@ -16,7 +17,8 @@ export default function GuidedHome({ guided }: { guided: Guided }) {
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
     <Asked.Provider value={guided.asked}>
-      {guided.view ? <GuidedPage key={guided.shown} view={guided.view} line={line} asked={guided.shown > 0} />
+      {guided.view && "role" in guided.view ? <SlidesPage key={guided.shown} view={guided.view} line={line} asked={guided.shown > 0} />
+        : guided.view ? <GuidedPage key={guided.shown} view={guided.view} line={line} asked={guided.shown > 0} />
         : <ChangesPage data={ws.data} above={line} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
     </Asked.Provider>
   );
