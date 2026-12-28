@@ -1,13 +1,15 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, type Locator, type Page } from "@playwright/test";
-import type { SlidesView } from "../src/slides/types";
+import type { Scene } from "../src/scenes/scene";
+import type { SceneView, SlidesView } from "../src/slides/types";
 import { expectNamed, GUIDED, login, test } from "./helpers";
-import { longest, LONG_WRITE } from "./slides.scenes";
+import { densest, longest, LONG_WRITE } from "./slides.scenes";
 
 /** A review with AI opens on one screen: each batch tells its issue, then its solution, beside its animation, its code and its call stack
  * (spec 2026-12-27-issue-then-solution §3). The words are the fake model's (backend/tests/scripted_llm.py), the scenes slides.scenes.ts's. */
 
 const SIZES = [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 390, height: 760 }];
-const DESKTOP = SIZES.slice(0, 2);
+const DESKTOP = SIZES.slice(0, 2), SAMPLES = new URL("../src/scenes/samples/", import.meta.url).pathname;
 test.use({ baseURL: GUIDED, viewport: SIZES[0] });
 
 const SHORTS = ["Long writes refused", "Logger level", "UART struct grows", "Engine steps by 3"];
@@ -68,7 +70,7 @@ const topic = (page: Page) => page.locator('.sl-topic > button[aria-expanded="tr
 const change = (page: Page) => page.getByRole("region", { name: "The change" });
 const file = (page: Page, path: string) => change(page).getByRole("region", { name: path, exact: true });
 const code = (page: Page) => page.locator(".sl-scroll");
-const lit = (page: Page) => page.locator(".gd-line.lit:not([aria-hidden])");
+const lit = (page: Page) => page.locator(".gd-line.lit:not([aria-hidden])"), marked = (page: Page) => page.locator(".gd-line.marked:not([aria-hidden])");
 const play = (page: Page) => page.locator(".sl-play"), moment = (page: Page, n: number) => page.getByRole("button", { name: new RegExp(`^Moment ${n} of `) });
 const stack = (page: Page) => page.getByRole("region", { name: /^Call stack/ });
 const said = (page: Page) => page.locator(".sl-said");
@@ -86,10 +88,15 @@ const fits = (page: Page) => page.evaluate(() => {
     }
   return out;
 });
-/** The first lit line stands wholly in the part of the code that can be seen. */
-const inView = (page: Page) => page.evaluate(() => {
-  const l = document.querySelector(".gd-line.lit:not([aria-hidden])")?.getBoundingClientRect(), box = document.querySelector(".sl-scroll")!.getBoundingClientRect();
+/** The first lit line, or the marked one, stands wholly in the part of the code that can be seen. */
+const inView = (page: Page, which = "lit") => page.evaluate((which) => {
+  const l = document.querySelector(`.gd-line.${which}:not([aria-hidden])`)?.getBoundingClientRect(), box = document.querySelector(".sl-scroll")!.getBoundingClientRect();
   return !!l && l.top >= box.top && l.bottom <= box.bottom;
+}, which);
+/** How many whole lines of code can be read between the file's header and the call stack. */
+const linesSeen = (page: Page) => page.evaluate(() => {
+  const { top, bottom } = document.querySelector(".sl-scroll")!.getBoundingClientRect(), high = document.querySelector<HTMLElement>(".gd-line")!.offsetHeight;
+  return Math.floor((bottom - top - document.querySelector<HTMLElement>(".sl-head")!.offsetHeight) / high);
 });
 
 test("Next alone goes through every topic of every batch, and Back returns the same way", async ({ page }) => {
@@ -102,7 +109,6 @@ test("Next alone goes through every topic of every batch, and Back returns the s
     await next(page).click();
     await expect(topic(page)).toHaveText(title);
     await expect(next(page)).toHaveAccessibleName(says);
-    await expect(next(page)).toBeFocused();                                     // the keyboard goes on from where it was
   }
   await expect(tabs(page).getByRole("link", { name: "Engine steps by 3" })).toHaveAttribute("aria-current", "page");
   for (const [title] of STOPS.slice(0, -1).reverse()) {
@@ -289,18 +295,29 @@ test("the values stand beside the picture as they are at the moment, with what c
   await expect(page.locator("ol.vh > li")).toHaveCount(4);
 });
 
+/** Every place that the message on the picture is drawn at from now on. */
+const watch = (page: Page) => page.evaluate(() => {
+  const seen = new Set<string>(), look = () => { const e = document.querySelector(".sl-picture [data-id=msg]")!; seen.add([e.querySelector("rect")!.getAttribute("x"), e.getAttribute("opacity")].join()); requestAnimationFrame(look); };
+  (window as any).seen = seen;
+  look();
+});
 test("with reduced motion a scene goes from still to still", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
   await slides(page, animated);
-  await page.goto(`${await review(page)}/b/1#solution`);
-  await play(page).click();
-  await expect(moment(page, 2)).toHaveAttribute("aria-current", "step", { timeout: 4000 });
-  await expect(lit(page)).toContainText("*err += 1;");                            // as the step ends, at once
-  expect(await page.locator(".sl-picture [data-id=msg]").getAttribute("opacity")).toBe("1");
-  const x = () => page.locator(".sl-picture [data-id=msg] rect").getAttribute("x");
-  const first = await x();
-  await page.waitForTimeout(300);
-  expect(await x()).toBe(first);
+  const base = await review(page), places = async () => {
+    await page.goto(`${base}/b/1#solution`);
+    const stills = new Set<string>();
+    for (const n of [1, 2, 3, 4]) { await moment(page, n).click(); stills.add(await page.locator(".sl-picture [data-id=msg]").evaluate((e) => [e.querySelector("rect")!.getAttribute("x"), e.getAttribute("opacity")].join())); }
+    await watch(page);
+    await play(page).click();
+    await expect(play(page)).toHaveText("Pause");
+    await expect(play(page)).toHaveText("Replay", { timeout: 15_000 });
+    return { stills, seen: await page.evaluate(() => [...(window as any).seen] as string[]) };
+  };
+  const moves = await places();
+  expect(moves.seen.length).toBeGreaterThan(moves.stills.size + 3);              // else nothing is measured
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const still = await places();
+  expect(still.seen.filter((x) => !still.stills.has(x))).toEqual([]);
 });
 
 test("a batch without a scene has its code at full height, and says so", async ({ page }) => {
@@ -312,7 +329,7 @@ test("a batch without a scene has its code at full height, and says so", async (
   await expect(page.getByText("No animation", { exact: true })).toBeVisible();
   await expect(play(page)).toHaveCount(0);
   expect((await change(page).boundingBox())!.height).toBeGreaterThan(small + 180);
-  await expect(lit(page)).toContainText("r.n += 2;");                             // what the topic speaks of
+  await expect(marked(page)).toContainText("r.n += 2;");                          // what the topic speaks of
 });
 
 test("the function at the reading line stands in the file's header, and unchanged lines open by 5, by 10 and all, and shut again", async ({ page }) => {
@@ -341,16 +358,36 @@ test("the function at the reading line stands in the file's header, and unchange
 });
 
 test("Stacked or side by side stays chosen over a reload", async ({ page }) => {
+  await page.setViewportSize(SIZES[1]);
   await page.goto(`${await review(page)}/b/1`);
   const both = change(page).getByRole("button", { name: "Side by side" });
   await expect(both).toHaveAttribute("aria-pressed", "false");
   await both.click();
   await expect(page.locator(".gd-two").first()).toBeVisible();
+  await expect(page.locator(".sl-left")).toBeVisible();                          // there is room beside the topics
   await page.reload();
   await expect(both).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".gd-two").first()).toBeVisible();
   await both.click();
   await expect(page.locator(".gd-two")).toHaveCount(0);
+});
+
+test("in a narrower window Side by side takes the whole of it, and gives it back", async ({ page }) => {
+  await page.goto(`${await review(page)}/b/1`);
+  const both = change(page).getByRole("button", { name: "Side by side" }), full = change(page).getByRole("button", { name: "Full size" });
+  await both.click();
+  await expect(full).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".gd-two").first()).toBeVisible();
+  await both.click();
+  await expect(full).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".gd-two")).toHaveCount(0);
+  await full.click();
+  await both.click();
+  await both.click();
+  await expect(full).toHaveAttribute("aria-pressed", "true");                    // the reader's own Full size stays
+  await both.click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".gd-two")).toHaveCount(0);                          // no two narrow columns
 });
 
 test("Full size gives the code the window; Next and Escape leave it", async ({ page }) => {
@@ -364,6 +401,7 @@ test("Full size gives the code the window; Next and Escape leave it", async ({ p
   expect(big.width).toBeGreaterThan(1200);
   expect(big.height).toBeGreaterThan(was.height + 180);
   expect(await next(page).boundingBox()).toEqual(stands);
+  await expect(page.locator(".sl-bar2")).toContainText("Long writes refused. The issue: Every write looked like a success");
   await page.keyboard.press("Escape");
   await expect(page.locator(".sl-left")).toBeVisible();
   await full.click();
@@ -387,7 +425,6 @@ test("the code this change reaches stands below its own files, with how it is re
 test("the call stack of each moment stands under the code, and a click on a name leads to its line", async ({ page }) => {
   await slides(page, animated);
   await page.goto(`${await review(page)}/b/1`);
-  await expect(stack(page)).toContainText("No line runs yet");
   await moment(page, 2).click();
   await expect(stack(page).getByRole("heading")).toHaveText("Call stack, before");
   await expect(stack(page).getByRole("listitem")).toHaveText(["mainmain.c:11", "→logger_writelogger.c:13", "→uart_senduart.c:15"]);
@@ -397,12 +434,82 @@ test("the call stack of each moment stands under the code, and a click on a name
   await expect(stack(page).getByRole("heading")).toHaveText("Call stack");
   await expect(stack(page).getByRole("listitem")).toHaveText(["…", "→logger_writelogger.c:13", "→uart_senduart.c:17"]);
   await stack(page).getByRole("button", { name: /logger_write/ }).click();
-  await expect(lit(page)).toContainText("if (uart_send(lg->uart, msg, len) != 0) {");
-  await expect.poll(() => inView(page)).toBe(true);
+  await expect(marked(page)).toContainText("if (uart_send(lg->uart, msg, len) != 0) {");
+  await expect.poll(() => inView(page, "marked")).toBe(true);
+  await expect(lit(page)).toContainText("*err += 1;");                            // which still runs
   await stack(page).getByRole("button", { name: /uart_send/ }).click();
-  await expect(lit(page)).toContainText("*err += 1;");
-  await moment(page, 4).click();
-  await expect(stack(page)).toContainText("Call path not known");
+  await expect(marked(page)).toHaveCount(0);
+  await expect.poll(() => inView(page)).toBe(true);
+});
+
+test("the call stack is never blank: the first path before anything ran, the last one after, and what is known where the scene names none", async ({ page }) => {
+  await slides(page, (v) => {
+    const s = structuredClone(LONG_WRITE), steps = s.scene.before!.steps;
+    delete steps[1].runs![1].stack;                                              // nobody knows how the second line was reached
+    steps[2].runs = [{ line: null }];                                            // and then nothing runs
+    v.batches[0].scene = s;
+  });
+  await page.goto(`${await review(page)}/b/1`);
+  const items = stack(page).getByRole("listitem"), high = async () => (await stack(page).boundingBox())!.height, was = await high();
+  await expect(stack(page).getByRole("heading")).toHaveText("Coming up");
+  await expect(items).toHaveText(["mainmain.c:11", "→logger_writelogger.c:13", "→uart_senduart.c:14"]);
+  await expect(stack(page)).toHaveClass(/dim/);
+  await moment(page, 2).click();
+  await expect(items).toHaveText(["2 known callers", "→uart_senduart.c:15", "Who calls it?"]);
+  await expect(stack(page)).not.toHaveClass(/dim/);
+  await moment(page, 3).click();
+  await expect(stack(page).getByRole("heading")).toHaveText("Last ran");
+  await expect(items).toHaveText(["2 known callers", "→uart_senduart.c:15", "Who calls it?"]);
+  await expect(stack(page)).toHaveClass(/dim/);
+  expect(await high()).toBe(was);                                                // nothing jumps while it plays
+  await next(page).click();
+  await moment(page, 4).click();                                                 // the only call that there is
+  await expect(stack(page).getByRole("heading")).toHaveText("Known calls");
+  await expect(items.filter({ hasText: "main.c:11" })).toHaveCount(1);
+  await expect(items.filter({ hasText: "logger_writelogger.c:14" })).toHaveAttribute("aria-current", "true");
+});
+
+test("a topic without any known path has one row for it, and the code gets the room", async ({ page }) => {
+  await slides(page, (v) => {
+    const s = structuredClone(LONG_WRITE);
+    for (const act of [s.scene.before!, s.scene.now]) for (const step of act.steps) for (const r of step.runs ?? []) delete r.stack;
+    s.scene.now.steps.pop();
+    v.batches[0].scene = s;
+  });
+  await page.goto(`${await review(page)}/b/1`);
+  expect((await stack(page).boundingBox())!.height).toBeLessThanOrEqual(32);
+  await expect(stack(page)).toHaveText("No line runs yet.");
+  await moment(page, 2).click();
+  await expect(stack(page)).toContainText("In uart_send() uart.c:15. 2 known callers.");
+  expect(await linesSeen(page)).toBeGreaterThanOrEqual(8);
+  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  const who = page.locator(".sl-who");
+  await expect(who).toContainText("2 calls of uart_send() found in the code.");
+  await expect(who).toContainText("would not be among them");                    // it isn't said to be the whole list
+  await expect(who.locator("li")).toHaveText(["logger_writelogger.c:12", "logger_flushlogger.c:21"]);
+  await moment(page, 3).click();
+  await expect(who).toHaveCount(0);
+});
+
+test("a function nobody is known to call says so, and one where the program starts too", async ({ page }) => {
+  await page.route("**/api/reviews/*/callers", async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    for (const f of j.functions) if (f.name === "uart_send") Object.assign(f, f.side === "before" ? { callers: [], way: [], goes_on: false } : { callers: [], way: [], entry: true });
+    await route.fulfill({ response: res, json: j });
+  });
+  await slides(page, (v) => {
+    const s = structuredClone(LONG_WRITE);
+    for (const act of [s.scene.before!, s.scene.now]) delete act.steps[1].runs![1].stack;
+    v.batches[0].scene = s;
+  });
+  await page.goto(`${await review(page)}/b/1`);
+  await moment(page, 2).click();
+  await expect(stack(page).getByRole("listitem")).toHaveText(["callers not known", "→uart_senduart.c:15", "Who calls it?"]);
+  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  await expect(page.locator(".sl-who")).toContainText("No call of uart_send() was found in the code. It may be called through a pointer");
+  await next(page).click();
+  await moment(page, 2).click();
+  await expect(stack(page).getByRole("listitem")).toHaveText(["uart_senduart.c:17", "the program starts here"]);
 });
 
 test("the call stack is made higher or lower with the mouse and with the keys, and stays so", async ({ page }) => {
@@ -423,6 +530,37 @@ test("the call stack is made higher or lower with the mouse and with the keys, a
   await page.reload();
   await moment(page, 2).click();
   expect(await high()).toBe(was + 34);
+  await page.mouse.move(at.x + 200, (await bar.boundingBox())!.y + 3);           // a finger's drag that the system takes over ends there
+  await page.mouse.down();
+  await page.mouse.move(at.x + 200, at.y - 20, { steps: 2 });
+  const then = await high();
+  await bar.dispatchEvent("pointercancel", { pointerId: 1 });
+  await page.mouse.move(at.x + 200, at.y - 90, { steps: 2 });
+  expect(await high()).toBe(then);
+  await page.mouse.up();
+});
+
+test("a call stack made high elsewhere leaves the code its lines, at every size", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1`);
+  const full = change(page).getByRole("button", { name: "Full size" }), bar = page.getByRole("separator", { name: "Height of the call stack" });
+  await full.click();
+  const at = (await bar.boundingBox())!;
+  await page.mouse.move(at.x + 200, at.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 200, at.y - 600, { steps: 4 });
+  await page.mouse.up();
+  expect((await stack(page).boundingBox())!.height).toBeGreaterThan(500);
+  const enough = async (where: string) => { expect(await linesSeen(page), where).toBeGreaterThanOrEqual(7); expect(await fits(page), where).toEqual([]); };
+  await enough("in Full size");
+  await page.keyboard.press("Escape");
+  await enough("after Full size");
+  await page.setViewportSize(SIZES[0]);
+  await enough("in a smaller window");
+  await page.reload();
+  await moment(page, 2).click();
+  await enough("after a reload");
 });
 
 test("Looks good marks a batch reviewed, on its tab and on the overview, and can be taken back", async ({ page }) => {
@@ -452,11 +590,51 @@ test("a line and a topic take a comment, and Ask AI begins one to the AI", async
   await page.locator(".sl-topic").getByPlaceholder("Leave a comment…").fill("Good.");
   await page.locator(".sl-topic .composer").getByRole("button", { name: "Comment" }).click();
   await expect(page.locator(".sl-topic .thread")).toContainText("Good.");
-  await file(page, "driver/uart.c").getByRole("button", { name: "Ask AI" }).click();
-  await expect(page.locator(".gd-thread textarea").filter({ hasText: "@tortoise" })).toBeFocused();
+});
+
+test("Ask AI asks: about the line that runs, or the one that is read, and says who sees it", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await moment(page, 2).click();
+  await expect.poll(() => inView(page)).toBe(true);
+  const uart = file(page, "driver/uart.c"), box = page.locator(".gd-thread .gd-box");
+  await uart.getByRole("button", { name: "Ask AI" }).click();
+  await expect(page.locator(".gd-thread").filter({ has: page.locator(".gd-box") })).toHaveAttribute("data-thread", "driver/uart.c|new|17");
+  await expect(box.getByPlaceholder("Ask about uart_send()")).toBeFocused();
+  await expect(box.getByRole("button", { name: "Ask", exact: true })).toBeVisible();
+  await expect(box).toContainText("Everyone in this review sees the question and the answer.");
+  await box.getByRole("button", { name: "Who calls it?" }).click();
+  await expect(box.locator(".sl-who li")).toHaveText(["logger_writelogger.c:13", "logger_flushlogger.c:22"]);
   expect(await fits(page)).toEqual([]);
-  await page.locator(".sl-topic").getByRole("button", { name: "Ask AI" }).click();
-  await expect(page.locator(".sl-topic").getByPlaceholder("Leave a comment…")).toHaveValue("@tortoise ");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/comments"));
+  await page.route("**/comments", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 503, json: { detail: "Not now" } }) : route.fallback()));
+  await box.getByRole("textbox").fill("Why 64?");
+  await page.reload();                                                           // a question stays one
+  await box.getByRole("button", { name: "Ask", exact: true }).click();
+  expect((await sent).postDataJSON().body).toBe("@tortoise Why 64?");
+  await box.getByRole("button", { name: "Discard" }).click();
+  await code(page).evaluate((e) => { e.scrollTo(0, e.scrollHeight); });
+  const card = page.locator(".sl-topic.open");
+  await card.getByRole("button", { name: "Ask AI" }).click();
+  await expect(card.getByPlaceholder("Ask about the solution")).toBeFocused();
+  await expect(card.getByRole("button", { name: "Ask", exact: true })).toBeVisible();
+  await expect(card).toContainText("Everyone in this review sees the question and the answer.");
+  await card.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(card.getByPlaceholder("Leave a comment…")).toBeVisible();
+});
+
+test("Ask AI is about the line at the reading line when the lit one is out of sight", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1`);
+  const uart = file(page, "driver/uart.c"), line = Number(await marked(page).getAttribute("data-old"));
+  await expect(uart.locator(".sl-gap").first()).toBeVisible();                   // the file's text is here
+  while (await uart.locator(".sl-gap").count()) await uart.locator(".sl-gap").first().getByRole("button", { name: /^Show all/ }).click();
+  await code(page).hover();
+  await page.mouse.wheel(0, -5000);
+  await expect.poll(() => code(page).evaluate((e) => e.scrollTop)).toBe(0);
+  await uart.getByRole("button", { name: "Ask AI" }).click();
+  const no = Number((await page.locator(".gd-thread").filter({ has: page.locator(".gd-box") }).getAttribute("data-thread"))!.split("|")[2]);
+  expect(no).toBeLessThan(line - 4);
 });
 
 test("on a phone a slide has three tabs, with its controls below", async ({ page }) => {
@@ -481,18 +659,23 @@ test("on a phone a slide has three tabs, with its controls below", async ({ page
   await expect(views.getByRole("button", { name: "Explanation" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("a reviewer's browser asks for nothing that is the creator's, and everything has a name", async ({ page }) => {
-  const asked: string[] = [];
+test("a reviewer's browser gets and asks for nothing that is the creator's, and everything has a name", async ({ page }) => {
+  const asked: string[] = [], base = await review(page, "ana");
+  let got: SlidesView | null = null;
   page.on("request", (r) => asked.push(new URL(r.url()).pathname));
-  await slides(page, animated);
-  await page.goto(`${await review(page)}`);
+  await slides(page, (v) => { got = structuredClone(v); animated(v); });
+  await page.goto(base);
   for (const _ of STOPS) await next(page).click();
+  expect(got!.role).toBe("reviewer");
+  expect(got!.batches.map((b) => [b.points, b.more])).toEqual(SHORTS.map(() => [null, null]));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expectNamed(page);
   await tabs(page).getByRole("link", { name: SHORTS[0] }).click();
   await moment(page, 2).click();
   await expectNamed(page);
-  expect(asked.filter((p) => /\/(findings|marks|checks|guided|reading|stories|board)$/.test(p))).toEqual([]);
+  await page.waitForLoadState("networkidle");
+  expect(asked.filter((p) => /\/(findings|marks|checks|guided|reading|stories|board)(\/|$)/.test(p))).toEqual([]);
+  expect(asked.filter((p) => p.endsWith("/callers"))).toHaveLength(1);
   const text = await page.locator("main").innerText();
   expect(text.match(/\b(thread|story|stories|flow|piece)\b|\bslide-|\b[SP]\d+\b/gi) ?? []).toEqual([]);
 });
@@ -507,3 +690,204 @@ for (const size of DESKTOP)
     expect((await box(code(page))).height).toBeGreaterThan(size.height * 0.2);
     expect((await box(page.locator(".sl-picture"))).height).toBeGreaterThan(200);
   });
+
+test("the words of a picture are large enough to read in a small window, and the code keeps seven lines", async ({ page }) => {
+  test.setTimeout(240_000);
+  const scenes = readdirSync(SAMPLES).filter((f) => f.endsWith(".json")).map((f) => [f, JSON.parse(readFileSync(SAMPLES + f, "utf8")).scene as Scene] as const);
+  let scene: SceneView = LONG_WRITE;
+  await slides(page, (v) => { v.batches[0].scene = scene; });
+  const base = await review(page);
+  for (const [name, view] of [["the densest", densest()], ["the longest", longest()], ["long write", LONG_WRITE], ...scenes.map(([f, s]) => [f, { scene: s, rows: [], key: f, stacks: [], by: "" }] as const)] as const) {
+    scene = view as SceneView;
+    await page.goto("about:blank");                                              // the same address again would not be loaded again
+    await page.goto(`${base}/b/1#solution`);
+    await expect(page.locator(".sl-bar")).toHaveCount(scene.scene.now.steps.length);
+    const steps = await page.locator(".sl-bar").count(), high = (await page.locator(".sl-picture").boundingBox())!.height;
+    for (let n = 1; n <= steps; n++) {
+      await moment(page, n).click();
+      const least = await page.locator(".sl-picture svg").evaluate((svg: SVGSVGElement) => svg.getScreenCTM()!.a * Math.min(...[...svg.querySelectorAll("text")].map((t) => parseFloat(getComputedStyle(t).fontSize))));
+      expect(least, `${name}, moment ${n}`).toBeGreaterThanOrEqual(11);
+      expect((await page.locator(".sl-picture").boundingBox())!.height, name).toBe(high);
+    }
+    expect(high, name).toBeGreaterThanOrEqual(226);
+    expect(high, name).toBeLessThanOrEqual(290);
+    expect(await linesSeen(page), name).toBeGreaterThanOrEqual(7);
+    expect(await fits(page), name).toEqual([]);
+    expect(await page.locator(".sl-tell").evaluate((e) => e.scrollHeight - e.clientHeight), name).toBeLessThanOrEqual(0);
+    await expect(page.locator(".sl-tell")).toContainText("Suggested by AI. Not confirmed by the creator.");
+  }
+});
+
+test("an animation doesn't go on by itself when its topic is come back to", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1`);
+  await play(page).click();
+  await expect(play(page)).toHaveText("Pause");
+  await next(page).click();
+  await expect(topic(page)).toHaveText(STOPS[1][0]);
+  await back(page).click();
+  await expect(topic(page)).toHaveText(STOPS[0][0]);
+  await expect(play(page)).toHaveText("Play");
+  await page.waitForTimeout(1500);
+  await expect(moment(page, 1)).toHaveAttribute("aria-current", "step");
+});
+
+test("after a click on Start or Next Space plays; pressed with the keyboard they keep the focus", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(await review(page));
+  await next(page).click();
+  await expect(topic(page)).toHaveText(STOPS[0][0]);
+  await page.keyboard.press("Space");
+  await expect(topic(page)).toHaveText(STOPS[0][0]);
+  await expect(play(page)).toHaveText("Pause");
+  await next(page).click();
+  await expect(topic(page)).toHaveText(STOPS[1][0]);
+  await page.keyboard.press("Space");
+  await expect(topic(page)).toHaveText(STOPS[1][0]);
+  await expect(play(page)).toHaveText("Pause");
+  await next(page).focus();
+  for (const [title] of STOPS.slice(2, 5)) {
+    await page.keyboard.press("Enter");
+    await expect(topic(page)).toHaveText(title);
+    await expect(next(page)).toBeFocused();
+  }
+});
+
+test("the keys can be switched off, and one that is held counts once", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(await review(page));
+  await expect(next(page)).toBeVisible();
+  await page.keyboard.down("ArrowRight");
+  for (let i = 0; i < 4; i++) await page.keyboard.down("ArrowRight");
+  await page.keyboard.up("ArrowRight");
+  await expect(topic(page)).toHaveText(STOPS[0][0]);
+  await page.keyboard.down("Space");
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  await expect(play(page)).toHaveText("Pause");
+  await expect(next(page)).toHaveAttribute("title", /\(→\)$/);
+  await page.getByRole("button", { name: /^Review menu/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: /Single-key shortcuts/ }).click();
+  await expect(next(page)).not.toHaveAttribute("title", /→/);
+  await page.locator("h1").click();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(300);
+  await expect(topic(page)).toHaveText(STOPS[0][0]);
+});
+
+test("a line that a topic speaks of has a quiet mark until something runs", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1`);
+  await expect(marked(page)).toHaveCount(1);
+  await expect(lit(page)).toHaveCount(0);
+  await expect.poll(() => inView(page, "marked")).toBe(true);
+  await moment(page, 2).click();
+  await expect(lit(page)).toHaveCount(1);
+  await expect(marked(page)).toHaveCount(0);
+});
+
+test("the overview fits with six systems and its legend, and tabs that don't fit show that there are more", async ({ page }) => {
+  await slides(page, (v) => {
+    const four = v.systems;
+    v.systems = [...four, ...["storage/engine", "top level"].map((name, i) => ({ ...four[1], name, does: "Keeps what the others hand over, for as long as anybody may still ask for it", batches: [1 + i, 3, 4] }))];
+    v.batches.push(...[5, 6, 7].map((n) => ({ ...v.batches[0], n, key: `more-${n}`, short: `One more batch, no. ${n}` })));
+  });
+  await page.goto(await review(page));
+  const map = page.locator(".sl-map"), nav = tabs(page);
+  expect(await map.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
+  await expect(map.getByText("Green: you have reviewed it.")).toBeInViewport({ ratio: 1 });
+  expect(await page.locator(".sl-list").evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
+  expect(await fits(page)).toEqual([]);
+  await expect(nav).toHaveAttribute("data-more", "right");
+  await page.locator(".sl-list a").last().click();
+  await expect(nav).toHaveAttribute("data-more", "left");
+  await expect(nav.locator("[aria-current]")).toBeInViewport({ ratio: 1 });
+});
+
+test("Start goes on with the first batch that isn't reviewed, and steps back when all are", async ({ page }) => {
+  const base = await review(page);
+  let done: string[] = [];
+  await page.route("**/api/reviews/*/ticks", async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    await route.fulfill({ response: res, json: { ...j, batches: done } });
+  });
+  let keys: string[] = [];
+  await slides(page, (v) => { keys = v.batches.map((b) => b.key); });
+  await page.goto(base);
+  await expect(next(page)).toHaveAccessibleName("Start with Long writes refused");
+  const stands = await next(page).boundingBox();
+  done = [keys[0], keys[2]];
+  await page.reload();
+  await expect(next(page)).toHaveAccessibleName("Continue with Logger level");
+  await next(page).click();
+  await expect(topic(page)).toHaveText("No log level");
+  done = keys;
+  await page.goto(base);
+  await expect(page.getByRole("heading", { name: "All 4 reviewed" })).toBeVisible();
+  await expect(next(page)).toHaveAccessibleName("All 4 reviewed Look again");
+  await expect(next(page)).toHaveClass(/quiet/);
+  expect(await next(page).boundingBox()).toEqual(stands);
+});
+
+test("Next, Back and Play name their keys, and Next says all of where it goes", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1`);
+  await expect(next(page)).toHaveAttribute("title", "Next: the solution, Long writes are refused and counted (→)");
+  await expect(next(page)).toHaveAccessibleName("Next: the solution Long writes are refused and counted");
+  await expect(back(page)).toHaveAttribute("title", "Back (←)");
+  await expect(play(page)).toHaveAttribute("title", "Play the animation (Space)");
+});
+
+for (const name of ["light", "dark"] as const)
+  test(`what is written on the line that runs is easy to read, and the clicked moment stays blue: ${name}`, async ({ page }) => {
+    await slides(page, animated);
+    await page.goto(`${await review(page)}/b/1#solution`);
+    await theme(page, name);
+    await moment(page, 2).click();                                               // the pointer stays on it
+    const blue = await moment(page, 1).evaluate((e) => getComputedStyle(e, "::before").backgroundColor);
+    expect(await moment(page, 2).evaluate((e) => getComputedStyle(e, "::before").backgroundColor)).toBe(blue);
+    const low = await lit(page).evaluate((line) => {
+      const rgb = (c: string) => c.match(/[\d.]+/g)!.map(Number);
+      const light = (c: string) => { const [r, g, b] = rgb(c).map((x) => (x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a: string, b: string) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+      const under = getComputedStyle(line).backgroundColor, out: string[] = [], probe = document.createElement("span");
+      line.append(probe);
+      for (const e of [...line.querySelectorAll<HTMLElement>(".was, .no:not(.gone), .sg")]) { const r = ratio(getComputedStyle(e).color, under); if (r < 4.5) out.push(`${e.className} ${r.toFixed(2)}`); }
+      for (const k of ["kw", "ty", "num", "str", "cm", "fn", "mc", "pp"]) { probe.className = `hl-${k}`; const r = ratio(getComputedStyle(probe).color, under); if (r < 4.5) out.push(`${k} ${r.toFixed(2)}`); }
+      probe.remove();
+      return out;
+    });
+    expect(low).toEqual([]);
+  });
+
+test("code this change reaches opens by itself when something was said in it", async ({ page }) => {
+  await page.route("**/api/reviews/*/comments", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const res = await route.fetch(), j = await res.json();
+    j.push({ id: 9001, review_id: 1, parent_id: null, author: "ana", body: "Is this one checked?", anchor_kind: "line", resolved: false, created_at: "2026-12-28T10:00:00", edited_at: null, ai_meta: null,
+      anchor: { path: "//fixture/service/logger.c", line: 13, side: "new", text: "    if (uart_send(lg->uart, msg, len) != 0) {" } });
+    await route.fulfill({ response: res, json: j });
+  });
+  await page.goto(`${await review(page)}/b/1`);
+  const reached = change(page).getByRole("button", { name: /^Code this change reaches/ });
+  await expect(reached).toHaveAttribute("aria-expanded", "true");
+  await expect(reached).toContainText("1 comment");
+  await expect(change(page)).toContainText("Is this one checked?");
+  await reached.click();
+  await expect(reached).toHaveAttribute("aria-expanded", "false");
+});
+
+test("writing pauses the animation, and the code stays where it is", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await play(page).click();
+  await expect(play(page)).toHaveText("Pause");
+  await page.locator('.gd-line[data-new="18"]').click();
+  await expect(page.locator(".gd-thread .gd-box textarea")).toBeFocused();
+  await expect(play(page)).toHaveText("Play");
+  const top = await code(page).evaluate((e) => e.scrollTop);
+  await page.locator(".sl-bar").nth(3).evaluate((e) => (e as HTMLElement).click());               // as a screen reader presses it: the focus stays in the box
+  await expect(moment(page, 4)).toHaveAttribute("aria-current", "step");
+  await page.waitForTimeout(500);
+  expect(await code(page).evaluate((e) => e.scrollTop)).toBe(top);
+});

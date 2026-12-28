@@ -190,26 +190,44 @@ export function planOf(layout: Layout, acts: Act[]): Plan {
   return plan;
 }
 
-/** How large the letters of a plan come out in a room `aspect` times as wide as it is high; 0 where a word is torn. */
-function legible(plan: Plan, aspect: number): number {
-  const fits = [...plan.spells.values()].flatMap((m) => [...m.values()].flatMap((own) => [...own[0].size.fits.values()]));
-  return fits.some((f) => f.torn) ? 0 : Math.min(1, WIDTH / aspect / plan.height) * Math.min(12, ...fits.filter((f) => f.lines.length).map((f) => f.size));
-}
+const fitsOf = (plan: Plan): Fit[] => [...plan.spells.values()].flatMap((m) => [...m.values()].flatMap((own) => [...own[0].size.fits.values()]));
+/** The size of a plan's smallest letters on its own stage. */
+const smallest = (plan: Plan): number => Math.min(...fitsOf(plan).filter((f) => f.lines.length).map((f) => f.size),
+  ...plan.fixed.flatMap((s) => ("text" in s && s.text ? [s.text.size] : [])), ...plan.counts.map((c) => c.size), 13);
+/** How much larger than on its own stage a plan comes out in a room. */
+const scale = (plan: Plan, width: number, height: number) => Math.min(width / WIDTH, height / plan.height);
 
-/** The plan for a room that is low and wide, `aspect` times as wide as it is high: a board of several rows gets fewer, left to right in
- * the order they are read, where its words come out clearly larger so. */
-export function planWide(layout: Layout, acts: Act[], aspect: number): Plan {
-  const plan = planOf(layout, acts), slots = layout.slots ?? [], rows = new Set(slots.map((s) => s.row ?? 0)).size;
-  if (layout.kind !== "places") return plan;
+/** The plan of a board as it is, and those with fewer rows, left to right in the order the places are read. */
+function plansOf(layout: Layout, acts: Act[]): Plan[] {
+  const slots = layout.slots ?? [], rows = new Set(slots.map((s) => s.row ?? 0)).size, out = [planOf(layout, acts)];
+  if (layout.kind !== "places") return out;
   const read = [...slots].sort((a, b) => (a.row ?? 0) - (b.row ?? 0) || (a.col ?? 0) - (b.col ?? 0));
-  let best = plan, size = legible(plan, aspect) * 1.1;
   for (let n = 1; n < rows; n++) {
     const across = Math.ceil(read.length / n), at = new Map(read.map((s, i) => [s.id, { col: i % across, row: Math.floor(i / across) }]));
-    if (across > 8) continue;
-    const other = planOf({ ...layout, slots: slots.map((s) => ({ ...s, ...at.get(s.id) })) }, acts), now = legible(other, aspect);
-    if (now > size) { best = other; size = now; }
+    if (across <= 8) out.push(planOf({ ...layout, slots: slots.map((s) => ({ ...s, ...at.get(s.id) })) }, acts));
   }
-  return best;
+  return out;
+}
+/** The first of these plans, unless the words of another come out clearly larger, by `size`; one that tears a word is the last to be taken. */
+function clearest(plans: Plan[], size: (plan: Plan) => number): Plan {
+  const of = (plan: Plan) => (fitsOf(plan).some((f) => f.torn) ? 0 : size(plan));
+  return plans.slice(1).reduce((best, p) => (of(p) > of(best) * (best === plans[0] ? 1.1 : 1) ? p : best), plans[0]);
+}
+
+/** The plan for a room that is low and wide, `aspect` times as wide as it is high. */
+export const planWide = (layout: Layout, acts: Act[], aspect: number): Plan =>
+  clearest(plansOf(layout, acts), (p) => Math.min(1, scale(p, WIDTH, WIDTH / aspect)) * Math.min(12, smallest(p)));
+
+/** Letters that are easy to read, in pixels of the screen. */
+export const CLEAR = 11.5;
+/** The height that a picture `width` wide gets, `least` to `most`: the smallest that makes all its words `CLEAR`, with its plan. `size`: how
+ * large the smallest letters then are, which is less than that where even `most` isn't enough. */
+export function roomFor(layout: Layout, acts: Act[], width: number, least: number, most: number): { plan: Plan; height: number; size: number } {
+  const plans = plansOf(layout, acts);
+  for (let height = least; ; height = Math.min(most, height + 2)) {
+    const size = (p: Plan) => scale(p, width, height) * smallest(p), plan = clearest(plans, (p) => Math.min(CLEAR, size(p)));
+    if (size(plan) >= CLEAR || height >= most) return { plan, height, size: size(plan) };
+  }
 }
 
 /** A link that goes round something may leave the stage above or below: moves everything down, or the end of it, for that. */

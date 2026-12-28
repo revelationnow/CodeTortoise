@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Act, Scene } from "../scenes/scene";
+import { type Called, calledAt, type Callers } from "./callers";
 import { placed } from "./map";
 import { FIRST, linesAt, linesOf, press, shownAt, valuesAt } from "./moment";
+import { anyPath, reachAt } from "./reach";
 import type { SceneView, Stack } from "./types";
 
 const now: Act = { things: [], steps: [
@@ -72,5 +74,31 @@ describe("the map", () => {
     expect(joins).toHaveLength(2);
     expect(cells).toHaveLength(4);
     expect(placed(sys("a", "b"), [pass("a", "b"), pass("b", "a"), pass("a", "x")]).rest.map((p) => p.dst)).toEqual(["a", "x"]);
+  });
+});
+
+describe("how a line is reached", () => {
+  const fn = (over: Partial<Called>): Called => ({ name: "send", path: "a.c", side: "after", first: 10, last: 23, entry: false, callers: [], more: 0, others: false, way: [], goes_on: false, ...over });
+  const all = (...functions: Called[]) => ({ functions, included: {} });
+  const bare: SceneView = { ...view, scene: { ...scene, now: { ...now, steps: now.steps.map((s) => ({ ...s, runs: s.runs?.map(({ stack: _, ...r }) => r) })) } } };
+  const reach = (v: SceneView, m: typeof FIRST, known: Callers | null) => { const s = shownAt(v.scene.now, m); return reachAt(v, "now", s.told, s.t, known); };
+  const step = (n: number) => press(now, FIRST, { do: "go", step: n }, false);
+  it("goes by the scene's own path, first and last where nothing runs", () => {
+    expect(reach(view, FIRST, null)).toMatchObject({ when: "first", stack: S1, at: { line: 16 }, found: false });
+    expect(reach(view, step(1), null)).toMatchObject({ when: "now", stack: S1, at: { line: 18 } });
+    expect(reach(view, step(2), null)).toMatchObject({ when: "last", stack: S1, at: { line: 18 } });
+  });
+  it("shows what was found where the scene names none, as found, and claims nothing where several call it", () => {
+    const way = [{ name: "main", path: "m.c", line: 4 }], one = all(fn({ callers: way, way }));
+    expect(reach(bare, step(1), one)).toMatchObject({ found: true, stack: { frames: [...way, { name: "send", path: "a.c", line: null }] } });
+    expect(anyPath(bare, "now", one)).toBe(true);
+    const two = all(fn({ callers: [...way, ...way] }));
+    expect(reach(bare, step(1), two)).toMatchObject({ found: false, stack: null, called: { name: "send" } });
+    expect([anyPath(bare, "now", two), anyPath(bare, "now", null), reach(bare, FIRST, two)]).toEqual([false, false, null]);
+  });
+  it("tells the inner of two functions that hold a line, in its own version", () => {
+    const f = all(fn({}), fn({ name: "inner", first: 15, last: 17 }), fn({ name: "old", side: "before", first: 1, last: 99 }));
+    expect(calledAt(f, { path: "a.c", side: "after", line: 16 })?.name).toBe("inner");
+    expect(calledAt(f, { path: "b.c", side: "after", line: 16 })).toBeNull();
   });
 });

@@ -15,7 +15,7 @@ import type { Slide, TopicView } from "./types";
 const LOOK: Record<string, string> = { "The issue": "issue", "The need": "need", "The solution": "solution" };
 
 /** The left of a slide: the batch's name, and its topics, of which one is open. `read`: whether the reader has had a topic open. */
-export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number) => void }) {
+export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void }) {
   const all = topicsOf(s), { comments } = useWs().data;
   const words = useMemo(() => new Set(all.map((t) => wordsOf(t))), [s]);         // eslint-disable-line react-hooks/exhaustive-deps
   /** What was said on the batch in words that none of its topics has any more stands with the last of them. */
@@ -26,7 +26,7 @@ export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; 
       <h1 title={s.title}><Prose text={s.short} /></h1>
       {all.map((t, i) => (
         <article key={t.name} className={`sl-topic${i === at ? " open" : ""}`}>
-          <button type="button" aria-expanded={i === at} onClick={() => onTopic(i)}>
+          <button type="button" aria-expanded={i === at} onClick={(e) => onTopic(i, e.detail > 0)}>
             <span className={`sl-tag ${LOOK[t.name] ?? "solution"}`}>{t.name}</span><b><Prose text={t.title} /></b>
             <small>{i !== at && !read(i) ? "Unread" : ""}</small>
           </button>
@@ -54,7 +54,7 @@ function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide;
       {first && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
       <div className="sl-acts">
         <button type="button" className="sl-btn" onClick={() => talk.ask("")}>Comment</button>
-        {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("@tortoise ")}>Ask AI</button>}
+        {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("", true)}>Ask AI</button>}
         {last && <Good slide={s} />}
       </div>
       <Under roots={roots} of={talk} />

@@ -17,9 +17,9 @@ const SIGN = { add: ["+", " a", "added"], del: ["−", " d", "removed"], other: 
 const STEP = 400, MANY = 4000;
 const NO_FOLDS: CodeFold[] = [], NONE: Comment[] = [], NO_HEADS = (_upTo: number): ReadonlyMap<number, Head> => EMPTY, EMPTY = new Map<number, Head>();
 
-/** What the slides add to lines of code: both numbers, the colours of the language, and lines that stand out. `lit`: the keys of those;
- * `tip`: what is said under a line, by its key. */
-export interface Look { lit: ReadonlySet<string>; tip: (key: string) => ReactNode }
+/** What the slides add to lines of code: both numbers, the colours of the language, and lines that stand out. `lit`: the keys of those
+ * that run; `marked`: of those that are only pointed out; `tip`: what is said under a line, by its key. */
+export interface Look { lit: ReadonlySet<string>; marked?: ReadonlySet<string>; tip: (key: string) => ReactNode }
 
 /** An effect's number, as it stands at a change and at every place the change reaches. */
 export function Num({ n }: { n: number }) {
@@ -126,7 +126,7 @@ export function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, s
   press.current = (i, from) => own.toggle(rows[i], from);
   const onPress = useCallback((i: number, from: HTMLElement) => press.current(i, from), []);        // a line is drawn again for itself alone
   const line = (i: number, of: Side | null = side, twin = false) => (
-    <Row key={`${keys[i]}${twin ? "twin" : ""}`} row={rows[i]} side={of} cut={cut} at={keys[i]} i={i} twin={twin} look={!!look} lit={!!look?.lit.has(keys[i])} onPress={onPress} />);
+    <Row key={`${keys[i]}${twin ? "twin" : ""}`} row={rows[i]} side={of} cut={cut} at={keys[i]} i={i} twin={twin} look={!!look} lit={!!look?.lit.has(keys[i])} marked={!!look?.marked?.has(keys[i])} onPress={onPress} />);
   let left = upTo, next = -1;                              // the first row that isn't drawn yet, and is in no fold
   for (const run of runs) {
     if (!left && upTo < all) {                             // with every line drawn, a last fold still has its place
@@ -194,8 +194,8 @@ function Tinted({ text }: { text: string }) {
 
 /** `at`: the line's key; `onPress` opens its box, given what had the focus. `twin`: the left half of an unchanged line, whose right half says
  * the same and is the one that is reached. `look`: as the slides show it. */
-const Row = memo(function Row({ row, side, cut, at, i: index, twin, look, lit, onPress }:
-  { row: CodeRow; side: Side | null; cut: number; at: string; i: number; twin: boolean; look: boolean; lit: boolean; onPress: (i: number, from: HTMLElement) => void }) {
+const Row = memo(function Row({ row, side, cut, at, i: index, twin, look, lit, marked, onPress }:
+  { row: CodeRow; side: Side | null; cut: number; at: string; i: number; twin: boolean; look: boolean; lit: boolean; marked: boolean; onPress: (i: number, from: HTMLElement) => void }) {
   const [sign, cls, said] = SIGN[row.mark], gone = row.mark === "other" && row.new === null, both = look && side === null;
   const no = side === "before" ? row.old : side ? row.new : row.new ?? row.old;
   const press = (el: HTMLElement) => onPress(index, (twin ? el.nextElementSibling! : el).querySelector<HTMLElement>("[data-line]")!);
@@ -206,7 +206,7 @@ const Row = memo(function Row({ row, side, cut, at, i: index, twin, look, lit, o
     </span>
   ));
   return (
-    <div className={`gd-line${cls}${lit ? " lit" : ""}`} {...(twin ? { "aria-hidden": true } : { "data-key": at, "data-old": row.old ?? undefined, "data-new": row.new ?? undefined })}
+    <div className={`gd-line${cls}${lit ? " lit" : marked ? " marked" : ""}`} {...(twin ? { "aria-hidden": true } : { "data-key": at, "data-old": row.old ?? undefined, "data-new": row.new ?? undefined })}
          {...(lit && !twin ? { "aria-current": true } : {})} onClick={(e) => { if (!window.getSelection()?.toString()) press(e.currentTarget); }}>
       {both && <span className="was" aria-hidden>{row.old}</span>}
       <span className={`no${both && row.new === null ? " gone" : ""}`} {...(twin ? {} : { role: "button", tabIndex: -1, "data-line": at, "aria-label": `Comment on line ${no ?? row.old ?? row.new}` })}>{no}</span><span className="sg" aria-hidden>{sign}{gone && side === null && "−"}</span>

@@ -1,15 +1,20 @@
-import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useDiffMode } from "../board/useDiffMode";
 import Code from "../guided/Code";
 import Prose from "../guided/Prose";
-import { useTalk, useWanted } from "../guided/talk";
+import { rowKey } from "../guided/anchors";
+import { AskContext, useTalk, useWanted } from "../guided/talk";
 import { count, spell } from "../guided/text";
 import type { CodeRow } from "../guided/types";
+import type { Box } from "../lib/drafts";
 import CallStack from "./CallStack";
+import { calledAt, useCallers } from "./callers";
 import { FileDiff, Guest, type Shelf } from "./FileDiff";
 import { type At, sameLine } from "./moment";
+import type { Reach } from "./reach";
 import { guestsOf, sceneRows } from "./talked";
-import type { LineAt, Reached, Slide, Stack } from "./types";
+import type { LineAt, Reached, Slide } from "./types";
+import { WhoCalls } from "./WhoCalls";
 
 /** Where in the panel a line that is gone to stands, and where the line that is being read is taken to be. */
 const LIT = 0.32, READ = 0.36;
@@ -18,24 +23,26 @@ const FAR = 1500;
 /** Words that only name the code they stand at, which its header does. */
 const ONLY_NAMES = /^\s*`[^`]*`(\s*,\s*`[^`]*`)*\s*$/;
 
-/** What runs at this moment. `stack` null with a line in `lines`: its call path isn't known. */
-export interface Now { lines: At[]; stack: Stack | null; ran: boolean; values: { name: string; was: string; value: string }[] }
+/** What runs at this moment, and how it was reached. `paths`: whether any line of the topic has a known call path. */
+export interface Now { lines: At[]; reach: Reach | null; paths: boolean; ran: boolean; values: { name: string; was: string; value: string }[] }
 
 /** The code of a batch, every file in one scroll. It follows the animation: the line that runs is lit and in sight, with what is said of it and
- * what it changes, and under the code stands how it was reached. `now` null: nothing plays here, and the first line the topic speaks of is lit. */
-export default memo(function Change({ slide: s, lines, runs, before, now, full, onFull }:
-  { slide: Slide; lines: LineAt[]; runs: At[]; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
-  const [mode, setMode] = useDiffMode(), phone = usePhone(), split = mode === "split" && !phone;
+ * what it changes, and under the code stands how it was reached. `now` null: nothing plays here. Until something runs, the first line
+ * the topic speaks of is marked. `title`: the batch and the topic, for the panel alone in the window. */
+export default memo(function Change({ slide: s, lines, runs, before, now, full, onFull, title }:
+  { slide: Slide; title: string; lines: LineAt[]; runs: At[]; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
+  const [mode, setMode] = useDiffMode(), phone = useMedia(PHONE), wide = useMedia(WIDE), split = mode === "split" && !phone && (wide || full);
+  const byMode = useRef(false);                            // Side by side opened Full size, which goes with it
+  if (!full) byMode.current = false;
   const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set()), [names, setNames] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<{ at: At; now: Now | null } | null>(null);          // a call that was clicked, until something else runs
+  const [who, setWho] = useState<{ at: At; now: Now | null } | null>(null);                // a line whose function's callers are told under it, as long
   const box = useRef<HTMLDivElement>(null), shelves = useRef(new Map<string, Shelf>()), pinned = useRef(true);
-  const { load } = useTalk();
+  const { load, functions, placeOf } = useTalk(), callers = useCallers();
 
-  const lit = useMemo(() => {
-    if (picked && picked.now === now) return [picked.at];
-    if (now?.lines.length) return now.lines;
-    return now?.ran ? [] : lines.slice(0, 1);
-  }, [picked, now, lines]);
+  const lit = useMemo(() => now?.lines ?? [], [now]);
+  const marked = useMemo(() => (picked && picked.now === now ? [picked.at] : now?.ran ? [] : lines.slice(0, 1)), [picked, now, lines]);
+  const goes = useMemo(() => (picked && picked.now === now ? [picked.at] : [...lit, ...marked]), [picked, now, lit, marked]);       // what it goes to
   const keep = useMemo(() => [...runs, ...lines], [runs, lines]);
   const guests = useMemo(() => guestsOf(s).map((path) => ({ path, rows: sceneRows(s, path) })), [s]);
   useEffect(() => { if (picked) load(picked.at.path); }, [picked, load]);
@@ -61,22 +68,22 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   }, [readAt]);
 
   const follow = useCallback((smooth: boolean) => {
-    const el = box.current!, line = lit.map((a) => shelves.current.get(a.path)?.keyOf(a)).find((k) => k != null);
+    const el = box.current!, line = goes.map((a) => shelves.current.get(a.path)?.keyOf(a)).find((k) => k != null);
     const to = line && el.querySelector<HTMLElement>(`[data-key="${CSS.escape(line)}"]`);
-    if (!to || !el.clientHeight) return;
+    if (!to || !el.clientHeight || writes(el)) return;
     const y = Math.max(0, to.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight * LIT);
     const far = Math.abs(y - el.scrollTop) > FAR || matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ top: y, behavior: smooth && !far ? "smooth" : "instant" });
-  }, [lit]);
+  }, [goes]);
   const first = useRef(true), followNow = useRef(follow);
   followNow.current = follow;
   useLayoutEffect(() => {                                  // another line runs: to it, wherever the reader is
     pinned.current = true;
-    const hidden = lit.map((a) => a.path).filter((p) => shut.has(p));
+    const hidden = goes.map((a) => a.path).filter((p) => shut.has(p));
     if (hidden.length) setShut(new Set([...shut].filter((p) => !hidden.includes(p))));
     follow(!first.current);
     first.current = false;
-  }, [lit]);                                               // eslint-disable-line react-hooks/exhaustive-deps
+  }, [goes]);                                              // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { followNow.current(false); where(); }, [split, full, where]);
   useEffect(() => {                                        // a file's text came, or the panel got another size: the line stays where it is, until the reader scrolls
     const el = box.current!, seen = new ResizeObserver(() => { if (pinned.current) followNow.current(false); where(); });
@@ -85,25 +92,46 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
     return () => seen.disconnect();
   }, [where]);
   const letGo = () => { pinned.current = false; };
+  const canShow = useCallback((a: At) => s.files.some((f) => f.path === a.path) || shelves.current.get(a.path)?.keyOf(a) != null, [s]);
+  const onPick = useCallback((at: At) => setPicked(now?.lines[0] && sameLine(at, now.lines[0]) ? null : { at, now }), [now]);
+  /** The line that stands out in a file, where it is in sight, else the one that is being read. */
+  const askAt = useCallback((path: string): string | null => {
+    const el = box.current!, { top, bottom } = el.getBoundingClientRect(), key = goes.filter((a) => a.path === path).map((a) => shelves.current.get(path)?.keyOf(a)).find((k) => k != null);
+    const at = key && el.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
+    return at && at.top >= top && at.bottom <= bottom ? key : readAt(path);
+  }, [goes, readAt]);
+  const above = useContext(AskContext);
+  const asks = useCallback((b: Box) => {
+    const at = b.kind === "line" ? lineAt(placeOf(b)) : null;
+    if (!at) return above!(b);
+    const called = calledAt(callers, at), name = called?.name ?? functions(at.path).find((f) => f.side === at.side && f.first <= at.line && at.line <= f.last)?.name;
+    return { about: name ? `${spell(name)}()` : `line ${at.line}`, more: <>{above!(b).more}{name && <Who called={called} canShow={canShow} onPick={onPick} />}</> };
+  }, [above, placeOf, callers, functions, canShow, onPick]);
 
   const tip = useCallback(({ path, row }: { path: string; row: CodeRow }): ReactNode => {
     const on = (a: At) => a.path === path && (a.side === "after" ? row.new : row.old) === a.line;
     const shining = lit.some(on), says = lines.filter((l) => l.says && !ONLY_NAMES.test(l.says) && on(l));
-    if (!shining && !full) return null;
-    const values = shining && now?.lines[0] && on(now.lines[0]) && !(picked && picked.now === now) ? now.values : [];
-    if (!says.length && !values.length) return null;
-    return <span className={shining ? "lit" : undefined}>{says.map((l, i) => <Fragmented key={i} text={l.says} />)}
-      {values.slice(0, 2).map((v) => <b key={v.name}><Prose text={v.name} />: {v.was && `${v.was} to `}{v.value}</b>)}</span>;
-  }, [lit, lines, now, picked, full]);
+    const asked = who && who.now === now && on(who.at) ? <WhoCalls called={calledAt(callers, who.at)} canShow={canShow} onPick={onPick} /> : null;
+    if (!shining && !full && !marked.some(on)) return asked;
+    const values = shining && now?.lines[0] && on(now.lines[0]) ? now.values : [];
+    if (!says.length && !values.length) return asked;
+    return <><span className={shining ? "lit" : undefined}>{says.map((l, i) => <Fragmented key={i} text={l.says} />)}
+      {values.slice(0, 2).map((v) => <b key={v.name}><Prose text={v.name} />: {v.was && `${v.was} to `}{v.value}</b>)}</span>{asked}</>;
+  }, [lit, marked, lines, now, full, who, callers, canShow, onPick]);
 
-  const files = (path: string) => ({ path, lit, keep, split, shut: shut.has(path), tip, name: names[path] ?? "", register,
-    reading: () => readAt(path), onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
-  const canShow = (a: At) => s.files.some((f) => f.path === a.path) || shelves.current.get(a.path)?.keyOf(a) != null;
+  const files = (path: string) => ({ path, lit, marked, keep, split, shut: shut.has(path), tip, name: names[path] ?? "", register,
+    asking: () => askAt(path), onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
+  const side = () => {
+    const on = !split;
+    setMode(on ? "split" : "unified");
+    if (on && !wide && !full) { onFull(true); byMode.current = true; } else if (!on && byMode.current) onFull(false);
+  };
   return (
+    <AskContext.Provider value={asks}>
     <section className="sl-change" aria-label="The change">
       <div className="sl-bar2">
-        <b aria-hidden>The change</b><span>{count(s.files.length, "file")}. Click a line to comment.</span>
-        <button type="button" className="sl-btn sl-sbs" aria-pressed={mode === "split"} onClick={() => setMode(mode === "split" ? "unified" : "split")}>Side by side</button>
+        <b aria-hidden={!full || undefined}>{full ? <Prose text={title} /> : "The change"}</b><span>{count(s.files.length, "file")}. Click a line to comment.</span>
+        <button type="button" className="sl-btn sl-sbs" aria-pressed={split} title={wide ? undefined : "In the whole window"} onClick={side}>Side by side</button>
         <button type="button" className="sl-btn sl-fullb" aria-pressed={full} onClick={() => onFull(!full)}>Full size</button>
       </div>
       <div className="sl-scroll" ref={box} onScroll={where} onWheel={letGo} onPointerDown={letGo} onKeyDown={letGo} tabIndex={0} role="group" aria-label="The code">
@@ -113,34 +141,56 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
           {s.reached.length > 0 && <ReachedCode all={s.reached} />}
         </div>
       </div>
-      {now && <CallStack stack={now.stack} here={now.lines[0] ?? null} before={before} ran={now.ran} canShow={canShow}
-        onPick={(at) => setPicked(now.lines[0] && sameLine(at, now.lines[0]) ? null : { at, now })} />}
+      {now && <CallStack reach={now.reach} line={!now.paths} before={before} canShow={canShow} onPick={onPick} asked={!!who && who.now === now}
+        onWho={() => {
+          const at = now.reach!.at, open = who?.now === now;
+          setWho(open ? null : { at, now });
+          if (!open && !now.lines.length) onPick(at);      // it is told under that line
+        }} />}
     </section>
+    </AskContext.Provider>
   );
 });
 
 const Fragmented = ({ text }: { text: string }) => <span><Prose text={text} /></span>;
 
-const PHONE = "(max-width: 820px)";
-/** Whether there is room for two columns of code. */
-function usePhone(): boolean {
-  const [on, setOn] = useState(() => matchMedia(PHONE).matches);
+/** "Who calls it?" under a question to the AI, which costs no call. */
+function Who(p: React.ComponentProps<typeof WhoCalls>) {
+  const [open, setOpen] = useState(false);
+  return <><button type="button" className="sl-btn sl-whob" aria-expanded={open} title="From the code, without the AI" onClick={() => setOpen(!open)}>Who calls it?</button>{open && <WhoCalls {...p} />}</>;
+}
+/** Whether somebody writes in the code: then it stays where it is. */
+const writes = (el: HTMLElement) => document.activeElement instanceof HTMLTextAreaElement && el.contains(document.activeElement);
+/** The line of a key that `rowKey` made. */
+function lineAt(key: string | null): At | null {
+  const m = key && /^(.*)\|(old|new)\|(\d+)$/.exec(key);
+  return m ? { path: m[1], side: m[2] === "old" ? "before" : "after", line: Number(m[3]) } : null;
+}
+
+/** Where there is no room for two columns of code, and where there is without Full size. */
+const PHONE = "(max-width: 820px)", WIDE = "(min-width: 1400px)";
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => matchMedia(query).matches);
   useEffect(() => {
-    const q = matchMedia(PHONE), change = () => setOn(q.matches);
+    const q = matchMedia(query), change = () => setOn(q.matches);
     q.addEventListener("change", change);
     return () => q.removeEventListener("change", change);
-  }, []);
+  }, [query]);
   return on;
 }
 
 const NO_LIT = { lit: new Set<string>(), tip: () => null };
-/** Code that the change reaches and leaves alone, folded: who gets what it changed, and how. */
+/** Code that the change reaches and leaves alone, folded: who gets what it changed, and how. What was said in there opens it, until the reader
+ * shuts it, and is counted. */
 function ReachedCode({ all }: { all: Reached[] }) {
-  const [open, setOpen] = useState(false), wanted = useWanted((k) => !!k.row && all.some((r) => k.row!.startsWith(`${r.path}|`)));
+  const { lines, drafts, placeOf } = useTalk(), inside = useMemo(() => new Set(all.flatMap((r) => r.rows.map((x) => rowKey(r.path, x)))), [all]);
+  const written = useSyncExternalStore(drafts.subscribe, () => drafts.boxes().filter((b) => drafts.own(b) && inside.has(placeOf(b) ?? "")).length);
+  const said = [...inside].reduce((n, key) => n + (lines.get(key)?.length ?? 0), 0), notes = [said && count(said, "comment"), written && count(written, "draft")].filter(Boolean).join(", ");
+  const [set, setOpen] = useState<boolean | null>(null), open = set ?? !!notes, wanted = useWanted((k) => !!k.row && all.some((r) => k.row!.startsWith(`${r.path}|`)));
   if (wanted && !open) setOpen(true);
   return (
     <section className="sl-reached">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Code this change reaches <small>{count(all.length, "place")}</small></button>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Code this change reaches <small>{count(all.length, "place")}{notes && `, ${notes}`}</small></button>
       {open && all.map((r, i) => {
         const file = r.path && r.label !== r.path, name = `${r.label}${file ? ` in ${r.path}` : ""}`;
         return (

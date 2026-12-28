@@ -18,6 +18,7 @@ describe("the review menu", () => {
     const m = state({ explore: false, drift: 3, notes: { failed: 1, degraded: 0 }, ai: { used: 6, budget: 200 }, strong: true });
     expect(menuItems(m).map((i) => i.id)).toEqual(["changes", "explore", "notes", "ai", "rerun"]);
     expect(menuAttention(m)).toBe("a stage failed");
+    expect(menuItems({ ...m, slides: true }).map((i) => i.id)).toEqual(["changes", "explore", "notes", "ai", "keys", "rerun"]);       // which has keys of its own
   });
 
   it("offers Re-run to the owner of a finished review only, and fresh stories only with a strong model", () => {

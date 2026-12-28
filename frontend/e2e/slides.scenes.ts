@@ -63,3 +63,14 @@ export function longest(): SceneView {
   const way = Array.from({ length: 9 }, (_, i): [string, string, number] => [`service_layer_forward_message_${i}_with_retry`, `service/transport/forwarding_layer_${i}.c`, 1000 + i]);
   return { ...LONG_WRITE, scene: { ...scene, before: act("before"), now: act("now") }, stacks: [{ ...stacks[1], id: "L", frames: frames("uart_send", "driver/uart.c", ...way) }] };
 }
+
+/** As full a board as a scene of the libgit2 trial was: six places in two rows with long names, things in all of them, and a panel. */
+export function densest(): SceneView {
+  const names = ["System folder", "Loaded configuration", "New repository", "ProgramData folder", "Merged view of branches", "App that uses the driver"];
+  const act: Act = {
+    things: names.flatMap((n, i) => [box(`a${i}`, `s${i}`, `init.default ${i}`), box(`b${i}`, `s${i}`, `Level ${i}`)]),
+    steps: ["First.", "Then.", "Last."].map((text) => ({ text, takes: 1, source: "code" as const, runs: [{ line: 16, stack: "S2" }] })),
+  };
+  const slots = names.map((name, i) => ({ id: `s${i}`, name, col: i % 3, row: Math.floor(i / 3) }));
+  return { ...LONG_WRITE, scene: { ...scene, layout: { kind: "places", slots }, before: null, now: act } };
+}

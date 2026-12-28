@@ -34,12 +34,19 @@ describe("the one way through the review", () => {
     stops.slice(1).forEach((at, i) => expect(backOf(three, at)).toEqual(stops[i]));
   });
   it("says what comes, in two lines", () => {
-    const said = (at: Spot, done?: number) => { const { first, second } = nextOf(three, at, done); return [first, second]; };
+    const said = (at: Spot, done = 0) => { const { first, second } = nextOf(three, at, (key) => Number(key.slice(6)) <= done); return [first, second]; };
     expect(said(OVERVIEW)).toEqual(["Start with", "Long writes refused"]);
     expect(said({ batch: 1, topic: 0 })).toEqual(["Next: the solution", "Long writes are refused"]);
     expect(said({ batch: 1, topic: 1 })).toEqual(["Next batch", "Logger level"]);
     expect(said({ batch: 2, topic: 0 })).toEqual(["Next batch", "Not explained"]);
     expect(said({ batch: 3, topic: 0 })).toEqual(["Back to the overview", "0 of 3 reviewed"]);
     expect(said({ batch: 3, topic: 0 }, 2)).toEqual(["Back to the overview", "2 of 3 reviewed"]);
+    expect(said({ batch: 3, topic: 0 }, 3)).toEqual(["Back to the overview", "All 3 reviewed"]);
+  });
+  it("goes on with the first batch that isn't reviewed, and when all are offers another look", () => {
+    const from = (...done: number[]) => nextOf(three, OVERVIEW, (key) => done.includes(Number(key.slice(6))));
+    expect(from(1)).toEqual({ to: { batch: 2, topic: 0 }, first: "Continue with", second: "Logger level" });
+    expect(from(2, 3)).toEqual({ to: { batch: 1, topic: 0 }, first: "Continue with", second: "Long writes refused" });
+    expect(from(1, 2, 3)).toEqual({ to: { batch: 1, topic: 0 }, first: "All 3 reviewed", second: "Look again", quiet: true });
   });
 });

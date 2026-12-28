@@ -4,7 +4,7 @@ import { useViewer } from "../viewer";
 import { useAi } from "../lib/ai";
 import { aiAvailability } from "../lib/aiState";
 import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
-import { insertMention, mentionOptions, mentionQuery, TORTOISE } from "../lib/mention";
+import { insertMention, mentionOptions, mentionQuery, mentionsAi, TORTOISE } from "../lib/mention";
 import Logo from "./Logo";
 import AiText from "./AiText";
 
@@ -79,14 +79,16 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
 }
 
 /** One box for a new comment, whose words are kept as a draft (lib/drafts.ts). Sent, it goes (`onClose`) once the list with the comment
- * is in; Cancel takes it away, and is called Discard once the reader wrote in it (`own`). */
-export function NewComment({ reviewId, box: b, onChange, onClose, own, autoFocus }:
-  { reviewId: number; box: Box; onChange: Reload; onClose: () => void; own: () => boolean; autoFocus?: boolean }) {
+ * is in; Cancel takes it away, and is called Discard once the reader wrote in it (`own`). A
+ * question to the AI is one that mentions it, which the reader needn't write; `about`: what it asks about. */
+export function NewComment({ reviewId, box: b, onChange, onClose, own, autoFocus, about }:
+  { reviewId: number; box: Box; onChange: Reload; onClose: () => void; own: () => boolean; autoFocus?: boolean; about?: string }) {
   const post = useFailure(() => Promise.resolve(onChange()).then(onClose));
   return (
     <div className="comments">
-      <Composer draft={b.key} start={b.start} autoFocus={autoFocus} placeholder="Leave a comment…" onCancel={onClose} own={own}
-                onSubmit={(body) => post.run(() => api.addComment(reviewId, body, b.kind, b.anchor), "The comment could not be posted.")} />
+      <Composer draft={b.key} start={b.start} autoFocus={autoFocus} placeholder={b.asks ? `Ask about ${about ?? "this"}` : "Leave a comment…"} onCancel={onClose} own={own} send={b.asks ? "Ask" : undefined}
+                onSubmit={(body) => post.run(() => api.addComment(reviewId, b.asks && !mentionsAi(body) ? `@${TORTOISE} ${body}` : body, b.kind, b.anchor),
+                                             b.asks ? "The question could not be posted." : "The comment could not be posted.")} />
       <Failure said={post.said} />
     </div>
   );
@@ -161,9 +163,9 @@ function CommentView({ c, onChange }: { c: Comment; onChange: Reload }) {
 }
 
 /** `onSubmit` settles to whether the text went: the draft stays in its box when it did not. */
-function Composer({ onSubmit, placeholder, small, autoFocus, draft, start = "", onCancel, own }:
+function Composer({ onSubmit, placeholder, small, autoFocus, draft, start = "", onCancel, own, send = small ? "Reply" : "Comment" }:
   { onSubmit: (body: string) => Promise<boolean>; placeholder: string; small?: boolean; autoFocus?: boolean; draft?: string; start?: string;
-    onCancel?: () => void; own?: () => boolean }) {
+    onCancel?: () => void; own?: () => boolean; send?: string }) {
   const [body, setBody] = useDraft(draft, start);
   const [busy, setBusy] = useState(false);
   return (
@@ -174,7 +176,7 @@ function Composer({ onSubmit, placeholder, small, autoFocus, draft, start = "", 
       onSubmit(body.trim()).then((sent) => { if (sent) setBody(""); }).finally(() => setBusy(false));
     }}>
       <MentionBox rows={small ? 1 : start ? 4 : 2} value={body} placeholder={placeholder} autoFocus={autoFocus} onChange={setBody} />
-      <button disabled={busy || !body.trim()}>{small ? "Reply" : "Comment"}</button>
+      <button disabled={busy || !body.trim()}>{send}</button>
       {onCancel && <button type="button" className="link small" disabled={busy} onClick={onCancel}>{own?.() ? "Discard" : "Cancel"}</button>}
     </form>
   );

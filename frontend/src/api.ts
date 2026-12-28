@@ -140,6 +140,7 @@ export type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board
 import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board/types";
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
 import type { FnAt, ReadView } from "./guided/types";
+import type { Callers } from "./slides/callers";
 import type { SlidesView } from "./slides/types";
 import type { ReadTicks } from "./reading/plan";
 import type { FileLines, Headline, Mark, Reading } from "./reading/types";
@@ -217,6 +218,8 @@ export const api = {
   guided: (id: number, have: string | null = null) => tagged<ReadView>(`/api/reviews/${id}/guided`, have),
   /** The same as slides: what a review opens on. */
   slides: (id: number, have: string | null = null) => tagged<SlidesView>(`/api/reviews/${id}/slides`, have),
+  /** Who calls the functions they show; seconds when nobody asked since the explanation was made. */
+  callers: (id: number) => call<Callers>("GET", `/api/reviews/${id}/callers`),
   /** Make it again (the owner): refused while the review runs, while one is being made, and where the review's own run failed. */
   makeGuided: (id: number) => call<GuidedState>("POST", `/api/reviews/${id}/guided`),
   designContext: (id: number) => call<DesignContextView>("GET", `/api/reviews/${id}/design-context`),

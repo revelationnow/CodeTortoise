@@ -161,8 +161,8 @@ export function useBoxes(places: readonly string[]): { holder: number; boxes: Bo
     setHolder(mine.current);
     return drafts.hold(places, mine.current).release;
   }, [drafts, places]);
-  const keys = useSyncExternalStore(drafts.subscribe, () => drafts.boxesIn(holder, placeOf).map((b) => b.key).join("\n"));
-  return { holder, boxes: useMemo(() => drafts.boxes().filter((b) => keys.split("\n").includes(b.key)), [drafts, keys]) };
+  const keys = useSyncExternalStore(drafts.subscribe, () => drafts.boxesIn(holder, placeOf).map((b) => `${b.asks ? "?" : "."}${b.key}`).join("\n"));
+  return { holder, boxes: useMemo(() => drafts.boxes().filter((b) => keys.split("\n").some((k) => k.slice(1) === b.key)), [drafts, keys]) };
 }
 
 /** The drafts no part of the page has a place for. */
@@ -190,6 +190,9 @@ export function Threads({ roots, boxes, after, above }:
   );
 }
 
+/** What a page says of a question to the AI: `about`: what it is about; `more`: what stands under its box. */
+export const AskContext = createContext<((b: Box) => { about: string; more: ReactNode }) | null>(null);
+
 /** A box for a new comment. Sent or given up, it gives the focus back to what had it, unless the reader has gone on. */
 function DraftBox({ box: b }: { box: Box }) {
   const { data } = useWs(), { drafts } = useTalk(), el = useRef<HTMLDivElement>(null);
@@ -201,12 +204,13 @@ function DraftBox({ box: b }: { box: Box }) {
     drafts.drop(b.key);
     if (mine) (from?.isConnected && from.checkVisibility() && from !== document.body ? from : line)?.focus({ preventScroll: true });
   };
-  const on = useLineName(b.anchor), asks = !!(b.anchor.question || (b.kind === "batch" && b.anchor.text));
+  const on = useLineName(b.anchor), under = useContext(AskContext)?.(b), asks = !!(b.anchor.question || (b.kind === "batch" && b.anchor.text));
   useEffect(() => { if (drafts.from(b.key)) el.current!.scrollIntoView({ block: "nearest" }); }, [drafts, b.key]);        // nothing moves when it is all in sight
   return (
     <div ref={el} className="gd-box" data-box={b.key} data-question={b.anchor.question ? "" : undefined}>
-      <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={!!drafts.from(b.key)} />
-      {asks && (
+      <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={!!drafts.from(b.key)} about={under?.about} />
+      {b.asks && under?.more}
+      {asks && !b.asks && (
         <p className="muted small">Posted as a comment on {b.kind === "line" ? on ?? "its line" : "this batch"}. The author sees it when they open this review.</p>)}
     </div>
   );
@@ -233,13 +237,13 @@ function OnLine({ root }: { root: Comment }) {
 }
 
 /** Asking the author about these words of a batch: `ask` opens a comment box that begins with `start` under the button that was pressed,
- * where `Under` stands, and nothing scrolls. The comment goes on the line `at`, else on the batch. */
+ * where `Under` stands, and nothing scrolls. The comment goes on the line `at`, else on the batch. `ai`: it is a question to the AI. */
 export function useAsk(ch: Pick<ChapterView, "key" | "title">, text: string, at: { path: string; row: CodeRow } | null = null) {
   const { of: { files }, drafts } = useTalk(), { holder, boxes } = useBoxes(useMemo(() => [`${ch.key}|${cut(text)}`], [ch.key, text]));
-  const ask = (start: string) => {
+  const ask = (start: string, ai = false) => {
     const from = document.activeElement as HTMLElement | null;
-    const box = at ? drafts.open("line", { ...rowAnchor(at.path, at.row, files), question: cut(text), batch: ch.key }, start, holder, from)
-      : drafts.open("batch", batchAnchor(ch, text), start, holder, from);
+    const box = at ? drafts.open("line", { ...rowAnchor(at.path, at.row, files), question: cut(text), batch: ch.key }, start, holder, from, ai)
+      : drafts.open("batch", batchAnchor(ch, text), start, holder, from, ai);
     const open = [...document.querySelectorAll<HTMLElement>(`[data-asks="${holder}"] .gd-box`)].find((el) => el.dataset.box === box.key);
     open?.querySelector("textarea")?.focus({ preventScroll: true });       // one that was open; a thread above it has a box of its own
   };
@@ -256,11 +260,11 @@ export function useLineBox(path: string, holder: number) {
   const { of: { files }, drafts, placeOf } = useTalk();
   const plain = (key: string) => drafts.boxes().find((b) => b.kind === "line" && !b.anchor.question && placeOf(b) === key);
   return {
-    /** `start`: what the box begins with. */
-    toggle: (row: CodeRow, from: HTMLElement | null, force = false, start = "") => {
+    /** `ai`: a question to the AI. */
+    toggle: (row: CodeRow, from: HTMLElement | null, force = false, ai?: boolean) => {
       const was = plain(rowKey(path, row));
       if (was && !force && !drafts.own(was)) { drafts.drop(was.key); return; }
-      drafts.open("line", was?.anchor ?? rowAnchor(path, row, files), start, holder, from);
+      drafts.open("line", was?.anchor ?? rowAnchor(path, row, files), "", holder, from, ai);
     },
     shut: (key: string) => { for (const b of drafts.boxes()) if (placeOf(b) === key && !drafts.text(b.key)?.trim()) drafts.drop(b.key); },
   };

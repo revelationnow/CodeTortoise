@@ -5,8 +5,9 @@ import type { AnchorKind } from "../api";
 
 export type Shelf = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Anchor = Record<string, unknown>;
-/** An open box for a new comment. `start`: what it began with, which is nobody's own words. */
-export interface Box { key: string; kind: AnchorKind; anchor: Anchor; start: string }
+/** An open box for a new comment. `start`: what it began with, which is nobody's own words; `asks`: it is a question to the
+ * AI. */
+export interface Box { key: string; kind: AnchorKind; anchor: Anchor; start: string; asks?: boolean }
 /** `wrote`: the reader did write in it, so it stays although they cleared it. */
 interface Open extends Box { holder?: number; from?: HTMLElement | null; wrote?: boolean }
 
@@ -33,7 +34,7 @@ export class Drafts {
       for (const b of Array.isArray(v.boxes) ? v.boxes : [])
         if (isObj(b) && KINDS.includes(b.kind) && isObj(b.anchor)) {
           const kind = b.kind as AnchorKind, key = keyOf(kind, b.anchor);
-          if (this.texts.has(key)) this.open_.push({ key, kind, anchor: b.anchor, start: "", wrote: true });
+          if (this.texts.has(key)) this.open_.push({ key, kind, anchor: b.anchor, start: "", wrote: true, ...(b.asks === true ? { asks: true } : {}) });
         }
     } catch { /* no storage, or not ours: nothing is remembered */ }
   }
@@ -44,7 +45,7 @@ export class Drafts {
 
   private changed() {
     try {
-      const boxes = this.open_.filter((b) => this.own(b)).map(({ kind, anchor }) => ({ kind, anchor }));
+      const boxes = this.open_.filter((b) => this.own(b)).map(({ kind, anchor, asks }) => ({ kind, anchor, ...(asks ? { asks } : {}) }));
       const texts = Object.fromEntries([...this.texts].filter(([k]) => !k.startsWith("new:") || this.open_.some((b) => b.key === k && this.own(b))));
       if (Object.keys(texts).length) this.shelf?.setItem(this.name, JSON.stringify({ boxes, texts }));
       else this.shelf?.removeItem(this.name);
@@ -60,10 +61,10 @@ export class Drafts {
   }
 
   /** Opens a box, or finds the one there is, whose words stay. `holder`: the place on the page it is opened in; `from`: what
-   * had the focus, which gets it back. */
-  open(kind: AnchorKind, anchor: Anchor, start: string, holder?: number, from?: HTMLElement | null): Box {
+   * had the focus, which gets it back; `asks`: whether it is a question to the AI; left out: what it was. */
+  open(kind: AnchorKind, anchor: Anchor, start: string, holder?: number, from?: HTMLElement | null, asks?: boolean): Box {
     const key = keyOf(kind, anchor), was = this.open_.find((b) => b.key === key);
-    const box = { ...(was && this.own(was) ? was : { key, kind, anchor, start }), holder, from };
+    const mine = was && this.own(was), box = { ...(mine ? was : { key, kind, anchor, start }), holder, from, asks: asks ?? (mine ? was.asks : undefined) };
     if (!was || !this.own(was)) { if (start) this.texts.set(key, start); else this.texts.delete(key); }
     this.open_ = was ? this.open_.map((b) => (b === was ? box : b)) : [...this.open_, box];
     this.changed();

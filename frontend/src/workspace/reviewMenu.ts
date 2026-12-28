@@ -12,6 +12,7 @@ export interface MenuState {
   ready: boolean;
   strong: boolean;                                // a strong model is configured
   explore: boolean;                               // Explore's menu; false: the guided read's, which has nothing of Explore's
+  slides?: boolean;                               // the slides', whose keys the switch is for too
 }
 
 /** The items, each only when it applies, in the spec's order. */
@@ -26,6 +27,7 @@ export function menuItems(m: MenuState): MenuItem[] {
     out.push({ id: "keys", label: "Single-key shortcuts", checked: m.keys });
     out.push({ id: "context", label: "Design context…" });       // the owner edits it, anyone else reads it (spec 2026-11-02 §8)
   }
+  if (m.slides) out.push({ id: "keys", label: "Single-key shortcuts", checked: m.keys });
   if (m.owner && m.ready) out.push({ id: "rerun", label: "Re-run" });
   if (m.explore && m.owner && m.ready && m.strong) out.push({ id: "fresh", label: "Re-run stories, fresh" });
   return out;

@@ -17,10 +17,11 @@ export interface Shelf {
   keyOf: (at: At) => string | null;
 }
 export interface FileProps {
-  path: string; lit: At[]; keep: At[]; split: boolean; shut: boolean; onShut: () => void;
+  path: string; lit: At[]; marked: At[]; keep: At[]; split: boolean; shut: boolean; onShut: () => void;
   tip: (at: { path: string; row: CodeRow }) => ReactNode;
-  /** The function at the reading line; `reading`: the key of that line. */
-  name: string; reading: () => string | null;
+  /** The function at the reading line; `asking`: the key of the line that a question is about: the one that
+   * is lit, if it is in sight, else that one. */
+  name: string; asking: () => string | null;
   register: (path: string, shelf: Shelf | null) => void;
 }
 
@@ -68,7 +69,7 @@ export function Guest({ rows: parts, ...p }: { rows: CodeRow[][] } & FileProps) 
   );
 }
 
-function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, keep, split, shut, onShut, tip, name, reading, register }:
+function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, marked, keep, split, shut, onShut, tip, name, asking, register }:
   FileProps & { rows: CodeRow[]; whole: boolean; hunks?: number[]; several: boolean; note: ReactNode; hover: string }) {
   const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), ask = useLineBox(path, of.holder), ai = useAi()?.view?.llm;
   const [shown, setShown] = useState<Range[]>([]);
@@ -76,7 +77,7 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
   const find = useCallback((a: At) => (a.path === path ? rows.findIndex((r) => has(r, a)) : -1), [path, rows]);
   // what the animation goes through is open from the start: nothing moves while it plays
   const held = useMemo(() => new Set([...of.said, ...keep.map(find).filter((i) => i >= 0)]), [of.said, keep, find]);
-  const now = useMemo(() => lit.map(find).filter((i) => i >= 0), [lit, find]);
+  const now = useMemo(() => [...lit, ...marked].map(find).filter((i) => i >= 0), [lit, marked, find]);
   const runs = useMemo(() => {
     if (whole) return stretches(rows, shown, new Set([...held, ...now]));
     let from = 0;
@@ -89,7 +90,10 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
     register(path, { nameAt: (key) => (at.has(key) ? nameAt(at.get(key)!) : ""), keyOf: (a) => { const i = find(a); return i < 0 ? null : keys[i]; } });
     return () => register(path, null);
   }, [register, path, at, nameAt, find, keys]);
-  const look: Look = useMemo(() => ({ lit: new Set(now.map((i) => keys[i])), tip: (key) => tip({ path, row: rows[at.get(key)!] }) }), [now, keys, tip, path, rows, at]);
+  const look: Look = useMemo(() => {
+    const of = (all: At[]) => new Set(all.map(find).filter((i) => i >= 0).map((i) => keys[i]));
+    return { lit: of(lit), marked: of(marked), tip: (key) => tip({ path, row: rows[at.get(key)!] }) };
+  }, [lit, marked, find, keys, tip, path, rows, at]);
   return (
     <>
       <header className="sl-head">
@@ -98,9 +102,8 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
         <span className="sl-counts">{note}</span>
         {shown.length > 0 && <button type="button" className="link" onClick={() => setShown([])}>Collapse lines</button>}
         <span className="sl-fn" title={name || undefined}>{name && <>in <b>{spell(name)}()</b></>}</span>
-        {ai && !shut && <button type="button" className="link sl-ask" title="Ask about the line you are reading" onClick={(e) => {
-          const i = at.get(reading() ?? "") ?? now[0] ?? 0;
-          ask.toggle(rows[i], e.currentTarget, true, "@tortoise ");
+        {ai && !shut && <button type="button" className="link sl-ask" title={now.length ? "Ask about the line that stands out" : "Ask about the line you are reading"} onClick={(e) => {
+          ask.toggle(rows[at.get(asking() ?? "") ?? now[0] ?? 0], e.currentTarget, true, true);
         }}>Ask AI</button>}
       </header>
       {!shut && (

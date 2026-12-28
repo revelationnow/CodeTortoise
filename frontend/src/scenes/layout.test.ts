@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import limits from "./limits.json";
-import { place, planOf, planWide, type Shape, WIDTH } from "./layout";
+import { CLEAR, place, planOf, planWide, roomFor, type Shape, WIDTH } from "./layout";
 import type { Sample } from "./samples";
 import { type Act, at, length, type Layout, type Move, type Scene, type Step, type Thing, upTo } from "./scene";
 
@@ -246,4 +246,15 @@ test("in a low, wide room a board of places gets fewer rows, in the order they a
     const acts = [s.before, s.now].filter((a): a is Act => !!a);
     expect(planWide(s.layout, acts, 2).height).toBeLessThanOrEqual(planOf(s.layout, acts).height);
   }
+});
+
+test("a picture is as high as its words need, and no higher; one that needs more than there is says how small they get", () => {
+  for (const [name, s] of samples) {
+    const acts = [s.before, s.now].filter((a): a is Act => !!a), room = roomFor(s.layout, acts, 460, 226, 290);
+    expect(room.size, name).toBeGreaterThanOrEqual(CLEAR);
+    if (room.height > 226) expect(roomFor(s.layout, acts, 460, 226, room.height - 2).size, name).toBeLessThan(CLEAR);
+  }
+  const [, layout, act] = LIMITS.find(([n]) => n === "forty places")!, full = roomFor(layout, [act], 460, 226, 290);
+  expect(full.height).toBe(290);
+  expect(full.size).toBeLessThan(CLEAR);
 });

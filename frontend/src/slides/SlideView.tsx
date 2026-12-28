@@ -1,9 +1,11 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Side } from "../scenes/Picture";
 import Change, { type Now } from "./Change";
+import { useCallers } from "./callers";
 import { linesAt, linesOf, valuesAt } from "./moment";
 import { topicsOf } from "./order";
 import Player from "./Player";
+import { anyPath, reachAt } from "./reach";
 import Topics from "./Topics";
 import type { LineAt, Slide } from "./types";
 import { usePlay } from "./usePlay";
@@ -14,17 +16,18 @@ type Part = "left" | "film" | "code";
 /** One batch at one of its topics: what is told, the picture of it, and the code, all on one screen. `keys`: gets the keys that are the slide's
  * own while it stands. On a phone it shows one `part` at a time. */
 export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
-  { slide: Slide; topic: number; read: (topic: number) => boolean; onTopic: (topic: number) => void; nav: ReactNode;
+  { slide: Slide; topic: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void; nav: ReactNode;
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
   const all = topicsOf(s), t = all[topic] ?? null, lines = t?.lines ?? NO_LINES;
   const side: Side = t && t !== s.solution ? "before" : "now", view = s.scene?.scene[side] ? s.scene : null, act = view?.scene[side] ?? null;
-  const play = usePlay(act, `${s.key} ${side}`), { shown, toggle, send } = play;
+  const play = usePlay(act, `${s.key} ${side}`), { shown, toggle, send } = play, callers = useCallers();
   const [full, setFull] = useState(false), [part, setPart] = useState<Part>("left"), [of, setOf] = useState(topic);
   if (of !== topic) { setOf(topic); setFull(false); setPart("left"); }                  // another topic opens as every slide does
 
   const runs = useMemo(() => (view ? linesOf(view, side) : []), [view, side]);
-  const next: Now | null = view && act && shown ? {
-    ...linesAt(view, side, shown.told, shown.t),
+  const paths = useMemo(() => !!view && anyPath(view, side, callers), [view, side, callers]), run = view && act && shown && linesAt(view, side, shown.told, shown.t);
+  const next: Now | null = view && act && shown && run ? {
+    lines: run.lines, ran: run.ran, reach: reachAt(view, side, shown.told, shown.t, callers), paths,
     values: valuesAt(act, shown.step, shown.told, shown.t).filter((v) => v.was !== null).map((v) => ({ name: v.name, was: v.was!, value: v.value })) } : null;
   const same = useRef<{ key: string; now: Now | null }>({ key: "", now: null }), key = JSON.stringify([s.key, side, shown?.step, next]);
   if (same.current.key !== key) same.current = { key, now: next };                     // the code is drawn again when something else runs, not at every frame
@@ -40,14 +43,16 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
   });
   const parts: [Part, string][] = [["left", "Explanation"], ...(act ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]];
   return (
-    <div className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}`}>
+    <div tabIndex={-1} onFocusCapture={(e) => { if (e.target instanceof HTMLTextAreaElement && play.playing) send({ do: "pause" }); }}
+      className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}`}>
       <div className="sl-parts" role="group" aria-label="What the slide shows">
         {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}</button>)}
       </div>
       <Topics slide={s} at={topic} read={read} onTopic={onTopic} />
       <div className="sl-right">
         <Player view={view} side={side} play={play} nav={nav} none={s.scene ? "The animation is with the solution" : "No animation"} />
-        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull} />
+        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull}
+          title={t ? `${s.short}. ${t.name}: ${t.title}` : s.short} />
       </div>
     </div>
   );

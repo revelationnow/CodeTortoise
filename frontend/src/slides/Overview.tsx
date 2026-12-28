@@ -6,7 +6,7 @@ import Prose from "../guided/Prose";
 import { spell } from "../guided/text";
 import { useWs } from "../workspace/context";
 import { COLS, placed } from "./map";
-import { topicsOf } from "./order";
+import { allReviewed, topicsOf } from "./order";
 import type { SlidesView } from "./types";
 
 const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -20,14 +20,14 @@ export default function Overview({ view: v, done, to, nav, lost }:
   { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: number | null }) {
   const { detail } = useWs().data, [map, setMap] = useState(false), n = v.batches.length, reviewed = v.batches.filter((b) => done(b.key)).length;
   return (
-    <div className={`sl-overview${map ? " with-map" : ""}`}>
+    <div tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
       <div className="sl-about">
         <h1 tabIndex={-1}><AiName><Prose text={v.headline} /></AiName></h1>
         <p className="muted">{lost !== null ? <span role="status">There is no batch {lost} here. </span> : null}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.</p>
       </div>
       {v.systems.length > 0 && <Map view={v} done={done} to={to} />}
       <section className="sl-list" aria-labelledby="sl-list">
-        <h2 id="sl-list">{reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
+        <h2 id="sl-list">{reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
         <ol>
           {v.batches.map((b) => {
             const ok = done(b.key), first = topicsOf(b)[0];
@@ -52,7 +52,7 @@ function Map({ view: v, done, to }: { view: SlidesView; done: (key: string) => b
   const { cells, joins, rest } = useMemo(() => placed(v.systems, v.passes), [v]);
   const cell = (i: number): CSSProperties => ({ gridColumn: (i % COLS) * 2 + 1, gridRow: Math.floor(i / COLS) * 2 + 1 });
   return (
-    <section className="sl-map" aria-label="Where the batches land">
+    <section className={`sl-map${v.systems.length > 4 ? " many" : ""}`} aria-label="Where the batches land">
       <div className="sl-grid" style={{ gridTemplateRows: Array.from({ length: Math.ceil(cells.length / COLS) }, () => "auto").join(" minmax(12px, auto) ") }}>
         {cells.map((c, i) => (
           <div key={c.name} className="sl-sys" style={cell(i)}>

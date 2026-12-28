@@ -2,6 +2,9 @@
 
 export const TORTOISE = "tortoise";
 
+/** Whether a comment is one that the AI answers, as the server tells it (llm/tortoise.py). */
+export const mentionsAi = (body: string) => /(?<![\w@.])@tortoise\b/i.test(body);
+
 export interface MentionOption { name: string; detail: string; disabled: boolean; ai: boolean }
 
 /** The @word ending at the caret (start: the @'s index), or null when the caret isn't in one. */

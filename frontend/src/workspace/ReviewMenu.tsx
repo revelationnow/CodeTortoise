@@ -26,7 +26,7 @@ const said = (message: string) => (message.trim() ? `: ${message}` : "");
  * refuses is told in a panel of its own, whose message is an alert and which takes focus only from ⋯ or the page (the answer
  * may come when the reader is writing a comment). On the guided read (`explore` false) it holds only what is about the review, and its changes.
  * Escape gives focus back to ⋯ only while the panel holds it. */
-export default function ReviewMenu({ under, explore = true }: { under: () => number; explore?: boolean }) {
+export default function ReviewMenu({ under, explore = true, slides }: { under: () => number; explore?: boolean; slides?: boolean }) {
   const ws = useWs(), navigate = useNavigate(), d = ws.data, me = useViewer(), ai = useAi();
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<"drift" | "notes" | "help" | "rerun" | "context" | null>(null);
@@ -42,7 +42,7 @@ export default function ReviewMenu({ under, explore = true }: { under: () => num
     drift: drift.length, notes: { failed: notes.filter((s) => s.status === "failed").length,
                                   degraded: notes.filter((s) => s.status === "degraded").length },
     ai: v?.llm ? { used: v.used, budget: v.budget } : null, reading: !!d.reading, keys: keysOn,
-    owner: !!me?.is_owner, ready: d.ready, strong: !!v?.strong, explore };
+    owner: !!me?.is_owner, ready: d.ready, strong: !!v?.strong, explore, slides };
   const items = menuItems(state), why = menuAttention(state);
   const fits = { top, maxHeight: `calc(100dvh - ${top + 16}px)` };   // the menu or a panel scrolls inside itself rather than run past 16px above the window's bottom; dvh is the window a phone's browser bars leave
   useEffect(() => {                           // an open panel takes focus, follows the header when the window resizes, and closes on Escape or a press outside
