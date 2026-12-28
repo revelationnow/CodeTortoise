@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Mark, type Names, type Overview,
   type Reading, type ReviewDetail, type StoryDetail, type StorySet } from "../api";
-import { oldPage } from "../guided/old";
 import { homeOf } from "../guided/state";
 import { useAiState } from "../lib/ai";
 import { pollLoop } from "../lib/poll";
@@ -50,8 +49,7 @@ export function useReview(id: number) {
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);
   const loadNames = useCallback(() => api.names(id).then(setNames).catch(() => { /* names fall back to "a function" */ }), [id]);
-  /** The reading, and its marks. The guided read has checks of its own, which the reading knows nothing of: its page needs all marks, also
-   * when it is come back to. */
+  /** The reading, and its marks. The explanation has checks of its own, which the reading knows nothing of: where there is one, all marks. */
   const loadReading = useCallback(() => Promise.all([api.reading(id), guided.current ? api.marks(id) : null])
     .then(([r, all]) => { setReading(r); setMarks(all ?? r.marks); }, (e) => setReading(missing(null)(e))), [id]);
   const loadMarks = useCallback(() => api.marks(id).then(setMarks, (e) => setMarks(missing({})(e))), [id]);
@@ -72,8 +70,7 @@ export function useReview(id: number) {
   const loadChanges = useCallback(() => Promise.all([
     api.files(id).then((now) => setFiles((was) => (JSON.stringify(was) === JSON.stringify(now) ? was : now))),   // the same list draws nothing anew
     loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
-    guided.current && oldPage() && loadMarks(),
-  ]).catch(fail), [id, loadComments, loadTicks, loadMarks, fail]);
+  ]).catch(fail), [id, loadComments, loadTicks, fail]);
   const loadResults = useCallback(() => (setReload((k) => k + 1), apart || setFiles(undefined), Promise.all([
     loadReading(), loadStories(), apart || api.files(id).then(setFiles),
     loadTicks().catch(() => { /* no reading plan until the ticks load */ }),

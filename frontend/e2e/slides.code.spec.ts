@@ -6,7 +6,7 @@ import { change, code, file, fits, forget, next, review, SIZES, slides } from ".
 /** The code of a slide as a diff that is talked about (spec 2026-12-27-issue-then-solution §3), where a file is long, shared by batches, or can't be had. */
 
 test.use({ baseURL: GUIDED, viewport: SIZES[0] });
-test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: "ignoreErrors" }); });
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: "ignoreErrors" }); await forget(page); });           // what the tests share is as it was
 const UART = "driver/uart.c", at = (page: Page, no: number) => file(page, UART).locator(`[data-line="${UART}|new|${no}"]`);
 
 test("a line's box is opened and shut with the keyboard, and the lines are gone through with the arrows", async ({ page }) => {
@@ -25,7 +25,6 @@ test("a line's box is opened and shut with the keyboard, and the lines are gone 
 
 test("everything on a slide and on the overview is reached with the keyboard, and shows that it is", async ({ page }) => {
   const base = await review(page);
-  await forget(page);
   for (const address of ["", "#comments", "/b/1#solution"]) {
     await page.goto("about:blank");
     await page.goto(base + address);
@@ -95,7 +94,6 @@ test("what another batch removed stands in a batch's code as not of this batch, 
     v.batches[3].files.push({ path: UART, hunks: [{ ...first, rows: theirs }], also: [1] });
   });
   const base = await review(page);
-  await forget(page);
   await page.goto(`${base}/b/1#solution`);
   const uart = file(page, UART), gone = uart.locator(`.gd-line[data-key="${UART}|old|14"]`);
   await expect(gone).toHaveClass(/ o/);
@@ -115,8 +113,6 @@ test("what another batch removed stands in a batch's code as not of this batch, 
   await expect(pair.locator(":scope > :last-child")).toHaveClass(/ a/);
   await expect(gone.locator(".sg")).toHaveText("~");                               // on the left, where all is as it was before
   await expect(uart.locator(".thread")).toContainText("Why did this go?");
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-  await forget(page);
 });
 
 test("more of a file of many thousand changed lines goes on at its next line", async ({ page }) => {

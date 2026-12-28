@@ -923,6 +923,7 @@ test("the keys can be switched off, and one that is held counts once", async ({ 
   await slides(page, animated);
   await page.goto(await review(page));
   await expect(next(page)).toBeVisible();
+  await page.waitForLoadState("networkidle");                                      // the first press of one that is held is the one that counts
   await page.keyboard.down("ArrowRight");
   for (let i = 0; i < 4; i++) await page.keyboard.down("ArrowRight");
   await page.keyboard.up("ArrowRight");

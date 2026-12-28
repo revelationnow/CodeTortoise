@@ -7,28 +7,26 @@ each file. It shows no analysis.
 With an AI, CodeTortoise also analyses the change, and the AI writes about what it finds. The rest of this introduction
 describes such a review; comments and the Swarm actions work without an AI too.
 
-A review with an AI opens on its **guided read**. It begins with what the change does as a whole, the **batches** its
-changes fall into, each serving one purpose, and the parts of the code they land in. A chapter for each batch follows:
+A review with an AI opens on its **guided read**: one screen at a time, and **Next** goes through all of it. The overview
+says what the change does as a whole, and shows the parts of the code it lands in and its **batches**, each serving one
+purpose. For each batch follow two topics:
 
-- **Why this change exists**, each reason with the words or code it rests on, or that no reason is given.
-- **Before** and **Now**: what the code did, and what it does now.
-- **Follow the change to the code it reaches**: the changed code beside the code that meets it, joined by lines or equal
-  numbers, each place with a verdict (copes, ignores it, side effect, unclear).
-- **Also affected**, **To settle** (questions for a person), **Worth checking** and **Not known**, as far as there are any.
-- **All changes in this batch**, folded: their diff, **Stacked** or **Side by side**, with the unchanged lines between to open.
+- **The issue** (or **The need**, where something was only missing): what was wrong, in whose words, and whom it hurt.
+- **The solution**: what the code does now, and what that means for the code that uses it.
 
-**Looks right** settles the checks behind a place or a question for every reviewer, and Explore shows it too. Click any
-line of code to comment on it; **Ask the author** and **Raise a problem** start a comment with the question in it, right
-under the button, and say which line it goes on. A
-comment notifies nobody: everyone who opens the review can read it there, and nothing is sent to anyone or to Swarm.
-Only `@tortoise` in it calls the AI, which answers below it. **Mark as read** at the end of a chapter is your own
-tick, and goes on to the next batch you haven't read. The page ends with what is **Still open**, a list to work through:
-how many things, in which batch each is, and comments awaiting an answer. There the owner has **Post summary link**, which shows the text first (the headline, what is still open
-and a link) and posts it to the changelist's Swarm review.
+Beside them stand the batch's **animation**, if it has one, its code as a diff, **Stacked** or **Side by side**, with the
+code it reaches below, and the **call stack**: how the line you look at is reached. **Who calls it?** lists the callers.
+
+Click any line of code to comment on it, or press **Comment** under a topic; **Ask AI** there, on a line or on a function
+posts your question as a comment that `@tortoise` answers below it. A comment notifies nobody: everyone who opens the
+review can read it there, and nothing is sent to anyone or to Swarm. **Comments** on the overview lists all of them, also
+those whose place is gone. **Looks good** marks a batch as reviewed by you, and everybody sees by whom. On the overview
+the owner has **Post review to Swarm**, which shows the text first (the headline, the batches they reviewed, their open
+comments and a link) and posts it to the changelist's Swarm review. What the analysis wants checked is in Explore.
 
 The explanation is written after the analysis. Until it is there, the same address shows the Changes page, and says when
-the explanation is ready; the page never swaps while you read. **Changes** (on a phone, in the `⋯` menu) and **Explore
-all code** in the page's header lead to the Changes page and to everything the analysis found. See
+the explanation is ready; the page never swaps while you read. **Changes** and **Explore all code** in the `⋯` menu lead
+to the Changes page and to everything the analysis found. See
 [Guided read](#guided-read) for what it sends and costs, and how to turn it off. With it off, reviews open on Explore,
 as do those whose last run promised no explanation: one from before there were guided reads, or one by the
 `codetortoise review` command. So does a review whose explanation was stored in a form that this version can't show. To
@@ -615,11 +613,12 @@ nothing more is sent for it, and from their next run reviews open on Explore. Wh
 explanation, the page says so and the owner can **Try again**. Without a model there is none, and a review opens on its
 Changes page, or on Explore with `analysis.without_ai: full`.
 
-**Animated scenes** are off unless `llm.budget.scenes_per_review` has a number, and no page shows them yet. With one,
+**Animated scenes** are off unless `llm.budget.scenes_per_review` has a number. With one,
 `llm.strong` draws them after each guided read: one scene for each batch that repairs, adds or changes something, those
 that reach furthest first, and then one for each point that the change's creator has to fix. A second call checks each
 scene against the code, and one that is wrong goes back once, so a scene takes at most 4 calls. None is started with
-fewer than 4 left, and each run of the review starts counting anew. They are stored with the review, and their calls are
+fewer than 4 left, and each run of the review starts counting anew. The page shows those of the batches; those for a point
+aren't shown yet. They are stored with the review, and their calls are
 counted apart from all others.
 
 The `guided-read` command makes a read without a server, stores it with the review and prints a summary. `--out FILE`

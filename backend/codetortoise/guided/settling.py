@@ -1,5 +1,5 @@
-"""What a reader does with the guided read (spec 2026-12-24-guided-read §5.3, §5.4): where a comment on a line belongs, what
-is still open, and which batches and steps a tick or a comment can still find."""
+"""What a reader does with a review's slides (spec 2026-12-24-guided-read §5.3, §5.4): where a comment on a line belongs, which
+batches and steps a tick or a comment can still find, and what goes to Swarm."""
 from __future__ import annotations
 
 import re
@@ -14,9 +14,8 @@ from codetortoise.guided.drawing import _Lines, chapter_keys, own_keys
 from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.shapes import HIDDEN, FileAt, FnAt, OpenRow, ReadView, UnjudgedRow
+from codetortoise.guided.shapes import HIDDEN, FileAt, FnAt, UnjudgedRow
 from codetortoise.guided.slides import People, SlidesView, slides
-from codetortoise.guided.view import view
 from codetortoise.llm.tortoise import mentions
 from codetortoise.reading import Reading, marks_seen
 from codetortoise.sequence import line_maps
@@ -24,17 +23,17 @@ from codetortoise.store import Store
 from codetortoise.tidy import tidy
 from codetortoise.vcs.model import FileChange
 
-KNOWN = 200                           # reads whose chapters are remembered
+KNOWN = 200                           # reads whose slides are remembered
 LISTED, SAID = 20, 300                # comments in the review for Swarm, and characters of each
 _HIDDEN = re.compile(HIDDEN)
 
-Steps = dict[tuple[str, int], str]    # of a chapter's scene: ("before" or "now", the step from 0) -> its sentence
+Steps = dict[tuple[str, int], str]    # of a slide's scene: ("before" or "now", the step from 0) -> its sentence
 _known: dict[tuple, tuple[dict[str, Steps], frozenset[str]]] = {}            # by the review and the stamp of its read
 
 
 def kept_in(store: Store, rid: int) -> dict[str, Steps]:
-    """The slides of the review's stored read by their key, and its chapters by theirs, each with the steps of its scene: what a
-    tick or a comment finds again."""
+    """The slides of the review's stored read by their key, each with the steps of its scene: what a tick or a comment finds
+    again."""
     return _kept(store, rid)[0]
 
 
@@ -47,17 +46,16 @@ def _kept(store: Store, rid: int) -> tuple[dict[str, Steps], frozenset[str]]:
     """`kept_in` and `own_marks`. Remembered, since every look at the comments or the marks may ask."""
     key = str(store.path), rid, store.stamps(rid).get("read")
     if (known := _known.get(key)) is None:
-        chapters, own, found = {}, frozenset(), store.get_blobs(rid, [BLOB, SCENES])
+        kept, own, found = {}, frozenset(), store.get_blobs(rid, [BLOB, SCENES])
         if (made := shown(found.get(BLOB))) is not None:
-            drawn = stored_scenes(found.get(SCENES) or [], rid)
-            v = view(made, drawn)
+            v = slides(made, stored_scenes(found.get(SCENES) or [], rid), "reviewer", People())
             own = frozenset(k for ch, key in chapter_keys(made, _Lines(made)) for k in own_keys(ch, key) if k)
-            for ch in (*v.chapters, *slides(made, drawn, "reviewer", People()).batches):
-                acts = {a: getattr(ch.scene.scene, a) for a in ("before", "now")} if ch.scene is not None else {}
-                chapters[ch.key] = {(a, i): s.text for a, act in acts.items() if act for i, s in enumerate(act.steps)}
+            for b in v.batches:
+                acts = {a: getattr(b.scene.scene, a) for a in ("before", "now")} if b.scene is not None else {}
+                kept[b.key] = {(a, i): s.text for a, act in acts.items() if act for i, s in enumerate(act.steps)}
         if len(_known) >= KNOWN:
             _known.clear()
-        known = _known[key] = chapters, own
+        known = _known[key] = kept, own
     return known
 
 
@@ -80,18 +78,6 @@ def with_gone(store: Store, rid: int, comments: list[dict]) -> list[dict]:
 
 
 # ------------------------------------------------------------------ where the read's files are
-def _paths(v: ReadView) -> set[str]:
-    chapters = [*v.chapters, *v.unlisted]
-    places = [p for c in chapters for s in (*(s for g in c.groups for s in g.sets), *c.loose) for p in s.places]
-    return {x.path for x in (*(c for ch in chapters for g in ch.groups for c in g.code), *places,
-                             *(c for ch in chapters for d in ch.why.disputes for c in d.code),
-                             *(f for ch in chapters for f in ch.changes), *v.stray)} - {""}
-
-
-def files_of(store: Store, rid: int, root: str, v: ReadView) -> dict[str, FileAt]:
-    return files_at(store, rid, root, _paths(v))
-
-
 def files_at(store: Store, rid: int, root: str, paths: Set[str]) -> dict[str, FileAt]:
     """Each of these files of the read with its depot path, by which comments go, and whose lines are whose. A file that neither the
     change nor a board holds keeps the path it has here. Of a changed file also where its functions are, as the boards know them."""
@@ -129,14 +115,6 @@ def _plain(title: str) -> str:
     def files(m: re.Match) -> str:
         return f"{m[1]} file that includes it" if m[1] == "1" else f"{m[1]} files that include it"
     return re.sub(r"\b([\d,]+) TUs?\b", files, tidy(title))
-
-
-def list_unjudged(store: Store, rid: int, root: str, v: ReadView) -> None:
-    """Lists them (`unjudged`) at the end of the page."""
-    v.unjudged += unjudged(store, rid, root, {k for r in v.checklist for k in r.checks})
-    first = sum(r.kind == "place" for r in v.checklist)
-    v.checklist[first:first] = [OpenRow(n=0, kind="unjudged", **u.model_dump(include={"at", "text", "path", "line", "checks"}))
-                                for u in v.unjudged]
 
 
 def unjudged(store: Store, rid: int, root: str, held: Set[str]) -> list[UnjudgedRow]:

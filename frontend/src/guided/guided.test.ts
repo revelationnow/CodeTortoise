@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { GuidedState, ReviewDetail } from "../api";
-import { homeOf, offerOf, type Offer, stateLine, type Visit, visitOf } from "./state";
-import { clName, colorOf, firstLines, lead, lineSegments, prose, reachParts, spell, SPELLED } from "./text";
-import type { CodeRow, Mark, ReadView } from "./types";
+import { homeOf, offerOf, stateLine, type Visit, visitOf } from "./state";
+import { clName, colorOf, lead, lineSegments, prose, spell, SPELLED } from "./text";
+import type { SlidesView } from "../slides/types";
+import type { CodeRow, Mark } from "./types";
 
 const g = (state: GuidedState["state"], more: Partial<GuidedState> = {}): GuidedState => ({ state, why: "", scenes: "none", read: false, kept: false, ...more });
 const review = (guided: GuidedState, mode: ReviewDetail["mode"] = "full") => ({ mode, guided }) as ReviewDetail;
@@ -95,15 +96,18 @@ describe("the line on how far the explanation is", () => {
 });
 
 describe("the offer of a newer read", () => {
-  const view = (headline: string, scene: unknown = null) => ({ headline, chapters: [{ title: "a", scene, none_because: scene ? "" : "x" }] }) as unknown as ReadView;
-  const none: Offer | null = null;
+  const view = (headline: string, more: object = {}) => ({ role: "reviewer", headline, batches: [{ title: "a", scene: null, reviewed_by: [], ...more }] }) as unknown as SlidesView;
   it("is made for another read, and for the first", () => {
     expect(offerOf(null, view("a"))).toBe("read");
     expect(offerOf(view("a"), view("b"))).toBe("read");
-    expect(offerOf(view("a"), view("a"))).toBe(none);
+    expect(offerOf(view("a"), view("a"))).toBeNull();
   });
-  it("isn't made for scenes, which the page doesn't show yet", () => {
-    expect(offerOf(view("a"), view("a", { acts: [] }))).toBe(none);
+  it("is made for its animations, once they are drawn", () => {
+    expect(offerOf(view("a"), view("a", { scene: { key: "s" } }))).toBe("scenes");
+    expect(offerOf(view("a"), view("b", { scene: { key: "s" } }))).toBe("read");
+  });
+  it("isn't made for what people do meanwhile", () => {
+    expect(offerOf(view("a"), view("a", { reviewed_by: ["ana"], points: [{ title: "p" }] }))).toBeNull();
   });
 });
 
@@ -129,26 +133,6 @@ describe("texts", () => {
     const c = { cl: 104, part: false, elsewhere: [], author_text: "" };
     expect(clName(c)).toBe("CL 104");
     expect(clName({ ...c, part: true, elsewhere: [2] })).toBe("CL 104, part");
-  });
-  it("show an author's first lines, and tell when there is more", () => {
-    expect(firstLines("uart: count tx")).toEqual({ text: "uart: count tx", more: false });
-    expect(firstLines("one\ntwo\nthree\nfour")).toEqual({ text: "one", more: true });
-    expect(firstLines("one\r\n")).toEqual({ text: "one", more: false });
-    expect(firstLines("x".repeat(300))).toEqual({ text: `${"x".repeat(199)}…`, more: true });
-  });
-  it("introduce a merge by its next line that says something", () => {
-    const merge = "Merge pull request #12 from ana/fix-length (upstream 0a1b2c3)";
-    expect(firstLines(`${merge}\n\nAna: refuse long writes\n\nMore.`)).toEqual({ text: "Ana: refuse long writes", more: true });
-    for (const t of ["Merge branch 'main' into fix", "Merge branch 'fix' of https://example.org/a.git", "Merge remote-tracking branch 'origin/main'"])
-      expect(firstLines(`${t}\n\nRefuse long writes`), t).toEqual({ text: "Refuse long writes", more: true });
-    expect(firstLines(merge)).toEqual({ text: merge, more: false });                                    // nothing else is said
-    expect(firstLines("Merge branch 'a' and keep its limit\n\nb").text).toBe("Merge branch 'a' and keep its limit");
-    expect(firstLines("Merge sort for the log\n\nb").text).toBe("Merge sort for the log");
-  });
-  it("stress how many functions a batch reaches", () => {
-    expect(reachParts("Reaches 3 functions that it leaves unchanged")).toEqual(["Reaches 3 functions", " that it leaves unchanged"]);
-    expect(reachParts("Reaches 200 or more functions that it leaves unchanged")).toEqual(["Reaches 200 or more functions", " that it leaves unchanged"]);
-    expect(reachParts("No unchanged function was found that uses it")).toEqual(["", "No unchanged function was found that uses it"]);
   });
 });
 

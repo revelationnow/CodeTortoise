@@ -8,8 +8,8 @@ import { FINDING_STATES, type FindingState, SEVERITIES } from "./findings";
 export type Home = "whole" | "guided";
 
 export type Place =
-  /** The guided read, or the Changes page until there is one; `batch`: the one to go to, from 1, and `spot` a place, a question or
-   * a row in it ("place-2"), or a comment, which can be in none. `changes`: the Changes page, whether there is a read or not. */
+  /** The slides, or the Changes page until there are any; `batch`: the one to go to, from 1, or 0 for the changes in none, and `spot` its
+   * second topic, a comment, which can be in none, or the list of them. `changes`: the Changes page, whether there is a read or not. */
   | { kind: "guided"; batch?: number; spot?: string; changes?: true }
   | { kind: "whole"; view?: "graph" }
   | { kind: "story"; sid: string; view: "steps" | "graph" }
@@ -61,10 +61,9 @@ export interface Address {
 const EXPLORE_QUERY = ["view", "open", "node", "flow", "story", "check", "tab", "x"];
 const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files", "stories"]);
 
-/** A place, a question or another row of a chapter that has checks, as `at` of the read names it, or a comment by its number; "line-" and one of
- * these: the line a comment on it goes, or went, on; or a batch's second topic. And what the page has outside its chapters: a finding nobody judged, a comment, or the
- * list of the batches. */
-const SPOT = /^((line-)?(place|question|comment)|dispute|also|also-group|unknown|untested)-\d+$|^solution$/, AT_END = /^((line-)?comment-\d+|unjudged-\d+|batches|comments)$/;
+/** A comment by its number ("line-comment-3" is from before the slides), or a batch's second topic. And the list of the comments, on the overview.
+ * What else an old address names in a batch opens the batch. */
+const SPOT = /^(line-)?comment-\d+$|^solution$/, AT_END = /^((line-)?comment-\d+|comments)$/;
 
 function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);

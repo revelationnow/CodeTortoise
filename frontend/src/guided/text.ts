@@ -1,5 +1,4 @@
 /** The read's raw texts as the page shows them (backend/codetortoise/guided/shapes.py). Pure, and never HTML. */
-import { descriptionParts, plainTitle } from "../lib/markdown";
 import type { ClRow, CodeRow } from "./types";
 
 /** Characters nobody could see, or that reorder a line as it is read: `HIDDEN` of shapes.py (guided.test.ts holds them equal). */
@@ -17,23 +16,6 @@ export function prose(text: string): { text: string; code: boolean }[] {
 
 export const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : what.endsWith("ch") ? "es" : "s"}`;
 export const clName = (c: ClRow) => `CL ${c.cl}${c.part ? ", part" : ""}`;
-
-const LONG = 200;
-/** What a merge writes by itself: it says nothing of the change. Whatever else such a line says makes it the author's. */
-const MERGE = /^Merge (?:pull request #\d+ from \S+|(?:remote-tracking )?branch(?:es)? ['"\u2018].*?['"\u2019](?: of \S+)?(?: into \S+)?)(?: \([^)]*\))?$/;
-/** The first line of an author's words that says something of the change, without its markup; `more`: they say more than that. */
-export function firstLines(text: string): { text: string; more: boolean } {
-  const { title, body } = descriptionParts(text), merge = MERGE.test(plainTitle(title).trim()) && !!body.trim();
-  if (merge) { const next = firstLines(body.trim()); return { text: next.text || spell(plainTitle(title)), more: true }; }
-  const line = plainTitle(title), long = line.length > LONG;
-  return { text: spell(long ? `${line.slice(0, LONG - 1)}…` : line), more: long || !!body.trim() };
-}
-
-/** What a batch reaches, its number first, to stress it; ["", all of it] when it reaches nothing. */
-export function reachParts(reach: string): [string, string] {
-  const m = /^(Reaches \d+(?: or more)? \w+)(.*)$/.exec(reach);
-  return m ? [m[1], m[2]] : ["", reach];
-}
 
 /** How many spaces and tabs all lines of a snippet start with: the page leaves them out. Nothing else is indentation: what nobody
  * could see has to be spelled out. */

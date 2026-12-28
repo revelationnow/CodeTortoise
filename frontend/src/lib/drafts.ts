@@ -126,10 +126,6 @@ export class Drafts {
   boxesIn(holder: number, placeOf: (b: Box) => string | null): Box[] {
     return this.open_.filter((b) => this.home(b, placeOf) === holder);
   }
-  /** Those the reader wrote in that no part of the page shows now, until they are sent or given up. */
-  unplaced(placeOf: (b: Box) => string | null): Box[] {
-    return this.open_.filter((b) => (b.wrote || this.own(b)) && this.home(b, placeOf) === null);
-  }
 }
 
 const all = new Map<string, Drafts>();

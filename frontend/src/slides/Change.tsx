@@ -3,7 +3,7 @@ import { useDiffMode } from "../board/useDiffMode";
 import Code from "../guided/Code";
 import Prose from "../guided/Prose";
 import { rowKey } from "../guided/anchors";
-import { AskContext, useTalk, useWanted } from "../guided/talk";
+import { AskContext, useTalk } from "../guided/talk";
 import { count, spell } from "../guided/text";
 import type { CodeRow } from "../guided/types";
 import type { Box } from "../lib/drafts";
@@ -202,8 +202,7 @@ function ReachedCode({ all }: { all: Reached[] }) {
   const { lines, drafts, placeOf } = useTalk(), inside = useMemo(() => new Set(all.flatMap((r) => r.rows.map((x) => rowKey(r.path, x)))), [all]);
   const written = useSyncExternalStore(drafts.subscribe, () => drafts.boxes().filter((b) => drafts.own(b) && inside.has(placeOf(b) ?? "")).length);
   const said = [...inside].reduce((n, key) => n + (lines.get(key)?.length ?? 0), 0), notes = [said && count(said, "comment"), written && count(written, "draft")].filter(Boolean).join(", ");
-  const [set, setOpen] = useState<boolean | null>(null), open = set ?? !!notes, wanted = useWanted((k) => !!k.row && all.some((r) => k.row!.startsWith(`${r.path}|`)));
-  if (wanted && !open) setOpen(true);
+  const [set, setOpen] = useState<boolean | null>(null), open = set ?? !!notes;
   return (
     <section className="sl-reached">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Code this change reaches <small>{count(all.length, "place")}{notes && `, ${notes}`}</small></button>

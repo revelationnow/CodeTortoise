@@ -69,7 +69,6 @@ from codetortoise.guided.shapes import (
     Effect,
     GapRow,
     Group,
-    OpenRow,
     PlaceRow,
     PlaceSet,
     QuestionRow,
@@ -406,34 +405,6 @@ def _about(q: Point) -> list[About]:
 
 
 # ------------------------------------------------------------------ the whole
-def _checklist(chapters: list[tuple[int, ChapterView]]) -> list[OpenRow]:
-    """Every row that people settle (R24): what may go wrong first, then the questions, what else is affected, and the rest."""
-    first: dict[str, list[OpenRow]] = {"place": [], "question": [], "also": [], "other": []}
-
-    def add(n: int, row: PlaceRow | DisputeRow | QuestionRow | CheckRow | UnknownRow | Untested, kind: str, checks: list[str],
-            **more) -> None:
-        first[kind].append(OpenRow(n=n, at=row.at, kind=kind, text=row.text, checks=checks, **more))
-    for n, ch in chapters:
-        for p in (p for g in ch.groups for s in g.sets for p in s.places if p.checks):
-            wrong = p.verdict in ("side_effect", "unclear")
-            add(n, p, "place" if wrong else "other", p.checks, verdict=p.verdict, path=p.path, line=p.line)
-        for d in ch.why.disputes:
-            add(n, d, "question", [], asks=d.asks)
-        for q in ch.questions:
-            add(n, q, "question", q.checks)
-        for a in ch.also:
-            if a.text:                                     # as one line (R35)
-                first["also"].append(OpenRow(n=n, at=a.at, kind="also", text=a.text, checks=[r.check for r in a.rows]))
-                continue
-            for r in a.rows:
-                add(n, r, "also", [r.check], path=r.path, line=r.line)
-        for u in (u for u in ch.unknown if u.checks):
-            add(n, u, "other", u.checks)
-        if ch.untested is not None:
-            add(n, ch.untested, "other", [r.check for r in ch.untested.rows])
-    return [row for rows in first.values() for row in rows]
-
-
 def _risk(ch: ChapterView) -> Risk | None:
     """The first side effect in the order of the page, else the questions."""
     bad = [p for g in ch.groups for s in g.sets for p in s.places if p.verdict == "side_effect"]
@@ -496,5 +467,4 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
         why=NO_REASONS if none else "", passes=read.passes,
         systems=system_rows(read),
         batches=batches, chapters=chapters, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
-        unlisted=unlisted, notes=told_notes(read),
-        checklist=_checklist([*((ch.n, ch) for ch in chapters), *((-1 - i, ch) for i, ch in enumerate(unlisted))]))
+        unlisted=unlisted, notes=told_notes(read))

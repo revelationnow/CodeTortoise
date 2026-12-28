@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { menuAttention, menuItems, type MenuState } from "./reviewMenu";
 
 const state = (over: Partial<MenuState> = {}): MenuState => ({
-  drift: 0, notes: { failed: 0, degraded: 0 }, ai: null, reading: true, keys: true, owner: true, ready: true, strong: false, explore: true, ...over });
+  drift: 0, notes: { failed: 0, degraded: 0 }, ai: null, reading: true, keys: true, owner: true, ready: true, strong: false, slides: false, ...over });
 
 describe("the review menu", () => {
   it("lists what moved out of the header, each only when it applies, in order", () => {
@@ -14,13 +14,8 @@ describe("the review menu", () => {
   it("leaves out the AI line without an AI and the help without a reading", () => {
     expect(menuItems(state({ reading: false })).map((i) => i.id)).toEqual(["rerun"]);
   });
-  it("holds on the guided read only what is about the review, not about Explore", () => {
-    const m = state({ explore: false, drift: 3, notes: { failed: 1, degraded: 0 }, ai: { used: 6, budget: 200 }, strong: true });
-    expect(menuItems(m).map((i) => i.id)).toEqual(["changes", "explore", "notes", "ai", "rerun"]);
-    expect(menuAttention(m)).toBe("a stage failed");
-  });
-  it("holds on the slides also Swarm, the drift, the keys and the design context", () => {
-    const m = state({ explore: false, slides: true, reading: false, drift: 3, notes: { failed: 1, degraded: 0 }, ai: { used: 6, budget: 200 }, strong: true });
+  it("holds on the slides what is about the review, with Swarm and the ways to the other pages, and nothing of Explore's", () => {
+    const m = state({ slides: true, reading: false, drift: 3, notes: { failed: 1, degraded: 0 }, ai: { used: 6, budget: 200 }, strong: true });
     expect(menuItems(m).map((i) => i.label)).toEqual(["Changes", "Explore all code", "Swarm…", "Workspace drift · 3", "Stage notes · 1", "AI calls used · 6 of 200",
       "Single-key shortcuts", "Design context…", "Re-run"]);
     expect(menuAttention(m)).toBe("workspace drift, a stage failed");

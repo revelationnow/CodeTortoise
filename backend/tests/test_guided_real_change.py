@@ -14,7 +14,7 @@ from test_guided_report import (
     _why,
     _with,
 )
-from test_guided_settling import _posted, _wide_headers_seen, server  # noqa: F401  (a fixture)
+from test_guided_settling import server  # noqa: F401  (a fixture)
 from test_guided_view import _marked, _of, _places
 
 from codetortoise.detectors.base import Evidence, Finding
@@ -25,13 +25,19 @@ from codetortoise.guided.build import summary as told_by_build
 from codetortoise.guided.model import Also, Ask, Batch, BatchCl, Chapter, ClReasons, Dispute, GuidedRead
 from codetortoise.guided.parts import Run
 from codetortoise.guided.report import render
+from codetortoise.guided.settling import own_marks
 from codetortoise.pipeline import run_review
 
 MARKS = "/api/reviews/1/checks/marks"
 
 
 def _seen(server):  # noqa: F811
-    return server.owner.get("/api/reviews/1/guided").json()
+    """The slides as the review's creator gets them."""
+    return server.owner.get("/api/reviews/1/slides").json()
+
+
+def _unjudged(server):  # noqa: F811
+    return [u for b in _seen(server)["batches"] for u in b["more"]["unjudged"]]
 
 
 # ------------------------------------------------------------------ a side effect without a check (R34)
@@ -41,8 +47,6 @@ def test_a_side_effect_without_a_check_has_a_mark_of_its_own():
     [key] = wrong.checks
     assert key.startswith("guided-place-")
     assert [p.checks for p in _places(_of(read).chapters[0]) if p.verdict != "side_effect"] == [[]] * 5
-    [row] = [r for r in _of(read).checklist if r.kind == "place"]
-    assert (row.at, row.checks, row.verdict) == (wrong.at, [key], "side_effect")
     read.chapters[0].connections[2].verdict = "unclear"
     [other] = next(p for p in _places(_of(read).chapters[0]) if p.verdict == "unclear").checks
     assert other != key
@@ -62,24 +66,18 @@ def _bare(server):  # noqa: F811
     for c in (c for ch in read.chapters for c in ch.connections if c.verdict == "side_effect"):
         c.checks = []
     server.store.put_blob(1, BLOB, read)
-    return [k for r in _seen(server)["checklist"] if r["kind"] == "place" for k in r["checks"]]
+    return sorted(own_marks(server.store, 1))
 
 
-def test_nothing_is_said_to_be_settled_while_a_side_effect_without_a_check_is_open(server):  # noqa: F811
-    """R24 on a read whose side effects hold no check. Explore doesn't list these places, so its count is no part of this."""
-    own = _bare(server)
-    every = [k for r in _seen(server)["checklist"] for k in r["checks"]]
-    assert len(own) == 1 and own[0].startswith("guided-place-") and _wide_headers_seen(server)
-    assert server.owner.post(MARKS, json={"keys": [k for k in every if k not in own]}).status_code == 200
-    said = _posted(server)
-    assert "Nothing is left open" not in said and said.count("\n- ") == 1
-    assert "- Side effect: A refused write now makes the program exit with an error. (app/main.c, line 13)" in said
-    assert server.bob.post(MARKS, json={"keys": own}).status_code == 200
-    assert "Nothing is left open." in _posted(server)
-    assert server.owner.get(MARKS).json()[own[0]]["user"] == "bob"
-    assert own[0] not in server.owner.get("/api/reviews/1/reading").json()["marks"]
-    assert server.owner.post("/api/reviews/1/checks/unmarks", json={"keys": own}).status_code == 200
-    assert "- Side effect: " in _posted(server)
+def test_a_side_effect_without_a_check_is_marked_by_its_own_key_which_no_reviewer_gets(server):  # noqa: F811
+    """R34. Explore doesn't list these places, and the slides give the key to the review's creator alone."""
+    [own] = _bare(server)
+    assert own.startswith("guided-place-") and own not in server.bob.get("/api/reviews/1/slides").text
+    assert server.bob.post(MARKS, json={"keys": [own]}).status_code == 200
+    assert server.owner.get(MARKS).json()[own]["user"] == "bob"
+    assert own not in server.owner.get("/api/reviews/1/reading").json()["marks"]
+    assert server.owner.post("/api/reviews/1/checks/unmarks", json={"keys": [own]}).status_code == 200
+    assert server.owner.get(MARKS).json() == {}
 
 
 def test_a_places_own_mark_is_taken_only_while_the_read_offers_it_and_lasts_while_it_says_the_same(server):  # noqa: F811
@@ -100,7 +98,6 @@ def test_a_places_own_mark_is_taken_only_while_the_read_offers_it_and_lasts_whil
         c.text = "The program now exits with an error."
     stored()
     assert own not in server.owner.get(MARKS).json() and own not in server.store.list_marks(1)
-    assert "- Side effect: The program now exits" in _posted(server)
 
 
 def test_marks_of_places_that_no_stored_read_names_go_when_one_is_stored(server):  # noqa: F811
@@ -127,24 +124,20 @@ def _fan_out(**kw):
                       "evidence": [Evidence(kind="diff", text="x", file="include/old.h")], **kw})
 
 
-def test_a_high_finding_nobody_judged_is_listed_at_the_end(server):  # noqa: F811
+def test_a_high_finding_nobody_judged_is_listed_for_the_creator(server):  # noqa: F811
     found = [f for f in server.store.list_findings(1) if f.kind != "header_fanout"]
     server.store.put_findings(1, found)
-    assert _seen(server)["unjudged"] == [] and any(f.verdict is None and f.severity != "low" for f in found)    # in its chapters
+    assert _unjudged(server) == [] and any(f.verdict is None and f.severity != "low" for f in found)    # in its chapters
     quiet = [_fan_out(id="F91", severity="low"), _fan_out(id="F92", sink=True), _fan_out(id="F93", verdict="no_hazard")]
     server.store.put_findings(1, [*found, _fan_out(), *quiet])
-    v = _seen(server)
-    [row] = v["unjudged"]
+    [row] = _unjudged(server)
     assert [row[k] for k in ("at", "finding", "path", "checks", "state")] == ["unjudged-1", "F90", "include/old.h", [], "open"]
-    [listed] = [r for r in v["checklist"] if r["kind"] == "unjudged"]
-    assert (listed["n"], listed["at"], listed["checks"]) == (0, "unjudged-1", [])
-    assert "- Not judged: old.h: 1 change reaches 645 files (include/old.h)" in _posted(server)
+    assert row["text"] == "old.h: 1 change reaches 645 files"
     assert server.owner.patch("/api/reviews/1/findings/F90", json={"state": "ack"}).status_code == 200
-    assert _seen(server)["unjudged"][0]["state"] == "ack" and "Not judged" not in _posted(server)
+    assert _unjudged(server)[0]["state"] == "ack"
 
 
-def test_a_finding_nobody_judged_whose_check_no_chapter_holds_is_settled_by_it(server):  # noqa: F811
-    _wide_headers_seen(server)
+def test_a_finding_nobody_judged_whose_check_no_chapter_holds_is_listed_with_it(server):  # noqa: F811
     check = next(k for k in server.store.get_blob(1, "reading")["checks"] if k["kind"] == "confirm")
     read = built(server)
     for ch in read.chapters:
@@ -152,12 +145,8 @@ def test_a_finding_nobody_judged_whose_check_no_chapter_holds_is_settled_by_it(s
         for x in (*ch.connections, *ch.points, *ch.unknown):
             x.checks = [k for k in x.checks if k != check["key"]]
     server.store.put_blob(1, BLOB, read)
-    v = _seen(server)
-    [row] = [u for u in v["unjudged"] if u["checks"]]
+    [row] = [u for u in _unjudged(server) if u["checks"]]
     assert row["checks"] == [check["key"]] and row["finding"] == check["finding"]
-    assert "- Not judged: " in _posted(server)
-    server.owner.post(MARKS, json={"keys": row["checks"]})
-    assert "- Not judged: " not in _posted(server)
 
 
 # ------------------------------------------------------------------ rows alike (R35)
@@ -166,17 +155,19 @@ def _readers(n, writer="opts_copy", field="copy_options::label"):
                  text=f"`use_{i}` reads `{field}`, which `{writer}` now writes") for i in range(n)]
 
 
-def test_rows_that_say_the_same_of_one_function_are_one_line_at_the_end():
+def _told(group):
+    """What a group of rows says: its one line, or each of its rows."""
+    return [group.text] if group.text else [r.text for r in group.rows]
+
+
+def test_rows_that_say_the_same_of_one_function_are_one_line():
     read = _read()
     read.chapters[0].also[1:1] = _readers(29)
     v = _of(read)
     [_, group, _] = v.chapters[0].also
     said = "29 places read fields of `copy_options` that `opts_copy` now writes; some may read another object's."
     assert (group.label, group.at, group.text, len(group.rows)) == ("Unchanged reader", "also-group-2", said, 29)
-    rows = [r for r in v.checklist if r.kind == "also"]
-    assert [(r.at, r.text, len(r.checks), r.path) for r in rows] == [
-        ("also-1", "`far` still passes an int.", 1, "far.c"), ("also-group-2", said, 29, ""),
-        ("also-31", "The counter may wrap.", 1, "a.c")]
+    assert [_told(g) for g in v.chapters[0].also] == [["`far` still passes an int."], [said], ["The counter may wrap."]]
 
 
 @pytest.mark.parametrize(("kind", "text", "said"), [
@@ -192,13 +183,14 @@ def test_rows_alike_are_told_by_what_they_have_in_common_or_one_by_one(kind, tex
     read = _read()
     read.chapters[0].also = [Also(check=f"k{i}", kind=kind, text=text.format(i=i), path="z.c", line=i) for i in range(5)]
     v = _of(read)
-    assert v.chapters[0].also[0].text == said and len([r for r in v.checklist if r.kind == "also"]) == (1 if said else 5)
+    [group] = v.chapters[0].also
+    assert group.text == said and len(_told(group)) == (1 if said else 5)
 
 
 def test_a_few_rows_stay_rows_and_writers_are_all_named():
     read = _read()
     read.chapters[0].also = _readers(4)
-    assert _of(read).chapters[0].also[0].text == "" and len([r for r in _of(read).checklist if r.kind == "also"]) == 4
+    assert _of(read).chapters[0].also[0].text == "" and len(_told(_of(read).chapters[0].also[0])) == 4
     read.chapters[0].also = _readers(3) + _readers(3, "opts_init", "clone_options::label")
     assert _of(read).chapters[0].also[0].text == \
         "6 places read fields that `opts_copy` and `opts_init` now write; some may read another object's."
@@ -212,20 +204,6 @@ def test_a_row_says_only_that_the_field_is_the_same_not_the_object():
     assert first == "`use_0` reads `copy_options::label`, a field that `opts_copy` now writes; it may read another object's."
     assert second == "`use_0` reads `counter`, which `opts_copy` now writes"
     assert "it may read another object's" in _flat(_chapter(render(read, "t")).text)
-
-
-def test_the_text_for_swarm_has_one_line_for_rows_alike_and_says_how_many_are_done(server):  # noqa: F811
-    read = built(server)
-    checks = [k["key"] for k in server.store.get_blob(1, "reading")["checks"]][:5]
-    ch = read.chapters[2]
-    ch.also = [a.model_copy(update={"check": k}) for a, k in zip(_readers(5), checks, strict=True)]
-    server.store.put_blob(1, BLOB, read)
-    line = "- 5 places read fields of `copy_options` that `opts_copy` now writes; some may read another object's."
-    assert f"{line}\n" in _posted(server)
-    server.owner.post(MARKS, json={"keys": checks[:2]})
-    assert f"{line} (2 of 5 checked)\n" in _posted(server)
-    server.owner.post(MARKS, json={"keys": checks})
-    assert line not in _posted(server)
 
 
 # ------------------------------------------------------------------ whose reason a batch shows

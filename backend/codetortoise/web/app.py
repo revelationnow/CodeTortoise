@@ -509,18 +509,12 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             a.ws.runner.submit_review(rid, fresh=fresh)
         return {"queued": True}
 
-    @app.get("/api/reviews/{rid}/guided")
-    def get_guided(rid: int, request: Request, a: Access = Depends(in_review)) -> Response:
-        """The review's guided read with the scenes there are, as data for its page (a `ReadView`, guided/shapes.py). 404 when none
-        of its last run is stored, or none that this code can show; one that is made anew meanwhile changes nothing until it is
-        there. 304 to a reader who has it already; whether they may have it at all was asked before."""
-        return sent(guided_answer(rid, a), request)
-
     @app.get("/api/reviews/{rid}/slides")
     def get_slides(rid: int, request: Request, a: Access = Depends(in_review)) -> Response:
         """The review as slides, as whoever asks may see it (a `SlidesView`, guided/slides.py): its creator with their points and
         open checks, everybody else without. The role comes from the session alone, and nothing in the request can choose it. 404
-        and 304 as for `get_guided`."""
+        when no read of its last run is stored, or none that this code can show; one that is made anew meanwhile changes nothing
+        until it is there. 304 to a reader who has it already; whether they may have it at all was asked before."""
         state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
         return sent(served.slides_answer(store, rid, canon(str(a.ws.cfg.workspace.root)), a.role, served.state_notes(state))
                     if state.read else None, request)
@@ -541,10 +535,6 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if served.unzips(request.headers.get("accept-encoding")):
             return Response(got.zipped, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
         return Response(got.body(), media_type="application/json", headers=headers)
-
-    def guided_answer(rid: int, a: Access) -> served.Answer | None:
-        return (served.answer(store, rid, canon(str(a.ws.cfg.workspace.root)))
-                if making.state_in(store, rid, a.ws.cfg, a.ws.svc).read else None)
 
     @app.post("/api/reviews/{rid}/guided", status_code=202)
     def make_guided(rid: int, request: Request, a: Access = Depends(owner_in_review)):

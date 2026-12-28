@@ -2,7 +2,6 @@
 import type { GuidedState, ReviewDetail } from "../api";
 import type { Home } from "../workspace/address";
 import type { SlidesView } from "../slides/types";
-import type { ReadView } from "./types";
 
 /** What the review's own address opens: the guided read's page, which is the Changes page while there is no read. */
 export function homeOf(d: Pick<ReviewDetail, "mode" | "guided"> | null): Home {
@@ -55,8 +54,6 @@ export function stateLine(g: GuidedState, { owner, failed, shown, same = false }
 
 /** What a page that never swaps under its reader offers to show. */
 export type Offer = "read" | "scenes";
-/** What a review opens on: its slides, or the page they take the place of. */
-export type Shown = SlidesView | ReadView;
 export const OFFERED: Record<Offer, { first: string; again: string }> = {
   read: { first: "The explanation is ready.", again: "A new explanation is ready." },
   scenes: { first: "The explanation is ready.", again: "The animations are ready." },
@@ -66,10 +63,9 @@ export const OFFERED: Record<Offer, { first: string; again: string }> = {
  * something, and all that the creator alone gets. */
 const DONE = new Set(["state", "reviewed_by", "by", "points", "more"]);
 
-/** What `next` has that the read on the screen (null: none yet) doesn't; null: nothing worth a word. The long page shows no scenes, so it
- * leaves them out. */
-export function offerOf(shown: Shown | null, next: Shown): Offer | null {
-  const bare = (v: Shown, scenes = false) => JSON.stringify(v, (k, x) => (DONE.has(k) || (!scenes && (k === "scene" || k === "none_because")) ? undefined : x));
-  if (!shown || bare(shown) !== bare(next)) return "read";
-  return "role" in next && bare(shown, true) !== bare(next, true) ? "scenes" : null;
+/** What `next` has that the slides on the screen (null: none yet) don't; null: nothing worth a word. */
+export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | null {
+  const bare = (v: SlidesView, scenes: boolean) => JSON.stringify(v, (k, x) => (DONE.has(k) || (!scenes && k === "scene") ? undefined : x));
+  if (!shown || bare(shown, false) !== bare(next, false)) return "read";
+  return bare(shown, true) !== bare(next, true) ? "scenes" : null;
 }

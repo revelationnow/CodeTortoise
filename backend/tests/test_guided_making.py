@@ -779,7 +779,7 @@ def test_why_something_could_not_be_written_is_told_to_the_owner_alone(open_, st
     assert "unreachable" not in r.text
     assert r.json()["guided"] == told | {"why": ""}
     assert owner.get("/api/reviews/1").json()["guided"] == told
-    assert "unreachable" not in guest.get("/api/reviews/1/guided").text
+    assert "unreachable" not in guest.get("/api/reviews/1/slides").text
 
 
 def test_a_try_that_fails_at_once_tells_the_owner_who_asked_why(open_):  # noqa: F811

@@ -4,10 +4,10 @@ import time
 
 import pytest
 from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
-from test_guided_real_change import _fan_out, _readers, _seen
+from test_guided_real_change import _fan_out, _readers, _seen, _told, _unjudged
 from test_guided_reasons import HANG, _answer, _find
 from test_guided_report import _asks, _place, _read, _snip, _why
-from test_guided_settling import _posted, server  # noqa: F401  (a fixture)
+from test_guided_settling import server  # noqa: F401  (a fixture)
 from test_guided_view import _of
 
 from codetortoise.guided.model import ASKED, Also, Ask, Batch, BatchCl, Chapter, ClReasons, Connection, Dispute, More
@@ -71,8 +71,8 @@ def test_a_second_author_is_asked_what_the_first_was_asked_above():
 def _also(*texts, kind="result"):
     read = _read()
     read.chapters[0].also = [Also(check=f"k{i}", kind=kind, text=t, path="z.c", line=i) for i, t in enumerate(texts)]
-    v = _of(read)
-    return v.chapters[0].also, [r.text for r in v.checklist if r.kind == "also"]
+    groups = _of(read).chapters[0].also
+    return groups, [t for g in groups for t in _told(g)]
 
 
 def test_a_row_with_another_handling_is_no_part_of_the_line_and_is_seen():
@@ -175,8 +175,8 @@ def test_the_places_left_say_how_they_are_unlike_those_above():
     ("old.h: 2 change(s) reach 1 TU(s)", "old.h: 2 changes reach 1 file that includes it")])
 def test_how_far_a_header_reaches_is_told_in_files(server, title, said):  # noqa: F811
     server.store.put_findings(1, [f for f in server.store.list_findings(1) if f.kind != "header_fanout"] + [_fan_out(title=title)])
-    [row] = _seen(server)["unjudged"]
-    assert row["text"] == said and f"- Not judged: {said} (include/old.h)" in _posted(server)
+    [row] = _unjudged(server)
+    assert row["text"] == said
     assert next(f.title for f in server.store.list_findings(1) if f.id == "F90") == title
 
 

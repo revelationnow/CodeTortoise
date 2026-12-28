@@ -53,7 +53,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
   const next = nextOf(v, at, done), back = backOf(v, at);
   const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.batch === null ? {} : { batch: to.batch, ...(to.topic > 0 ? { spot: "solution" } : {}) }) })), [ws]);
-  useFresh(false);
+  useFresh();
 
   const id = slide ? `${slide.key}|${topic}` : null, [read, setRead] = useState<ReadonlySet<string>>(() => {
     const was = load<unknown>(stored.topicsRead(data.id), []);
@@ -136,7 +136,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
           ))}
         </nav>
         {!data.ready && <span className="muted">{data.detail!.review.status}</span>}
-        <ReviewMenu under={under} explore={false} slides />
+        <ReviewMenu under={under} slides />
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       </header>
       {line}

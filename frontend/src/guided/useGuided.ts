@@ -1,14 +1,14 @@
 /** The guided read a reader has on the screen, and the one made since (spec 2026-12-24-guided-read §3): the page never swaps under
  * its reader, so a new one is an offer. */
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorText, type Tagged } from "../api";
+import { api, errorText } from "../api";
 import type { ReviewData } from "../workspace/useReview";
-import { oldPage } from "./old";
-import { type Offer, offerOf, retryFailed, type Shown } from "./state";
+import type { SlidesView } from "../slides/types";
+import { type Offer, offerOf, retryFailed } from "./state";
 
 export interface Guided {
   /** The read on the screen; null: the changes are, or it is on its way (`opening`). */
-  view: Shown | null;
+  view: SlidesView | null;
   opening: boolean;
   /** Why the read there is could not be loaded. */
   error: string | null;
@@ -31,8 +31,8 @@ export const Asked = createContext<() => void>(() => { /* outside the page nobod
  * own (`changes`). `at` changes with every step the reader takes. */
 export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: string): Guided {
   const { id, look } = data, g = data.detail?.guided;
-  const [view, setView] = useState<Shown | null>(null);
-  const [latest, setLatest] = useState<Shown | null>(null);
+  const [view, setView] = useState<SlidesView | null>(null);
+  const [latest, setLatest] = useState<SlidesView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(0);
   const [tries, setTries] = useState(0);
@@ -58,8 +58,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   useEffect(() => {                                        // `state`, `scenes`: a try that ended may have brought another read, or its scenes
     if (!on || !read) return;
     let live = true;
-    const ask: (id: number, have: string | null) => Promise<Tagged<Shown> | null> = oldPage() ? api.guided : api.slides;
-    ask(id, now.current.latest && have.current.id === id ? have.current.tag : null).then((got) => {
+    api.slides(id, now.current.latest && have.current.id === id ? have.current.tag : null).then((got) => {
       if (!live) return;
       const { view: mine, asReader: as, g: how } = now.current;
       setError(null);

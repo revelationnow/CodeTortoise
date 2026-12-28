@@ -459,22 +459,20 @@ def test_a_scene_for_a_point_is_served_to_nobody():
 def test_the_read_is_served_whenever_there_is_one(open_):  # noqa: F811
     svc = open_()
     c = TestClient(make_app(svc, Inline(svc)))
-    assert c.get("/api/reviews/1/guided").status_code == 401
+    assert c.get("/api/reviews/1/slides").status_code == 401
     assert c.post("/api/login", json={"user": "reader", "password": "x"}).status_code == 200
-    assert c.get("/api/reviews/1/guided").status_code == 404 and c.get("/api/reviews/99/guided").status_code == 404
+    assert c.get("/api/reviews/1/slides").status_code == 404 and c.get("/api/reviews/99/slides").status_code == 404
     read = built(svc)
     assert GuidedRead.model_validate(svc.store.get_blob(1, BLOB)) == read
-    got = c.get("/api/reviews/1/guided")
-    assert got.status_code == 200
-    served = got.json()                                    # what the route adds to it is in test_guided_settling
-    served["checklist"] = [r for r in served["checklist"] if r["kind"] != "unjudged"]
-    assert {**served, "files": {}, "unjudged": []} == _of(read).model_dump(mode="json", by_alias=True)
+    assert c.get("/api/reviews/1/guided").status_code == 404      # it held findings, for everybody
+    got = c.get("/api/reviews/1/slides")                   # what is in it is in test_guided_served
+    assert got.status_code == 200 and got.json()["headline"] == read.headline
     svc.store.put_blob(1, STATE, {"state": "making", "key": "k"})             # a retry keeps the read there is
-    assert c.get("/api/reviews/1/guided").json() == got.json()
+    assert {**c.get("/api/reviews/1/slides").json(), "notes": []} == got.json()
     svc.store.put_blob(1, SCENES, [_scene("B1")])
-    assert c.get("/api/reviews/1/guided").json()["chapters"][0]["scene"]["scene"]["name"] == "One"
+    assert c.get("/api/reviews/1/slides").json()["batches"][0]["scene"]["scene"]["name"] == "One"
     svc.store.put_blob(1, "mode", "changes")
-    assert c.get("/api/reviews/1/guided").status_code == 404
+    assert c.get("/api/reviews/1/slides").status_code == 404
 
 
 def _client(svc, user="reader"):
@@ -491,9 +489,9 @@ def test_a_scene_that_cannot_be_read_costs_only_itself(open_, caplog):  # noqa: 
     unknown["scene"]["layout"]["kind"] = "spiral"
     del short["key"]
     svc.store.put_blob(1, SCENES, [unknown, good, short, None])
-    got = _client(svc).get("/api/reviews/1/guided")
+    got = _client(svc).get("/api/reviews/1/slides")
     assert got.status_code == 200
-    assert [ch["scene"] and ch["scene"]["scene"]["name"] for ch in got.json()["chapters"]] == [None, "One", None, None]
+    assert [ch["scene"] and ch["scene"]["scene"]["name"] for ch in got.json()["batches"]] == [None, "One", None, None]
     assert sum("stored scene" in r.getMessage() and "review 1" in r.getMessage() for r in caplog.records) == 3
     assert _client(svc, "owner").post("/api/reviews/1/guided").status_code == 202              # nor does it stand in a retry's way
 
@@ -510,10 +508,10 @@ def test_a_read_this_code_cannot_show_is_an_old_one(open_, broken, state):  # no
     svc.store.put_blob(1, BLOB, raw | broken)
     told = c.get("/api/reviews/1").json()["guided"]
     assert (told["read"], told["scenes"], told["state"]) == (False, "none", "failed" if state == "failed" else "old")
-    got = c.get("/api/reviews/1/guided")
+    got = c.get("/api/reviews/1/slides")
     assert got.status_code == 404 and got.json()["detail"] == "this review has no explanation that can be shown"
     assert c.post("/api/reviews/1/guided").status_code == 202
-    assert c.get("/api/reviews/1/guided").status_code == 200 and c.get("/api/reviews/1").json()["guided"]["read"] is True
+    assert c.get("/api/reviews/1/slides").status_code == 200 and c.get("/api/reviews/1").json()["guided"]["read"] is True
 
 
 def test_a_retry_that_fails_over_an_old_read_says_why(open_):  # noqa: F811

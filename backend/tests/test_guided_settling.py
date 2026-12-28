@@ -29,7 +29,7 @@ KEY = "guided-read-" + "0a" * 10
 
 @pytest.fixture
 def server(open_):  # noqa: F811
-    """The demo reviewed and explained: its bundle, the owner's and another reader's sessions, and the read as served."""
+    """The demo reviewed and explained: its bundle, the owner's and another reader's sessions, and the owner's slides."""
     svc = open_(answered)
     built(svc)
     svc.fake = FakeSwarm()
@@ -42,7 +42,7 @@ def server(open_):  # noqa: F811
         assert c.post("/api/login", json={"user": user, "password": "x"}).status_code == 200
         return c
     svc.app, svc.owner, svc.bob = app, login("owner"), login("bob")
-    svc.seen = svc.owner.get("/api/reviews/1/guided").json()
+    svc.seen = svc.owner.get("/api/reviews/1/slides").json()
     return svc
 
 
@@ -90,9 +90,10 @@ def test_a_question_says_which_line_it_cites(cites, at):
     assert (got and (got.path, got.side, got.line)) == at
 
 
-def test_each_row_of_also_affected_has_an_address(server):
-    rows = [[r["at"] for a in c["also"] for r in a["rows"]] for c in server.seen["chapters"]]
-    assert rows == [[], [], ["also-1", "also-2"], []]
+def test_each_row_of_also_affected_has_an_address():
+    read = _read()
+    rows = [r.at for a in _of(read).chapters[0].also for r in a.rows]
+    assert rows and rows == [f"also-{n + 1}" for n in range(len(read.chapters[0].also))]
 
 
 # ------------------------------------------------------------------ marks
@@ -100,8 +101,8 @@ def _marks(c):
     return c.get("/api/reviews/1/checks/marks").json()
 
 
-def test_a_mark_is_the_same_in_the_guided_read_and_in_explore(server):
-    keys = server.seen["chapters"][0]["questions"][0]["checks"]
+def test_a_mark_is_the_same_for_a_point_and_in_explore(server):
+    keys = server.seen["batches"][0]["points"][0]["checks"][:1]
     assert keys and _marks(server.owner) == {}
     assert TestClient(server.app).get("/api/reviews/1/checks/marks").status_code == 401
     assert server.owner.post("/api/reviews/1/checks/marks", json={"keys": keys}).status_code == 200
@@ -113,7 +114,7 @@ def test_a_mark_is_the_same_in_the_guided_read_and_in_explore(server):
 
 
 def test_a_mark_on_a_line_that_changed_since_says_so(server):
-    key = server.seen["chapters"][0]["questions"][0]["checks"][0]
+    key = server.seen["batches"][0]["points"][0]["checks"][0]
     server.store.set_mark(1, key, "ana", "another line")
     assert _marks(server.owner)[key]["changed"] is True
 
@@ -180,7 +181,7 @@ def test_markup_in_an_anchor_stays_text(server):
 
 def test_a_comment_on_a_step_says_whether_the_step_is_still_there(server):
     server.store.put_blob(1, SCENES, [_scene("B1")])
-    seen = server.owner.get("/api/reviews/1/guided").json()["chapters"][0]
+    seen = server.owner.get("/api/reviews/1/slides").json()["batches"][0]
     act, steps = next((a, seen["scene"]["scene"][a]["steps"]) for a in ("now", "before") if seen["scene"]["scene"].get(a))
     there = {"key": seen["key"], "act": act, "step": 0, "text": steps[0]["text"]}
     for anchor in (there, {**there, "text": "Another sentence."}, {**there, "step": 99}, {**there, "key": KEY}):
@@ -204,7 +205,7 @@ def _read_by(c):
 
 
 def test_a_batch_marked_as_read_is_read_by_that_reader_alone(server):
-    first, second, *_ = [c["key"] for c in server.seen["chapters"]]
+    first, second, *_ = [b["key"] for b in server.seen["batches"]]
     assert _tick(TestClient(server.app), first).status_code == 401
     assert _tick(server.bob, first).status_code == 200
     assert _read_by(server.bob) == [first] and _read_by(server.owner) == []
@@ -215,7 +216,7 @@ def test_a_batch_marked_as_read_is_read_by_that_reader_alone(server):
 
 
 def test_a_batch_that_says_the_same_after_a_re_run_stays_read(server):
-    one, two, *_ = [c["key"] for c in server.seen["chapters"]]
+    one, two, *_ = [b["key"] for b in server.seen["batches"]]
     _tick(server.bob, one)
     server.bob.put("/api/reviews/1/ticks/story/S1")
     run_review(1, server)
@@ -223,7 +224,7 @@ def test_a_batch_that_says_the_same_after_a_re_run_stays_read(server):
     read = built(server)
     read.chapters[1].solution.what = "It says something else."
     server.store.put_blob(1, BLOB, read)
-    now = [c["key"] for c in server.owner.get("/api/reviews/1/guided").json()["chapters"]]
+    now = [b["key"] for b in server.owner.get("/api/reviews/1/slides").json()["batches"]]
     assert now[0] == one and now[1] != two
     got = server.bob.get("/api/reviews/1/ticks").json()
     assert got["batches"] == [one] and got["stories"] == []
@@ -415,8 +416,8 @@ def test_a_swarm_review_made_without_an_answer_may_be_there_too(server, error, w
 
 def test_what_is_kept_of_a_read_is_worked_out_once(server, monkeypatch):
     was = kept_in(server.store, 1)
-    assert {k for k in was if not k.startswith(SLIDE)} == {c["key"] for c in server.seen["chapters"]} and len(was) == 8
-    monkeypatch.setattr("codetortoise.guided.settling.view", None)
+    assert list(was) == [b["key"] for b in server.seen["batches"]] and all(k.startswith(SLIDE) for k in was)
+    monkeypatch.setattr("codetortoise.guided.settling.slides", None)
     assert kept_in(server.store, 1) == was
     server.store.replace_blobs(1, [BLOB], [], {})
     assert kept_in(server.store, 1) == {}

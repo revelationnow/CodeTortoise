@@ -46,11 +46,11 @@ describe("the guided read", () => {
     let answer = new Response(JSON.stringify({ headline: "One" }), { status: 200, headers: { ETag: 'W/"a"' } });
     vi.stubGlobal("fetch", async (path: string, init: RequestInit) => { asked.push([path, init.headers]); return answer; });
     try {
-      expect(await api.guided(7)).toEqual({ value: { headline: "One" }, tag: 'W/"a"' });
+      expect(await api.slides(7)).toEqual({ value: { headline: "One" }, tag: 'W/"a"' });
       answer = new Response(null, { status: 304 });
-      expect(await api.guided(7, 'W/"a"')).toBeNull();
-      expect(asked).toEqual([["/api/reviews/7/guided", {}], ["/api/reviews/7/guided", { "If-None-Match": 'W/"a"' }]]);
-      await expect(api.guided(7)).rejects.toBeInstanceOf(ApiError);          // nobody asked for that
+      expect(await api.slides(7, 'W/"a"')).toBeNull();
+      expect(asked).toEqual([["/api/reviews/7/slides", {}], ["/api/reviews/7/slides", { "If-None-Match": 'W/"a"' }]]);
+      await expect(api.slides(7)).rejects.toBeInstanceOf(ApiError);          // nobody asked for that
     } finally {
       vi.unstubAllGlobals();
     }

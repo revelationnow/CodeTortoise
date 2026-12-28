@@ -1,10 +1,11 @@
-"""The guided read as the page gets it (spec 2026-12-24-guided-read §9). Every reader's return to the page asks for it again, and of
-a large change it takes seconds to make, so what was made is kept for as long as nothing it was made from has changed.
+"""The slides of a review as the page gets them (spec 2026-12-24-guided-read §9). Every reader's return to the page asks for
+them again, and of a large change it takes seconds to make them, so what was made is kept for as long as nothing it was made
+from has changed.
 
 The store stamps what it was made from (`Store.stamps`). A stamp is taken before what it stands for is read, so what is kept
 under one can't be older than it. Whether somebody may have it, and whether the read can be shown, the caller asks each time.
 
-The slides are another answer for the review's creator than for a reviewer (`Role`). Each is kept under its own role, and a
+They are another answer for the review's creator than for a reviewer (`Role`). Each is kept under its own role, and a
 reviewer's is made without looking at findings, marks or points at all, so that nothing of these can be in it or be told by
 when it changes."""
 from __future__ import annotations
@@ -21,27 +22,16 @@ from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.making import State, shown
 from codetortoise.guided.model import Also
 from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.settling import files_at, files_of, list_unjudged, marks_on, unjudged
-from codetortoise.guided.shapes import OpenRow, ReadView
+from codetortoise.guided.settling import files_at, marks_on, unjudged
 from codetortoise.guided.slides import Added, Own, People, Role, SlidesView, added, halves, held_by, paths_added, paths_of
-from codetortoise.guided.view import view
 from codetortoise.llm.chapter_prompt import label_of
 from codetortoise.reading import Reading
 from codetortoise.store import Store
 
 MOST = 4                              # reviews whose read is kept; one of 100,000 changed lines takes some 13 MB
-_FINDINGS = {"unjudged", "checklist"}            # the fields that change with what people do to findings
-_OF_READ = ("read", "code", "findings")          # the stamps of what `ReadView` is made from
-_OF_SLIDES = ("read", "code")                    # and those of what everybody gets of the slides,
+_OF_SLIDES = ("read", "code")                    # the stamps of what everybody gets of the slides,
 _OF_ADDED: dict[Role, tuple[str, ...]] = {"creator": ("findings", "marks"), "reviewer": ()}      # and of what is added to it
 _NOTHING = b'"points":null,"more":null'                 # what is added to a slide for a reviewer
-
-
-@dataclass
-class _Made:
-    stamps: tuple
-    rest: bytes                       # the view as JSON, all but `_FINDINGS`
-    checklist: list[OpenRow]          # without the findings
 
 
 @dataclass
@@ -67,64 +57,14 @@ class _Slides:
     answer: Answer
 
 
-_made: OrderedDict[tuple, _Made] = OrderedDict()
-_answers: dict[tuple, tuple[tuple, Answer]] = {}           # of the same reviews: the stamps it is of, and the answer
 _slides: OrderedDict[tuple, _Slides] = OrderedDict()       # by the review and the role
 _lock = threading.Lock()                         # readers who come at once wait for one of them to make it
-
-
-def _whole(store: Store, rid: int, root: str, stamps: dict[str, str]) -> _Made | None:
-    """The part no finding changes. The caller holds the lock."""
-    key, now = (str(store.path), rid), (root, stamps.get("read"), stamps.get("code"))
-    if (made := _made.get(key)) is None or made.stamps != now:
-        _made.pop(key, None)
-        _answers.pop(key, None)
-        found = store.get_blobs(rid, [BLOB, SCENES])
-        if (read := shown(found.get(BLOB))) is None:
-            return None
-        v = view(read, stored_scenes(found.get(SCENES) or [], rid))
-        v.files = files_of(store, rid, root, v)
-        made = _made[key] = _Made(now, v.model_dump_json(by_alias=True, exclude=_FINDINGS).encode(), v.checklist)
-        while len(_made) > MOST:
-            _answers.pop(_made.popitem(last=False)[0], None)
-    _made.move_to_end(key)
-    return made
-
-
-def _joined(store: Store, rid: int, root: str, made: _Made) -> bytes:
-    v = ReadView.model_construct(unjudged=[], checklist=list(made.checklist))
-    list_unjudged(store, rid, root, v)
-    rows = {name: [r.model_dump(by_alias=True) for r in getattr(v, name)] for name in sorted(_FINDINGS)}
-    return made.rest[:-1] + b"," + json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()[1:]
-
-
-def _stamps(store: Store, rid: int) -> dict[str, str]:
-    return {what: stamp for what, stamp in store.stamps(rid).items() if what in _OF_READ}
 
 
 def packed(body: bytes) -> Answer:
     return Answer(gzip.compress(body, 6, mtime=0), hashlib.sha256(body).hexdigest()[:32])
 
 
-def answer(store: Store, rid: int, root: str) -> Answer | None:
-    """The read there is, as the page gets it. None: none that this code can show."""
-    key, now = (str(store.path), rid), (root, _stamps(store, rid))
-    if (kept := _answers.get(key)) is not None and kept[0] == now:
-        return kept[1]
-    with _lock:
-        stamps = _stamps(store, rid)                       # who waited finds what was made meanwhile
-        now = (root, stamps)
-        made = _whole(store, rid, root, stamps)
-        if made is None:
-            return None
-        if (kept := _answers.get(key)) is not None and kept[0] == now:
-            return kept[1]
-        got = packed(_joined(store, rid, root, made))
-        _answers[key] = now, got
-        return got
-
-
-# ------------------------------------------------------------------ the slides
 def slides_answer(store: Store, rid: int, root: str, role: Role, notes: list[str]) -> Answer | None:
     """The slides as this role gets them; any but the creator's gets a reviewer's. `notes`: from `state_notes`. None: there is no
     read that this code can show. When somebody settles a check, only the creator's part of the slides is made again."""

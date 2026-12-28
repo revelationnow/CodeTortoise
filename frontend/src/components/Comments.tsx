@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useRef, useState } from "react";
 import { api, type AnchorKind, type Comment, errorText } from "../api";
 import { useViewer } from "../viewer";
 import { useAi } from "../lib/ai";
@@ -94,9 +94,9 @@ export function NewComment({ reviewId, box: b, onChange, onClose, own, autoFocus
   );
 }
 
-/** One thread, with Reply and Resolve: also for a list of threads with no place to start another. `after`: what its place adds. */
-export function Thread({ root, replies, reviewId, onChange, after }:
-  { root: Comment; replies: Comment[]; reviewId: number; onChange: Reload; after?: ReactNode }) {
+/** One thread, with Reply and Resolve: also for a list of threads with no place to start another. */
+export function Thread({ root, replies, reviewId, onChange }:
+  { root: Comment; replies: Comment[]; reviewId: number; onChange: Reload }) {
   const act = useFailure(onChange);                  // a reply, Resolve or Reopen that was refused
   return (
     <div className={`thread ${root.resolved ? "resolved" : ""}`}>
@@ -111,7 +111,6 @@ export function Thread({ root, replies, reviewId, onChange, after }:
         </button>
       </div>
       <Failure said={act.said} />
-      {after}
     </div>
   );
 }

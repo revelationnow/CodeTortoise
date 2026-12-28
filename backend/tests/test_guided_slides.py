@@ -361,7 +361,8 @@ def test_every_verdict_of_harm_is_in_a_point_has_a_check_or_stands_by_itself():
                       Connection(cause="E2", place="L5", verdict="copes", text="No harm."),
                       Connection(cause="E2", place="L99", verdict="unclear", text="Nobody knows where.")]
     ch.points = [Point(key="p", kind="check", title="T", what="W", places=["L2"], cites=["L4"])]
-    marks = [k for r in view(read, []).checklist for k in r.checks if k.startswith(OWN_MARK)]
+    places = [p for g in view(read, []).chapters[0].groups for s in g.sets for p in s.places]
+    marks = [k for p in places for k in p.checks if k.startswith(OWN_MARK)]
     [first, _] = _of(read, role="creator").batches
     assert [(e.label, e.path, e.line, e.verdict, e.text) for e in first.more.effects] == [
         ("main", "b.c", 31, "side_effect", "The program fails."), (NO_PLACE, "", None, "unclear", "Nobody knows where.")]

@@ -294,22 +294,8 @@ class ChapterView(BaseModel):
     none_because: str = ""            # why a model drew none; "" without a scene: the page shows nothing about scenes there
 
 
-class OpenRow(BaseModel):
-    """A row of the page that stays open until its checks are marked, or, without any, until what was asked on it is resolved.
-    A contradicted message is a "question" too."""
-    n: int                            # its batch; 0: a row of `unjudged`; -1, -2…: of `unlisted` chapters, without an address
-    at: str
-    kind: Literal["place", "unjudged", "question", "also", "other"]     # "place": a side effect or an unclear one
-    verdict: Verdict | None = None    # of a place
-    asks: str = ""                    # what is asked of a contradicted message, for in front of `text`, which says why
-    text: str
-    path: str = ""
-    line: int | None = None
-    checks: list[str]
-
-
 class UnjudgedRow(BaseModel):
-    """A high or medium finding no model has judged, which no chapter holds: the end of the page lists it."""
+    """A high or medium finding no model has judged, which no chapter holds."""
     at: str                           # what an address calls it: "unjudged-1"
     finding: str                      # its id, for the way to it in Explore
     text: str
@@ -345,7 +331,4 @@ class ReadView(BaseModel):
     chapters: list[ChapterView]       # one for each batch, in their order
     stray: list[FileRow]              # changed lines of no batch
     unlisted: list[ChapterView]       # chapters of batches that aren't listed
-    unjudged: list[UnjudgedRow] = Field(default_factory=list)       # filled in by the route (settling.py), as `files` is
-    checklist: list[OpenRow]          # what the end of the page and the summary for Swarm go by (R24), in their order
     notes: list[str]                  # what went wrong on the way, without a server's or a model's own words
-    files: dict[str, FileAt] = Field(default_factory=dict)  # by the path used above; filled in by the route (settling.py)

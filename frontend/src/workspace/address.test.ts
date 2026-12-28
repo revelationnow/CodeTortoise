@@ -168,19 +168,14 @@ describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)",
     expect(href("/r/7", at({ kind: "guided", batch: 3, spot: "solution" }), G)).toBe("/r/7/b/3#solution");
     expect(read("", "", "solution")).toEqual({ kind: "guided" });
     expect(read("/b/0")).toEqual({ kind: "guided", batch: 0 });                     // the page says that there is none
-    expect(read("/b/1", "", "place-2")).toEqual({ kind: "guided", batch: 1, spot: "place-2" });
-    expect(read("/b/1", "", "question-1")).toEqual({ kind: "guided", batch: 1, spot: "question-1" });
-    expect(read("/b/1", "", "also-3")).toEqual({ kind: "guided", batch: 1, spot: "also-3" });
+    for (const old of ["place-2", "question-1", "also-3", "also-group-1", "dispute-1", "line-question-1"])          // from the page before the slides
+      expect(read("/b/1", "", old), old).toEqual({ kind: "guided", batch: 1 });
+    for (const old of ["unjudged-1", "batches", "place-2"]) expect(read("", "", old), old).toEqual({ kind: "guided" });
     expect(read("/b/1", "", "comment-12")).toEqual({ kind: "guided", batch: 1, spot: "comment-12" });
     expect(read("", "", "comment-12")).toEqual({ kind: "guided", spot: "comment-12" });      // one at the end of the page
-    expect(read("/b/4", "", "also-group-1")).toEqual({ kind: "guided", batch: 4, spot: "also-group-1" });
-    expect(read("/b/7", "", "dispute-1")).toEqual({ kind: "guided", batch: 7, spot: "dispute-1" });
-    expect(read("", "", "unjudged-1")).toEqual({ kind: "guided", spot: "unjudged-1" });
-    expect(read("/b/1", "", "unjudged-1")).toEqual({ kind: "guided", batch: 1 });
-    expect(read("", "", "place-2")).toEqual({ kind: "guided" });
     expect(href("/r/7", at({ kind: "guided", spot: "comment-12" }), G)).toBe("/r/7#comment-12");
     expect(read("/b/1", "", "x")).toEqual({ kind: "guided", batch: 1 });
-    expect(href("/r/7", at({ kind: "guided", batch: 1, spot: "place-2" }), G)).toBe("/r/7/b/1#place-2");
+    expect(href("/r/7", at({ kind: "guided", batch: 1, spot: "comment-2" }), G)).toBe("/r/7/b/1#comment-2");
     expect(href("/r/7", at({ kind: "guided", batch: 0 }), G)).toBe("/r/7/b/0");
     for (const bad of ["/b/x", "/b/1.5", "/b/2/3", "/b"]) expect(read(bad)).toEqual({ kind: "unknown", path: bad });
     expect(href("/r/7", at({ kind: "guided" }), G)).toBe("/r/7");
@@ -195,11 +190,10 @@ describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)",
     expect(readAddress("/changes", q("")).place).toEqual({ kind: "whole" });
   });
 
-  it("leads to a line that was asked about, and to the list of batches", () => {
-    expect(read("/b/4", "", "line-question-1")).toEqual({ kind: "guided", batch: 4, spot: "line-question-1" });
+  it("leads to a comment by its older address too, and to the list of comments", () => {
     expect(read("/b/4", "", "line-comment-12")).toEqual({ kind: "guided", batch: 4, spot: "line-comment-12" });
-    expect(read("", "", "batches")).toEqual({ kind: "guided", spot: "batches" });
-    expect(read("/b/4", "", "line-elsewhere")).toEqual({ kind: "guided", batch: 4 });
+    expect(read("", "", "comments")).toEqual({ kind: "guided", spot: "comments" });
+    expect(read("/b/4", "", "comments")).toEqual({ kind: "guided", batch: 4 });
   });
 
   it("has the whole change at /explore", () => {

@@ -139,7 +139,7 @@ export interface Health { checks: HealthCheck[]; ready: boolean; index_generatio
 export type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board/types";
 import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board/types";
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
-import type { FnAt, ReadView } from "./guided/types";
+import type { FnAt } from "./guided/types";
 import type { Callers } from "./slides/callers";
 import type { SlidesView } from "./slides/types";
 import type { ReadTicks } from "./reading/plan";
@@ -214,8 +214,6 @@ export const api = {
     call<ReviewRow>("POST", "/api/reviews", { workspace_id, cls, title, design_context }),
   review: (id: number) => call<ReviewDetail>("GET", `/api/reviews/${id}`),
   rerun: (id: number, fresh = false) => call("POST", `/api/reviews/${id}/rerun${fresh ? "?fresh=true" : ""}`),
-  /** The review's guided read; a 404 when there is none to show. `have`: the tag of the one that is here; null: it is still that one. */
-  guided: (id: number, have: string | null = null) => tagged<ReadView>(`/api/reviews/${id}/guided`, have),
   /** The same as slides: what a review opens on. */
   slides: (id: number, have: string | null = null) => tagged<SlidesView>(`/api/reviews/${id}/slides`, have),
   /** Who calls the functions they show; seconds when nobody asked since the explanation was made. */

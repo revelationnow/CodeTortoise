@@ -6,7 +6,7 @@ import { forget, next, review, SHORTS, slides, STOPS, tabs, topic } from "./slid
  * under its reader. And what the changes keep of what is said (spec 2026-12-24-guided-read §3, for the slides of 2026-12-27-issue-then-solution). */
 
 test.use({ baseURL: GUIDED, viewport: { width: 1280, height: 900 } });
-test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: "ignoreErrors" }); });
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: "ignoreErrors" }); await forget(page); });           // what the tests share is as it was
 
 const HEADLINE = "Sending over 64 bytes to the UART now fails, and the failure is counted";
 const headline = (page: Page) => page.getByRole("heading", { level: 1, name: HEADLINE });
@@ -418,7 +418,6 @@ test("the changes of a review without AI stay when a read is there at the next l
 for (const [what, edit] of [["moved by one", (t: string) => `int early;\n${t}`], ["is gone", (t: string) => t.replace(/^.*return -2;\n/m, "")]] as const)
   test(`a draft on the changes whose line ${what} is listed with what it was written about, under no other line`, async ({ page }) => {
     const base = await review(page), at = `${base}?${new URLSearchParams({ file: "//fixture/driver/uart.c", cl: "101" })}`;
-    await forget(page);
     let changed = false;
     await page.route(/\/api\/reviews\/\d+\/file\?/, async (r) => {
       const res = await r.fetch(), j = await res.json();
@@ -465,7 +464,6 @@ test("a draft on a file the review no longer has is still on the changes, and ca
 
 test("a comment whose line says something else now says what it was written about on the changes", async ({ page }) => {
   const base = await review(page), at = { path: "//fixture/service/logger.c", cl: 105, side: "new", line: 7 };
-  await forget(page);
   await say(page, base, "line", { ...at, text: "lg->level = 9;" }, "Why nine?");
   await page.goto(`${base}?${new URLSearchParams({ file: at.path, cl: "105" })}`);
   const box = page.locator(".bd-thread");
@@ -479,7 +477,6 @@ test("a comment whose line says something else now says what it was written abou
 
 test("a comment being written on the changes stays over other files, other pages and a reload", async ({ page }) => {
   const base = await review(page), box = page.locator(".bd-thread").getByPlaceholder("Leave a comment…");
-  await forget(page);
   const at = (cl: string) => `${base}?${new URLSearchParams({ file: "//fixture/driver/uart.c", cl })}`;
   await page.goto(at("101"));
   await draft(page);
@@ -517,7 +514,6 @@ test("a batch without an explanation says so and has its code, and the owner can
 
 test("a line that two changelists wrote is commented on in the later one, and shows on its diff", async ({ page }) => {
   const base = await review(page);
-  await forget(page);
   await page.goto(`${base}/b/2#solution`);
   const two = page.locator('.gd-line[data-key="service/logger.c|new|7"]').first();
   await expect(two).toContainText("lg->level = 2;");
@@ -533,12 +529,10 @@ test("a line that two changelists wrote is commented on in the later one, and sh
   await at("103");
   await expect(page.locator(".ch-file")).toBeVisible();
   await expect(thread(page, "Why 2 now?")).toHaveCount(0);
-  await forget(page);
 });
 
 test("comments on what an explanation no longer has are on the overview, on the changes and in Explore", async ({ page }) => {
   const base = await review(page), key = `guided-read-${"0a".repeat(10)}`;
-  await forget(page);
   await say(page, base, "batch", { key, title: "An older batch", text: "Is `n` right?" }, "On a batch");
   await say(page, base, "scene", { key, act: "now", step: 1, text: "The write is refused." }, "On a drawing");
   await say(page, base, "line", { path: "//fixture/app/main.c", side: "new", line: 900, text: "int gone;" }, "On a line");
@@ -552,12 +546,10 @@ test("comments on what an explanation no longer has are on the overview, on the 
   await page.locator("summary, button", { hasText: "Discussion · 2 comments, 1 on stories and code" }).first().click();
   await expect(page.locator(".cm-about", { hasText: "On an earlier drawing" })).toBeVisible();
   await expect(page.locator(".cm-about", { hasText: "An older batch" })).toBeVisible();
-  await forget(page);
 });
 
 test("a draft on a slide stays: the changes, Explore, a reload, and an explanation that says the same of it", async ({ page }) => {
   const base = await review(page), now = await says(page, base, { state: "ready", read: true });
-  await forget(page);
   let said = "";
   await slides(page, (v) => { if (said) v.batches[1].solution!.what = said; });
   await page.goto(`${base}/b/1#solution`);

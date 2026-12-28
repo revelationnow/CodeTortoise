@@ -1,4 +1,4 @@
-"""The guided read as it is served (spec 2026-12-24-guided-read §9, I3 of the branch review): made once, sent once, never stale,
+"""The slides as they are served (spec 2026-12-24-guided-read §9, I3 of the branch review): made once, sent once, never stale,
 and never to whoever may not have it."""
 import gzip
 import json
@@ -17,12 +17,12 @@ from test_scene_ideas import idea
 from codetortoise.guided import drawing, making, served, settling
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.scenes import ChapterScene, stored_scenes
-from codetortoise.guided.view import view
+from codetortoise.guided.slides import People, halves, held_by, paths_added, paths_of, slides
 from codetortoise.paths import canon
 from codetortoise.scenes.model import Scene
 from codetortoise.store import Store
 
-URL = "/api/reviews/1/guided"
+URL = "/api/reviews/1/slides"
 
 
 @pytest.fixture
@@ -36,18 +36,19 @@ def server(open_):  # noqa: F811
 
 @pytest.fixture
 def made(monkeypatch):
-    """How often a view is made for the page."""
+    """How often the slides are made for the page."""
     n = []
-    monkeypatch.setattr(served, "view", lambda *a: n.append(1) or view(*a))
+    monkeypatch.setattr(served, "halves", lambda *a: n.append(1) or halves(*a))
     return n
 
 
-def _fresh(svc):
+def _fresh(svc, role="creator"):
     """The answer made from nothing but what is stored."""
     s, root = svc.store, canon(str(svc.cfg.workspace.root))
-    v = view(making.shown(s.get_blob(1, BLOB)), stored_scenes(s.get_blob(1, SCENES) or [], 1))
-    v.files = settling.files_of(s, 1, root, v)
-    settling.list_unjudged(s, 1, root, v)
+    read = making.shown(s.get_blob(1, BLOB))
+    people = served._of_creator(s, 1, root, held_by(read)) if role == "creator" else People()
+    v = slides(read, stored_scenes(s.get_blob(1, SCENES) or [], 1), role, people)
+    v.files = settling.files_at(s, 1, root, paths_of(v).union(*(paths_added(b) for b in v.batches if role == "creator")))
     return json.loads(v.model_dump_json(by_alias=True))
 
 
@@ -87,28 +88,13 @@ def test_readers_who_come_at_once_wait_for_one_making(server, made):
 
     def ask():
         at.wait()
-        got.append(served.answer(server.store, 1, "/w").tag)
+        got.append(served.slides_answer(server.store, 1, "/w", "creator", []).tag)
     readers = [threading.Thread(target=ask) for _ in range(6)]
     for t in readers:
         t.start()
     for t in readers:
         t.join()
     assert len(set(got)) == 1 and len(got) == 6 and len(made) == 1
-
-
-def test_a_few_reviews_are_kept(server, made):
-    store = server.store
-    rids = [1, *(store.create_review("more", "owner", [101]) for _ in range(served.MOST))]
-    for rid in rids:
-        store.put_blob(rid, BLOB, server.read)
-        assert served.answer(store, rid, "/w")
-    assert len(made) == served.MOST + 1
-    mine = [k for k in served._made if k[0] == str(store.path)]
-    assert [rid for _, rid in mine] == rids[1:] and len(served._made) == served.MOST and set(served._answers) <= set(served._made)
-    served.answer(store, rids[1], "/w")
-    assert len(made) == served.MOST + 1                    # those are still there; the first is made again
-    served.answer(store, 1, "/w")
-    assert len(made) == served.MOST + 2
 
 
 # ------------------------------------------------------------------ never stale
@@ -156,7 +142,7 @@ def test_whatever_it_is_made_from_changes_it(server, what):
     now = _ask(server.owner, was.headers["etag"])
     assert now.status_code == 200, what
     assert now.json() == _fresh(server) != was.json() and now.headers["etag"] != was.headers["etag"]
-    assert _ask(server.bob, now.headers["etag"]).status_code == 304
+    assert _ask(server.owner, now.headers["etag"]).status_code == 304 and _ask(server.bob).json() == _fresh(server, "reviewer")
 
 
 def test_scenes_that_are_stored_and_dropped_show_and_go(server):
@@ -164,23 +150,19 @@ def test_scenes_that_are_stored_and_dropped_show_and_go(server):
     _scene(server)
     now = _ask(server.owner, was.headers["etag"])
     assert now.status_code == 200 and now.json() == _fresh(server)
-    assert all(c["scene"]["scene"]["name"] == "One" for c in now.json()["chapters"])
+    assert all(b["scene"]["scene"]["name"] == "One" for b in now.json()["batches"])
     server.store.replace_blobs(1, [SCENES], [], {})
     back = _ask(server.owner, now.headers["etag"])
     assert back.status_code == 200 and back.content == was.content and back.headers["etag"] == was.headers["etag"]
-
-
-def test_a_settled_finding_does_not_make_the_whole_again(server, made):
-    _ask(server.owner)
-    _settle(server.store)
-    assert "ack" in [u["state"] for u in _ask(server.owner).json()["unjudged"]] and len(made) == 1
 
 
 def test_a_read_dropped_kept_and_replaced_between_two_requests(server):
     store, tag = server.store, _ask(server.owner).headers["etag"]
     store.put_blob(1, STATE, {"state": "ready", "why": "the model is down"})                 # a later try failed: this one stays
     assert server.owner.get("/api/reviews/1").json()["guided"]["kept"] is True
-    assert _ask(server.owner, tag).status_code == 304
+    now = _ask(server.owner, tag)
+    assert now.status_code == 200 and now.json()["notes"] == ["A later try to explain this review failed. This is the one before."]
+    tag = now.headers["etag"]
     store.replace_blobs(1, [BLOB, SCENES], [], {})
     assert _ask(server.owner, tag).status_code == 404 and _ask(server.owner, "*").status_code == 404
     assert server.owner.get("/api/reviews/1").json()["guided"]["read"] is False
@@ -203,21 +185,22 @@ def test_a_read_this_code_cannot_show_is_none_until_it_is_replaced(server):
 
 def test_a_change_while_it_is_made_is_not_missed(server, monkeypatch):
     """What is made then may be of either; the next request must not get it."""
-    files = served.files_of
+    files = served.files_at
 
     def slow(*a):
-        monkeypatch.setattr(served, "files_of", files)
+        monkeypatch.setattr(served, "files_at", files)
         _another(server)
         _settle(server.store)
         return files(*a)
-    monkeypatch.setattr(served, "files_of", slow)
+    monkeypatch.setattr(served, "files_at", slow)
     first = _ask(server.owner)
     now = _ask(server.owner, first.headers["etag"])
     assert now.status_code == 200 and now.json() == _fresh(server) and now.json()["headline"] == "Another"
 
 
 def test_another_folder_of_the_workspace_is_another_answer(server):
-    a, b = (served.answer(server.store, 1, root) for root in (canon(str(server.cfg.workspace.root)), "/elsewhere"))
+    a, b = (served.slides_answer(server.store, 1, root, "creator", [])
+            for root in (canon(str(server.cfg.workspace.root)), "/elsewhere"))
     assert a.tag != b.tag and b"/elsewhere" not in b.body()
 
 
@@ -226,8 +209,7 @@ def test_nobody_gets_it_by_its_tag(server):
     """An owner's request, then a guest's, then one of nobody, on the same review."""
     server.store.put_blob(1, STATE, {"state": "ready", "why": "https://model.internal refused"})
     tag = _ask(server.owner).headers["etag"]
-    mine, his = _ask(server.owner), _ask(server.bob)
-    assert mine.content == his.content and b"model.internal" not in mine.content             # nothing in it is for one reader
+    assert not any(b"model.internal" in _ask(c).content for c in (server.owner, server.bob))
     for tag_ in (None, tag, "*"):
         r = _ask(TestClient(server.app), tag_)
         assert r.status_code == 401 and "etag" not in r.headers and b"headline" not in r.content
@@ -304,21 +286,23 @@ def test_a_database_from_before_the_stamps_is_served_and_stamped_from_then_on(se
         db.execute("DROP TABLE stamps")
     db.close()
     s = Store(path)
-    served._made.clear()
-    served._answers.clear()
+    served._slides.clear()
     root = canon(str(server.cfg.workspace.root))
-    was = served.answer(s, 1, root)
-    assert s.stamps(1) == {} and was == served.answer(s, 1, root) and making.has_read(s, 1)
+
+    def answer():
+        return served.slides_answer(s, 1, root, "creator", [])
+    was = answer()
+    assert s.stamps(1) == {} and was == answer() and making.has_read(s, 1)
     _settle(s)
-    now = served.answer(s, 1, root)
+    now = answer()
     assert now.tag != was.tag and list(s.stamps(1)) == ["findings"]
     s.put_blob(1, BLOB, server.read.model_copy(update={"headline": "New"}))
-    assert b'"headline":"New"' in served.answer(s, 1, root).body()
+    assert b'"headline":"New"' in answer().body()
 
 
 def test_what_a_tick_or_a_comment_finds_goes_by_the_stamp(server):
     keys = set(settling.kept_in(server.store, 1))
-    assert keys == {*(c["key"] for c in _fresh(server)["chapters"]), *(b["key"] for b in _slides(server.bob).json()["batches"])}
+    assert keys == {b["key"] for b in _ask(server.bob).json()["batches"]}
     server.store.replace_blobs(1, [BLOB], [], {})
     assert settling.kept_in(server.store, 1) == {} and settling.own_marks(server.store, 1) == frozenset()
     server.store.put_blob(1, BLOB, server.read)
@@ -326,12 +310,7 @@ def test_what_a_tick_or_a_comment_finds_goes_by_the_stamp(server):
 
 
 # ------------------------------------------------------------------ the slides, each role its own
-SLIDES = "/api/reviews/1/slides"
 MARKER = "MARKER"
-
-
-def _slides(c, tag=None):
-    return c.get(SLIDES, headers={"If-None-Match": tag} if tag else {})
 
 
 def _mark(svc):
@@ -349,7 +328,7 @@ def _mark(svc):
 
 def test_nothing_of_the_creators_is_in_a_reviewers_bytes(server):
     _mark(server)
-    his, mine = _slides(server.bob), _slides(server.owner)
+    his, mine = _ask(server.bob), _ask(server.owner)
     assert his.status_code == mine.status_code == 200
     assert MARKER not in his.text and MARKER not in str(his.headers) and MARKER in mine.text
     assert (his.json()["role"], mine.json()["role"]) == ("reviewer", "creator")
@@ -359,14 +338,14 @@ def test_nothing_of_the_creators_is_in_a_reviewers_bytes(server):
 @pytest.mark.parametrize("first,second", [("owner", "bob"), ("bob", "owner")])
 def test_neither_role_gets_what_is_kept_for_the_other(server, first, second):
     _mark(server)
-    a, b = _slides(getattr(server, first)), _slides(getattr(server, second))
+    a, b = _ask(getattr(server, first)), _ask(getattr(server, second))
     assert a.headers["etag"] != b.headers["etag"] and a.content != b.content
     for c, own, other in ((getattr(server, first), a, b), (getattr(server, second), b, a)):
-        assert _slides(c, own.headers["etag"]).status_code == 304
-        again = _slides(c, other.headers["etag"])
+        assert _ask(c, own.headers["etag"]).status_code == 304
+        again = _ask(c, other.headers["etag"])
         assert (again.status_code, again.content) == (200, own.content)
         assert again.headers["cache-control"] == "private, no-cache" and "Cookie" in again.headers["vary"]
-    nobody = TestClient(server.app).get(SLIDES, headers={"If-None-Match": a.headers["etag"]})
+    nobody = TestClient(server.app).get(URL, headers={"If-None-Match": a.headers["etag"]})
     assert nobody.status_code == 401 and "etag" not in nobody.headers and b"batches" not in nobody.content
 
 
@@ -377,7 +356,7 @@ def test_a_role_nobody_knows_gets_what_a_reviewer_gets(server):
 
 
 def test_the_creators_answer_has_every_open_check_and_finding_nobody_judged(server):
-    v = _slides(server.owner).json()
+    v = _ask(server.owner).json()
     reading = server.store.get_blob(1, "reading")["checks"]
     texts = {k["key"]: k["text"] for k in reading if k["kind"] != "cleared"}
     rows = [r for b in v["batches"] for a in b["more"]["rows"] for r in a["rows"]]
@@ -386,7 +365,8 @@ def test_the_creators_answer_has_every_open_check_and_finding_nobody_judged(serv
     assert sorted(found) == sorted(texts)
     assert {r["text"] for r in rows if r["check"].startswith("result|")} == {t for k, t in texts.items() if k.startswith("result|")}
     mine = [u["finding"] for b in v["batches"] for u in b["more"]["unjudged"]]
-    assert mine and sorted(mine) == sorted(u["finding"] for u in _fresh(server)["unjudged"])
+    held = held_by(making.shown(server.store.get_blob(1, BLOB)))
+    assert mine and sorted(mine) == sorted(u.finding for u in settling.unjudged(server.store, 1, "/w", held))
 
 
 def _costly(monkeypatch):
@@ -399,13 +379,13 @@ def _costly(monkeypatch):
 
 
 def test_a_mark_makes_only_the_points_and_the_other_places_again(server, monkeypatch):
-    first, n = _slides(server.owner).json(), _costly(monkeypatch)
+    first, n = _ask(server.owner).json(), _costly(monkeypatch)
     server.store.set_mark(1, first["batches"][0]["points"][0]["checks"][0], "owner", "x")
     _settle(server.store)
-    now = _slides(server.owner).json()
+    now = _ask(server.owner).json()
     assert now != first and n == []
     served._slides.clear()
-    assert _slides(server.owner).json() == now and "files" in n                               # as if it were made anew
+    assert _ask(server.owner).json() == now and "files" in n                               # as if it were made anew
 
 
 def test_what_is_kept_is_given_while_another_is_being_made(server):
@@ -423,78 +403,77 @@ def test_a_verdict_without_a_check_is_settled_and_says_so(server):
     [c] = [c for c in ch.connections if c.verdict == "side_effect"]
     c.checks, ch.points = [], []
     server.store.put_blob(1, BLOB, server.read)
-    was = _slides(server.owner).json()["batches"][0]["more"]
+    was = _ask(server.owner).json()["batches"][0]["more"]
     [e] = was["effects"]
     assert (e["label"], e["text"], was["marked"]) == ("main", c.text, []) and e["key"] in settling.own_marks(server.store, 1)
     server.store.set_mark(1, e["key"], "owner", "")
-    assert _slides(server.owner).json()["batches"][0]["more"]["marked"] == [e["key"]]
-    assert c.text not in _slides(server.bob).text
+    assert _ask(server.owner).json()["batches"][0]["more"]["marked"] == [e["key"]]
+    assert c.text not in _ask(server.bob).text
 
 
 def test_a_tick_renews_the_slides_and_makes_nothing_again(server, monkeypatch):
     n = _costly(monkeypatch)
-    old = _ask(server.owner)
-    was = {c: _slides(c) for c in (server.owner, server.bob)}
+    was = {c: _ask(c) for c in (server.owner, server.bob)}
     lines = n.count("lines")
     key = was[server.bob].json()["batches"][1]["key"]
     assert server.bob.put(f"/api/reviews/1/ticks/batch/{key}").status_code == 200
     server.store.set_tick(1, "dana", "batch", key)
     for c, r in was.items():
-        now = _slides(c, r.headers["etag"])
+        now = _ask(c, r.headers["etag"])
         assert now.status_code == 200 and [b["reviewed_by"] for b in now.json()["batches"]] == [[], ["bob", "dana"], [], []]
-    assert n.count("files") == 2 and n.count("lines") == lines and _ask(server.owner, old.headers["etag"]).status_code == 304
+    assert n.count("files") == 2 and n.count("lines") == lines
     server.store.clear_tick(1, "dana", "batch", key)
     server.bob.delete(f"/api/reviews/1/ticks/batch/{key}")
-    assert all(_slides(c, r.headers["etag"]).status_code == 304 for c, r in was.items())
+    assert all(_ask(c, r.headers["etag"]).status_code == 304 for c, r in was.items())
     server.store.set_tick(1, "bob", "file", "x")           # says nothing of a batch
-    assert server.store.stamps(1)["ticks"] and all(_slides(c, r.headers["etag"]).status_code == 304 for c, r in was.items())
+    assert server.store.stamps(1)["ticks"] and all(_ask(c, r.headers["etag"]).status_code == 304 for c, r in was.items())
 
 
 def test_what_the_creator_does_renews_only_their_answer(server):
-    was = {c: _slides(c) for c in (server.owner, server.bob)}
+    was = {c: _ask(c) for c in (server.owner, server.bob)}
     [check] = [r["check"] for a in was[server.owner].json()["batches"][0]["more"]["rows"] for r in a["rows"]
                if r["check"].startswith("result|")]
     assert server.owner.post(f"/api/reviews/1/checks/{check}/mark").status_code == 200
-    now = _slides(server.owner, was[server.owner].headers["etag"])
+    now = _ask(server.owner, was[server.owner].headers["etag"])
     assert now.status_code == 200 and now.json()["batches"][0]["more"]["marked"] == [check]
     _settle(server.store)
-    now = _slides(server.owner, now.headers["etag"])
+    now = _ask(server.owner, now.headers["etag"])
     assert "ack" in [u["state"] for b in now.json()["batches"] for u in b["more"]["unjudged"]]
-    assert _slides(server.bob, was[server.bob].headers["etag"]).status_code == 304
+    assert _ask(server.bob, was[server.bob].headers["etag"]).status_code == 304
 
 
 @pytest.mark.parametrize("what", ["another read", "the boards", "the changed files"])
 def test_the_slides_are_never_stale(server, what):
-    was = {c: _slides(c) for c in (server.owner, server.bob)}
+    was = {c: _ask(c) for c in (server.owner, server.bob)}
     CHANGES[what](server)
     for c, r in was.items():
-        assert _slides(c, r.headers["etag"]).status_code == 200, what
+        assert _ask(c, r.headers["etag"]).status_code == 200, what
 
 
 def test_the_files_of_the_slides_are_those_they_name(server):
-    whole = _fresh(server)["files"]
-    his = _slides(server.bob).json()
-    assert his["files"]["driver/uart.c"] == whole["driver/uart.c"] and his["files"]["app/main.c"]["depot"]
+    whole = _fresh(server, "reviewer")["files"]
+    his = _ask(server.bob).json()
+    assert his["files"] == whole and his["files"]["app/main.c"]["depot"]
     assert set(his["files"]) >= {f["path"] for b in his["batches"] for f in (*b["files"], *b["reached"])}
 
 
 def test_everybody_is_told_that_a_new_one_is_being_made(server, monkeypatch):
-    assert _slides(server.bob).json()["notes"] == []
+    assert _ask(server.bob).json()["notes"] == []
     server.store.put_blob(1, STATE, {"state": "making", "scenes": "making", "why": MARKER})
-    assert _slides(server.bob).json()["notes"] == ["A new explanation is being written. Until it is ready, this is the one before."]
+    assert _ask(server.bob).json()["notes"] == ["A new explanation is being written. Until it is ready, this is the one before."]
     server.store.put_blob(1, STATE, {"state": "ready", "scenes": "making"})
-    assert _slides(server.bob).json()["notes"] == ["The animations are still being made."]
+    assert _ask(server.bob).json()["notes"] == ["The animations are still being made."]
     server.store.put_blob(1, STATE, {"state": "ready", "why": MARKER})
-    assert _slides(server.bob).json()["notes"] == ["A later try to explain this review failed. This is the one before."]
+    assert _ask(server.bob).json()["notes"] == ["A later try to explain this review failed. This is the one before."]
     monkeypatch.setattr(making, "read_follows", lambda *a: False)
-    assert _slides(server.bob).json()["notes"] == ["No model writes explanations here now. This is the last one."]
+    assert _ask(server.bob).json()["notes"] == ["No model writes explanations here now. This is the last one."]
     server.store.replace_blobs(1, [BLOB, SCENES], [], {})
-    assert _slides(server.bob).status_code == 404
+    assert _ask(server.bob).status_code == 404
 
 
 def test_a_tick_and_a_comment_find_a_slide_by_its_key(server):
     _scene(server)
-    b = _slides(server.bob).json()["batches"][0]
+    b = _ask(server.bob).json()["batches"][0]
     assert settling.kept_in(server.store, 1)[b["key"]]["now", 0] == b["scene"]["scene"]["now"]["steps"][0]["text"]
     assert server.bob.get("/api/reviews/1/ticks").json()["batches"] == []
     assert server.bob.put("/api/reviews/1/ticks/batch/slide-0000").status_code == 404
@@ -508,13 +487,17 @@ def test_a_tick_and_a_comment_find_a_slide_by_its_key(server):
     assert [c.get("gone") for c in server.bob.get("/api/reviews/1/comments").json()] == [None, False, True]
 
 
-def test_a_few_reviews_have_their_slides_kept(server):
+def test_a_few_reviews_have_their_slides_kept(server, made):
     store = server.store
     for n in range(served.MOST + 2):
         rid = store.create_review("more", "owner", [101]) if n else 1
         store.put_blob(rid, BLOB, server.read)
         assert all(served.slides_answer(store, rid, "/w", role, []) for role in ("creator", "reviewer"))
-    assert len(served._slides) == 2 * served.MOST
+    assert len(served._slides) == 2 * served.MOST and len(made) == 2 * (served.MOST + 2)
+    served.slides_answer(store, rid, "/w", "creator", [])
+    assert len(made) == 2 * (served.MOST + 2)              # that is still there; the first is made again
+    served.slides_answer(store, 1, "/w", "creator", [])
+    assert len(made) == 2 * (served.MOST + 2) + 1
 
 
 def test_everyones_ticks_by_what_they_are_on(tmp_path):
