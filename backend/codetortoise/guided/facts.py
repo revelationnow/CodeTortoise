@@ -15,6 +15,7 @@ from codetortoise.board import _Ctx, is_test_path
 from codetortoise.cparse import norm_ws
 from codetortoise.detectors.base import Finding
 from codetortoise.gates import Sources
+from codetortoise.guided.gaps import Gap
 from codetortoise.guided.model import Batch, Reason, Snippet
 from codetortoise.guided.parts import Part, Run, Side
 from codetortoise.guided.places import Cause, Place, declaration_key, joins
@@ -47,7 +48,8 @@ class ChapterFacts(BaseModel):
     """What one batch's prompt is made of and its answer is checked against."""
     batch: Batch                      # with its changelists' texts, the authors' own words
     context: str = ""                 # what the review's owner says the change is for
-    why: list[Reason] = Field(default_factory=list)        # why the change exists: the chapter opens with these
+    why: list[Reason] = Field(default_factory=list)        # why the change exists: R1… in the prompt
+    gaps: list[Gap] = Field(default_factory=list)          # what the descriptions leave unsaid of that
     code: list[Snippet] = Field(default_factory=list)      # C1…: the old and new code of its changes
     extra: dict[str, list[int]] = Field(default_factory=dict)        # the lines of `code` and `around` that only complete a
                                                            # comment, by snippet: the first to go when a prompt is too long
@@ -63,7 +65,7 @@ class ChapterFacts(BaseModel):
     behind_left: list[str] = Field(default_factory=list)   # what of it isn't there: "7 more places that read `errors`"
     names: dict[str, str] = Field(default_factory=dict)    # a cause's `node` or `field`, or a place's `about` -> its name
     rewritten: list[str] = Field(default_factory=list)     # lines of one changelist that a later one replaces
-    offered: list[Check] = Field(default_factory=list)     # K1…: the open checks a connection or question may name
+    offered: list[Check] = Field(default_factory=list)     # K1…: the open checks a connection or point may name
     unknown: list[Check] = Field(default_factory=list)     # those for "Not known", their text as the reader sees it
     covered: list[Coverage] = Field(default_factory=list)  # A1…
     texts: dict[str, tuple[list[str], list[str]]] = Field(default_factory=dict)    # by path: every line of each file above, old and

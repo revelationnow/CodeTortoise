@@ -18,6 +18,17 @@ def shorten(text: str, cap: int) -> str:
     return text if len(text) <= cap else text[:cap - 1] + "…" if cap > 0 else ""
 
 
+def first_words(text: str, cap: int, end: str = "…") -> str:
+    """The text within `cap` characters: its first whole words, then `end`. No code in backticks is left open."""
+    if len(text) <= cap:
+        return text
+    out = text[:cap - len(end) + 1].rpartition(" ")[0]
+    if out.count("`") % 2:
+        out = out[:out.rindex("`")]
+    out = out.rstrip(" ,;:")
+    return out + end if out else shorten(text.replace("`", ""), cap)   # its first word alone is too long
+
+
 def shorten_all(texts: list[str], room: int) -> list[str]:
     """The texts within `room` characters together: the longest are cut, all to the same length."""
     cap = common_cap([len(t) for t in texts], room)

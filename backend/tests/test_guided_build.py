@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import pytest
 from guided_workspace import _on_disk
 from helpers import make_services
-from scripted_llm import READ_TITLES, ScriptedLlm, read_answer, read_step
+from scripted_llm import READ_SHORTS, READ_TITLES, ScriptedLlm, read_answer, read_step
+from test_guided_chapters import told
 from test_guided_parts import _change
 
 from codetortoise.cli import main
@@ -21,7 +22,7 @@ from codetortoise.gates import Sources, _Spans
 from codetortoise.guided import build, lookup
 from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Batch, Chapter, Dispute, GuidedRead, Said
+from codetortoise.guided.model import Batch, Chapter, Dispute, GuidedRead, Point, Said, Topic
 from codetortoise.guided.parts import Part
 from codetortoise.guided.places import MOST_REACHED, count_users, find_causes, find_places
 from codetortoise.llm.client import LlmError, LlmUnreachable
@@ -96,7 +97,11 @@ def test_the_demo_read_is_whole_and_stored(open_):
     assert (read.notes, read.model, read.version) == ([], "big", build.VERSION)
     assert (read.calls, read.tokens) == (8, (800, 80)) and svc.ledger.read_used(1) == 8
     assert read.headline == "Sending over 64 bytes to the UART now fails, and the failure is counted"
-    assert read.whole.startswith("The first batch changes behavior")
+    assert [b.short for b in read.batches] == READ_SHORTS
+    assert [c.kind for c in read.chapters] == ["changed", "new", "changed", "fix"]
+    assert all(c.issue and c.solution for c in read.chapters)
+    assert [p.kind for p in read.chapters[0].points] == ["check", *["reason"] * (len(read.chapters[0].points) - 1)]
+    assert all(p.kind == "reason" for c in read.chapters[1:] for p in c.points) and read.chapters[3].points
     assert [(s.name, s.batches) for s in read.systems] == [
         ("app", []), ("service", ["B2"]), ("driver", ["B1", "B3"]), ("hal", ["B3"])]
     assert [(p.src, p.dst, p.text) for p in read.passes] == [
@@ -224,7 +229,7 @@ def test_a_reach_of_200_is_told_as_200_or_more():
     [b] = build.by_story(part, StorySet(summary=""), [], reach, set(), {})
     assert b.reach == 200
     for n, said in ((1, "1 function that"), (199, "199 functions that"), (200, "200 or more functions that")):
-        told = [Chapter(batch=b.id, now=Said(text="It writes.", cites=["C1"]))]
+        told = [Chapter(batch=b.id, solution=Topic(title="It writes", what="It writes.", cites=["C1"]))]
         batch = b.model_copy(update={"reach": n})
         assert f"reaches {said}" in prompt(OpeningFacts([batch], told, [], [], ChapterFacts(batch=batch)), 40000).text
 
@@ -267,7 +272,7 @@ def test_a_changed_batch_is_the_only_one_asked_again(open_):
     def answer(system, user):
         out = read_answer(system, user)
         if read_step(user) == READ_TITLES[3] and "r.n += 5" in user:
-            out["now"]["text"] = "Each step adds 5."
+            out["solution"]["what"] = "Each step adds 5."
         return out
     svc = open_(answer)
     old = _read(svc)
@@ -288,8 +293,8 @@ def test_a_kept_chapter_takes_the_number_its_batch_has_now(open_):
             both = [i for b in a if b["title"] in READ_TITLES[:2] for i in b["items"]]
             return {"batches": [b for b in a if b["title"] not in READ_TITLES[:2]] + [{"title": merged, "items": both}]}
         if read_step(user) == merged:
-            return {"now": {"text": "Writes over 64 bytes fail.", "cites": ["C1"]},
-                    "before": {"text": "They passed.", "cites": ["C1"]}}
+            return {"kind": "changed", "issue": told("They passed.", ["C1"]),
+                    "solution": told("Writes over 64 bytes fail.", ["C1"])}
         out = read_answer(system, user)
         if read_step(user) == READ_TITLES[3]:
             out["unknown"] = [{"text": "Why `zebra`?", "cites": ["C1"]}]
@@ -340,15 +345,15 @@ def test_an_unrelated_new_function_asks_nothing_for_the_other_batches(open_):
 
 def test_a_kept_opening_is_held_to_the_facts_of_today(open_, fx):
     """Its prompt is the same: the chapters say what they said. That a new file calls `uart_send` makes it wrong."""
-    claim = "Long writes now fail. Nobody else calls `uart_send`."
+    claim = "Nobody else calls `uart_send`."
 
     def answer(system, user):
         out = read_answer(system, user)
         if read_step(user) == "opening":
-            out["whole"] = {"text": claim, "cites": ["B1"]}
+            out["systems"][2]["text"] = claim
         return out
     svc = open_(answer)
-    kept = _read(svc).whole
+    kept = _read(svc).systems[2].does
     assert kept == claim.replace("else", "else outside tests")
     n, later = len(svc.big.prompts), fx.root / "app/later.c"
     try:
@@ -356,7 +361,7 @@ def test_a_kept_opening_is_held_to_the_facts_of_today(open_, fx):
         read = _read(svc)
     finally:
         later.unlink()
-    assert read.whole == kept[:-1] + ", in the code this review has read." and _steps(svc.big, n).count("opening") == 1
+    assert read.systems[2].does == kept[:-1] + ", in the code this review has read." and _steps(svc.big, n).count("opening") == 1
     assert "These entries of it have problems" in svc.big.prompts[-1]     # the first reply was there, its retry is real
 
 
@@ -381,7 +386,7 @@ def test_a_first_reply_is_kept_when_its_retry_is_stopped(open_):
             if "Your previous answer was" in user and stop:
                 raise KeyboardInterrupt
             if "Your previous answer was" not in user:
-                out["now"]["text"] = "The `zebra` call fails."
+                out["solution"]["what"] = "The `zebra` call fails."
         return out
     stop, svc = True, None
     svc = open_(answer)
@@ -391,7 +396,7 @@ def test_a_first_reply_is_kept_when_its_retry_is_stopped(open_):
     stop, n = False, len(svc.big.prompts)
     read = _read(svc)
     assert "Your previous answer was" in svc.big.prompts[n] and _steps(svc.big, n).count(READ_TITLES[0]) == 1
-    assert read.calls == 5 and read.chapters[0].now.text.startswith("A write longer than 64 bytes")
+    assert read.calls == 5 and read.chapters[0].solution.what.startswith("A write longer than 64 bytes")
 
 
 def test_a_reply_put_right_by_its_retry_is_used_again_with_it(open_):
@@ -412,8 +417,8 @@ def _slip(case):
             return out
         again = "Your previous answer was" in user
         if case == "chapter":
-            out["now"]["text"] = "Each step simply adds 3."
-            return {"now": {"text": "It calls `zebra`.", "cites": ["C1"]}} if again else out
+            out["solution"]["what"] = "Each step simply adds 3."
+            return {"solution": told("It calls `zebra`.", ["C1"])} if again else out
         if case == "opening":
             out["headline"]["text"] = "Sending more than 64 bytes to the UART now fails, and the driver counts each of the failures"
             return {"headline": {"text": "The `zebra` call fails", "cites": ["B1"]}} if again else out
@@ -477,11 +482,11 @@ def test_fresh_asks_again_and_replaces_what_was_kept(open_):
     def other(system, user):
         out = read_answer(system, user)
         if read_step(user) == READ_TITLES[2]:
-            out["now"]["text"] = "`Uart` gains `flags`."
+            out["solution"]["what"] = "`Uart` gains `flags`."
         return out
     svc.big.answer = other
     read = _read(svc, fresh=True)
-    assert len(svc.big.prompts) == 16 and read.chapters[2].now.text == "`Uart` gains `flags`."
+    assert len(svc.big.prompts) == 16 and read.chapters[2].solution.what == "`Uart` gains `flags`."
     after = _replies(svc)
     assert after != before and set(before) - set(after) == set()
     assert _same(_read(svc), read) and len(svc.big.prompts) == 16
@@ -529,7 +534,9 @@ def test_a_chapter_opens_with_why_its_changes_were_made(open_):
         assert [(r.cl, r.text, r.quote) for r in ch.why] == [(101, WHY, WHY)] * there
     assert all(c.questions[0].about == "trigger" for c in read.reasons[1:])
     asked = {read_step(p): p for p in svc.big.prompts}
-    assert f"What triggered it: {WHY}" in asked[READ_TITLES[0]] and "WHY THE CHANGE WAS MADE" not in asked[ENGINE]
+    assert f"R1 | What triggered it | CL 101's description | {WHY}" in asked[READ_TITLES[0]]
+    assert "\nNobody says why." in asked[ENGINE]
+    assert "Nobody says why. Tell" not in asked[READ_TITLES[0]]
     assert "CL 101  why: in its description: what triggered it" in summary(read)
     assert any(row.startswith("CL 102  why: no reason found; would ask: ") for row in summary(read))
 
@@ -606,7 +613,7 @@ def test_a_spent_budget_leaves_the_smallest_batches_plain(open_):
     by = sorted(read.batches, key=lambda b: -b.reach)
     plain = {c.batch for c in read.chapters if c.source == "none"}
     assert plain == {b.id for b in by[2:]}
-    assert (read.headline, read.whole, read.systems, read.passes) == (READ_TITLES[0], "", [], [])
+    assert (read.headline, read.systems, read.passes) == (READ_TITLES[0], [], [])
     assert any("5 AI calls for the explanation" in n and all(b in n for b in plain) for n in read.notes)
     refused = [c for c in svc.ledger.usage(1)["calls"] if c["outcome"] == "refused"]
     assert len(refused) == 1                               # no further call is even tried
@@ -684,7 +691,7 @@ def test_an_opening_can_rest_on_titles_alone(open_):
 def test_a_failed_opening_leaves_the_first_batchs_title(open_):
     svc = open_(_failing("opening"))
     read = _read(svc)
-    assert (read.headline, read.whole, read.systems) == (READ_TITLES[0], "", []) and read.notes
+    assert (read.headline, read.systems) == (READ_TITLES[0], []) and read.notes
     n = len(svc.big.prompts)
     _read(svc)
     assert set(_steps(svc.big, n)) == {"opening"}
@@ -825,7 +832,7 @@ def test_a_pass_needs_both_its_ends_in_the_picture(open_):
 
 def test_a_component_never_listed_is_dropped_alone(open_):
     read, _ = _opening(open_, systems=lambda s: [*s, {"component": "M99", "text": "Keeps the time."}])
-    assert len(read.systems) == 4 and read.whole and read.passes
+    assert len(read.systems) == 4 and read.passes
 
 
 def test_a_picture_of_fewer_than_three_systems_is_asked_for_once_more(open_):
@@ -838,7 +845,7 @@ def test_a_picture_of_fewer_than_three_systems_is_asked_for_once_more(open_):
     "Nobody checks the result of `uart_send`", "Nothing calls the logger", ""])
 def test_a_headline_that_fails_gives_way_to_the_first_batchs_title(open_, text):
     read, svc = _opening(open_, headline={"text": text, "cites": ["B1"]})
-    assert read.headline == READ_TITLES[0] and read.whole and read.systems
+    assert read.headline == READ_TITLES[0] and read.systems
     assert _steps(svc.big).count("opening") == 2
 
 
@@ -850,38 +857,27 @@ def test_a_headline_past_14_words_is_asked_for_once_more(open_):
 
 
 @pytest.mark.parametrize("text, kept", [
-    ("Long writes now fail. Every caller of `uart_send` checks the result.", "Long writes now fail."),    # logger_flush doesn't
-    ("Long writes now fail. Nobody calls `uart_send`.", "Long writes now fail."),
-    ("Long writes now fail. `logger_flush` checks the result.", None),
-    ("Long writes now fail. `uart_send` returned `-2` before.", None),
-    ("Long writes now fail. Nobody checks `len`.",
-     "Long writes now fail. Nobody outside tests checks `len`, in the code this review has read."),
-    ("Long writes now fail. Nobody else calls `uart_send`.", "Long writes now fail. Nobody else outside tests calls `uart_send`."),
-    ("5 changelists come in 4 batches. The first refuses long writes.",
-     "5 changelists come in 4 batches. The first refuses long writes."),
-    ("6 changelists come in 4 batches. The first refuses long writes.", None)])
-def test_the_paragraph_is_held_to_the_chapters_rules(open_, text, kept):
+    ("Every caller of `uart_send` checks the result.", None),                    # `logger_flush` doesn't
+    ("Nobody calls `uart_send`.", None), ("`logger_flush` checks the result.", None), ("`uart_send` returned `-2` before.", None),
+    ("Nobody checks `len`.", "Nobody outside tests checks `len`, in the code this review has read."),
+    ("Nobody else calls `uart_send`.", "Nobody else outside tests calls `uart_send`."),
+    ("It takes 4 batches.", "It takes 4 batches."), ("It takes 6 batches.", None)])
+def test_what_a_component_does_is_held_to_the_chapters_rules(open_, text, kept):
     def answer(system, user):
         out = read_answer(system, user)
         if read_step(user) == READ_TITLES[0]:
-            out["now"]["text"] = out["now"]["text"].replace("sends nothing at all", "is refused by its `len`")
+            out["solution"]["what"] = out["solution"]["what"].replace("sends nothing at all", "is refused by its `len`")
         if read_step(user) == "opening":
-            out["whole"] = {"text": text, "cites": ["B1"]}
+            out["systems"][2]["text"] = text
         return out
     read = _read(open_(answer))
-    assert read.whole == (kept or "") and read.systems, read.notes
-    assert read.whole_cut is (len(kept or "") < len(text))      # shortened or dropped: the reader is told
-    assert len(kept or "") >= len(text) or any("whole" in n for n in read.notes)
-
-
-def test_an_opening_without_a_paragraph_lost_none(open_):
-    read, _ = _opening(open_, whole=None)
-    assert (read.whole, read.whole_cut) == ("", False)
+    assert [s.does for s in read.systems if s.name == "driver"] == ([kept] if kept else []), read.notes
+    assert kept or any("system 3" in n for n in read.notes)
 
 
 def test_an_opening_of_which_nothing_is_left_says_so(open_):
-    read, _ = _opening(open_, headline=None, systems=[], passes=[], whole={"text": "`uart_reset` runs.", "cites": ["B1"]})
-    assert (read.headline, read.whole, read.whole_cut) == (READ_TITLES[0], "", True)
+    read, _ = _opening(open_, headline=None, systems=[], passes=[])
+    assert read.headline == READ_TITLES[0] and any(n.startswith("opening: ") for n in read.notes)
 
 
 def test_the_opening_is_given_no_open_check(open_):
@@ -891,43 +887,32 @@ def test_the_opening_is_given_no_open_check(open_):
     assert "new return value" not in text and "Not judged" not in text
 
 
-def test_the_opening_is_told_of_every_risk_and_asked_for_the_worst(open_):
-    def answer(system, user):
-        out = read_answer(system, user)
-        if read_step(user) == READ_TITLES[0]:
-            out["to_check"] = [{"text": "Check who reads `errors` next.", "cites": ["C1"]}]
-        return out
-    svc = open_(answer)
-    _read(svc)
-    [text] = [p for p in svc.big.prompts if read_step(p) == "opening"]
-    assert "at `main` (side effect): A refused write now makes the program exit" in text
-    assert "to settle: Should one long log line" in text and "worth checking: Check who reads `errors` next." in text
-    said = " ".join(text.split())
-    assert "name the most serious risk that the explanations found" in said and "say that it isn't settled" in said
-
-
-def test_the_opening_knows_what_is_in_dispute():
-    b = Batch(id="B1", title="One", parts=["P1"], files=["a.c"])
-    wrong = Dispute(quote="keeps the tag", text="`reply` clears it.", cites=["H1"])
-    told = Chapter(batch="B1", now=Said(text="It writes."), disputes=[wrong], source="model")
-    text = prompt(OpeningFacts([b], [told], [], [], ChapterFacts(batch=b)), 40000).text
-    assert f"  in dispute: {wrong.asks()}" in text and "never repeat what the author claims there" in " ".join(text.split())
+def test_the_opening_is_told_nothing_that_only_the_creator_sees():
+    """Reviewers read it too: findings, questions and contradicted messages stay out of its prompt."""
+    b, said = Batch(id="B1", title="One", parts=["P1"], files=["a.c"]), Said(text="Hidden.")
+    ch = Chapter(batch="B1", source="model", issue=Topic(title="Lost lines", what="It lost lines.", hit="Users saw gaps."),
+                 solution=Topic(title="All kept", what="It keeps them."), to_check=[said], unknown=[said],
+                 points=[Point(key="p", kind="fix", title="Hidden", what="Hidden.", hit="", cites=[], checks=[], places=[])],
+                 disputes=[Dispute(quote="Hidden", text="Hidden.", cites=["C1"])])
+    text = prompt(OpeningFacts([b], [ch], [], [], ChapterFacts(batch=b)), 40000).text
+    assert "  issue: Lost lines. It lost lines. Users saw gaps.\n  solution: All kept. It keeps them.\n" in text
+    assert "Hidden" not in text
 
 
 def test_the_openings_prompt_stays_within_its_limit():
     batches = [Batch(id=f"B{i}", title=f"Batch number {i} " + "x" * 400, parts=[f"P{i}"], files=[f"d{i}/f{k}.c" for k in range(50)])
                for i in range(1, 13)]
-    said = Said(text="It writes. " * 400, cites=["C1"])
-    told = [Chapter(batch=b.id, before=said, now=said, to_check=[said], unknown=[said] * 2) for b in batches]
+    said = Topic(title="It writes", what="It writes. " * 400, cites=["C1"])
+    texts = [Chapter(batch=b.id, issue=said, solution=said) for b in batches]
     blocks = [Block(f"M{i}", f"dir{i}", "low", batches[i - 1].files, [f"fn_{i}_{k}" for k in range(90)], [f"B{i}"])
               for i in range(1, 13)]
     joints = [Joint(f"W{i}", f"M{i}", f"M{i + 1}", [f"`fn_{i}_{k}` calls `g{k}`" for k in range(40)]) for i in range(1, 12)]
-    f = OpeningFacts(batches, told, blocks, joints, ChapterFacts(batch=batches[0]))
+    f = OpeningFacts(batches, texts, blocks, joints, ChapterFacts(batch=batches[0]))
     for limit in (9000, 14000, 40000, 153600, 400000):
         asked = prompt(f, limit)
         assert len(asked.text) <= limit
         assert all(f"\nB{i} | Batch number {i} " in asked.text for i in range(1, 13))
-    assert asked.text.count(said.text) == 12 * 5           # the last limit has room for every text
+    assert asked.text.count(said.what.strip()) == 12 * 2           # the last limit has room for every text
 
 
 # ------------------------------------------------------------------ what it was read from

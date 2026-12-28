@@ -15,7 +15,6 @@ from codetortoise.guided.model import Chapter
 from codetortoise.llm.batches import ANSWER_CHARS, LIMIT, PROBLEM_CHARS
 from codetortoise.llm.chapter_answer import Answer, Piece, Problem, assemble, check_answer, cut, read
 from codetortoise.llm.chapter_prompt import SYSTEM, Asked, flat, prompt
-from codetortoise.llm.chapter_words import sentences
 from codetortoise.llm.ledger import Refused
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.tiers import done_text, failure_text, tried_note
@@ -61,7 +60,7 @@ def ask_twice[A: BaseModel](asker: Asker, call: Call[A], make: Callable[[int], A
         return again, again.text + extra
 
     def right(pieces: list[Piece]) -> bool:
-        return any(p.rank < 3 or cut(p) for p in pieces)
+        return any(p.tells or cut(p) for p in pieces)
 
     def led(pieces: list[Piece], answer: A) -> bool:
         again, text = more(answer, pieces)
@@ -95,7 +94,7 @@ def _shortened(pieces: list[Piece], new: list[Piece]) -> list[Piece]:
             left = [cut(q) for q in new if p.said is not None and q.answers(p)] + [cut(p)]
             left = [q for q in left if q is not None and q.same not in seen]
             if left:
-                best = max(left, key=lambda q: len(sentences(q.said.text)))
+                best = max(left, key=lambda q: len(q.said.rows()))
                 best.cut = p.name + best.cut[len(best.name):]
                 best.name, p = p.name, best
                 seen.add(p.same)

@@ -20,11 +20,12 @@ from codetortoise.guided.model import (
     GuidedRead,
     More,
     Passes,
-    Question,
+    Point,
     Reason,
     Said,
     Snippet,
     System,
+    Topic,
 )
 from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Place
@@ -128,18 +129,29 @@ def _snip(i, path, first, rows, changed=(), others=(), side="after", label=""):
 SEND = ["int send(int n)", "{", "    if (n > 64) {", "        errors += 1;", "        return -2;", "    }", "    return 0;", "}"]
 
 
+def _topic(what, hit="", title="A title", cites=()):
+    return Topic(title=title, what=what, hit=hit, cites=list(cites))
+
+
+def _asks(text, checks=(), cites=(), kind="check"):
+    """A point that asks this."""
+    return Point(key="point-1", kind=kind, title="A point", what="It fails.", hit="", ask=text, cites=list(cites),
+                 checks=list(checks),
+                 places=[])
+
+
 def _read(**kw):
     """Two batches: the first with two effects, three connected places and more; the second, others' part of CL 7."""
     first = Chapter(
-        batch="B1", before=Said(text="`send` always returned 0.", cites=["C1"]),
-        now=Said(text="Over 64 it sends nothing and returns `-2`.", cites=["E1"]),
+        batch="B1", issue=_topic("`send` always returned 0.", title="Every write passed", cites=["C1"]),
+        solution=_topic("Over 64 it sends nothing.", "The caller gets `-2`.", "Long writes are refused", ["E1"]),
         connections=[Connection(cause="E2", place="L1", verdict="copes", text="It drops the line."),
                      Connection(cause="E2", place="L2", verdict="ignores", text="It sends one byte."),
                      Connection(cause="E1", place="L3", verdict="side_effect", text="The program exits with an error.")],
         more=[More(places=["L4"], differs=True), More(places=["L5", "L6"], differs=False)],
         also=[Also(check="k1", kind="caller", text="`far` still passes an int.", path="far.c", line=3),
               Also(check="k2", kind="confirm", text="The counter may wrap.", path="a.c", line=None, label="Not judged")],
-        questions=[Question(text="Should one long line fail the program?", checks=["k9"])],
+        points=[_asks("Should one long line fail the program?", ["k9"])],
         unknown=[Said(text="Why the limit is 64.", cites=["E1"]),
                  Said(text="Nothing ties these changes to the rest.", checks=["k8"])],
         to_check=[Said(text="Check who reads the count.", cites=["E1"])],
@@ -155,7 +167,7 @@ def _read(**kw):
                   _snip("L4", "b.c", 40, ["    x = send(4);"]), _snip("L5", "b.c", 50, ["    send(5);"]),
                   _snip("L6", "b.c", 60, ["    send(6);"])],
         dropped=["connection 4: it cites L9, which isn't listed"])
-    kw = {"version": 1, "model": "big", "headline": "Long writes now fail", "whole": "The rest is small.",
+    kw = {"version": 1, "model": "big", "headline": "Long writes now fail",
           "systems": [System(name="app", does="Logs a line.", batches=[]),
                       System(name="driver", does="Sends bytes.", batches=["B1"]),
                       System(name="hal", does="Sets registers.", batches=["B1", "B2"])],
@@ -174,7 +186,7 @@ def _read(**kw):
 
 def _with(cause, place, *snippets):
     """A read whose one connection joins a cause and a place."""
-    ch = Chapter(batch="B1", now=Said(text="x"), causes=[cause], places=[place], snippets=list(snippets),
+    ch = Chapter(batch="B1", solution=_topic("x"), causes=[cause], places=[place], snippets=list(snippets),
                  connections=[Connection(cause=cause.id, place=place.id, verdict="copes", text="Fine.")])
     return _read(chapters=[ch], batches=[Batch(id="B1", title="One", parts=["P1"], files=["a.c"])], systems=[], passes=[], runs=[])
 
@@ -189,7 +201,7 @@ def test_the_opening_says_what_each_batch_is():
     root = _tree(page)
     assert root.one("title").text == "Review 4: uart" and root.one("h1").text == "Long writes now fail"
     said = _flat(root.one("body").text)
-    assert "The rest is small." in said and "Two changelists, in two batches" in said
+    assert "Two changelists, in two batches" in said
     rows = [_flat(r.text) for r in root.one("ol", "batches").all("li")]
     assert len(rows) == 2 and all(t in rows[0] for t in ("Long writes are refused", "CL 7", "uart: refuse", "a.c", "3 functions"))
     assert "also in batch 2" in rows[0] and "CL 8 (" not in rows[0] and "also in batch 1" in rows[1]
@@ -259,7 +271,7 @@ def test_a_chapter_opens_with_why_its_change_exists():
     said = _flat(ch.text)
     order = ["the author wrote", "Why this change exists", "What triggered it", "A customer reported a hang.", "“its exact words”",
              "CL 7's description", "Who noticed", "“a customer noticed the hang”", "Inferred from the code",
-             "What went wrong before", "The end of the line was lost.", "“lines vanished”", "Before.", "Now."]
+             "What went wrong before", "The end of the line was lost.", "“lines vanished”", "The issue:", "The solution:"]
     order.insert(order.index("Inferred from the code"), "CL 8: no reason given.The creator would be asked: Who asked for two?")
     at = [said.index(t) for t in order]
     assert at == sorted(at) and "No reason given." not in said and "CL 7: " not in said and said.count("would be asked") == 1
@@ -271,7 +283,7 @@ def test_a_chapter_opens_with_why_its_change_exists():
 def test_a_change_nobody_explained_says_so_and_what_would_be_asked():
     found = [ClReasons(cl=7, questions=[ASK_7]), ClReasons(cl=8, reasons=[LOST_IT], questions=[ASK_8, ASK_7])]
     said = _flat(_chapter(render(_explained([LOST_IT], found), "t")).text)
-    assert said.index("No reason given.") < said.index("Inferred from the code") < said.index("Before.")
+    assert said.index("No reason given.") < said.index("Inferred from the code") < said.index("The issue:")
     assert "The creator would be asked: What made you refuse them now?" in said and said.count(ASK_7.text) == 1
     said = _flat(_chapter(render(_explained([FOUND], found), "t")).text)      # who noticed says nothing of what was wrong
     assert "Who noticed" in said and "No reason given." in said
@@ -289,7 +301,7 @@ def _left(*found, one=False):
     lines = summary(read)
     lines = lines[:next(i for i, r in enumerate(lines) if r.startswith("B2 "))]
     rows = [r for r in lines if "ot said" in r or "reason given" in r or "reason only" in r]
-    return said[:said.index("Before.")], rows
+    return said[:said.index("The issue:")], rows
 
 
 def test_a_chapter_says_what_its_description_leaves_open():
@@ -411,7 +423,7 @@ def test_words_that_the_code_contradicts_are_asked_of_the_author():
     page = render(read, "t")
     said = _flat(_chapter(page).text)
     at = [said.index(t) for t in ("Why this change exists", "The change's message says “keeps `it` <script>", "reply sets it to 0.",
-                                  "Is the message still right?", "far/z.c, line 40", "b->tag = 0;", "Before.")]
+                                  "Is the message still right?", "far/z.c, line 40", "b->tag = 0;", "The issue:")]
     assert at == sorted(at) and EVIL not in page and "other();" not in said
     ch.disputes = []
     assert "Is the message still right?" not in render(read, "t")
@@ -627,7 +639,7 @@ def test_a_cause_whose_code_is_not_shown_is_told_in_words():
 
 
 def test_two_effects_on_one_expression_keep_both_numbers():
-    ch = Chapter(batch="B1", now=Said(text="x"),
+    ch = Chapter(batch="B1", solution=_topic("x"),
                  causes=[_cause("E1", 1, 0, "return n++;"), _cause("E2", 1, 7, "n++", kind="writes")],
                  places=[_place("L1", 9, 0, "f()"), _place("L2", 9, 0, "f()")],
                  snippets=[_snip("C1", "a.c", 1, ["return n++;"], [1]), _snip("L1", "b.c", 9, ["f();"]),
@@ -647,7 +659,7 @@ def test_a_removed_function_is_shown_as_it_was():
 
 # ------------------------------------------------------------------ text is data
 def _evil():
-    read = _read(headline=EVIL, whole=EVIL, notes=[EVIL], model=EVIL)
+    read = _read(headline=EVIL, notes=[EVIL], model=EVIL)
     for s in read.systems:
         s.name = s.does = EVIL
     for p in read.passes:
@@ -659,11 +671,13 @@ def _evil():
     for ch in read.chapters:
         ch.rewritten = ch.left_out = ch.dropped = [f"`{EVIL}`"]
         ch.unknown = [Said(text=f"`{EVIL}` {EVIL}")]
-        for q in ch.questions:
+        for q in ch.points:
+            q.ask = f"`{EVIL}` {EVIL}"
             q.checks = [f"result|{EVIL}|{EVIL}|x"]
-        for part in (ch.before, ch.now, *ch.connections, *ch.questions, *ch.also):
-            if part is not None:
-                part.text = f"`{EVIL}` {EVIL}"
+        for part in (*ch.connections, *ch.also):
+            part.text = f"`{EVIL}` {EVIL}"
+        for t in filter(None, (ch.issue, ch.solution)):
+            t.title = t.what = t.hit = f"`{EVIL}` {EVIL}"
         for a in ch.also:
             a.path = a.label = EVIL
         for c in ch.causes:
@@ -716,21 +730,21 @@ LOST = "Something was left out here because it couldn't be confirmed."
 
 def test_a_passage_that_lost_something_says_so_where_it_stands():
     assert LOST not in render(_read(), "t")
-    read = _read(whole_cut=True)
+    read = _read()
     ch = read.chapters[0]
-    ch.lost, ch.connections[0].cut = ["now"], True
+    ch.lost, ch.connections[0].cut = ["solution"], True
     root = _tree(render(read, "t"))
     said = _flat(root.text)
-    assert said.count(LOST) == 3 and f"The rest is small.{LOST}" in said
+    assert said.count(LOST) == 2
     chapter = _flat(_chapter(render(read, "t")).text)
-    assert f"returns -2.{LOST}" in chapter and f"Copes. It drops the line.{LOST}" in chapter
+    assert f"The caller gets -2.{LOST}" in chapter and f"Copes. It drops the line.{LOST}" in chapter
     assert not any(LOST in _flat(e.text) for e in root.all(cls="ai"))      # code says it, not a model
-    ch.lost = ["before", "now"]
-    ch.before = None
+    ch.lost = ["issue", "solution"]
+    ch.issue = None
     chapter = _flat(_chapter(render(read, "t")).text)
-    assert chapter.index(f"Before. {LOST}") < chapter.index("Over 64") and _keys(read)[0] != _keys(_read())[0]
-    alone = _read(chapters=[Chapter(batch="B1", source="none", lost=["now"])])
-    assert f"Now. {LOST}" in _flat(_chapter(render(alone, "t")).text)
+    assert chapter.index(f"The issue. {LOST}") < chapter.index("Over 64") and _keys(read)[0] != _keys(_read())[0]
+    alone = _read(chapters=[Chapter(batch="B1", source="none", lost=["solution"])])
+    assert f"The solution. {LOST}" in _flat(_chapter(render(alone, "t")).text)
 
 
 def test_the_last_section_tells_what_was_dropped_and_what_it_cost():
@@ -762,9 +776,9 @@ def _keys(read, title="t"):
 def test_a_judgement_is_kept_for_as_long_as_its_chapter_says_the_same():
     was = _keys(_read())
     assert len(set(was)) == 2 and all(k not in was for k in _keys(_read(), "u"))
-    assert _keys(_read(calls=0, tokens=(0, 0), notes=["new"], headline="Other", whole="Other")) == was
+    assert _keys(_read(calls=0, tokens=(0, 0), notes=["new"], headline="Other")) == was
     read = _read()
-    read.chapters[0].now.text = "Another sentence."
+    read.chapters[0].solution.what = "Another sentence."
     assert _keys(read)[0] != was[0] and _keys(read)[1] == was[1]
     read = _read()
     read.chapters[0].snippets[0].rows[1] = "{ // new"
@@ -890,7 +904,7 @@ def _unconnected_read(n):
     """A chapter with no open connection: `n` places meet its first effect, one its second."""
     places = [_place(f"L{i}", i, 0, f"send({i})", label=f"user{i}") for i in range(1, n + 1)]
     places.append(_place("L99", 99, 0, "errors", label="reader").model_copy(update={"about": "N3", "kind": "reads"}))
-    ch = Chapter(batch="B1", now=Said(text="x"), places=places, more=[More(places=[p.id for p in places], differs=True)],
+    ch = Chapter(batch="B1", solution=_topic("x"), places=places, more=[More(places=[p.id for p in places], differs=True)],
                  causes=[_cause("E1", 5, 8, "return -2;"), _cause("E2", 4, 8, "errors += 1").model_copy(
                      update={"node": "N2", "field": "N3", "kind": "writes"})],
                  snippets=[_snip("C1", "a.c", 1, SEND, [3, 4, 5, 6], label="send"),
@@ -957,7 +971,7 @@ def test_what_belongs_nowhere_is_shown_at_the_end():
     read.runs.append(Run(path="z.c", side="after", first=1, last=1, cl=9, part="P404", rows=["stray_line();"]))
     read.chapters[0].more[0].places.append("L77")
     read.chapters[0].places.append(_place("L8", 80, 4, "send(8)", label="forgotten"))
-    read.chapters.append(Chapter(batch="B404", now=Said(text="A lost sentence."), connections=[
+    read.chapters.append(Chapter(batch="B404", solution=_topic("A lost sentence."), connections=[
         Connection(cause="E1", place="L1", verdict="copes", text="A lost connection.")], left_out=["9 more callers"]))
     root = _tree(render(read, "t"))
     end = next(e for e in root.all("section") if e.at.get("id") == "rest")
@@ -1002,9 +1016,9 @@ def test_backticks_in_a_title_are_code():
 def test_a_question_says_what_it_is_about():
     read = _read()
     ch = read.chapters[0]
-    ch.questions = [Question(text="One?", checks=["result|service/logger.c|logger_flush|uart_send", "result|x.c|logger_flush|y",
-                                                  "result|service/logger.c|logger_flush|other"]),
-                    Question(text="Two?", checks=["target|a.h||", "k9", "result|b.c|operator||uart_send"])]
+    ch.points = [_asks("One?", ["result|service/logger.c|logger_flush|uart_send", "result|x.c|logger_flush|y",
+                                "result|service/logger.c|logger_flush|other"]),
+                 _asks("Two?", ["target|a.h||", "k9", "result|b.c|operator||uart_send"])]
     one, two = _chapter(render(read, "t")).one(cls="ask").all("li")
     assert "about logger_flush, service/logger.c; logger_flush, x.c" in _flat(one.text) and "logger_flush" in one.one("code").text
     assert _flat(two.text) == "Two?"
@@ -1018,3 +1032,20 @@ def test_of_many_effects_a_place_meets_the_numbered_ones_are_named_first():
     why = _flat(group.one(cls="why").text)
     assert why.startswith("1 from return -2;") and "2 from errors += 1" in why and why.endswith("and 4 more")
     assert _nums(group.one(cls="snip")) == ["1", "2"]
+
+
+def test_the_first_topic_of_something_new_is_the_need():
+    read = _read()
+    said = _flat(_chapter(render(read, "t")).text)
+    assert "The issue: Every write passed" in said and "The solution: Long writes are refused" in said and "The need" not in said
+    was, read.chapters[0].kind = _keys(read), "new"
+    said = _flat(_chapter(render(read, "t")).text)
+    assert "The need: Every write passed" in said and "The issue" not in said and _keys(read)[0] != was[0]
+
+
+def test_only_a_point_for_the_creator_to_decide_is_a_question():
+    read = _read()
+    read.chapters[0].points = [_asks("Right?", kind="fix"), _asks("Known?", kind="note"), _asks("Why?", kind="reason"),
+                               _asks("", ["k9"], kind="note")]
+    asked = _chapter(render(read, "t")).one(cls="ask").all("li")
+    assert [_flat(li.text) for li in asked] == ["Right?", "A point"]             # a note that holds an open check, by its title

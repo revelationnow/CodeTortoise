@@ -11,11 +11,11 @@ from scripted_llm import READ_TITLES
 from test_guided_build import _read as built
 from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import Inline, answered
+from test_guided_report import _asks
 from test_guided_view import _of, _read, _scene
 from test_web import FakeSwarm
 
 from codetortoise.guided.blobs import BLOB, SCENES
-from codetortoise.guided.model import Question
 from codetortoise.guided.settling import kept_in
 from codetortoise.pipeline import run_review
 from codetortoise.sequence import line_maps
@@ -84,7 +84,7 @@ def test_the_read_says_where_each_file_is_and_whose_its_lines_are(server):
     (["C1"], ("a.c", "after", 4))])          # where the side effect there starts, not the first changed line
 def test_a_question_says_which_line_it_cites(cites, at):
     read = _read()
-    read.chapters[0].questions = [Question(text="Right?", checks=[], cites=cites)]
+    read.chapters[0].points = [_asks("Right?", cites=cites)]
     got = _of(read).chapters[0].questions[0].cites
     assert (got and (got.path, got.side, got.line)) == at
 
@@ -220,7 +220,7 @@ def test_a_batch_that_says_the_same_after_a_re_run_stays_read(server):
     run_review(1, server)
     assert _tick(server.bob, two).status_code == 404       # there is no read until the new one is made
     read = built(server)
-    read.chapters[1].now.text = "It says something else."
+    read.chapters[1].solution.what = "It says something else."
     server.store.put_blob(1, BLOB, read)
     now = [c["key"] for c in server.owner.get("/api/reviews/1/guided").json()["chapters"]]
     assert now[0] == one and now[1] != two
@@ -433,7 +433,7 @@ def test_a_long_list_of_what_is_open_is_cut_and_hidden_characters_are_spelled_ou
 
 def test_a_question_without_checks_is_open_until_what_was_asked_on_it_is_resolved(server):
     read = built(server)
-    read.chapters[0].questions = [Question(text="Is 64 enough?", checks=[])]
+    read.chapters[0].points = [_asks("Is 64 enough?")]
     server.store.put_blob(1, BLOB, read)
     key = server.owner.get("/api/reviews/1/guided").json()["chapters"][0]["key"]
     assert "Is 64 enough?" in _posted(server)

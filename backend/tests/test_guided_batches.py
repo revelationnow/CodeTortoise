@@ -13,7 +13,7 @@ from codetortoise.board import analyse
 from codetortoise.cltext import prompt_text
 from codetortoise.config import LlmBudget
 from codetortoise.guided.parts import Part, Run
-from codetortoise.llm.batches import LIMIT, Answer, make_batches, order, prompt, settle
+from codetortoise.llm.batches import LIMIT, Answer, Group, make_batches, order, prompt, settle
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger, Refused
 from codetortoise.llm.replies import Asker
@@ -181,7 +181,7 @@ def test_random_answers_never_lose_or_double_a_part():
 def test_a_part_named_alone_leaves_its_story():
     s = _change(4, [[1, 2, 3], [4]])
     groups, problems = settle(Answer.model_validate(_answer(("One", ["S1"]), ("Two", ["S2", "P2"]))), s.parts, s.ss, "")
-    assert (groups, problems) == ([("One", ["P1", "P3"]), ("Two", ["P2", "P4"])], [])
+    assert (groups, problems) == ([Group("One", ["P1", "P3"]), Group("Two", ["P2", "P4"])], [])
 
 
 # ------------------------------------------------------------------ the one retry
@@ -279,10 +279,10 @@ def test_twelve_batches_stay_unless_other_changes_needs_a_place():
 
 
 def test_a_batch_comes_after_the_one_it_uses_and_a_cycle_ends():
-    g = [("a", ["P1"]), ("b", ["P2"]), ("c", ["P3"]), ("d", ["P4"]), ("Other changes", ["P5"])]
+    g = [Group(t, [f"P{i}"]) for i, t in enumerate(["a", "b", "c", "d", "Other changes"], 1)]
 
     def names(uses, reach):
-        return "".join(t[0] for t, _ in order(g, uses, {p: set(r) for p, r in reach.items()}))
+        return "".join(b.title[0] for b in order(g, uses, {p: set(r) for p, r in reach.items()}))
     assert names(set(), {}) == "abcdO"                                           # a tie: as given, first changelist first
     assert names(set(), {"P3": "xy", "P4": "x"}) == "cdabO"
     assert names({("P1", "P2"), ("P2", "P4")}, {"P1": "xyz"}) == "cdbaO"
@@ -446,7 +446,8 @@ def test_a_wrong_type_in_one_batch_does_not_reject_the_answer():
     answer = {"batches": [{"title": None, "items": ["P1", 2, None]}, {"title": "Two", "items": ["P2"]},
                           {"title": ["x"], "items": "P3"}, None, {"title": "Four", "items": None}]}
     groups, problems = settle(Answer.model_validate(answer), s.parts, s.ss, "")
-    assert groups == [("Changes to `f1`", ["P1"]), ("Two", ["P2"]), ("Changes to `f3`", ["P3"]), ("Other changes", ["P4"])]
+    assert [(g.title, g.ids) for g in groups] == [("Changes to `f1`", ["P1"]), ("Two", ["P2"]), ("Changes to `f3`", ["P3"]),
+                                                  ("Other changes", ["P4"])]
     assert "2 is not an id" in problems and "null is not an id" in problems
     batch = Answer.model_json_schema()["$defs"]["_Batch"]
     assert "description" not in batch                       # the model sees the schema: no notes of ours in it
@@ -482,3 +483,35 @@ def test_a_title_may_use_the_words_of_the_code():
     s.runs[0].rows = ["thread_start(&w);"]
     llm = _script(_answer(("Worker threads are joined", ["P1"])))
     assert _make(s, llm)[0][0].title == "Worker threads are joined" and len(llm.prompts) == 1
+
+
+# ------------------------------------------------------------------ short names
+def _shorts(*given, titles=None):
+    """The tabs of batches whose model gave these short names."""
+    answer = _answer(*((t, [f"P{i}"]) for i, t in enumerate(titles or TITLES[:len(given)], 1)))
+    for b, short in zip(answer["batches"], given, strict=True):
+        b |= {} if short is None else {"short": short}
+    return [b.short for b in _make(_change(len(given)), ScriptedLlm(lambda system, user: answer))[0]]
+
+
+def test_a_batch_has_a_short_name_for_its_tab():
+    assert _shorts("Long writes refused", "Unsigned registers") == ["Long writes refused", "Unsigned registers"]
+    assert _shorts("x" * 22) == ["x" * 22]
+    # none, one that is too long, a wrong type, and one with a word that readers must not see
+    assert _shorts(None, "Registers become unsigned everywhere", 7, "Story S1") == [
+        "Long writes are", "The UART struct grows", "The logger gets a", "The engine steps by 3"]
+    assert _shorts("", titles=["`a_function_with_a_very_long_name` returns early"]) == ["a_function_with_a_ver…"]
+    batches, _ = _make(_change(3), _script(_answer(("Registers", ["P1"])), _answer(("Registers", ["P1"]))))
+    assert [b.short for b in batches] == ["Registers", "Other changes"]
+
+
+def test_no_two_tabs_have_the_same_name():
+    assert _shorts("Registers", "registers", "Registers 2") == ["Registers", "registers 2", "Registers 2 2"]
+    same = "Registers now unsigned"                         # 22 characters: the number takes a word's place
+    assert _shorts(same, same, same) == [same, "Registers now 2", "Registers now 3"]
+
+
+def test_the_model_is_asked_for_a_short_name():
+    text = _prompt(_change(1))
+    assert "of 22 characters or fewer, and no 2 batches have the same" in text
+    assert Answer.model_json_schema()["$defs"]["_Batch"]["properties"]["short"]["type"] == "string"

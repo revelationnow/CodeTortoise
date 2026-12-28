@@ -76,6 +76,7 @@ def design_answer(user: str) -> dict:
 
 READ_TITLES = ["Long writes are refused and counted", "The logger gets a level",
                "The UART struct grows, and registers become unsigned", "The engine steps by 3, not 2"]
+READ_SHORTS = ["Long writes refused", "Logger level", "UART struct grows", "Engine steps by 3"]
 
 
 def read_step(user: str) -> str:
@@ -133,16 +134,24 @@ def read_answer(system: str, user: str) -> dict:
         for pid, row in re.findall(r"^ *([PX]\d+) \| (.*)$", user, re.M):
             k = 0 if "uart_send" in row else 3 if "engine" in row else 1 if "logger" in row else 2
             items[READ_TITLES[k]].append(pid)
-        return {"batches": [{"title": t, "items": i} for t, i in items.items()]}
+        return {"batches": [{"title": t, "short": READ_SHORTS[READ_TITLES.index(t)], "items": i} for t, i in items.items()]}
     if step == READ_TITLES[0]:
         tally, counted, refused = one(r"^(E\d+) .*`st->tx\+\+`"), one(r"^(E\d+) .*`\*err \+= 1`"), one(r"^(E\d+) .*`return -2`")
         at = {name: one(rf"^(L\d+) \| `{name}` calls") for name in ("logger_write", "logger_flush", "main")}
-        return {"before": {"text": "`uart_send` pushed out every byte it was given, and always returned 0. Callers could "
-                                   "check the result, but it told them nothing.",
-                           "cites": ["C1", one(r"^(A\d+) \| before this change")]},
-                "now": {"text": "A write longer than 64 bytes sends nothing at all. It adds 1 to `errors` and returns `-2`. "
-                                "Shorter writes go out as before, and each byte is tallied.",
-                        "cites": [counted, refused, tally]},
+        return {"kind": "changed",
+                "issue": {"title": "Every write looked like a success",
+                          "what": "`uart_send` pushed out every byte it was given, and always returned 0.",
+                          "hit": "Callers could check the result, but it told them nothing.",
+                          "cites": ["C1", one(r"^(A\d+) \| before this change")]},
+                "solution": {"title": "Long writes are refused and counted",
+                             "what": "A write longer than 64 bytes sends nothing at all. It adds 1 to `errors` and returns `-2`.",
+                             "hit": "Shorter writes go out as before, and each byte is tallied.",
+                             "cites": [counted, refused, tally]},
+                "points": [{"kind": "check", "title": "One long line fails the whole program",
+                            "what": "`main` returns the error count.",
+                            "hit": "Any refused write makes the exit status nonzero.",
+                            "ask": "Should one long log line make the whole program exit with an error?",
+                            "cites": [counted], "checks": [one(r"^(K\d+) \| Not judged")], "places": [at["main"]]}],
                 "connections": [
                     {"cause": refused, "place": at["logger_write"], "verdict": "copes", "checks": [],
                      "text": "This branch could not run before. Now a long line is dropped whole and counted."},
@@ -151,22 +160,21 @@ def read_answer(system: str, user: str) -> dict:
                     {"cause": counted, "place": at["main"], "verdict": "side_effect",
                      "checks": [one(r"^(K\d+) \| Unchanged reader")],
                      "text": "A refused write now makes the program exit with an error."}],
-                "questions": [{"text": "Should one long log line make the whole program exit with an error?",
-                               "checks": [one(r"^(K\d+) \| Not judged")], "cites": []}],
                 "unknown": [{"text": "The changelist description doesn't say why the limit is 64.", "cites": [refused]}]}
     if step in READ_TITLES:
         k = READ_TITLES.index(step)
-        before = ("The logger had no level.", "Register numbers were signed.", "`step` added 2.")[k - 1]
-        now = ("`logger_init` sets `level` to 2, and `logger_level` reads it back.", "`Uart` gains `flags`, and "
+        issue = (("No log level", "The logger had no level."), ("Registers were signed", "Register numbers were signed."),
+                 ("Steps were too short", "`step` added 2."))[k - 1]
+        solution = ("`logger_init` sets `level` to 2, and `logger_level` reads it back.", "`Uart` gains `flags`, and "
                "`hal_write` takes an `unsigned reg`.", "Each step adds 3.")[k - 1]
-        return {"before": {"text": before, "cites": ["C1"]}, "now": {"text": now, "cites": ["C1"]}, "connections": [],
-                "questions": [], "to_check": [], "unknown": []}
+        return {"kind": ("new", "changed", "fix")[k - 1],
+                "issue": {"title": issue[0], "what": issue[1], "hit": "", "cites": ["C1"]},
+                "solution": {"title": step, "what": solution, "hit": "", "cites": ["C1"]},
+                "points": [], "connections": [], "to_check": [], "unknown": []}
     ids = re.findall(r"^(B\d+) \| ", user, re.M)
     part = {name: one(rf"^(M\d+) \| {name} \|") for name in ("app", "service", "driver", "hal")}
     return {"headline": {"text": "Sending over 64 bytes to the UART now fails, and the failure is counted",
                          "cites": ids[:1]},
-            "whole": {"text": "The first batch changes behavior that the logger and the program's exit status depend on. The "
-                              "rest widen a struct, set a log level, and change one step size.", "cites": ids},
             "systems": [{"component": part["app"], "text": "Logs a line, then exits with the UART's error count."},
                         {"component": part["service"], "text": "Passes text on, and counts the lines it couldn't send."},
                         {"component": part["driver"], "text": "Pushes bytes out one at a time."},

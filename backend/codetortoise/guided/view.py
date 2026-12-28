@@ -22,7 +22,7 @@ from codetortoise.guided.model import (
     Connection,
     Dispute,
     GuidedRead,
-    Question,
+    Point,
     Snippet,
 )
 from codetortoise.guided.parts import Run, Side
@@ -58,6 +58,7 @@ from codetortoise.guided.shapes import (
     Risk,
     SceneView,
     SystemRow,
+    TopicRow,
     UnknownRow,
     Untested,
     Why,
@@ -788,10 +789,10 @@ class _Chapter:
         def place(p: Place | None) -> tuple:
             return (p.label, p.at.path, p.at.text, p.kind, p.handling, p.changed) if p else ()
         said = repr((
-            title, self.b.title, ch.source, [s and s.text for s in (ch.before, ch.now)],
+            title, self.b.title, ch.source, ch.kind, [t and (t.title, t.what, t.hit) for t in (ch.issue, ch.solution)],
             [(c.verdict, c.text, effect(self.causes.get(c.cause)), place(self.places.get(c.place))) for c in ch.connections],
             [(m.differs, [place(self.places.get(i)) for i in m.places]) for m in ch.more],
-            [(a.kind, a.text, a.path, a.label) for a in ch.also], [q.text for q in ch.questions], [s.text for s in ch.unknown],
+            [(a.kind, a.text, a.path, a.label) for a in ch.also], [_asks(p) for p in _asking(ch)], [s.text for s in ch.unknown],
             ch.rewritten, ch.left_out, *([unseen] if (unseen := self.unseen()) else []), *([ch.lost] if ch.lost else []),
             *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
             *([[(r.kind, r.text, r.quote, r.source) for r in ch.why]] if ch.why else []),
@@ -834,28 +835,29 @@ class _Chapter:
         score, i = max(((sum(rare.get(n, 0) for n in there), -i) for i, (_, there) in enumerate(lines)), default=(0, 0))
         return lines[-i][0] if score else None
 
-    def cited(self, q: Question) -> Cite | None:
-        """The line a question is about, where a comment on it goes (R39): one with what it names, else the place or the effect it
+    def cited(self, q: Point) -> Cite | None:
+        """The line a point is about, where a comment on it goes (R39): one with what it names, else the place or the effect it
         rests on, else what the side effect that rests on the same marks; at last the first changed line of what it rests on."""
-        if at := self.named(q.text, q.cites):
+        text, cites = _asks(q), [*q.cites, *q.places]
+        if at := self.named(text, cites):
             return at
-        marks = [i for i in q.cites if i in self.around or i in self.causes]
+        marks = [i for i in cites if i in self.around or i in self.causes]
         if at := next(self.evidence(marks), None):
             return at[0]
 
         def shared(c: Connection) -> int:
             home = self.home(self.causes.get(c.cause))
-            return len({c.cause, c.place, *c.cites, *([self.own[home].id] if home is not None else [])} & set(q.cites))
+            return len({c.cause, c.place, *c.cites, *([self.own[home].id] if home is not None else [])} & set(cites))
         wrong = [c for c in self.ch.connections if c.verdict in ("side_effect", "unclear") and shared(c)]
         if wrong:
             c = max(wrong, key=shared)
-            if at := self.named(c.text, q.cites):
+            if at := self.named(c.text, cites):
                 return at
             home = self.home(self.causes.get(c.cause))
-            first = [c.cause, c.place] if home is not None and self.own[home].id in q.cites else [c.place, c.cause]
+            first = [c.cause, c.place] if home is not None and self.own[home].id in cites else [c.place, c.cause]
             if at := next(self.evidence(first), None):
                 return at[0]
-        return next((at for at, *_ in self.evidence(q.cites)), None)
+        return next((at for at, *_ in self.evidence(cites)), None)
 
     def view(self, title: str, seen: set[str], cls: list[ClRow], drawn: ChapterScene | None) -> ChapterView:
         ch, self.said = self.ch, self.key(title, seen)
@@ -868,11 +870,12 @@ class _Chapter:
             scene = SceneView(scene=drawn.scenes[best], rows=drawn.rows[best])
         return ChapterView(
             n=self.n, key=self.said, title=self.b.title, ai=not self.b.other, changelists=cls, files=self.b.files,
-            source=ch.source, why=self.why(), before=ch.before and ch.before.text, now=ch.now and ch.now.text, lost=ch.lost,
+            source=ch.source, why=self.why(), first="The need" if ch.kind == "new" else "The issue",
+            issue=_topic(ch.issue), solution=_topic(ch.solution), lost=ch.lost,
             left_out=_left_out(ch.left_out), rewritten=ch.rewritten, numbers=len(self.number), groups=self.groups(),
             also=self.also(),
-            questions=[QuestionRow(at=f"question-{i}", text=q.text, checks=q.checks, about=_about(q), cites=self.cited(q))
-                       for i, q in enumerate(ch.questions, 1)],
+            questions=[QuestionRow(at=f"question-{i}", text=_asks(q), checks=q.checks, about=_about(q), cites=self.cited(q))
+                       for i, q in enumerate(_asking(ch), 1)],
             to_check=[s.text for s in ch.to_check], unknown=[UnknownRow(at=f"unknown-{i}", text=s.text, checks=s.checks)
                                                              for i, s in enumerate(ch.unknown, 1)],
             untested=self.untested(), changes=changes, added=marks.count("add"), removed=marks.count("del"),
@@ -892,8 +895,22 @@ def _check(a: Also) -> CheckRow:
     return CheckRow(check=a.check, text=a.text, path=a.path, line=a.line)
 
 
-def _about(q: Question) -> list[About]:
-    """The functions a question's checks are at, read from the start of their keys: kind|file|function|…. A name that has
+def _topic(t: model.Topic | None) -> TopicRow | None:
+    return t and TopicRow(title=t.title, what=t.what, hit=t.hit)
+
+
+def _asking(ch: Chapter) -> list[Point]:
+    """The points this page lists as questions. One on a missing reason stands with the reasons, and one that is only good to know
+    is left out, unless open checks rest on it: those stand nowhere else."""
+    return [p for p in ch.points if p.kind in ("fix", "check") or p.kind == "note" and p.checks]
+
+
+def _asks(p: Point) -> str:
+    return p.ask or p.title
+
+
+def _about(q: Point) -> list[About]:
+    """The functions a point's checks are at, read from the start of their keys: kind|file|function|…. A name that has
     the separator in it can't be read back."""
     found = dict.fromkeys(tuple(k.split("|")[1:3]) for k in q.checks if k.count("|") >= 3)
     return [About(name=name, path=path) for path, name in found if path and name and not name.endswith("operator")]
@@ -983,7 +1000,7 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
     unlisted = [_Chapter(0, Batch(id="", title="", parts=[]), ch, lines, [], None, asked, report).view(title, seen, [], None)
                 for ch in read.chapters if id(ch) not in used]
     return ReadView(
-        headline=read.headline, whole=read.whole, whole_cut=read.whole_cut, count=_count(read),
+        headline=read.headline, count=_count(read),
         why=NO_REASONS if none else "", passes=read.passes,
         systems=[SystemRow(name=s.name, does=s.does, batches=[number[b] for b in s.batches if b in number]) for s in read.systems],
         batches=batches, chapters=chapters, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],

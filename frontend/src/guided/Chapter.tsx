@@ -10,7 +10,7 @@ import OpenEnds from "./OpenEnds";
 import Prose from "./Prose";
 import { ChapterContext } from "./talk";
 import { clName, count, firstLines, spell } from "./text";
-import type { ChapterView, ClRow } from "./types";
+import type { ChapterView, ClRow, TopicRow } from "./types";
 import Why, { NoReason } from "./Why";
 
 /** One batch explained (§5.3). Its address is /r/{id}/b/{n}. */
@@ -58,15 +58,22 @@ function Words({ cl: c, where }: { cl: ClRow; where: string }) {
   );
 }
 
-/** Before and now, in terms a caller would notice, and what they were written without. */
+function Topic({ name, topic: t, lost }: { name: string; topic: TopicRow | null; lost: boolean }) {
+  return (
+    <>
+      {t && <AiText><b>{name}: <Prose text={t.title} /></b><br /><Prose text={`${t.what} ${t.hit}`.trimEnd()} /></AiText>}
+      {lost && <p className="muted">{!t && <b>{name}. </b>}{LOST}</p>}
+    </>
+  );
+}
+
+/** The issue and the solution, and what they were written without. */
 function Told({ ch }: { ch: ChapterView }) {
   const act = useAct();
   return (
     <div className="gd-told">
-      {ch.before !== null && <AiText><b>Before.</b> <Prose text={ch.before} /></AiText>}
-      {ch.lost.includes("before") && <p className="muted">{ch.before === null && <b>Before. </b>}{LOST}</p>}
-      {ch.now !== null && <AiText><b>Now.</b> <Prose text={ch.now} /></AiText>}
-      {ch.lost.includes("now") && <p className="muted">{ch.now === null && <b>Now. </b>}{LOST}</p>}
+      <Topic name={ch.first} topic={ch.issue} lost={ch.lost.includes("issue")} />
+      <Topic name="The solution" topic={ch.solution} lost={ch.lost.includes("solution")} />
       {ch.source === "none" && <div className="gd-none"><p><b>This batch has no explanation.</b>{ch.changes.length > 0 && " All its changes are below."}</p><Again act={act} /></div>}
       {ch.rewritten.map((t, i) => <p key={i}><Prose text={t} /></p>)}
       {ch.left_out.length > 0 && (

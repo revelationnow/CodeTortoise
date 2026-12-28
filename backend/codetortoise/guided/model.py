@@ -1,6 +1,7 @@
 """The guided read's stored shapes (spec 2026-12-24-guided-read §5). The parts of a change are in `parts.py`."""
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Callable
 from typing import Literal
@@ -11,6 +12,7 @@ from codetortoise.guided.parts import Run
 from codetortoise.guided.places import Cause, Place
 
 Verdict = Literal["copes", "ignores", "side_effect", "unclear"]
+SHORT = 22                            # characters of a batch's short name
 
 
 class BatchCl(BaseModel):
@@ -24,6 +26,7 @@ class Batch(BaseModel):
     """Changes that serve one purpose, read together (§5.2)."""
     id: str                           # "B1", in reading order
     title: str
+    short: str = ""                   # its name on a tab, at most SHORT characters; no two of a read are the same
     parts: list[str]
     cls: list[BatchCl] = Field(default_factory=list)       # those that are known
     files: list[str] = Field(default_factory=list)         # workspace-relative
@@ -90,8 +93,34 @@ class ClReasons(BaseModel):
 
 
 # ------------------------------------------------------------------ a chapter (§5.3)
+ChapterKind = Literal["fix", "new", "changed", "cleanup"]
+PointKind = Literal["fix", "check", "reason", "note"]
+
+
+class Topic(BaseModel):
+    """What a reviewer is told: the issue, or the solution (spec 2026-12-27-issue-then-solution §4)."""
+    title: str                        # at most 60 characters
+    what: str                         # this and `hit`: at most 2 sentences and 220 characters each
+    hit: str = ""                     # whom it hurt, or what is different for them now; "": the code doesn't show it
+    cites: list[str] = Field(default_factory=list)         # C, H, E, L, A, K, D or R ids of the chapter's facts
+
+
+class Point(BaseModel):
+    """Something the review's creator should look at. A reviewer never sees one."""
+    key: str                          # `point_key`
+    kind: PointKind                   # "reason": made by code; the others a model wrote
+    title: str
+    what: str
+    hit: str = ""                     # whom it hurts
+    ask: str = ""                     # one question to the creator; "": there is nothing to decide
+    cites: list[str] = Field(default_factory=list)
+    checks: list[str] = Field(default_factory=list)        # keys of the open checks it rests on
+    places: list[str] = Field(default_factory=list)        # L ids: the places where it does harm
+    cl: int | None = None             # of a reason: whose description it is about
+
+
 class Said(BaseModel):
-    """One to four sentences, with the ids of the facts they rest on."""
+    """One to three sentences, with the ids of the facts they rest on."""
     text: str
     cites: list[str] = Field(default_factory=list)         # C, H, E, L, A, K or D ids of the chapter's facts
     checks: list[str] = Field(default_factory=list)        # under "Not known": keys of the checks this stands for
@@ -108,13 +137,6 @@ class Connection(BaseModel):
     cut: bool = False                 # the end of its text was left out: it couldn't be confirmed
 
 
-class Question(BaseModel):
-    """A decision for a person; it is settled when all its checks are."""
-    text: str
-    checks: list[str]                 # none: it rests on no check
-    cites: list[str] = Field(default_factory=list)
-
-
 class Dispute(BaseModel):
     """Something the author says of the code that the code shown contradicts. It is asked of the author, not judged."""
     quote: str                        # the author's own words, on one line
@@ -129,7 +151,7 @@ STILL_RIGHT = "Is the message still right?"
 
 
 class Also(BaseModel):
-    """An open check that no connection or question names. Of one in `Chapter.untested`, `text` is the function."""
+    """An open check that no connection or point names. Of one in `Chapter.untested`, `text` is the function."""
     check: str                        # its key
     kind: str
     text: str
@@ -163,12 +185,13 @@ class Chapter(BaseModel):
     batch: str
     why: list[Reason] = Field(default_factory=list)        # §5.6, by code: those of its changelists' parts in the batch
     disputes: list[Dispute] = Field(default_factory=list)  # shown near `why`
-    before: Said | None = None
-    now: Said | None = None
+    kind: ChapterKind = "changed"
+    issue: Topic | None = None        # told of the old code; None: a clean-up without one, or it couldn't be told
+    solution: Topic | None = None
+    points: list[Point] = Field(default_factory=list)      # the model's, most harmful first, then code's on missing reasons
     connections: list[Connection] = Field(default_factory=list)
     more: list[More] = Field(default_factory=list)         # every other place, those unlike the connections first
     also: list[Also] = Field(default_factory=list)
-    questions: list[Question] = Field(default_factory=list)
     to_check: list[Said] = Field(default_factory=list)     # "Worth checking": where to look for what the model wasn't shown
     unknown: list[Said] = Field(default_factory=list)      # "Not known": what the changelists' descriptions leave unsaid
     untested: list[Also] = Field(default_factory=list)     # the changed functions that no test calls directly
@@ -179,7 +202,7 @@ class Chapter(BaseModel):
     snippets: list[Snippet] = Field(default_factory=list)  # the batch's code, then the lines round each place
     behind: list[Snippet] = Field(default_factory=list)    # code the batch leaves alone (H), as far as a text cites it
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
-    lost: list[Literal["before", "now"]] = Field(default_factory=list)       # those that were cut short, or dropped whole
+    lost: list[Literal["issue", "solution"]] = Field(default_factory=list)   # those not told whole: some of it isn't confirmed
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
 
     def reason(self, main: int | None = None, quoted: Callable[[Reason], str] = lambda r: r.quote) -> str:
@@ -193,6 +216,24 @@ class Chapter(BaseModel):
                     best = next((r for r in mine if r.text), mine[0])
                     return f"{name}{of.format(best.cl)}: " + (best.text or f"“{quoted(best)}”")
         return ""
+
+
+def point_key(chapter: Chapter, p: Point) -> str:
+    """What a point is known by in the chapter, and in a read made anew: the code it rests on, and not its kind or a model's
+    wording. A missing reason goes by its changelist and what is asked, which `title` tells in code's words, and a contradicted
+    message by the author's words in `ask`. Of two alike the second ends in "-2"."""
+    cited = {*p.cites, *p.places}
+    if p.kind == "reason":
+        rests: list[tuple] = [("reason", str(p.cl), p.ask if p.cites else p.title)]
+    else:
+        rests = [(s.path, s.side, "\n".join(s.rows)) for s in (*chapter.snippets, *chapter.behind)
+                 if s.id in cited and s.id not in {q.id for q in chapter.places}]
+        rests += [(x.at.path, x.at.text) for x in (*chapter.causes, *chapter.places) if x.id in cited]
+    key = "point-" + hashlib.sha256(repr(sorted(set(rests), key=repr)).encode("utf-8", "replace")).hexdigest()[:20]
+    taken, n, own = {q.key for q in chapter.points if q is not p}, 2, key
+    while own in taken:
+        own, n = f"{key}-{n}", n + 1
+    return own
 
 
 # ------------------------------------------------------------------ the whole read (§5.1)
@@ -215,8 +256,6 @@ class GuidedRead(BaseModel):
     version: int
     model: str                        # the model asked first; `notes` say where another answered
     headline: str
-    whole: str = ""                   # two to four sentences; "": the opening has none
-    whole_cut: bool = False           # its end, or all of it, was left out: it couldn't be confirmed
     systems: list[System] = Field(default_factory=list)
     passes: list[Passes] = Field(default_factory=list)
     reasons: list[ClReasons] = Field(default_factory=list)          # of each changelist that was looked at, in their order

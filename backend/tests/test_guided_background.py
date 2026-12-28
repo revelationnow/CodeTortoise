@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import pytest
 from scripted_llm import ScriptedLlm
-from test_guided_chapters import _facts
+from test_guided_chapters import _facts, told, words
 from test_guided_parts import _change
 from test_scene_trial import Repo
 
@@ -261,8 +261,8 @@ def test_what_stands_round_the_code_goes_first_then_what_is_behind_it_and_the_co
 # ------------------------------------------------------------------ what a chapter says of it
 QUOTE = "keeps the tag of the port it came in on"
 NOT_SO = {"quote": QUOTE, "text": "`reply` sets `tag` to 0 before it hands the buffer on.", "cites": ["H1"]}
-BEFORE = {"text": "`give` left `tag` alone.", "cites": ["C1"]}
-NOW = {"text": "`give` sets `tag` to 0 first.", "cites": ["C1"]}
+ISSUE = told("`give` left `tag` alone.", ["C1"], "The tag stayed")
+SOLUTION = told("`give` sets `tag` to 0 first.", ["C1"], "The tag is cleared")
 
 
 @pytest.fixture(scope="module")
@@ -271,13 +271,13 @@ def tag(tmp_path_factory):
 
 
 def _wrong(f, **parts):
-    answer = Answer.model_validate({"before": BEFORE, "now": NOW, **parts})
+    answer = Answer.model_validate({"kind": "fix", "issue": ISSUE, "solution": SOLUTION, **parts})
     return [(p.part, p.reason) for p in check_answer(answer, f, prompt(f))[1]]
 
 
 def test_a_claim_told_as_a_fact_is_refused(tag):
-    said = {"text": "A buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}
-    assert ["before"] == [p for p, r in _wrong(tag, before=said) if "tells it as a fact" in r]
+    said = told("A buffer from `reply` kept its tag.", ["D1", "C1"])
+    assert ["issue"] == [p for p, r in _wrong(tag, issue=said) if "tells it as a fact" in r]
 
 
 @pytest.mark.parametrize("who", [
@@ -287,7 +287,7 @@ def test_a_claim_told_as_a_fact_is_refused(tag):
     "A comment in the change says that", "The changelist says `reply` works so:", "The message gives a reason:",
     "As the author wrote,"])
 def test_a_claim_told_as_someones_is_fine(tag, who):
-    assert _wrong(tag, before={"text": f"{who} a buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}) == []
+    assert _wrong(tag, issue=told(f"{who} a buffer from `reply` kept its tag.", ["D1", "C1"])) == []
 
 
 @pytest.mark.parametrize("text", [
@@ -295,33 +295,33 @@ def test_a_claim_told_as_someones_is_fine(tag, who):
     "The message kept its tag.", "The description says nothing of it. The buffer kept its tag.",
     "The author doesn't say why. The buffer kept its tag.", "The owner calls `reply`, which kept the tag."])
 def test_a_word_for_a_person_is_no_attribution(tag, text):
-    assert any("tells it as a fact" in r for _, r in _wrong(tag, before={"text": text, "cites": ["D1", "C1"]}))
+    assert any("tells it as a fact" in r for _, r in _wrong(tag, issue=told(text, ["D1", "C1"])))
 
 
 RESTS = "This rests partly on what the change's author says."
 
 
 def test_a_claim_still_told_as_a_fact_is_kept_and_code_says_whose_it_is(tag):
-    said = {"text": "A buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}
-    llm = ScriptedLlm(lambda *_: {"before": said, "now": NOW | {"cites": ["C1", "D1"]}})
+    said = told("A buffer from `reply` kept its tag.", ["D1", "C1"])
+    llm = ScriptedLlm(lambda *_: {"kind": "fix", "issue": said, "solution": SOLUTION | {"cites": ["C1", "D1"]}})
     ch, notes = write_chapter(Asker(llm), tag)
     assert len(llm.prompts) == 2 and "tells it as a fact" in llm.prompts[1]
-    assert ch.before.text == f"{said['text']} {RESTS}" and ch.now.text == f"{NOW['text']} {RESTS}"
+    assert words(ch.issue) == f"{said['what']} {RESTS}" and words(ch.solution) == f"{SOLUTION['what']} {RESTS}"
     assert (ch.dropped, ch.lost, notes, ch.source) == ([], [], [], "model")
-    right = {"text": "The author says that a buffer from `reply` kept its tag.", "cites": ["D1", "C1"]}
-    replies = iter([{"before": said, "now": NOW}, {"before": right}])
+    right = told("The author says that a buffer from `reply` kept its tag.", ["D1", "C1"])
+    replies = iter([{"kind": "fix", "issue": said, "solution": SOLUTION}, {"issue": right}])
     ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: next(replies))), tag)
-    assert ch.before.text == right["text"]
+    assert words(ch.issue) == right["what"]
 
 
 def test_a_text_that_is_cut_still_says_whose_claim_it_is(tag):
-    said = {"text": "A buffer from `reply` kept its tag. Nobody calls `give`.", "cites": ["D1", "C1"]}
-    ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: {"before": said, "now": NOW})), tag)
-    assert ch.before is None or ch.before.text.endswith(RESTS)
+    said = told("A buffer from `reply` kept its tag. Nobody calls `give`.", ["D1", "C1"])
+    ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: {"kind": "fix", "issue": said, "solution": SOLUTION})), tag)
+    assert ch.issue is None or words(ch.issue).endswith(RESTS)
 
 
 def test_a_dispute_is_asked_with_its_code(tag):
-    llm = ScriptedLlm(lambda *_: {"before": BEFORE, "now": NOW, "disputes": [NOT_SO]})
+    llm = ScriptedLlm(lambda *_: {"kind": "fix", "issue": ISSUE, "solution": SOLUTION, "disputes": [NOT_SO]})
     ch, notes = write_chapter(Asker(llm), tag)
     assert (len(llm.prompts), notes, ch.dropped) == (1, [], [])
     assert [d.asks() for d in ch.disputes] == [
@@ -351,15 +351,16 @@ def test_a_dispute_needs_the_authors_words_and_the_code(tag, change, reason):
 
 
 def test_a_failing_dispute_costs_no_chapter(tag):
-    answer = {"before": BEFORE, "now": NOW, "disputes": [NOT_SO | {"quote": "keeps the colour of the port"}]}
+    answer = {"kind": "fix", "issue": ISSUE, "solution": SOLUTION, "disputes": [NOT_SO | {"quote": "keeps the colour of the port"}]}
     ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: answer)), tag)
-    assert ch.now.text == NOW["text"] and ch.source == "model" and ch.disputes == [] and ch.behind == []
+    assert words(ch.solution) == SOLUTION["what"] and ch.source == "model" and ch.disputes == [] and ch.behind == []
     assert len(ch.dropped) == 1 and ch.dropped[0].startswith("dispute 1: ")
 
 
 def test_a_third_dispute_is_one_too_many(tag):
     three = [NOT_SO, NOT_SO | {"quote": "so it is never sent"}, NOT_SO | {"quote": "clear the tag"}]
-    ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: {"before": BEFORE, "now": NOW, "disputes": three})), tag)
+    answer = {"kind": "fix", "issue": ISSUE, "solution": SOLUTION, "disputes": three}
+    ch, _ = write_chapter(Asker(ScriptedLlm(lambda *_: answer)), tag)
     assert [d.quote for d in ch.disputes] == [d["quote"] for d in three[:2]] and ch.dropped == ["dispute 3: past the first 2"]
     twice = _wrong(tag, disputes=[NOT_SO, NOT_SO])
     assert twice == [("dispute 2", "quotes the same words as another dispute")]

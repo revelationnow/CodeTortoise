@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import AiText, { AiName } from "../components/AiText";
 import { useWs } from "../workspace/context";
 import { BatchLinks, useBatchLink } from "./links";
-import { LOST } from "./Connected";
 import Prose from "./Prose";
 import { clName, count, firstLines, reachParts, spell } from "./text";
 import type { BatchRow, Passes, ReadView, Risk } from "./types";
@@ -16,8 +15,6 @@ export default function Opening({ view: v }: { view: ReadView }) {
   return (
     <>
       <h1 tabIndex={-1}><AiName><Prose text={v.headline} /></AiName></h1>
-      {v.whole && <AiText><Prose text={v.whole} /></AiText>}
-      {v.whole_cut && <p className="muted">{LOST}</p>}
       <section aria-labelledby="gd-batches">
         <h2 id="gd-batches" className="gd-h3" tabIndex={-1}>{v.count}</h2>
         {v.why && <p className="muted">{v.why}</p>}

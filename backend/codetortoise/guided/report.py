@@ -336,11 +336,11 @@ def _disputed(d: DisputeRow) -> str:
 
 
 def _told(ch: ChapterView) -> str:
-    """Before and now, what the later changelists rewrote, and what the text was written without."""
+    """The issue and the solution, what the later changelists rewrote, and what the text was written without."""
     rows = []                                              # whether a model wrote it, and the line
-    for slot, name, text in (("before", "Before", ch.before), ("now", "Now", ch.now)):
-        rows += [(True, f"<p><b>{name}.</b> {_prose(text)}</p>")] if text is not None else []
-        rows += [(False, LOST if text is not None else LOST.replace(">", f"><b>{name}.</b> ", 1))] if slot in ch.lost else []
+    for slot, name, t in (("issue", ch.first, ch.issue), ("solution", "The solution", ch.solution)):
+        rows += [(True, f"<p><b>{name}: {_prose(t.title)}</b><br>{_prose(f'{t.what} {t.hit}'.rstrip())}</p>")] if t else []
+        rows += [(False, LOST if t else LOST.replace(">", f"><b>{name}.</b> ", 1))] if slot in ch.lost else []
     out = "".join(f'<div class="ai now">{"".join(t for _, t in some)}</div>' if ai else "".join(t for _, t in some)
                   for ai, some in groupby(rows, key=lambda r: r[0]))
     if ch.source == "none":
@@ -451,13 +451,12 @@ def render(read: GuidedRead, title: str) -> str:
     chapters = "".join(_chapter(c, after) for c, after in zip(v.chapters, [*v.chapters[1:], None], strict=False))
     noted = f'<p><a class="tap s" href="#made">{many(len(read.notes), "note")} on how this was made</a></p>' if read.notes else ""
     policy = f"default-src 'none'; style-src {_hash(STYLE)}; script-src {_hash(SCRIPT)}; base-uri 'none'; form-action 'none'"
-    whole = f"<p>{_prose(v.whole)}</p>" if v.whole else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{_e(title)}</title><style>{STYLE}</style></head>
 <body><main><p class="name">{_e(title)}</p>
 <noscript><p>Open this file in a browser to keep and copy your answers.</p></noscript>
-<div class="ai"><h1>{_prose(v.headline)}</h1>{whole}</div>{LOST if v.whole_cut else ""}{noted}
+<div class="ai"><h1>{_prose(v.headline)}</h1></div>{noted}
 <h2>{v.count}</h2><ol class="batches">{"".join(map(_batch, v.batches))}</ol>
 {_systems(v)}
 {_creator(read)}

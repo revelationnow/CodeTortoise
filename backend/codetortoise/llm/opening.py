@@ -20,7 +20,7 @@ from codetortoise.guided.places import MOST_REACHED
 from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.chapter_answer import Checker, Piece, Statement, Text, statement, statements
 from codetortoise.llm.chapter_prompt import CUT, FEW, FRAME, NAME, Asked, flat
-from codetortoise.llm.chapter_words import lines_named, sentences
+from codetortoise.llm.chapter_words import lines_named
 from codetortoise.llm.chapters import ask_twice, left_out
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.style import STYLE
@@ -28,14 +28,13 @@ from codetortoise.llm.texts import fitting, shorten_all
 
 PURPOSE = "read_opening"              # in the ledger
 HEADLINE_WORDS = 14
-MIN_WHOLE = 2                         # sentences of the paragraph; at most 4, as SENTENCES says
 MIN_SYSTEMS, MAX_SYSTEMS = 3, 6
 COMPONENTS = 12                       # listed at most
 JOINED = 3                            # calls told of two components
 
 SYSTEM = ("You are a senior C/C++ reviewer who introduces a change to a colleague before they review it. You explain; you "
           "don't approve or reject. Use only the facts you are given, and pick them by id. Reply with one JSON object: "
-          '{"headline": {"text", "cites"}, "whole": {"text", "cites"}, "systems": [{"component", "text"}], "passes": '
+          '{"headline": {"text", "cites"}, "systems": [{"component", "text"}], "passes": '
           '[{"src", "dst", "text"}]}. ' + STYLE)
 
 ASK = f"""Write the opening of a review for a reviewer who half knows this code. It stands above the batches of changes and their \
@@ -45,13 +44,6 @@ lands. Don't tell the reviewer what to do.
 WHAT TO WRITE
 - "headline": what the change does, as someone who uses this code would notice it. {HEADLINE_WORDS} words or fewer, sentence case, \
 no final period. Lead with the batch that changes behavior most; don't try to name them all.
-- "whole": {MIN_WHOLE} to 4 sentences that go on from the headline without repeating it: which batch matters most and what \
-depends on it, then what the others do. One of them has to name the most serious risk that the explanations found, whichever \
-batch it is in: memory freed or used wrongly, lost data, a security check that turns out differently, a new failure. Look for it \
-in what they say at a place (side effect), and in what is to settle or worth checking. A risk found only in those two is an open \
-point: say that it isn't settled. Use words as strong as theirs and no stronger: a batch \
-that frees its caller's memory isn't one that only copies. If they found no risk, name none. Say so when batches have nothing \
-to do with each other.
 - "systems": the {MIN_SYSTEMS} to {MAX_SYSTEMS} components (M) a reviewer has to know to see where the change lands, in the order \
 that work goes through them, callers first. Pick fewer only when fewer are listed. "text" is 1 short sentence on what that code \
 does for the rest, not on what changed: the page adds which batches change it.
@@ -59,14 +51,13 @@ does for the rest, not on what changed: the page adds which batches change it.
 "text" is 2 to 6 words, such as "sends bytes".
 
 HOW TO WRITE IT
-1. "headline" and "whole" list in "cites" the ids of the batches (B) they rest on. Never write an id in "text".
+1. "headline" lists in "cites" the ids of the batches (B) it rests on. Never write an id in "text".
 2. Put code names in backticks, exactly as they are written below, and name nothing that isn't below. Use only numbers that you \
 are given, and don't work out others.
 3. Call a batch by what it does. Don't call anything a thread, story, piece, flow or part, unless the code does. The reader \
 never sees this text: speak of "the code shown here", "the author", or the thing itself, for example "The code shown here \
 sets level 2", and never of facts, a prompt, lists, ids or what was parsed.
-4. Say no more than the explanations say. If one says that something can happen, or happens under a condition, keep it that way. \
-A line "in dispute" quotes a description that the code contradicts: never repeat what the author claims there.
+4. Say no more than the explanations say. If one says that something can happen, or happens under a condition, keep it that way.
 5. Make a claim about all code or all callers ("nobody calls it", "nothing reads it", "every caller") only when an explanation \
 makes it, and with the limit it gives, such as "outside tests".
 6. A batch marked "not explained" is known by its title and files only. Name what its title says, and nothing more.
@@ -171,21 +162,10 @@ def _batch(b: Batch, explained: bool) -> str:
 
 
 def _told(ch: Chapter) -> Iterator[tuple[str, str]]:
-    """What a chapter says, each text with what it is."""
-    label = {p.id: p.label for p in ch.places}
-    for d in ch.disputes:
-        yield "in dispute", d.asks()
-    for name, said in (("before", ch.before), ("now", ch.now)):
+    """What a chapter tells reviewers, who read the opening too: none of what only the creator sees."""
+    for name, said in (("issue", ch.issue), ("solution", ch.solution)):
         if said is not None:
-            yield name, said.text
-    for c in ch.connections:
-        yield f"at `{flat(label[c.place], NAME)}` ({c.verdict.replace('_', ' ')})", c.text
-    for q in ch.questions:
-        yield "to settle", q.text
-    for t in ch.to_check:
-        yield "worth checking", t.text
-    for u in ch.unknown:
-        yield "not known", u.text
+            yield name, f"{said.title}. {said.what} {said.hit}".rstrip()
 
 
 def prompt(f: OpeningFacts, limit: int = LIMIT) -> Asked:
@@ -247,7 +227,6 @@ class _Pass(Statement):
 
 class Answer(BaseModel):
     headline: Annotated[Statement | None, BeforeValidator(statement)] = None
-    whole: Annotated[Statement | None, BeforeValidator(statement)] = None
     systems: Annotated[list[_System], BeforeValidator(statements)] = Field(default_factory=list)
     passes: Annotated[list[_Pass], BeforeValidator(statements)] = Field(default_factory=list)
 
@@ -255,8 +234,6 @@ class Answer(BaseModel):
 class Opening(BaseModel):
     """What stands above the batches."""
     headline: str
-    whole: str = ""
-    whole_cut: bool = False
     systems: list[System] = Field(default_factory=list)
     passes: list[Passes] = Field(default_factory=list)
 
@@ -274,7 +251,7 @@ class _Reader:
         self.checker = Checker(f.code, asked)
 
     def pieces(self, out: Answer) -> list[Piece]:
-        found = [Piece(slot, slot, getattr(out, slot)) for slot in ("headline", "whole")]
+        found = [Piece("headline", "headline", out.headline)]
         found += [Piece("system", f"system {i}", s) for i, s in enumerate(out.systems, 1)]
         found += [Piece("pass", f"pass {i}", s) for i, s in enumerate(out.passes, 1)]
         seen: set[tuple] = set()
@@ -295,7 +272,7 @@ class _Reader:
         if said is None or not said.text:
             wrong(p, "it has no text")
             return
-        if p.slot in ("headline", "whole"):
+        if p.slot == "headline":
             rests = [i for i in said.cites if i in self.batches]
             for i in dict.fromkeys(i for i in said.cites if i not in self.batches):
                 wrong(p, f"cites {flat(i, 40)}, which is not a listed batch")
@@ -319,8 +296,6 @@ class _Reader:
             wrong(p, f"has {words} words; {HEADLINE_WORDS} words is the most", style=True)
         if p.slot == "headline" and p.uncovered:
             wrong(p, "claims something about all code, and a headline has no room to limit that")
-        if p.slot == "whole" and len(sentences(p.said.text)) < MIN_WHOLE:
-            wrong(p, f"has fewer than {MIN_WHOLE} sentences", style=True)
 
 
 def _assemble(pieces: list[Piece], f: OpeningFacts) -> tuple[Opening, list[str]]:
@@ -329,10 +304,9 @@ def _assemble(pieces: list[Piece], f: OpeningFacts) -> tuple[Opening, list[str]]
     kept: dict[str, Block] = {}
     good = [p for p in pieces if p.rank < 3]
     dropped += [p.cut for p in good if p.cut]
-    out.whole_cut = any(p.slot == "whole" and p.said is not None and p.said.text and (p.cut or p.rank == 3) for p in pieces)
     for p in good:
-        if p.slot in ("headline", "whole"):
-            setattr(out, p.slot, p.text)
+        if p.slot == "headline":
+            out.headline = p.text
         elif p.slot == "system" and len(kept) == MAX_SYSTEMS:
             dropped.append(f"{p.name}: past the first {MAX_SYSTEMS}")
         elif p.slot == "system":
@@ -354,4 +328,4 @@ def write_opening(asker: Asker, f: OpeningFacts, limit: int = LIMIT) -> tuple[Op
     pieces, _, notes = ask_twice(asker, call, lambda most: prompt(f, most),
                                  lambda answer, asked: _Reader(f, asked).pieces(answer), limit)
     out, dropped = _assemble(pieces, f)
-    return out if out.whole_cut or any(p.rank < 3 for p in pieces) else None, notes + left_out(call, dropped)
+    return out if any(p.rank < 3 for p in pieces) else None, notes + left_out(call, dropped)

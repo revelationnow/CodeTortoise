@@ -29,22 +29,50 @@ _CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\x85\u2028\u2029]")
 
 SYSTEM = ("You are a senior C/C++ reviewer who explains a change to a colleague before they review it. You explain; you "
           "don't approve or reject. Use only the facts you are given, and pick them by id. Reply with one JSON object: "
-          '{"before": {"text", "cites"}, "now": {"text", "cites"}, "connections": [{"cause", "place", "verdict", "text", '
-          '"checks", "cites"}], "disputes": [{"quote", "text", "cites"}], '
-          '"questions": [{"text", "checks", "cites"}], "to_check": [{"text", "cites"}], "unknown": [{"text", "cites"}]}. ' + STYLE)
+          '{"kind", "issue": {"title", "what", "hit", "cites"}, "solution": {"title", "what", "hit", "cites"}, '
+          '"points": [{"kind", "title", "what", "hit", "ask", "cites", "checks", "places"}], '
+          '"connections": [{"cause", "place", "verdict", "text", "checks", "cites"}], '
+          '"disputes": [{"quote", "text", "cites"}], "to_check": [{"text", "cites"}], "unknown": [{"text", "cites"}]}. ' + STYLE)
 
 ASK = f"""Explain the batch of changes below to a reviewer who half knows this code, as you would at a whiteboard. When they \
-have read it, they can say what the code did, what it does now, and who notices. Explain why things happen and what follows from \
-them. Don't tell the reviewer what to do, except for "to_check" and "unclear".
+have read it, they can say what the issue was, how the change solves it, and who notices. Explain why things happen and what \
+follows from them. Don't tell the reviewer what to do, except for "to_check", "unclear" and a point's "ask".
 
 WHAT TO WRITE
-- "before": what the code did, as its callers would notice it: what it did with what it was given, what it returned, and \
-what a caller could learn from that. Write it in the past tense, and everything else in the present. 1 to 4 sentences. Use \
-null only when everything here is new.
-- "now": what it does now, step by step and with the values: when the new behavior starts, what then happens and in which \
-order, what comes back, and what stays as it was. Tell at most 1 fact in a sentence, in 25 words or fewer. If there are more than \
-3 facts, keep those that change behavior. The page tells above your text why the change was made: don't tell that again, and \
-never supply a reason yourself. If the author gives a reason for a detail, tell it as theirs (rule 14). 1 to 4 sentences.
+- "kind" is one of these:
+  "fix": something went wrong before, and the change puts it right.
+  "new": something was missing, and the change adds it.
+  "changed": the code behaves differently or something is taken away, and nothing shown says that it went wrong before.
+  "cleanup": nothing that runs behaves differently: a typo, a comment, formatting, a rename, a tidier way to do the same.
+- "issue": what the old code did and whom that hurt, so that the reader sees why something had to change. Never tell it as what \
+the change does: not "The change adds a limit" but "`send` took any length". Write it in the past tense, and everything else in \
+the present. "title" names the trouble, for example "Rebase used options the caller had freed". "what" is what the old code did or \
+couldn't do, step by step and with the values. "hit" is who met that, and what happened to them: "If the caller freed its options \
+early, the next step read freed memory." Leave "hit" empty when nothing shown tells. For "new", tell what couldn't be done \
+before. Cite old code: an OLD snippet, a function's lines without a "+" when it has no OLD one, or what a function returned \
+before (A); or cite the reason (R) it rests on. Nobody says why most changes are made, and that is no gap for you to fill: then \
+tell only what the old code did. Never supply a reason yourself, and never write that somebody noticed, reported or asked for \
+something unless a reason (R) says so. Use null only for "cleanup", when the old code did nothing wrong, or when nothing below \
+shows how it was before.
+- "solution": how the change answers that same issue, so that the two read as one story. "title" says what is done about it, \
+for example "Rebase keeps its own copies". "what" is what the code does now, with the values: when the new behavior starts, and \
+what then happens. "hit" is what is different now for whoever the issue hurt, or what stays as it was. Tell at most 1 fact in a \
+sentence, in 25 words or fewer. If there are more facts than fit, keep those that change behavior.
+- The issue and the solution are for reviewers. A problem that you see in the new code goes in "points", never in these two.
+- "points": at most 3 things that the creator of this change should look at, the most harmful first: memory that is freed or \
+overrun, lost data, a security check that turns out differently, a new failure, then the rest. Only the creator sees them. Most \
+small changes have none. "kind" is one of these:
+  "fix": something goes wrong in the new code. Use "fix" only when the code shown proves the harm: the lines you cite are enough \
+to see it happen.
+  "check": it may go wrong, but what decides it isn't shown, or only a person can say whether it is meant.
+  "note": good to know, and nothing to do.
+  "title" names what goes wrong. "what" is what happens, with the values, and when. "hit" is whom it hurts and how. "ask" is 1 \
+question that the creator can answer about a consequence you have explained, "Should a failed save stop the whole import?", and \
+nothing else; it may be empty for a "note". "cites" holds the code (C, H, E or L) that shows it, "places" the places (L) where it \
+does harm, and "checks" the open checks (K) that the answer would settle, and no others. A missing reason, or a message that the \
+code contradicts, is no point: the page asks about those itself.
+- In "issue", "solution" and "points", a title is a short sentence or phrase of 60 characters or fewer, without a final period. \
+"what" and "hit" have at most 2 sentences and 220 characters each. What is longer gets cut off.
 - "connections": where other code meets the change. Each joins 1 effect (E) to 1 place (L) that lists that effect. Pick at \
 most 4, and no 2 that behave alike. Choose by what they do to someone who uses this code: first new failures, security checks \
 that now turn out differently, lost data and memory that is freed; then other places that behave differently; then one that \
@@ -66,9 +94,6 @@ words, copied exactly. "text" is 1 or 2 sentences on what the code does instead;
 statement is about, in backticks. "cites" holds the code (C, H or L) that shows it, and has that name in it. The page asks the \
 author whether the message is still right, so don't ask or judge. A statement that the code leaves open is no dispute. Most \
 changes have none.
-- "questions": at most 3 decisions that only a person can make, the most important first. Ask about a consequence you have \
-explained: "Should a failed save stop the whole import?" Each names in "checks" the open checks (K) \
-that its answer would settle, and no others; leave "checks" empty when none is.
 - "to_check": at most 2 places worth a look, where code that you weren't shown decides something that matters here. You see \
 excerpts, and the reviewer has all the code. So name what to look at, starting with "Check": "Check whether anything outside this \
 change relies on the old values." Never say that something is missing, not shown or not there.
@@ -81,10 +106,11 @@ None at all is a good answer for "to_check" and for "unknown", and better than a
 
 HOW TO WRITE IT
 1. Teach what the diff alone doesn't show. Don't go through the diff line by line, and don't say the same thing twice.
-2. Be as short as the change allows. A small change gets 1 sentence before and 1 now, and no connection or question unless \
-it teaches something. Empty lists are good answers.
+2. Be as short as the change allows. A small change gets 1 sentence for the issue and 1 for the solution, and no connection or \
+point unless it teaches something. Empty lists are good answers.
 3. Every entry lists in "cites" the ids it rests on; a connection's cause and place count as cited. Never write an id in \
-"text". Put code names and expressions in backticks, exactly as they are written below, and name nothing that isn't below.
+a text or a title. Put code names and expressions in backticks, exactly as they are written below, and name nothing that isn't \
+below.
 4. Use only numbers that you are given, and don't work out others, such as the first length that is refused. You may count \
 what is listed.
 5. Call the places by their function names. Don't call anything a thread, story, piece, flow or part, unless the code or \
@@ -111,11 +137,12 @@ field, and cite it. Such a fact means that the list is whole but for tests, so s
 place. Otherwise say what the listed places do.
 13. An open check is a place to look at, not a proven bug. One marked "{NOT_JUDGED}" comes from a rule that nobody has \
 confirmed.
-14. What people say (D) of how the code behaves is a claim, not a fact, and a comment in the code, also one that this batch \
-adds, proves nothing about what the code does. Hold it against the code, the background code (H) too. A sentence that rests on a \
-claim or follows from it says so, "The author says …" or "A comment says …", or 1 sentence plainly covers them all; cite D in \
-those that rest on it, and only in those. When the code contradicts a claim, don't tell its story as what happened: put what a \
-description says in "disputes". If the change still matters in another way that the code shows, tell that instead.
+14. What people say (D, and an R from a description) of how the code behaves is a claim, not a fact, and a comment in the code, \
+also one that this batch adds, proves nothing about what the code does. Hold it against the code, the background code (H) too. A \
+sentence that rests on a claim or follows from it says so, "The author says …" or "A comment says …", or 1 sentence plainly \
+covers them all; cite D or R in those that rest on it, and only in those. When the code contradicts a claim, don't tell its \
+story as what happened: put what a description says in "disputes". If the change still matters in another way that the code \
+shows, tell that instead.
 15. If two facts seem to disagree, or you would have to guess, leave it out or say "unclear".
 
 Lines that start with ">" were written by people. Numbered lines after a C, H or L heading are code, and "+" marks a line that \
@@ -330,7 +357,9 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
     keys = {ids[i].key: i for i in checks}
     rewritten = [flat(t) for t in facts.rewritten]
     rewritten = rewritten[:fitting(rewritten, room // 16)]
-    reasons = [f"{KIND_TOLD[r.kind]}: {flat(r.text or r.quote)}" for r in facts.why]
+    given = [(KIND_TOLD[r.kind], f"CL {r.cl}'s description" if r.source == "description" else "a comment in the code",
+              flat(r.text or r.quote)) for r in facts.why]
+    reasons = [f"R{i} | {' | '.join(r)}" if explains else f"{r[0]}: {r[2]}" for i, r in enumerate(given, 1)]
     reasons = reasons[:fitting(reasons, room // 16)]
     said = [flat(k.text) for k in facts.unknown if k.kind != "untested"][:FEW]
     if untested := [function_of(k) for k in facts.unknown if k.kind == "untested"]:
@@ -398,7 +427,10 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
             out.append(CUT)
         out += ["", f"THE BATCH: {flat(facts.batch.title)}", "", "WHAT PEOPLE SAY OF IT (D):",
                 *(row for block in blocks for row in block)]
-        if reasons:
+        if explains:
+            out += ["", "WHY THE CHANGE WAS MADE (R):",
+                    *(reasons or ["Nobody says why. Tell what the old code did, and give no reason."])]
+        elif reasons:
             out += ["", "WHY THE CHANGE WAS MADE, as the page already tells it above your text:", *reasons]
         out += ["", "CODE OF THE BATCH (C; a function with no OLD code only gains lines):"]
         for s, (rows, _, _) in zip(code, cut, strict=True):
@@ -434,7 +466,8 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
                  *(rows[0] for _, rows, _ in behind[:back]), *(p.at.path for p in listed),
                  *(flat(t) for i in checks for t in (ids[i].text, ids[i].path)), *said, *(flat(a.text) for a in covered)]
         listed_ids = {*(f"D{i}" for i in range(1, len(blocks) + 1)), *(s.id for s in code), *fit, *(p.id for p in listed),
-                      *(s.id for s in apart if beside), *(i for i, *_ in behind[:back]), *checks, *(a.id for a in covered)}
+                      *(s.id for s in apart if beside), *(i for i, *_ in behind[:back]), *checks, *(a.id for a in covered),
+                      *(f"R{i}" for i in range(1, len(reasons) + 1) if explains)}
         body = "\n".join(out[1:])
         lines = {int(n) for n in re.findall(r"^ *(\d+) [ +~-](?: CL \d+)? \|", body, re.M)}
         return Asked("\n".join(out), left, listed_ids, "\n".join(own), "\n".join(shown), covered,

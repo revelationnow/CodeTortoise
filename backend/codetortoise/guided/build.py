@@ -48,7 +48,7 @@ from codetortoise.store import Store
 from codetortoise.stories import StoryDetail, StorySet
 
 log = logging.getLogger(__name__)
-VERSION = 1                           # of the stored read's form
+VERSION = 2                           # of the stored read's form
 STORED = ("reading", "stories", "changeset", "pieces", "diffmap", "impact", "facts_before", "facts_after")
 NAMED = 5                             # files named in a note
 TOKEN_CHARS = 2.2                     # characters to a token of code and JSON, roughly: 2.05 to 2.3 where it was counted
@@ -104,7 +104,7 @@ class Change:
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
         facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
-        facts = facts.model_copy(update={"why": why(batch, reasons)})
+        facts = facts.model_copy(update={"why": why(batch, reasons), "gaps": gaps(batch, list(reasons))})
         changed: dict[tuple[str, str], set[int]] = defaultdict(set)
         for r in self.runs:
             if r.part in batch.parts:

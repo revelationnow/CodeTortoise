@@ -123,6 +123,16 @@ _OPEN_POINT = re.compile(r" ?(?:why\b|(?:(?:the|a|any|no) )?reasons?\b|what (?:p
                          r"|whether (?:\S+ ){1,8}?(?:should|(?:is|are|was|were) (?:\w+ )?(?:meant|intended))\b)", re.I)
 # "when the file is missing" says it of no file
 _SUPPOSED = re.compile(r"\b(?:when|if|whether|where|while)\b[^,:;]*", re.I)
+# somebody complained, reported or asked: that takes a reason which says so. "Users who asked for 65 lines got 64" doesn't
+_SOMEBODY = r"(?:users?|customers?|people|clients?|testers?|reporters?|developers?|maintainers?|admins?|somebody|someone|the team)"
+_ACTED = r"(?:complained|complains?|reported|noticed|requested|demanded|wanted|asked|filed)"
+_COMPLAINT = re.compile(rf"\b{_SOMEBODY}(?: (?!who\b|that\b)\w+){{0,2}}? (?<!who )(?<!that ){_ACTED}\b"
+                        rf"|\b(?:reported|noticed|requested|asked for|found) by (?!who\b)(?:\w+ )?{_SOMEBODY}\b"
+                        r"|\bcomplain(?:ts?|ed)\b|\bbug reports?\b", re.I)
+# a verb in the past; words that look the same in the present count too, so a sentence is sooner let through than refused
+_PAST = re.compile(r"\b(?:\w{2,}ed|was|were|had|did|could|would|might|came|went|ran|sent|gave|took|got|made|left|lost|kept|held|let"
+                   r"|put|set|read|wrote|threw|fell|found|led|meant|met|built|broke|began|stood|told|said|saw|knew|grew|drew|chose|hid"
+                   r"|cut|hit|shut|spent|sat|stuck|split|forgot|over(?:ran|wrote)|(?:was|were|did|had|could|would)n't)\b", re.I)
 # where to look: what the question right behind the verb asks claims nothing; "why", "how" and "that" take something for true
 _ASKED = re.compile(r"\w+(?: (?:at|for|in|into|through))? (?:whether|if|who|which|what)\b.*?"
                     r"(?=[,:;]|\b(?:because|since|as|and|when|where|while)\b|$)", re.I)
@@ -211,6 +221,16 @@ def in_code_read(sentence: str, limit: str = READ) -> str:
 def ties(sentence: str) -> bool:
     """Whether a sentence may lean on what stands before it, or limit that. When in doubt it does."""
     return _TIES.search(_SO.sub("", mask(sentence))) is not None
+
+
+def complaint(text: str) -> str:
+    """The words by which a text says that somebody complained, noticed or asked; "" when it doesn't."""
+    m = _COMPLAINT.search(mask(text))
+    return m.group() if m else ""
+
+
+def tells_past(text: str) -> bool:
+    return _PAST.search(mask(text)) is not None
 
 
 def gap_slip(text: str) -> str:

@@ -387,7 +387,7 @@ def about_change(facts: ChapterFacts, files: Files, ask: str, rest: str, limit: 
 
 def prompt(facts: ChapterFacts, files: Files, chapter: Chapter, limit: int = LIMIT) -> str:
     """What is asked for a chapter's first scenes."""
-    texts = [*([chapter.before.text] if chapter.before else []), *([chapter.now.text] if chapter.now else []),
+    texts = [*(f"{t.title}. {t.what} {t.hit}".rstrip() for t in (chapter.issue, chapter.solution) if t),
              *(c.text for c in chapter.connections), *(d.asks() for d in chapter.disputes)]
     return about_change(facts, files, ASK, "\n".join(["THE PAGE ALREADY TELLS IT IN THESE WORDS. A scene has to show more:",
                                                  *([f"> {flat(t, SAID)}" for t in texts] or ["nothing yet"]), "",

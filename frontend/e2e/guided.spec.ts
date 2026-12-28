@@ -80,6 +80,15 @@ test("a review opens on its explanation: the whole change, its batches, and a ch
   await expectNamed(page);
 });
 
+test("a batch tells its issue, then its solution; what was only missing before is a need", async ({ page }) => {
+  await page.goto(await readReview(page));
+  const [one, two] = [chapter(page, 1), chapter(page, 2)];
+  await expect(one.locator(".gd-told .ai-text").first()).toContainText("The issue: Every write looked like a successuart_send pushed out every byte");
+  await expect(one.locator(".gd-told .ai-text").nth(1)).toContainText("The solution: Long writes are refused and counted");
+  await expect(two.locator(".gd-told")).toContainText("The need: No log level");
+  await expect(two.locator(".gd-told")).not.toContainText("The issue");
+});
+
 test("a changed result is followed to the code that gets it", async ({ page }) => {
   await page.goto(await readReview(page));
   const one = chapter(page, 1).getByRole("region", { name: "Follow the change to the code it reaches" });
@@ -154,7 +163,7 @@ test("a chapter without a reason says so once, after what changed; one with a re
   const one = page.locator("#batch-1");
   await expect(one.getByRole("heading", { name: "Why this change exists" })).toHaveCount(0);
   const text = await one.innerText();
-  expect(text.indexOf("No reason given. Worth asking the author:")).toBeGreaterThan(text.indexOf("Now."));
+  expect(text.indexOf("No reason given. Worth asking the author:")).toBeGreaterThan(text.indexOf("The solution: "));
   await expect(one.locator(".ai-text", { hasText: "No reason given." })).toHaveCount(0);        // the code says that, not a model
   await expect(one.locator(".ai-text", { hasText: "Worth asking the author" })).toHaveCount(0);
   await expect(one.locator(".ai-text", { hasText: /^Written by AI\. What made you change the uart now/ })).toBeVisible();
@@ -170,7 +179,7 @@ test("a chapter without a reason says so once, after what changed; one with a re
   await expect(list.getByText("No reason given.")).toHaveCount(3);
   const why = one.getByRole("heading", { name: "Why this change exists" });
   await expect(why).toBeVisible();
-  expect((await why.boundingBox())!.y).toBeLessThan((await one.getByText("Before.", { exact: true }).boundingBox())!.y);
+  expect((await why.boundingBox())!.y).toBeLessThan((await one.getByText("The issue: ").boundingBox())!.y);
 });
 
 test("a batch's row says its side effect and leads to the place, or to its questions", async ({ page }) => {
@@ -709,7 +718,7 @@ test("a change of one new file has no empty headings and no broken columns", asy
   const base = await readReview(page);
   await readWith(page, (v) => {
     const c = v.chapters[3];
-    Object.assign(c, { n: 1, key: "one", source: "none", before: null, now: null, groups: [], also: [], questions: [], to_check: [], unknown: [],
+    Object.assign(c, { n: 1, key: "one", source: "none", issue: null, solution: null, groups: [], also: [], questions: [], to_check: [], unknown: [],
       untested: null, why: { reasons: [], disputes: [], open: [], asked_more: 0 } });
     Object.assign(v, { chapters: [c], batches: [{ ...v.batches[3], n: 1, why: "" }], systems: [], passes: [], count: "One batch", notes: [], checklist: [], unjudged: [] });
   });
@@ -1140,7 +1149,10 @@ test("a draft on a file the review no longer has is still on the changes, and ca
 test("a kept draft that is cleared and typed on keeps its box, and what is typed", async ({ page }) => {
   const base = await readReview(page);
   let key = "";
-  await readWith(page, (v) => { if (key) v.chapters[0].key = key; });
+  await readWith(page, (v) => {
+    v.chapters[0].questions[0].cites = null;             // about no line, so what is said of it goes to the batch
+    if (key) v.chapters[0].key = key;
+  });
   await page.goto(base);
   await settle(page).getByRole("button", { name: "Ask the author" }).click();
   await page.getByPlaceholder("Leave a comment…").fill("Mine");
@@ -1439,7 +1451,7 @@ test("a comment being written on the changes stays over other files, other pages
 test("a draft stays: folds, the changes, Explore, a reload and a new read", async ({ page }) => {
   const base = await readReview(page), now = await says(page, base, { state: "ready", read: true });
   let text = "";
-  await readWith(page, (v) => { if (text) v.chapters[0].now = text; });
+  await readWith(page, (v) => { if (text) v.chapters[0].solution.what = text; });
   await page.goto(base);
   const one = chapter(page, 1), box = page.getByPlaceholder("Leave a comment…");
   await one.locator('.gd-right .gd-line[data-key^="app/main.c|"]').first().click();
@@ -1474,7 +1486,10 @@ test("a draft stays: folds, the changes, Explore, a reload and a new read", asyn
 test("a draft on what a new read no longer has is kept at the end, and can be given up", async ({ page }) => {
   const base = await readReview(page);
   let key = "";
-  await readWith(page, (v) => { if (key) v.chapters[0].key = key; });
+  await readWith(page, (v) => {
+    v.chapters[0].questions[0].cites = null;             // about no line, so what is said of it goes to the batch
+    if (key) v.chapters[0].key = key;
+  });
   await page.goto(base);
   await settle(page).getByRole("button", { name: "Ask the author" }).click();
   await page.getByPlaceholder("Leave a comment…").fill("Mine");

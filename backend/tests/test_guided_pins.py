@@ -16,12 +16,14 @@ from test_guided_report import (
     HANG,
     LOST_IT,
     SEND,
+    _asks,
     _cause,
     _evil,
     _explained,
     _place,
     _read,
     _snip,
+    _topic,
     _unconnected_read,
     _with,
 )
@@ -34,8 +36,6 @@ from codetortoise.guided.model import (
     ClReasons,
     Connection,
     Dispute,
-    Question,
-    Said,
 )
 from codetortoise.guided.parts import Run
 from codetortoise.guided.report import render
@@ -68,9 +68,9 @@ def _disputed():
 
 
 def _cut():
-    read = _read(whole_cut=True)
+    read = _read()
     ch = read.chapters[0]
-    ch.lost, ch.before, ch.connections[0].cut = ["before", "now"], None, True
+    ch.lost, ch.issue, ch.connections[0].cut = ["issue", "solution"], None, True
     return read
 
 
@@ -80,7 +80,7 @@ def _many():
     ch = read.chapters[0]
     ch.also = [Also(check=f"k{i}", kind="caller", text=f"caller number {i}", path="z.c", line=i) for i in range(30)]
     ch.untested = [Also(check=f"t{i}", kind="untested", text=f"`fn_{i}`", path="a.c", line=i) for i in range(9)]
-    ch.questions = [Question(text="One?", checks=["result|x.c|flush|send", "result|y.c|flush|send"])]
+    ch.points = [_asks("One?", ["result|x.c|flush|send", "result|y.c|flush|send"])]
     read.reasons = [ClReasons(cl=c, questions=[ASK_7.model_copy(update={"text": f"Why {c}, {i}?"}) for i in range(2)])
                     for c in (7, 8)]
     return read
@@ -121,7 +121,7 @@ def _through():
 def _wide():
     """Two effects on one expression, beside characters of two UTF-16 units."""
     row = '    log("😀é𝒳"); use(send(n), "😀");'
-    ch = Chapter(batch="B1", now=Said(text="x"),
+    ch = Chapter(batch="B1", solution=_topic("x"),
                  causes=[_cause("E1", 1, 0, "return n++;"), _cause("E2", 1, 7, "n++", kind="writes")],
                  places=[_place("L1", 9, len('    log("😀é𝒳"); use('.encode("utf-16-le")) // 2, "send(n)")],
                  snippets=[_snip("C1", "a.c", 1, ["return n++;"], [1]), _snip("L1", "b.c", 9, [row])],

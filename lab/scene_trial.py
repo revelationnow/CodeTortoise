@@ -1148,11 +1148,12 @@ def item(out: Path, change: dict, wished: list[dict], mark: str = "") -> dict:
         return base | {"heading": (about or {}).get("subject", change["id"]), "status": "Not run yet.", "scenes": []}
     facts = ChapterFacts.model_validate(read_json(folder / "facts.json"))
     chapter = Chapter.model_validate(result["chapter"]) if result.get("chapter") else None
-    told = [{"name": name, "text": said.text} for name, said in
-            ((("Before", chapter.before), ("Now", chapter.now)) if chapter else ()) if said]
+    told = [{"name": name, "text": f"{said.title}. {said.what} {said.hit}".rstrip()} for name, said in
+            ((("The issue", chapter.issue), ("The solution", chapter.solution)) if chapter else ()) if said]
+    told += [{"name": "A question", "text": p.ask or p.title} for p in (chapter.points if chapter else ()) if p.kind != "reason"]
     told = [{"name": "A question for the author", "text": d.asks()} for d in (chapter.disputes if chapter else ())] + told
     told += [{"name": name, "text": s.text} for name, all_ in
-             ((("A question", chapter.questions), ("Worth checking", chapter.to_check), ("Not known", chapter.unknown))
+             ((("Worth checking", chapter.to_check), ("Not known", chapter.unknown))
               if chapter else ())
              for s in all_]
     notes = [_FROM.sub("", n) for n in result["notes"]]

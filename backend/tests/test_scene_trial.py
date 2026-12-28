@@ -319,6 +319,12 @@ def test_a_scene_can_be_right_for_what_is_given(repo):
 
 
 # ------------------------------------------------------------------ a run, with a scripted model behind the real client
+def _told():
+    return {"kind": "changed",
+            "issue": {"title": "Oldest call first", "what": "The lift took the oldest call first.", "hit": "", "cites": ["C1"]},
+            "solution": {"title": "Nearest call first", "what": "It takes the nearest call.", "hit": "", "cites": ["C2"]}}
+
+
 def scripted(**change):
     """Answers each kind of request; `change` gives another answer to one kind: a dict, a response or an exception."""
     def answer(request):
@@ -331,8 +337,7 @@ def scripted(**change):
             "again" if "SCENES TO DRAW AGAIN:" in user else "scenes"
         asked.append((kind, images))
         ids = re.findall(r"^ *(\d+\.[A-Z]\S*) \| ", user, re.M)
-        out = {"chapter": {"before": {"text": "The lift took the oldest call first.", "cites": ["C1"]},
-                           "now": {"text": "It takes the nearest call.", "cites": ["C2"]}},
+        out = {"chapter": _told(),
                "scenes": {"best": 1, "scenes": [idea("One"), idea("Two"), idea("Three", ("now.steps.1.runs.0.line", 99))]},
                "again": {"scenes": []},
                "judge": {"verdicts": [{"id": i, "why": "", "right": True} for i in ids]}}[kind]
@@ -405,7 +410,8 @@ def test_a_run_keeps_all_and_a_second_one_sends_nothing(lab, repo, capsys):
     first = json.loads((folder / "calls" / "call-1" / "1.json").read_text())
     assert first["request"]["system"].startswith("You are a senior") and "oldest call first" in json.dumps(first["response"])
     item = lab.data()["items"][0]
-    assert [t["name"] for t in item["told"]] == ["Before", "Now"] and [s["marked"] for s in item["scenes"]] == [False, True]
+    assert [t["name"] for t in item["told"]] == ["The issue", "The solution"]
+    assert [s["marked"] for s in item["scenes"]] == [False, True]
     assert len(item["left"]) == 1 and item["left"][0].startswith('"Three" is left out: ') and item["scenes"][0]["rows"]
     assert item["message"] == [WHY] and item["link"].startswith("https://github.com/x/lift/commit/")
 
@@ -537,8 +543,7 @@ def test_a_spare_runs_only_by_its_id(lab):
 
 def test_one_failing_change_leaves_the_others(lab):
     def chapter(user):
-        return httpx.ReadTimeout("late") if "<b>one" in user else {"before": {"text": "It took the oldest call.", "cites": ["C1"]},
-                                                                  "now": {"text": "It takes the nearest call.", "cites": ["C2"]}}
+        return httpx.ReadTimeout("late") if "<b>one" in user else _told()
     lab(scripted(chapter=chapter)[0])
     assert [lab.result(n)["state"] for n in (0, 1)] == ["done", "failed"]
     assert len(lab.data()["items"][0]["scenes"]) == 2 and "Something went wrong" in lab.data()["items"][1]["status"]
@@ -639,7 +644,7 @@ def test_ctrl_c_ends_the_calls_of_the_running_change(lab, capsys):
     def interrupt(user):
         os.kill(os.getpid(), signal.SIGINT)     # as from a terminal: to the process, not to this thread
         time_to_stop.wait(5)                                # the main thread has said stop before this reply is there
-        return {"before": {"text": "It took the oldest call.", "cites": ["C1"]}, "now": {"text": "The nearest.", "cites": ["C2"]}}
+        return _told()
     time_to_stop, stop = threading.Event(), trial.Budget.stop
 
     def told(self, why):
@@ -686,13 +691,12 @@ def test_the_page_says_what_was_checked_and_what_was_not(lab):
 
 
 def test_the_page_asks_the_author_about_words_the_code_contradicts(lab):
-    said = {"before": {"text": "The lift took the oldest call first.", "cites": ["C1"]},
-            "now": {"text": "It takes the nearest call.", "cites": ["C2"]},
-            "disputes": [{"quote": "took the oldest call first", "text": "`next` is the nearest call.", "cites": ["C2"]}]}
+    said = _told() | {"disputes": [{"quote": "took the oldest call first", "text": "`next` is the nearest call.", "cites": ["C2"]}]}
     lab(scripted(chapter=said)[0])
     [first, *rest] = lab.data()["items"][0]["told"]
     assert first == {"name": "A question for the author", "text": "The change's message says “took the oldest call first”. `next` "
-                     "is the nearest call. Is the message still right?"} and [t["name"] for t in rest] == ["Before", "Now"]
+                     "is the nearest call. Is the message still right?"}
+    assert [t["name"] for t in rest] == ["The issue", "The solution"]
 
 
 def test_a_wish_without_a_drawing_leaves_the_answer(lab):

@@ -9,7 +9,7 @@ from test_guided_build import _read as built
 from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import Inline
 from test_guided_pins import READS, _disputed, _only, _stray, _unsure
-from test_guided_report import ASK_7, EVIL, HANG, LOST_IT, _evil, _explained, _expr, _place, _read, _snip, _unconnected_read
+from test_guided_report import ASK_7, EVIL, HANG, LOST_IT, _asks, _evil, _explained, _expr, _place, _read, _snip, _unconnected_read
 from test_scene_ideas import idea
 
 from codetortoise import linediff
@@ -176,7 +176,7 @@ def test_one_batch_with_nothing_around_it_has_nothing_empty():
         [b], [ch] = v.batches, v.chapters
         assert v.count == "One changelist, in one batch" and b.changelists[0].elsewhere == []
         assert (ch.source, ch.groups, ch.also, ch.questions, ch.unknown, ch.untested) == ("none", [], [], [], [], None)
-        assert (ch.before, ch.now, ch.scene) == (None, None, None) and (v.systems, v.passes, v.stray) == ([], [], [])
+        assert (ch.issue, ch.solution, ch.scene) == (None, None, None) and (v.systems, v.passes, v.stray) == ([], [], [])
         [f] = ch.changes
         assert [h.cl for h in f.hunks] == [7] and {r.mark for r in f.hunks[0].rows} == {mark}
         assert (ch.added, ch.removed) == ((8, 0) if side == "after" else (0, 8))
@@ -299,11 +299,11 @@ def test_a_batch_without_a_side_effect_says_how_many_questions_there_are():
     v = _of(read)
     risk, [q] = v.batches[0].risk, v.chapters[0].questions
     assert (risk.kind, risk.text, risk.more, risk.at) == ("question", "1 question to settle", 0, q.at)
-    ch.questions.append(ch.questions[0].model_copy(update={"text": "And two?"}))
+    ch.points.append(_asks("And two?"))
     v = _of(read)
     assert v.batches[0].risk.text == "2 questions to settle"
     assert [q.at for q in v.chapters[0].questions] == ["question-1", "question-2"]
-    ch.questions = []
+    ch.points = []
     assert _of(read).batches[0].risk is None
 
 
@@ -405,7 +405,7 @@ def test_a_chapter_is_found_again_in_a_read_made_anew():
     for s in ch.snippets:
         s.first, s.changed, s.others = s.first + 5, [n + 5 for n in s.changed], [n + 5 for n in s.others]
     assert _keys(read, [_scene("B7")]) == was[::-1] and len(set(was)) == 2
-    read.chapters[0].now.text = "Something else."
+    read.chapters[0].solution.what = "Something else."
     assert _keys(read)[1] != was[0]
 
 

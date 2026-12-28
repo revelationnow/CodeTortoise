@@ -5,14 +5,27 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
 from codetortoise.guided.facts import ChapterFacts, function_of
-from codetortoise.guided.model import Also, Chapter, Connection, Dispute, More, Question, Said
+from codetortoise.guided.model import (
+    ASKED,
+    KIND_TOLD,
+    Also,
+    Ask,
+    Chapter,
+    Connection,
+    Dispute,
+    More,
+    Point,
+    Said,
+    Topic,
+    point_key,
+)
 from codetortoise.guided.places import Cause, Place
 from codetortoise.llm.chapter_prompt import Asked, check_ids, flat, label_of
 from codetortoise.llm.chapter_words import (
@@ -23,6 +36,7 @@ from codetortoise.llm.chapter_words import (
     check_slip,
     claims,
     code_in,
+    complaint,
     denies,
     every_time,
     gap_slip,
@@ -38,26 +52,33 @@ from codetortoise.llm.chapter_words import (
     our_limit,
     sentences,
     speaks_of_handling,
+    tells_past,
     ties,
 )
 from codetortoise.llm.style import LONG_SENTENCE, check_style, internal_words, is_about_prompt
+from codetortoise.llm.texts import first_words
 from codetortoise.reading import Check
 
 MAX_CONNECTIONS = 4
 MAX_DISPUTES = 2
 RESTS = "This rests partly on what the change's author says."
-MAX_QUESTIONS = 3
+MAX_POINTS = 3                        # by the model; those on missing reasons come on top
 MAX_TO_CHECK = 2
 MAX_UNKNOWN = 2
-NOW_WORDS = 25                        # in a sentence of "now"
-SENTENCES = {"before": 4, "now": 4, "connection": 3, "dispute": 2, "question": 2, "to_check": 2, "unknown": 2, "headline": 1,
-             "whole": 4, "system": 2, "pass": 1}
+TITLE, TEXT = 60, 220                 # characters of a title, and of each text under it: a slide has room for no more
+TOLD = 2                              # sentences of each text under a title
+SOLUTION_WORDS = 25                   # in a sentence of the solution
+KINDS = ("fix", "new", "changed", "cleanup")
+POINTS = ("fix", "check", "note")     # what a model may call a point
+SENTENCES = {"connection": 3, "dispute": 2, "to_check": 2, "unknown": 2, "headline": 1, "system": 2, "pass": 1}
 VERDICTS = ("copes", "ignores", "side_effect", "unclear")
 QUOTED_WORDS = 3                      # a quotation of this many words has to be one
 _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
-MAY_LOSE = ("before", "now", "connection", "whole")     # texts that may be cut short: they still tell something
-Slot = Literal["before", "now", "connection", "dispute", "question", "to_check", "unknown", "headline", "whole", "system", "pass"]
+MAY_LOSE = ("issue", "solution", "connection")          # texts that may be cut short: they still tell something
+ALONE = ("kind", "issue", "solution", "headline")       # an answer has one of each
+Slot = Literal["kind", "issue", "solution", "point", "connection", "dispute", "to_check", "unknown", "headline", "system", "pass",
+               "title", "ask"]        # the last two are looked at by themselves, and belong to an issue, a solution or a point
 
 
 # ------------------------------------------------------------------ the answer
@@ -83,6 +104,17 @@ class _Said(BaseModel):               # a wrong type in any of these costs that 
         """What makes an entry of another answer this one again."""
         return (self.text,)
 
+    def rows(self) -> list[str]:
+        """Its sentences."""
+        return sentences(self.text)
+
+    def kept(self, n: int) -> _Said:
+        """With its first `n` sentences alone."""
+        return self.model_copy(update={"text": " ".join(self.rows()[:n])})
+
+    def each(self, change: Callable[[str], str]) -> _Said:
+        return self.model_copy(update={"text": change(self.text)})
+
 
 Statement = _Said                     # for other modules: the model is given the class's own name, in the schema
 
@@ -106,12 +138,44 @@ class _Dispute(Statement):
         return (self.quote,)
 
 
-class _Question(Statement):
+class _Topic(BaseModel):              # used as a `Statement` is, which has one text
+    title: Text = ""
+    what: Text = ""
+    hit: Text = ""
+    cites: Ids = Field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        """What it says under its title."""
+        return f"{self.what} {self.hit}".strip()
+
+    @property
+    def key(self) -> tuple:
+        return (self.text,)
+
+    def rows(self) -> list[str]:
+        return [*sentences(self.what), *sentences(self.hit)]
+
+    def kept(self, n: int) -> _Topic:
+        what, hit = sentences(self.what), sentences(self.hit)
+        return self.model_copy(update={"what": " ".join(what[:n]), "hit": " ".join(hit[:max(0, n - len(what))])})
+
+    def each(self, change: Callable[[str], str]) -> _Topic:
+        return self.model_copy(update={k: change(getattr(self, k)) for k in ("title", "what", "hit")})
+
+
+class _Point(_Topic):
+    kind: Annotated[Text, WithJsonSchema({"type": "string", "enum": list(POINTS)})] = ""
+    ask: Text = ""
     checks: Ids = Field(default_factory=list)
+    places: Ids = Field(default_factory=list)
 
     @property
     def key(self) -> tuple:
         return tuple(sorted(set(self.checks))) or super().key
+
+    def each(self, change: Callable[[str], str]) -> _Point:
+        return super().each(change).model_copy(update={"ask": change(self.ask)})
 
 
 def statement(v: Any) -> Any:
@@ -119,32 +183,39 @@ def statement(v: Any) -> Any:
     return v if isinstance(v, dict | Statement) else {"text": v} if isinstance(v, str) else None
 
 
+def _topic(v: Any) -> Any:
+    """A bare text counts as one without title and cites."""
+    return v if isinstance(v, dict | _Topic) else {"what": v} if isinstance(v, str) else None
+
+
 class Answer(BaseModel):
-    before: Annotated[Statement | None, BeforeValidator(statement)] = None
-    now: Annotated[Statement | None, BeforeValidator(statement)] = None
+    kind: Annotated[Text, WithJsonSchema({"type": "string", "enum": list(KINDS)})] = ""
+    issue: Annotated[_Topic | None, BeforeValidator(_topic)] = None
+    solution: Annotated[_Topic | None, BeforeValidator(_topic)] = None
+    points: Annotated[list[_Point], BeforeValidator(statements)] = Field(default_factory=list)
     connections: Annotated[list[_Connection], BeforeValidator(statements)] = Field(default_factory=list)
     disputes: Annotated[list[_Dispute], BeforeValidator(statements)] = Field(default_factory=list)
-    questions: Annotated[list[_Question], BeforeValidator(statements)] = Field(default_factory=list)
     to_check: Annotated[list[Statement], BeforeValidator(statements)] = Field(default_factory=list)
     unknown: Annotated[list[Statement], BeforeValidator(statements)] = Field(default_factory=list)
 
 
 @dataclass
 class Problem:
-    """Something wrong with one part of an answer. One of style, an uncovered absolute word or a claim told as a
-    fact (which code can mend) never costs the part."""
-    part: str                         # "now", "connection 2"
+    """Something wrong with one part of an answer. One of style, an uncovered absolute word, a claim told as a fact or a
+    title that can't stand (which code can mend) never costs the part."""
+    part: str                         # "solution", "connection 2"
     reason: str
     style: bool = False
     absolute: bool = False
     theirs: bool = False              # it tells a person's claim as a fact, which code can mend too
+    title: bool = False               # its title can't stand: the text under it gives another
     length: bool = False              # of style, and only that a sentence is long: no reason to ask again (R38)
     too_wide: int | None = None       # the sentence whose claim about all code the listed places or facts go against
 
     @property
     def costs(self) -> bool:
         """Whether it can cost the part."""
-        return not (self.style or self.absolute or self.theirs)
+        return not (self.style or self.absolute or self.theirs or self.title)
 
 
 @dataclass
@@ -152,18 +223,25 @@ class Piece:
     """One part of an answer with what is wrong with it."""
     slot: Slot
     name: str                         # as `Problem.part`
-    said: Statement | None                # None: it is missing
+    said: Statement | _Topic | None       # None: it is missing
     problems: list[Problem] = field(default_factory=list)
     uncovered: dict[int, str] = field(default_factory=dict)         # sentence with an absolute word nothing covers -> its limit
     limits: dict[int, list[int]] = field(default_factory=dict)      # sentence -> where "outside tests" goes in it
     proven: bool = True               # a connection's verdict follows from the listed facts alone, whatever its text says
     theirs: bool = False              # code says at its end that it rests on a person's words (ruling R7 of task 2b)
     cut: str = ""                     # which of its sentences were taken out, and why
+    title: str = ""                   # as the reader sees it; "": the text under it has to give one
+    ask: str = ""                     # a point's question, as the reader sees it
 
     @property
     def rank(self) -> int:
-        """0: right; 1: a slip of style; 2: an uncovered absolute word, or a claim told as a fact; 3: it can't be kept."""
-        return max((1 if p.style else 2 if p.absolute or p.theirs else 3 for p in self.problems), default=0)
+        """0: right; 1: a slip of style; 2: something else that code can mend; 3: it can't be kept."""
+        return max((3 if p.costs else 1 if p.style else 2 for p in self.problems), default=0)
+
+    @property
+    def tells(self) -> bool:
+        """Whether it gives the reader something. What kind of change it is says nothing by itself."""
+        return self.rank < 3 and self.slot != "kind"
 
     @property
     def same(self) -> tuple:
@@ -181,22 +259,50 @@ class Piece:
         that was read, and what is said of all code leaves tests out, as the facts and the listed places do (R47). One that
         still tells a person's claim as a fact ends on whose it is."""
         whose = f" {RESTS}" if self.theirs else ""
-        if not self.uncovered and not self.limits:
-            return self.said.text + whose
+        return (" ".join(self.rows()) if self.uncovered or self.limits else self.said.text) + whose
+
+    def rows(self) -> list[str]:
+        """Its sentences as the reader sees them."""
         out = []
-        for i, s in enumerate(sentences(self.said.text)):
+        for i, s in enumerate(self.said.rows()):
             for at in sorted(self.limits.get(i, ()), reverse=True):
                 s = f"{s[:at]} outside tests{s[at:]}"
             out.append(in_code_read(s, self.uncovered[i]) if i in self.uncovered else s)
-        return " ".join(out) + whose
+        return out
+
+    def told(self) -> tuple[str, str]:
+        """What stands under its title, each text within its limits. Whose claim it rests on stands at the end of the one with
+        room for that, else in place of the last sentence."""
+        rows, n = self.rows(), len(sentences(self.said.what))
+        both = [rows[:n], rows[n:]]
+        at = next((k for k in (1, 0) if both[k] and _fits([*both[k], RESTS])), int(bool(both[1]))) if self.theirs else None
+        what, hit = (_fitted(some, RESTS if k == at else "") for k, some in enumerate(both))
+        return what, hit
 
     def answers(self, other: Piece) -> bool:
         """Whether this is another wording of a part: the same effect and place, the same checks, else the same facts."""
         if self.slot != other.slot or self.said is None or other.said is None:
             return self.slot == other.slot
-        if self.slot in ("before", "now", "headline", "whole") or self.same == other.same:
+        if self.slot in ALONE or self.same == other.same:
             return True
         return all(s.key == (s.text,) for s in (self.said, other.said)) and set(self.said.cites) == set(other.said.cites)
+
+
+def _fits(rows: list[str]) -> bool:
+    return len(rows) <= TOLD and len(" ".join(rows)) <= TEXT
+
+
+def _fitted(rows: list[str], end: str = "") -> str:
+    """The first sentences that fit, and `end`. One alone that is too long is cut at a word, unless code has limited what it
+    claims: without the limit it would claim too much, so it goes."""
+    tail = [end] if end else []
+    while rows and not _fits([*rows, *tail]):
+        if len(rows) == 1:
+            limited = READ in rows[0] or READ_NOT_TESTS in rows[0]
+            rows = [] if limited else [first_words(rows[0], TEXT - len(" ".join(["", *tail])))]
+            break
+        rows = rows[:-1]
+    return " ".join([*rows, *tail])
 
 
 # ------------------------------------------------------------------ what was shown
@@ -299,22 +405,27 @@ class Checker:
         self.keys = {i: k for i, k in check_ids(facts).items() if i in asked.ids}
         self.called = {c.node for c in facts.causes} | {q.about for q in facts.places if q.kind == "call"}
         self.functions = {c.node for c in facts.causes if c.kind != "declaration"}
+        self.reasons = {f"R{i}": r for i, r in enumerate(facts.why, 1) if f"R{i}" in asked.ids}
+        # what shows the code as it was: old lines, those that a changed function had already, and what it returned
+        had = {(s.path, s.label) for s in facts.code if s.side == "before"}
+        self.old = asked.ids & {*(s.id for s in facts.code if s.side == "before" or (s.path, s.label) not in had
+                                  and len(s.changed) < len(s.rows)), *(a.id for a in facts.covered if a.kind == "returns")}
 
     def pieces(self, out: Answer) -> list[Piece]:
-        found: list[Piece] = []
-        adds = all(s.side == "after" for s in self.facts.code)
-        for slot in ("before", "now"):
+        found = [Piece("kind", "kind", Statement(text=out.kind))]
+        for slot in ("issue", "solution"):
             said = getattr(out, slot)
-            if said is None and slot == "before" and adds:
-                continue                                   # nothing old is changed: there may be nothing to tell
-            found.append(Piece(slot, slot, said if said is not None and said.text else None))
-        for slot, items in (("connection", out.connections), ("dispute", out.disputes), ("question", out.questions),
+            said = said if said is not None and said.text else None
+            if said is None and slot == "issue" and (out.kind == "cleanup" or not self.old and not self.reasons):
+                continue                                   # there may be nothing to tell, or nothing that bears it out
+            found.append(Piece(slot, slot, said))
+        for slot, items in (("point", out.points), ("connection", out.connections), ("dispute", out.disputes),
                             ("to_check", out.to_check), ("unknown", out.unknown)):
             found += [Piece(slot, f"{slot} {i}", said) for i, said in enumerate(items, 1)]
         seen: set[tuple] = set()
         for p in found:
             if p.said is not None:
-                p.said = p.said.model_copy(update={"text": self.shown.plain(p.said.text)})
+                p.said = p.said.each(self.shown.plain)
             self.check(p)
             if p.slot == "connection" and p.rank < 3:
                 if p.same in seen:
@@ -332,29 +443,97 @@ class Checker:
 
     def check(self, p: Piece) -> None:
         said = p.said
-        if said is None or not said.text:
+        if p.slot == "kind":
+            if said.text not in KINDS:
+                self.wrong(p, f"has to be one of {', '.join(KINDS)}")
+            return
+        if said is None and p.slot == "issue":
+            self.wrong(p, 'is missing, it has no text: only a "cleanup" can go without')
+            return
+        if said is None or not (said.what if isinstance(said, _Topic) else said.text):
             self.wrong(p, "it has no text")
             return
-        cited = [*said.cites, *getattr(said, "checks", ())]
+        cited = [*said.cites, *getattr(said, "checks", ()), *getattr(said, "places", ())]
         for i in dict.fromkeys(i for i in cited if i not in self.asked.ids):
             self.wrong(p, f'cites {flat(i, 40)}, which is not listed')
         if any(i not in self.keys for i in getattr(said, "checks", ()) if i in self.asked.ids):
             self.wrong(p, 'names something other than a K id in "checks"')
         if not isinstance(said, _Connection) and not cited:
             self.wrong(p, "cites nothing")
-        if p.slot in ("before", "now") and said.cites and all(i[0] in "KD" for i in said.cites):
+        if p.slot == "issue" and said.cites and not (self.old | self.reasons.keys()) & set(said.cites):
+            self.wrong(p, "cites neither old code nor a reason (R), so nothing shows that it was so")
+        elif p.slot == "solution" and said.cites and all(i[0] in "KDR" for i in said.cites):
             self.wrong(p, "cites only open checks and people's words, which prove nothing")
-        elif p.slot in ("before", "now", "connection") and any(i[0] == "D" for i in said.cites) \
-                and not as_theirs(said.text):
+        elif p.slot in ("issue", "solution", "point", "connection") and not as_theirs(said.text) and any(
+                i[0] == "D" or i in self.reasons and self.reasons[i].source == "description" for i in said.cites):
             p.theirs = True
-            self.wrong(p, 'rests on what a person says (D) and tells it as a fact: write "The author says …", or, when the code '
+            self.wrong(p, 'rests on what a person says (D, R) and tells it as a fact: write "The author says …", or, when the code '
                           "shows it, cite the code alone", theirs=True)
         if slip := gap_slip(said.text) if p.slot == "unknown" else check_slip(said.text) if p.slot == "to_check" else "":
             self.wrong(p, slip)
         if isinstance(said, _Dispute):
             self.dispute(p, said)
+        if p.slot in ("issue", "solution", "point", "connection"):
+            self.complaint(p, said, said.text)
+        if isinstance(said, _Topic):
+            self.topic(p, said)
+        if isinstance(said, _Point):
+            self.point(p, said)
         cause = self.connection(p, said) if isinstance(said, _Connection) else None
         self.prose(p, cause)
+
+    def complaint(self, p: Piece, said: Statement | _Topic, text: str, title: bool = False) -> bool:
+        """That somebody complained or asked is told only when a cited reason tells of them, or as the author's own claim.
+        Whether `text`, one of the entry's, tells it without."""
+        who = complaint(text)
+        given = any(self.reasons[i].names_who or self.reasons[i].kind == "noticed" for i in said.cites if i in self.reasons)
+        if not who or given or as_theirs(said.text) and any(i[0] == "D" for i in said.cites):
+            return False
+        self.wrong(p, f'says "{who}", but it cites no reason (R) that tells of that', title=title)
+        return True
+
+    def topic(self, p: Piece, said: _Topic) -> None:
+        """Its title, by itself, and the lengths of what stands under it."""
+        for name in ("what", "hit"):
+            text = getattr(said, name)
+            if len(sentences(text)) > TOLD:
+                self.wrong(p, f'has more than {TOLD} sentences in "{name}"', style=True)
+            if len(text) > TEXT:
+                self.wrong(p, f'has {len(text)} characters in "{name}": {TEXT} characters is the most', style=True)
+        if p.slot == "issue" and not tells_past(said.what):
+            self.wrong(p, "tells of the present: tell what the old code did, in the past tense", style=True)
+        alone = self.alone("title", said.title, said.cites) if said.title else None
+        if alone is None:
+            self.wrong(p, "has no title", title=True)
+            return
+        for q in alone.problems:
+            self.wrong(p, f"in its title: {q.reason}", style=q.style, title=not q.style)
+        unfounded = self.complaint(p, said, said.title, title=True)
+        p.title = "" if unfounded or alone.rank > 1 else alone.text          # it has no room for the limit a wide claim needs
+        if len(said.title) > TITLE:
+            self.wrong(p, f"has a title of {len(said.title)} characters: {TITLE} characters is the most", style=True)
+
+    def point(self, p: Piece, said: _Point) -> None:
+        if said.kind not in POINTS:
+            self.wrong(p, f'has the kind "{flat(said.kind, 40)}"; it has to be one of {", ".join(POINTS)}')
+        if any(i[0] != "L" for i in said.places if i in self.asked.ids):
+            self.wrong(p, 'names something other than an L id in "places"')
+        if (cited := [*said.cites, *said.checks, *said.places]) and all(i[0] not in "CEHL" for i in cited):
+            self.wrong(p, "cites no code (C, E, H or L) that shows it")
+        rows = sentences(said.ask)
+        if (rows or said.kind != "note") and (len(rows) != 1 or "?" not in mask(said.ask)):
+            self.wrong(p, 'has to ask 1 question in "ask", and nothing else', style=True)
+        if rows:
+            alone = self.alone("ask", said.ask, said.cites)
+            p.problems += [replace(q, part=p.name, reason=f"in its question: {q.reason}", too_wide=None) for q in alone.problems]
+            p.ask = _fitted([s for s in alone.rows() if "?" in mask(s)][:1])
+            self.complaint(p, said, said.ask)
+
+    def alone(self, slot: Slot, text: str, cites: list[str]) -> Piece:
+        """A title or a question, looked at by itself: it claims nothing for the text beside it."""
+        p = Piece(slot, slot, Statement(text=text, cites=cites))
+        self.prose(p)
+        return p
 
     def dispute(self, p: Piece, said: _Dispute) -> None:
         """The quoted words are the author's, and a cited line of code names something they or the sentence speak of."""
@@ -375,18 +554,18 @@ class Checker:
     def prose(self, p: Piece, cause: Cause | None = None) -> None:
         """What holds for any text a reader sees: its words, its style, and what each sentence claims."""
         self.words(p, p.said)
-        for i, s in enumerate(sentences(p.said.text)):
+        for i, s in enumerate(p.said.rows()):
             self.unknown_result(p, s)
             self.values(p, s, cause)
             if cause is not None and (cause.when or cause.conditional) and (
                     word := every_time(s, cause.id in self.facts.place(p.said.place).unreachable)):
                 self.wrong(p, f'says "{word}", but {cause.id} only happens under a condition')
-            if p.slot != "question" or not s.rstrip("\"')]”’").endswith("?"):       # a question claims nothing
+            if p.slot != "ask" or not s.rstrip("\"')]”’").endswith("?"):       # a question claims nothing
                 s = held(s) if p.slot == "to_check" else s
                 self.known_result(p, s)
                 self.claimed(p, i, s, cause)
 
-    def words(self, p: Piece, said: Statement) -> None:
+    def words(self, p: Piece, said: Statement | _Topic) -> None:
         text = said.text
         if text.count("`") % 2:
             self.wrong(p, "has a backtick without its pair")
@@ -401,12 +580,10 @@ class Checker:
             self.wrong(p, f"says {', '.join(made_up[:5])}, a number the facts don't show")
         for slip in check_style(text, "explanation"):
             self.wrong(p, slip, style=True, length=slip == LONG_SENTENCE)
-        if len(sentences(text)) > SENTENCES[p.slot]:
+        if p.slot in SENTENCES and len(sentences(text)) > SENTENCES[p.slot]:
             self.wrong(p, f"has more than {SENTENCES[p.slot]} sentences", style=True)
-        if p.slot == "now" and any(len(mask(s).split()) > NOW_WORDS for s in sentences(text)):
-            self.wrong(p, f"has a sentence of more than {NOW_WORDS} words: tell one fact in each", style=True, length=True)
-        if p.slot == "question" and "?" not in mask(text):
-            self.wrong(p, "asks nothing", style=True)
+        if p.slot == "solution" and any(len(mask(s).split()) > SOLUTION_WORDS for s in said.rows()):
+            self.wrong(p, f"has a sentence of more than {SOLUTION_WORDS} words: tell one fact in each", style=True, length=True)
 
     def connection(self, p: Piece, said: _Connection) -> Cause | None:
         """Its cause, when it joins two listed facts that belong together; its verdict is held against what is known."""
@@ -474,7 +651,7 @@ class Checker:
             if q.kind == "call":
                 calls[q.label].append(q)
         for label, mine in calls.items():
-            if len({q.handling.split()[0] for q in mine}) > 1 or p.slot == "before" and mine[0].changed:
+            if len({q.handling.split()[0] for q in mine}) > 1 or p.slot == "issue" and mine[0].changed:
                 continue
             here = isinstance(p.said, _Connection) and any(p.said.place == q.id for q in mine)
             values = [_returned(c.at.text) for c in self.facts.causes if c.kind == "returns" and c.node in {q.about for q in mine}]
@@ -496,7 +673,7 @@ class Checker:
                 or returns
             if not any(c.new_value for c in about):
                 self.wrong(p, f"calls the value of `{flat(about[0].at.text, 80)}` new, but it may have been returned before")
-        if RULES["past"].search(bare) and (p.slot == "before" or RULES["before"].search(bare)) and \
+        if RULES["past"].search(bare) and (p.slot == "issue" or RULES["before"].search(bare)) and \
                 not RULES["negative"].search(bare) and (new := [c for c in said if c.new_value]):
             self.wrong(p, f"says that the value of `{flat(new[0].at.text, 80)}` was returned before this change; it never was")
 
@@ -647,7 +824,7 @@ def cut(p: Piece) -> Piece | None:
     faults = [q for q in p.problems if q.costs]
     if not faults or p.slot not in MAY_LOSE or not p.proven or any(q.too_wide is None for q in faults):
         return None
-    rows = sentences(p.said.text)
+    rows = p.said.rows()
     n = len(rows) - 1
     if any(q.too_wide != n for q in faults) or ties(rows[n]):
         return None
@@ -656,10 +833,9 @@ def cut(p: Piece) -> Piece | None:
     if not n:
         return None
     why = "; ".join(q.reason for q in faults)
-    return Piece(p.slot, p.name, p.said.model_copy(update={"text": " ".join(rows[:n])}),
-                 uncovered={i: t for i, t in p.uncovered.items() if i < n}, limits={i: t for i, t in p.limits.items() if i < n},
-                 theirs=p.theirs,
-                 cut=f"{p.name}, {len(rows) - n} of {len(rows)} sentences cut: {why}")
+    return replace(p, said=p.said.kept(n), problems=[],
+                   uncovered={i: t for i, t in p.uncovered.items() if i < n}, limits={i: t for i, t in p.limits.items() if i < n},
+                   cut=f"{p.name}, {len(rows) - n} of {len(rows)} sentences cut: {why}")
 
 
 # ------------------------------------------------------------------ the chapter
@@ -682,6 +858,32 @@ def _more(facts: ChapterFacts, opened: list[Connection]) -> Iterator[More]:
         yield More(places=by[shape], differs=shape not in like)
 
 
+def _under(p: Piece, ch: Chapter) -> tuple[str, str, str]:
+    """A topic's or a point's title and texts, within their limits. What that leaves out is told to whoever works on the read."""
+    what, hit = p.told()
+    ask = getattr(p.said, "ask", "")
+    if any(s not in f"{what} {hit}" for s in p.rows()) or len(p.title) > TITLE or ask[:-1] not in p.ask:
+        ch.dropped.append(f"{p.name}: too long, so the end of a text or a title is cut")
+    first = next(iter(sentences(what)), "")
+    return first_words(p.title or first.removesuffix("."), TITLE), what, hit
+
+
+def _missing(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
+    """What the creator is asked for the reason's sake: about each message that the code contradicts, and what the descriptions
+    leave unsaid. Where nobody worded a question and no reason is given, code asks."""
+    for d in disputes:
+        cl = next((c.cl for c in facts.batch.cls if d.quote in _spaced(c.author_text)), None)
+        yield Point(key="", kind="reason", title="The code doesn't do what the message says", what=_fitted(sentences(d.text)),
+                    ask=f"Is “{d.quote}” still right?", cites=d.cites, cl=cl)
+    for g in facts.gaps:
+        given = any(r.source == "description" and r.kind != "noticed" and g.cl in (None, r.cl) for r in facts.why)
+        asks = list(zip(g.questions, g.cls, strict=True)) or [(Ask(text=ASKED, about="trigger"), g.cl)] * (not given)
+        for q, cl in asks:
+            whose, about = f"CL {cl}, missing" if len(facts.batch.cls) > 1 and cl else "Missing", KIND_TOLD[q.about]
+            yield Point(key="", kind="reason", title=f"{whose}: {about[0].lower()}{about[1:]}", ask=q.text, cl=cl,
+                        what=g.text or "The description doesn't answer this.")
+
+
 def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
     """The chapter of an answer's valid parts, and everything it leaves out."""
     keys = check_ids(facts)
@@ -691,13 +893,26 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
     for p in pieces:
         if p.rank == 3:
             ch.dropped.append(p.why)
-            if p.slot in ("before", "now") and p.said is not None:
+            if p.slot in ("issue", "solution") and p.said is not None:
                 ch.lost.append(p.slot)
             continue
+        if p.slot == "kind":
+            ch.kind = p.said.text
+            continue
         s, text, cites = p.said, p.text, list(dict.fromkeys(p.said.cites))
-        if p.slot in ("before", "now"):
-            setattr(ch, p.slot, Said(text=text, cites=cites))
+        if p.slot == "point" and len(ch.points) == MAX_POINTS:
+            ch.dropped.append(f"{p.name}: past the first {MAX_POINTS}")
+            continue
+        title, what, hit = _under(p, ch) if isinstance(s, _Topic) else ("", "", "")
+        if isinstance(s, _Topic) and not what:             # its one sentence has no room for the limit it needs
+            ch.lost += [p.slot] * (p.slot != "point")
+            continue
+        if p.slot in ("issue", "solution"):
+            setattr(ch, p.slot, Topic(title=title, what=what, hit=hit, cites=cites))
             ch.lost += [p.slot] * bool(p.cut)
+        elif p.slot == "point":
+            ch.points.append(Point(key="", kind=s.kind, title=title, what=what, hit=hit, ask=p.ask, cites=cites,
+                                   checks=[keys[i].key for i in dict.fromkeys(s.checks)], places=list(dict.fromkeys(s.places))))
         elif p.slot == "connection":
             if len(ch.connections) == MAX_CONNECTIONS:
                 ch.dropped.append(f"{p.name}: past the first {MAX_CONNECTIONS}")
@@ -712,11 +927,6 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
                 ch.dropped.append(f"{p.name}: past the first {MAX_DISPUTES}")
                 continue
             ch.disputes.append(Dispute(quote=s.quote, text=text, cites=cites))
-        elif p.slot == "question":
-            if len(ch.questions) == MAX_QUESTIONS:
-                ch.dropped.append(f"{p.name}: past the first {MAX_QUESTIONS}")
-                continue
-            ch.questions.append(Question(text=text, checks=[keys[i].key for i in dict.fromkeys(s.checks)], cites=cites))
         else:
             told, most = (ch.to_check, MAX_TO_CHECK) if p.slot == "to_check" else (ch.unknown, MAX_UNKNOWN)
             if len(told) == most:
@@ -727,14 +937,17 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             ch.dropped.append(p.cut)
         said += 1
     ch.source = "model" if said else "none"
-    cited = {i for part in (ch.before, ch.now, *ch.connections, *ch.disputes, *ch.questions, *ch.to_check, *ch.unknown) if part
+    cited = {i for part in (ch.issue, ch.solution, *ch.points, *ch.connections, *ch.disputes, *ch.to_check, *ch.unknown) if part
              for i in part.cites}
     ch.behind = [s for s in facts.behind if s.id in cited]
+    ch.points += _missing(facts, ch.disputes)
+    for p in ch.points:
+        p.key = point_key(ch, p)
     ch.unknown += [Said(text=k.text, checks=[k.key]) for k in facts.unknown if k.kind != "untested"]
     ch.untested = [Also(check=k.key, kind=k.kind, text=function_of(k), path=k.path, line=k.line) for k in facts.unknown
                    if k.kind == "untested"]
     ch.more = list(_more(facts, ch.connections))
-    named = {k for part in (*ch.connections, *ch.questions) for k in part.checks}
+    named = {k for part in (*ch.connections, *ch.points) for k in part.checks}
     ch.also = [Also(check=k.key, kind=k.kind, text=k.text, path=k.path, line=k.line, label=label_of(k))
                for k in facts.offered if k.key not in named]
     return ch

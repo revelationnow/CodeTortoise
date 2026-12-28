@@ -149,7 +149,7 @@ def test_a_finding_nobody_judged_whose_check_no_chapter_holds_is_settled_by_it(s
     read = built(server)
     for ch in read.chapters:
         ch.also = [a for a in ch.also if a.check != check["key"]]
-        for x in (*ch.connections, *ch.questions, *ch.unknown):
+        for x in (*ch.connections, *ch.points, *ch.unknown):
             x.checks = [k for k in x.checks if k != check["key"]]
     server.store.put_blob(1, BLOB, read)
     v = _seen(server)

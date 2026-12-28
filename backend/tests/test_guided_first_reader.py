@@ -6,11 +6,11 @@ import pytest
 from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_real_change import _fan_out, _readers, _seen
 from test_guided_reasons import HANG, _answer, _find
-from test_guided_report import _place, _read, _snip, _why
+from test_guided_report import _asks, _place, _read, _snip, _why
 from test_guided_settling import _posted, server  # noqa: F401  (a fixture)
 from test_guided_view import _of
 
-from codetortoise.guided.model import ASKED, Also, Ask, Batch, BatchCl, Chapter, ClReasons, Connection, Dispute, More, Question
+from codetortoise.guided.model import ASKED, Also, Ask, Batch, BatchCl, Chapter, ClReasons, Connection, Dispute, More
 
 # ------------------------------------------------------------------ the line a question is about (R39)
 FREE = ["void job_free(job *j)", "{", "    if (!j)", "        return;", "    tree_free(j->tree);",
@@ -25,7 +25,7 @@ def _asking(text, cites, connections=()):
     ch.snippets += [_snip("C2", "job.c", 100, COPY, [102, 103, 105, 106], label="job_new"),
                     _snip("C3", "job.c", 200, FREE, [204, 205], label="job_free")]
     ch.connections += connections
-    ch.questions = [Question(text=text, checks=[], cites=cites)]
+    ch.points = [_asks(text, cites=cites)]
     got = _of(read).chapters[0].questions[0].cites
     return got and (got.path, got.side, got.line)
 

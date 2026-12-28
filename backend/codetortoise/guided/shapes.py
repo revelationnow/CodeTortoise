@@ -181,7 +181,15 @@ class Cite(BaseModel):
     line: int
 
 
+class TopicRow(BaseModel):
+    """The issue, or the solution."""
+    title: str
+    what: str
+    hit: str
+
+
 class QuestionRow(BaseModel):
+    """What a point asks the creator."""
     at: str                           # what an address calls it: "question-1"
     text: str
     checks: list[str]                 # none: it rests on no check, and can't be settled
@@ -264,9 +272,10 @@ class ChapterView(BaseModel):
     files: list[str]
     source: Literal["model", "none"]  # "none": "This batch has no explanation"
     why: Why
-    before: str | None
-    now: str | None
-    lost: list[Literal["before", "now"]]                   # those with something left out: it couldn't be confirmed
+    first: str                        # what the first topic is called: "The issue", or "The need"
+    issue: TopicRow | None
+    solution: TopicRow | None
+    lost: list[Literal["issue", "solution"]]               # those with something left out: it couldn't be confirmed
     left_out: list[str]               # what the text was written without, each said once
     rewritten: list[str]
     numbers: int                      # how many effects have a number
@@ -328,8 +337,6 @@ class FileAt(BaseModel):
 
 class ReadView(BaseModel):
     headline: str
-    whole: str
-    whole_cut: bool                   # something was left out there: it couldn't be confirmed
     count: str                        # "Five changelists, in four batches"
     why: str = ""                     # under it: that no batch has a reason; "" when one has, or that isn't known
     systems: list[SystemRow]

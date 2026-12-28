@@ -8,7 +8,7 @@ from test_scene_judge import says
 
 from codetortoise.config import LlmBudget
 from codetortoise.guided import scenes as made
-from codetortoise.guided.model import Batch, Chapter, GuidedRead, Said
+from codetortoise.guided.model import Batch, Chapter, GuidedRead, Topic
 from codetortoise.guided.scenes import ChapterScene, make_scenes
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.ledger import Ledger
@@ -22,7 +22,8 @@ NONE = {"none_because": "It changes a name.", "scenes": []}
 
 def _read(reach: dict[str, int], plain=()):
     batches = [Batch(id=b, title=f"Change {b}", parts=["P1"], reach=n) for b, n in reach.items()]
-    chapters = [Chapter(batch=b, now=Said(text="It takes the nearest."), source="none" if b in plain else "model") for b in reach]
+    chapters = [Chapter(batch=b, solution=Topic(title="Nearest first", what="It takes the nearest."),
+                        source="none" if b in plain else "model") for b in reach]
     read = GuidedRead(version=1, model="big", headline="It stops on its way", batches=batches, chapters=chapters, runs=[])
     return read, {b.id: lift().model_copy(update={"batch": b}) for b in batches}
 

@@ -66,9 +66,11 @@ export interface BatchRow {
 }
 export interface SystemRow { name: string; does: string; batches: number[] }
 export interface Passes { src: string; dst: string; text: string }
+export interface TopicRow { title: string; what: string; hit: string }
+/** `first`: what the issue is called, "The issue" or "The need". */
 export interface ChapterView {
   n: number; key: string; title: string; ai: boolean; changelists: ClRow[]; files: string[]; source: "model" | "none";
-  why: Why; before: string | null; now: string | null; lost: ("before" | "now")[]; left_out: string[]; rewritten: string[];
+  why: Why; first: string; issue: TopicRow | null; solution: TopicRow | null; lost: ("issue" | "solution")[]; left_out: string[]; rewritten: string[];
   numbers: number; groups: Group[]; also: AlsoRows[]; questions: QuestionRow[]; to_check: string[]; unknown: UnknownRow[];
   untested: Untested | null; changes: FileRow[]; added: number; removed: number; loose: PlaceSet[]; gone: number;
   /** Not shown yet: animated scenes are a later step. */
@@ -91,7 +93,7 @@ export interface OpenRow {
   checks: string[];
 }
 export interface ReadView {
-  headline: string; whole: string; whole_cut: boolean; count: string; why: string; systems: SystemRow[]; passes: Passes[];
+  headline: string; count: string; why: string; systems: SystemRow[]; passes: Passes[];
   batches: BatchRow[]; chapters: ChapterView[]; stray: FileRow[]; unlisted: ChapterView[]; unjudged: UnjudgedRow[]; notes: string[]; files: Record<string, FileAt>;
   /** Every row people settle, in the order in which the end of the page lists those that are open. */
   checklist: OpenRow[];

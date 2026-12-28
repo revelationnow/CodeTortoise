@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 from test_guided_pins import _disputed
+from test_guided_report import _asks
 from test_guided_view import _of
 
-from codetortoise.guided.model import Question
 from codetortoise.guided.settling import left_open, quiet, summary
 from codetortoise.guided.shapes import ReadView
 
@@ -57,7 +57,7 @@ def test_a_contradicted_message_is_open_until_it_is_settled():
 def test_the_batchs_own_line_leads_to_it_beside_its_side_effect_or_its_questions():
     """On the first real change with one, the batch had a side effect too."""
     read = _disputed()
-    read.chapters[0].questions = [Question(text="One?", checks=[])]
+    read.chapters[0].points = [_asks("One?")]
     first, *others = _of(read).batches
     assert first.disputed == "dispute-1" and first.risk is not None
     assert [b.disputed for b in others] == [""] * len(others)
