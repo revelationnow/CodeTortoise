@@ -8,11 +8,12 @@ from collections.abc import Set
 from codetortoise import filestore
 from codetortoise.boardstore import PREFIX
 from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
+from codetortoise.guided.drawing import where
 from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
 from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, FnAt, OpenRow, PlaceRow, ReadView, UnjudgedRow
-from codetortoise.guided.view import view, where
+from codetortoise.guided.view import view
 from codetortoise.reading import Reading, marks_seen
 from codetortoise.sequence import line_maps
 from codetortoise.store import Store

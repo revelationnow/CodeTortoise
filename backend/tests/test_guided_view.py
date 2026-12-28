@@ -14,12 +14,13 @@ from test_scene_ideas import idea
 
 from codetortoise import linediff
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
+from codetortoise.guided.drawing import troubles
 from codetortoise.guided.making import after_restart, state_of
 from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, GuidedRead, More
 from codetortoise.guided.parts import Run
 from codetortoise.guided.scenes import ChapterScene
 from codetortoise.guided.shapes import ReadView
-from codetortoise.guided.view import NO_REASON, troubles, view
+from codetortoise.guided.view import NO_REASON, view
 from codetortoise.llm.client import LlmError
 from codetortoise.scenes.model import Scene
 

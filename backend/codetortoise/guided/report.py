@@ -13,6 +13,7 @@ import re
 from collections.abc import Iterable
 from itertools import groupby
 
+from codetortoise.guided.drawing import at_unit, many, where
 from codetortoise.guided.model import GuidedRead
 from codetortoise.guided.parts import Side
 from codetortoise.guided.report_page import SCRIPT, STYLE
@@ -34,7 +35,7 @@ from codetortoise.guided.shapes import (
     ReadView,
     ReasonRow,
 )
-from codetortoise.guided.view import COLORS, asked_of, at_unit, many, view, where
+from codetortoise.guided.view import COLORS, asked_of, view
 
 LOST = '<p class="s muted">Something was left out here because it couldn\'t be confirmed.</p>'
 FILES = 4                             # files named for a batch; its changes name them all

@@ -18,10 +18,10 @@ from pydantic import BaseModel, ValidationError
 from codetortoise.config import Config
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import VERSION, ReadFailed, make_read
+from codetortoise.guided.drawing import troubles
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import GuidedRead
 from codetortoise.guided.scenes import ChapterScene, make_scenes, scenes_on, stored_scenes, wanted
-from codetortoise.guided.view import troubles
 from codetortoise.llm.ledger import PIPELINE
 from codetortoise.llm.replies import Asker
 from codetortoise.pipeline import JobRunner, read_follows
