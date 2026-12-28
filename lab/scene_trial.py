@@ -92,7 +92,7 @@ BUILD = "cd frontend && npx vite build --config vite.scenes.config.ts"
 
 
 def die(msg: str) -> None:
-    print(f"scene_trial: {msg}", file=sys.stderr)
+    print(f"{Path(sys.argv[0]).stem}: {msg}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -737,8 +737,15 @@ class Metered(httpx.BaseTransport):
     def __init__(self, inner: httpx.BaseTransport, budget: Budget, change: str, key: str):
         self.inner, self.budget, self.change, self.key, self.what = inner, budget, change, key, ""
 
+    def reserve(self, request: httpx.Request) -> tuple[int, httpx.Request]:
+        """Its number in the budget, and the request to send."""
+        return self.budget.reserve(self.change, self.what, _largest(json.loads(request.content))), request
+
+    def booked(self, n: int, answer: bytes) -> None:
+        """Called once the cost of a reply is written down."""
+
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        n = self.budget.reserve(self.change, self.what, _largest(json.loads(request.content)))
+        n, request = self.reserve(request)
         try:
             r = self.inner.handle_request(request)
             answer = r.read()
@@ -754,6 +761,7 @@ class Metered(httpx.BaseTransport):
             self.budget.book(n, 0, "turned away", status=r.status_code)
         else:
             self.budget.book(n, None, "largest: the reply reports no tokens", status=r.status_code)
+        self.booked(n, answer)
         if self.key:
             answer = answer.replace(self.key.encode(), b"<key>")
         if r.status_code >= 400:
@@ -1211,13 +1219,17 @@ def model_of(path: Path | None) -> tuple[StrongLlmConfig, int, str]:
         die(str(e))
     if cfg.llm.strong is None:
         die("the config names no strong model (llm.strong)")
-    name = cfg.llm.strong.key_env
+    return cfg.llm.strong, cfg.llm.max_output_tokens_cap, key_of(cfg.llm.strong.key_env)
+
+
+def key_of(name: str) -> str:
+    """The key in this environment variable, which is gone from there then."""
     key = os.environ.pop(name, "")
     if not key:
         die(f"the key is missing: {name} is not set")
     if not re.fullmatch(r"[!-~]+", key):                   # else a header's error message would show it
         die(f"{name} holds something that can't be a key: a blank, a line break or a special letter")
-    return cfg.llm.strong, cfg.llm.max_output_tokens_cap, key
+    return key
 
 
 @contextlib.contextmanager

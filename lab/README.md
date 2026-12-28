@@ -166,3 +166,24 @@ it could cost, and stops when that would pass the limit. A request that ended wi
 largest cost, except when it never left, was turned away (4xx), or was answered "overloaded" (503, 529). `costs.jsonl` has every
 request, and `ID/calls/` each prompt and raw reply. `ID/sheets/` has the pictures as the second look saw them. Keep the folder out
 of the repository.
+
+## Issue, solution, points and scenes on a real review
+
+`lab/story_trial.py` makes the guided read of a finished review of public code, and its scenes, with the real model (design
+2026-12-27-issue-then-solution §7). The product's own code writes and judges every text; the script orders the work, holds the money
+limit, and makes one page and one JSON file with everything a checker needs: each text beside the code it cites, and each scene step
+by step. It costs money, and the key comes from `TORTOISE_STRONG_KEY`.
+
+```bash
+T="backend/.venv/bin/python lab/story_trial.py $LAB/data 1 $LAB/story-trial --config $LAB/tortoise.yaml"      # 1: the review
+$T --dry-run                      # what would be sent, which replies are kept, and what it may cost; sends nothing
+$T --limit 5 --first list         # only groups the change, and tells the batches
+$T --limit 5 --first B4           # one batch up to its scene, then what the rest may cost
+$T --limit 5                      # the read, then the scenes from the smallest prompt to the largest, those of points last
+```
+
+The data folder is copied to the output folder once, and only read. The limit holds for all runs in one output folder:
+`costs.jsonl` has each request before and after it is sent, and one that a crash cut off counts with the most it could cost. When too
+little is left for a whole reply, the reply's limit goes down, but never below 12,000 tokens; then the script stops. The page and the
+output say what wasn't reached. Another run goes on from there and pays for nothing twice. For that, the check of a `--first` batch
+stays a call of its own, where the product would check all batches together. Keep the output folder out of the repository.
