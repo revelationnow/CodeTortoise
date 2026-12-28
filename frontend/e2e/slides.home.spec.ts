@@ -563,6 +563,8 @@ test("a draft on a slide stays: the changes, Explore, a reload, and an explanati
   await expect(page.locator(".ws-rail")).toBeVisible();
   await page.goBack();
   await expect(box).toHaveValue("Half a thought");
+  await page.reload();
+  await expect(box).toHaveValue("Half a thought");
   now.state = "making";
   await refocus(page);
   await expect(line(page)).toContainText("being written");
