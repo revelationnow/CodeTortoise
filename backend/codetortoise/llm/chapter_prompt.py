@@ -48,11 +48,12 @@ WHAT TO WRITE
 - "issue": what the old code did and whom that hurt, if anybody, so that the reader sees what the change starts from. Never \
 tell it as what the change does: not "The change adds a limit" but "`send` took any length". Write it in the past tense, and \
 everything else in the present.
-  "title" is the issue in a few words. For "fix" it says what went wrong: "Rebase used options the caller had freed". For \
-"new" it says what couldn't be done, and for "changed", neutrally, what the old code did: "Writes had no limit". For a \
+  "title" is the issue in a few words. For "fix" it says what went wrong: "Alarms rang an hour late after a clock change". \
+For "new" it says what couldn't be done, and for "changed", neutrally, what the old code did: "Writes had no limit". For a \
 "cleanup" that has an issue, it says what was wrong: "The comment named the wrong unit".
   "what" is what the old code did or couldn't do, step by step and with the values.
-  "hit" is who met that, and what happened to them: "If the caller freed its options early, the next step read freed memory." \
+  "hit" is who met that, and what happened to them: \
+"If somebody had set an alarm for 7:00 before the clocks changed, it woke them at 8:00." \
 Leave "hit" empty when nothing shown tells. Always leave "hit" empty for "changed": nobody need have been hurt, so don't look \
 for harm.
   In "cites", give old code: an OLD snippet, a function's lines without a "+" when it has no OLD one, or what a function \
@@ -64,7 +65,7 @@ so, or a D does and you tell it as the author's.
   Use null only for a "cleanup" whose old code did nothing wrong, or for any kind when nothing below shows how it was before: \
 neither old code nor a reason.
 - "solution": how the change answers that same issue, so that the two read as one story. "title" says what is done about it, \
-for example "Rebase keeps its own copies". "what" is what the code does now, with the values: when the new behavior starts, \
+for example "Alarms follow the clock change". "what" is what the code does now, with the values: when the new behavior starts, \
 and what then happens. "hit" is what is different now for those who use it, or what stays as it was. Tell at most 1 fact in a \
 sentence, in 25 words or fewer. If there are more facts than fit, keep those that change behavior.
 - The issue and the solution are for reviewers. A problem that you see in the new code goes in "points", never in these two.
@@ -76,7 +77,7 @@ to see it happen.
   "check": it may go wrong, but what decides it isn't shown, or only a person can say whether it is meant.
   "note": good to know, and nothing to do.
   "title" names what goes wrong. "what" is what happens, with the values, and when. "hit" is whom it hurts and how. "ask" is 1 \
-question that the creator can answer about a consequence you have explained, "Should a failed save stop the whole import?", and \
+question that the creator can answer about a consequence you have explained, "Should a full inbox turn new messages away?", and \
 nothing else; it may be empty for a "note". "cites" holds the code (C, H, E or L) that shows it, "places" the places (L) where it \
 does harm, and "checks" the open checks (K) that the answer would settle, and no others. A missing reason, or a message that the \
 code contradicts, is no point: the page asks about those itself.

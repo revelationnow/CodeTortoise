@@ -542,10 +542,10 @@ def test_the_facts_know_both_versions_of_each_file(split, demo):  # noqa: F811
 
 
 def test_the_chapter_prompt_did_not_change(split, demo):  # noqa: F811
-    """Kept replies are found by the prompt they answered. The hashes were taken when it came to ask for a
-    neutral issue of a "changed" batch; change them only with the prompt, on purpose."""
-    for ids, want in ((["P1"], "863f72fe00bc2f53809c7aa9deced940f315266ab7292d52adc5847c6adeb7fa"),
-                      ([p.id for p in split.parts], "32753169cbf82e7bc1f59135894e34c38a16c1a70dc95f82719f2cbad9971ded")):
+    """Kept replies are found by the prompt they answered. The hashes were taken when its examples became
+    ones of alarms and an inbox; change them only with the prompt, on purpose."""
+    for ids, want in ((["P1"], "9467d5ff18d94b35dc22c79ffa40cf998c8d7e82f26e9f07fd70ee0fc54e5664"),
+                      ([p.id for p in split.parts], "70efd6b07508698b3235b4fb835774be4798a211e00691b11e541516b5629d3a")):
         assert hashlib.sha256(chapter_prompt.prompt(_demo(split, demo, ids)).text.encode()).hexdigest() == want
 
 

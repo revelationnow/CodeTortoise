@@ -101,7 +101,7 @@ def test_each_entry_stands_beside_the_code_it_cites(uart):  # noqa: F811
     main, other = (next(s for s in f.around if s.id == uart.at[name]) for name in ("main", "logger_flush"))
     for s in (main, other):                                # the writer saw the one that nothing cites too (I3)
         assert all(row.strip() in text for row in s.rows if row.strip())
-    assert "nothing written here cites" not in text
+    assert "nothing written here cites" not in text.split("BATCH B1")[1]
     k = uart.k["confirm"]
     assert re.search(rf"^P1 \| .*\n(?:.*\n)*?.*rests on .*{k}", text, re.M) and f"\n{k} | Not judged | " in text
 
@@ -385,6 +385,7 @@ READ_ONLY = "Nobody checks `len`, in the code this review has read."
 @pytest.mark.parametrize("first, cites, title", [
     ("Long writes send nothing.", ["C2"], "Long writes send nothing"), (READ_ONLY, ["C2"], READ_ONLY[:-1]),
     ("A write that is longer than 64 bytes sends nothing at all, and is counted.", ["C2"], "The batch"),      # it isn't cut
+    ("It sends nothing.", ["C2"], "The batch"), ("In that case nothing is sent.", ["C2"], "The batch"),      # what is "it"?
     (f"Long writes send nothing. {RESTS}", ["D1"], "The batch")])                       # as a title it would lose whose claim it is
 def test_a_refused_title_gives_way_to_the_first_sentence_that_fits(uart, first, cites, title):  # noqa: F811
     ch, f = _solution(uart, first, cites=cites)
@@ -562,4 +563,10 @@ def test_the_prompt_asks_what_can_be_answered_from_the_code(uart):  # noqa: F811
                  "outside tests", "an open check", "The author says", '"alone"', "couldn't do", "the project's own", "ownership",
                  "at the check", '"why" names the detail'):
         assert said.lower() in text.lower(), said
-    assert "null" not in text.split("BATCH B1")[0] and "git" not in text.split("BATCH B1")[0].lower().replace("digit", "")
+    rules = text.split("BATCH B1")[0]
+    assert "null" not in rules and "easy to miss" not in rules
+    for said in ("a pointer to const", "goes on using or freeing it", "Without such a sign", "whose job is to free",          # N1
+                 "Keeping a pointer", "that isn't shown here, and no E, L, A, R or D bears that out",                         # N2
+                 "that nothing written here cites", "hidden from the writer too", 'The exception is an issue\'s "nobody could'):
+        assert said in rules, said
+    assert "The writer saw some code that isn't here" not in rules and "though the writer saw some of it" not in rules

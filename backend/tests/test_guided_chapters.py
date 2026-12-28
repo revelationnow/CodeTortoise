@@ -2,6 +2,7 @@
 import json
 import random
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from guided_workspace import LONG, SEND, USER, _on_disk, _ws
 from scripted_llm import ScriptedLlm
 from test_guided_parts import _change, _split
 
+from codetortoise import llm
 from codetortoise.cltext import prompt_text
 from codetortoise.config import LlmBudget
 from codetortoise.detectors.base import Finding
@@ -1701,3 +1703,14 @@ def test_reasons_cut_for_room_are_not_said_to_be_none(uart):
     f = uart.f.model_copy(update={"why": [why], "silent": True})
     asked = prompt(f, len(ASK) + 1200 + 16 * 200)
     assert "R1" not in asked.ids and UNSURE in asked.text and NOBODY not in asked.text
+
+
+def test_no_prompt_borrows_from_the_code_it_is_tried_on():
+    """An example taken from the review a prompt is tried on gives the answer away, and the trial shows nothing."""
+    files = sorted(Path(llm.__file__).parent.glob("*.py"))
+    assert {"batches", "chapter_prompt", "opening", "points", "reasons", "reason_check", "scene_judge", "scene_prompt"} <= {
+        f.stem for f in files}
+    taken = re.compile(r"rebas|libgit|\bgit_|reftable|programdata|options? the caller|freed (?:its|the) options|options early"
+                       r"|(?:its|their) own copies|failed (?:save|copy)", re.I)
+    found = {f.name: taken.findall(" ".join(f.read_text(encoding="utf-8").replace("\\\n", "").split())) for f in files}
+    assert {name: words for name, words in found.items() if words} == {}
