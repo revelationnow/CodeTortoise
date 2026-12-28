@@ -5,8 +5,11 @@ import { Post } from "../guided/End";
 import Prose from "../guided/Prose";
 import { spell } from "../guided/text";
 import { useWs } from "../workspace/context";
-import { COLS, placed } from "./map";
+import { at as place } from "../workspace/address";
+import CommentsPanel from "./CommentsPanel";
+import { COLS, placed as inCells } from "./map";
 import { allReviewed, topicsOf } from "./order";
+import type { Placed } from "./places";
 import type { SlidesView } from "./types";
 
 const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -15,20 +18,30 @@ const ofCls = (cls: number[]): string => {
   return all.length < 2 ? `changelist ${all[0] ?? ""}` : run ? `changelists ${all[0]} to ${all.at(-1)}` : `changelists ${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 };
 
-/** The review in one look: what it is about, where its batches land, and what was wrong or needed in each. */
-export default function Overview({ view: v, done, to, nav, lost }:
-  { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: number | null }) {
-  const { detail } = useWs().data, [map, setMap] = useState(false), n = v.batches.length, reviewed = v.batches.filter((b) => done(b.key)).length;
+/** The review in one look: what it is about, where its batches land, and what was wrong or needed in each. `comments`: what was said stands in the place of the list, `comment` the one that was asked for. `lost`: what the address names and isn't here. */
+export default function Overview({ view: v, done, to, nav, lost, placed, comments, comment }:
+  { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: string; placed: Placed; comments: boolean; comment: number | null }) {
+  const ws = useWs(), { detail } = ws.data, unsent = placed.drafts.filter((d) => d.own && !d.at).length + Number(placed.review), box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = comment === null ? null : box.current!.querySelector<HTMLElement>(`[data-comment="${comment}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+    el?.focus({ preventScroll: true });
+  }, [comment]);
+  const [map, setMap] = useState(false), n = v.batches.length, reviewed = v.batches.filter((b) => done(b.key)).length;
   return (
-    <div tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
+    <div ref={box} tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
       <div className="sl-about">
         <h1 tabIndex={-1}><AiName><Prose text={v.headline} /></AiName></h1>
-        <p className="muted">{lost !== null ? <span role="status">There is no batch {lost} here. </span> : null}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.</p>
+        <p className="muted">{lost && <span role="status">{lost} </span>}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.</p>
       </div>
       {v.systems.length > 0 && <Map view={v} done={done} to={to} />}
       <section className="sl-list" aria-labelledby="sl-list">
-        <h2 id="sl-list">{reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
-        <ol>
+        <div className="sl-listhead">
+        <h2 id="sl-list">{comments ? "Comments" : reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
+          <Link className="sl-btn" aria-current={comments || undefined} title={comments ? "Back to the batches" : "All that was said in this review"} to={ws.link(place({ kind: "guided", ...(comments ? {} : { spot: "comments" }) }))}>
+            Comments{placed.roots.length > 0 && ` ${placed.roots.length}`}{unsent > 0 && <b>, {unsent} not sent</b>}</Link>
+        </div>
+        {comments ? <CommentsPanel view={v} placed={placed} /> : <><ol>
           {v.batches.map((b) => {
             const ok = done(b.key), first = topicsOf(b)[0];
             return (
@@ -39,7 +52,7 @@ export default function Overview({ view: v, done, to, nav, lost }:
             );
           })}
         </ol>
-        <Post />
+        <Post /></>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}
@@ -49,7 +62,7 @@ export default function Overview({ view: v, done, to, nav, lost }:
 
 /** The parts of the code, with the batches that land in each, and what passes between neighbours. */
 function Map({ view: v, done, to }: { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string }) {
-  const { cells, joins, rest } = useMemo(() => placed(v.systems, v.passes), [v]);
+  const { cells, joins, rest } = useMemo(() => inCells(v.systems, v.passes), [v]);
   const cell = (i: number): CSSProperties => ({ gridColumn: (i % COLS) * 2 + 1, gridRow: Math.floor(i / COLS) * 2 + 1 });
   const box = useRef<HTMLElement>(null);
   useLayoutEffect(() => {                                  // what a system does has as many lines as the map has room for, all of them the same

@@ -11,6 +11,7 @@ import CallStack from "./CallStack";
 import { calledAt, useCallers } from "./callers";
 import { FileDiff, Guest, type Shelf } from "./FileDiff";
 import { type At, sameLine } from "./moment";
+import { lineAt } from "./places";
 import type { Reach } from "./reach";
 import { guestsOf, sceneRows } from "./talked";
 import type { LineAt, Reached, Slide } from "./types";
@@ -25,22 +26,27 @@ const ONLY_NAMES = /^\s*`[^`]*`(\s*,\s*`[^`]*`)*\s*$/;
 
 /** What runs at this moment, and how it was reached. `key`: which moment it is, whatever becomes known of it since. `paths`: whether any
  * line of the topic has a known call path. */
+export interface Target { id: number; line: At | null }
 export interface Now { key: string; lines: At[]; reach: Reach | null; paths: boolean; ran: boolean; values: { name: string; was: string; value: string }[] }
 
 /** The code of a batch, every file in one scroll. It follows the animation: the line that runs is lit and in sight, with what is said of it and
  * what it changes, and under the code stands how it was reached. `now` null: nothing plays here. Until something runs, the first line
- * the topic speaks of is marked. `title`: the batch and the topic, for the panel alone in the window. */
-export default memo(function Change({ slide: s, lines, runs, before, now, full, onFull, title }:
-  { slide: Slide; title: string; lines: LineAt[]; runs: At[]; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
+ * the topic speaks of is marked. `title`: the batch and the topic, for the panel alone in the window. `to`: the comment an address leads to, whose
+ * line it goes to first. */
+export default memo(function Change({ slide: s, lines, runs, before, now, full, onFull, title, to }:
+  { slide: Slide; title: string; to: Target | null; lines: LineAt[]; runs: At[]; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
   const [mode, setMode] = useDiffMode(), phone = useMedia(PHONE), wide = useMedia(WIDE), split = mode === "split" && !phone && (wide || full);
   const byMode = useRef(false);                            // Side by side opened Full size, which goes with it
   if (!full) byMode.current = false;
   const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set()), [names, setNames] = useState<Record<string, string>>({});
-  const [picked, setPicked] = useState<{ at: At; when: string } | null>(null);              // a call that was clicked, until something else runs
+  // a call that was clicked, or the line of the comment that was asked for, until something else runs
+  const [picked, setPicked] = useState<{ at: At; when: string } | null>(() => to?.line ? { at: to.line, when: now?.key ?? "" } : null), came = useRef(to);
   const [who, setWho] = useState<{ at: At; when: string } | null>(null);                    // a line whose function's callers are told under it, as long
   const when = now?.key ?? "", pick = picked?.when === when ? picked.at : null, told = who?.when === when ? who.at : null;
   const box = useRef<HTMLDivElement>(null), shelves = useRef(new Map<string, Shelf>()), pinned = useRef(true);
   const { load, functions, placeOf } = useTalk(), callers = useCallers();
+
+  if (came.current !== to) { came.current = to; if (to?.line) setPicked({ at: to.line, when }); }
 
   const lit = useMemo(() => now?.lines ?? [], [now]);
   const marked = useMemo(() => (pick ? [pick] : now?.ran ? [] : lines.slice(0, 1)), [pick, now?.ran, lines]);
@@ -71,12 +77,13 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
 
   const follow = useCallback((smooth: boolean) => {
     const el = box.current!, line = goes.map((a) => shelves.current.get(a.path)?.keyOf(a)).find((k) => k != null);
-    const to = line && el.querySelector<HTMLElement>(`[data-key="${CSS.escape(line)}"]`);
-    if (!to || !el.clientHeight || writes(el)) return;
-    const y = Math.max(0, to.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight * LIT);
+    const target = line ? el.querySelector<HTMLElement>(`[data-key="${CSS.escape(line)}"]`)
+      : pick && came.current ? el.querySelector<HTMLElement>(`[data-comment="${came.current.id}"]`) : null;        // it is in code that the change reaches
+    if (!target || !el.clientHeight || writes(el)) return;
+    const y = Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight * LIT);
     const far = Math.abs(y - el.scrollTop) > FAR || matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ top: y, behavior: smooth && !far ? "smooth" : "instant" });
-  }, [goes]);
+  }, [goes, pick]);
   const first = useRef(true), followNow = useRef(follow);
   followNow.current = follow;
   useLayoutEffect(() => {                                  // another line runs: to it, wherever the reader is
@@ -164,11 +171,6 @@ function Who(p: Omit<React.ComponentProps<typeof WhoCalls>, "onClose">) {
 }
 /** Whether somebody writes in the code: then it stays where it is. */
 const writes = (el: HTMLElement) => document.activeElement instanceof HTMLTextAreaElement && el.contains(document.activeElement);
-/** The line of a key that `rowKey` made. */
-function lineAt(key: string | null): At | null {
-  const m = key && /^(.*)\|(old|new)\|(\d+)$/.exec(key);
-  return m ? { path: m[1], side: m[2] === "old" ? "before" : "after", line: Number(m[3]) } : null;
-}
 
 /** Where there is no room for two columns of code, and where there is without Full size. */
 const PHONE = "(max-width: 820px)", WIDE = "(min-width: 1400px)";

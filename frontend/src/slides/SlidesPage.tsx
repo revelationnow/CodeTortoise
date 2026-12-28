@@ -3,7 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { keys as stored, load, save } from "../board/prefs";
 import { Usage } from "../components/AiPill";
 import Prose from "../guided/Prose";
-import { AskContext, TalkProvider, useFresh } from "../guided/talk";
+import { shownLine } from "../guided/anchors";
+import { AskContext, TalkProvider, useFresh, useTalk } from "../guided/talk";
+import { count } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import { useAi } from "../lib/ai";
 import { at as place } from "../workspace/address";
@@ -11,8 +13,11 @@ import { useWs } from "../workspace/context";
 import ReviewMenu from "../workspace/ReviewMenu";
 import { shortcutsOn, useShortcutsOn } from "../workspace/shortcuts";
 import { CallersContext, useLoadCallers } from "./callers";
+import type { Target } from "./Change";
+import { usePlaced } from "./CommentsPanel";
 import { backOf, nextOf, type Spot, topicsOf } from "./order";
 import Overview from "./Overview";
+import { commentOf, lineAt, openIn, spotOf, unsentIn } from "./places";
 import SlideView from "./SlideView";
 import { talkOf } from "./talked";
 import type { SlidesView } from "./types";
@@ -38,9 +43,10 @@ const typing = (el: Element | null) => !!el?.closest("input, textarea, select, [
 
 function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; asked: boolean }) {
   const ws = useWs(), navigate = useNavigate(), ai = useAi(), { data, addr } = ws, ticks = data.ticks?.batches;
-  const batch = addr.place.kind === "guided" ? addr.place.batch ?? null : null, spot = addr.place.kind === "guided" ? addr.place.spot : undefined;
+  const spot = addr.place.kind === "guided" ? addr.place.spot : undefined, asksFor = useAsked(v, commentOf(spot)), shows = asksFor?.at;
+  const batch = shows ? shows.batch : asksFor || addr.place.kind !== "guided" ? null : addr.place.batch ?? null, placed = usePlaced(v);
   const slide = v.batches.find((b) => b.n === batch) ?? null, all = slide ? topicsOf(slide) : [];
-  const topic = spot === "solution" ? Math.max(0, all.length - 1) : 0;
+  const topic = shows ? shows.topic : spot === "solution" ? Math.max(0, all.length - 1) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
   const next = nextOf(v, at, done), back = backOf(v, at);
@@ -55,6 +61,8 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   useEffect(() => { if (read.size) save(stored.topicsRead(data.id), [...read]); }, [read, data.id]);
 
   const main = useRef<HTMLElement>(null), tabs = useRef<HTMLElement>(null), pressed = useRef<"next" | "back" | "slide" | null>(null), keys = useRef<((key: string) => boolean) | null>(null);
+  const goal = useRef(asksFor);
+  goal.current = asksFor;
   const toTab = () => {
     const tab = tabs.current!.querySelector<HTMLElement>("[aria-current]");
     if (tab) tabs.current!.scrollLeft = tab.offsetLeft - (tabs.current!.clientWidth - tab.offsetWidth) / 2;
@@ -63,11 +71,17 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   useLayoutEffect(() => {                                  // Next stands in another place of the page's tree now: the keyboard stays on it
     const was = pressed.current, now = document.activeElement;
     pressed.current = null;
-    if (was === "slide") main.current!.querySelector<HTMLElement>(".sl-slide, .sl-overview")!.focus({ preventScroll: true });       // so that Space plays
+    if (goal.current) { /* the comment that was asked for has it */ }
+    else if (was === "slide") main.current!.querySelector<HTMLElement>(".sl-slide, .sl-overview")?.focus({ preventScroll: true });       // so that Space plays
     else if (was && (!now || now === document.body)) (main.current!.querySelector<HTMLElement>(was === "back" ? ".sl-back" : ".sl-next") ?? main.current!.querySelector<HTMLElement>(".sl-next"))?.focus({ preventScroll: true });
     toTab();
   }, [at]);
-  useEffect(() => { if (asked) main.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true }); }, [asked]);
+  const greets = useRef(asked);
+  useEffect(() => {                                        // the new explanation opens on its overview, where the address leads a moment later
+    if (!greets.current || at.batch !== null) return;
+    greets.current = false;
+    main.current!.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+  }, [at]);
   const now = useRef({ next, back, go });
   now.current = { next, back, go };
   useEffect(() => {
@@ -112,10 +126,10 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     <main className="sl-page" ref={main}>
       <header className="sl-tabs" ref={bar}>
         <nav aria-label="Batches" ref={tabs} onScroll={edges}>
-          <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview</Link>
+          <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
           {v.batches.map((b) => (
             <Link key={b.key} to={link({ batch: b.n, topic: 0 })} title={b.title} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
-              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i><Prose text={b.short} />{done(b.key) && <span className="vh">reviewed</span>}
+              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i><Prose text={b.short} />{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
             </Link>
           ))}
         </nav>
@@ -125,8 +139,30 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
       </header>
       {line}
       <p className="vh" role="status">{slide ? `Batch ${slide.n} of ${v.batches.length}, ${slide.short}${all[topic] ? `. ${all[topic].name}: ${all[topic].title}` : ""}` : "Overview"}</p>
-      {slide ? <SlideView key={slide.key} slide={slide} topic={topic} read={(i) => read.has(`${slide.key}|${i}`)} onTopic={(i, byMouse) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide.n, topic: i }); }} nav={nav} keys={keys} />
-        : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} lost={batch} />}
+      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key} slide={slide} topic={topic} read={(i) => read.has(`${slide.key}|${i}`)} onTopic={(i, byMouse) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide.n, topic: i }); }} nav={nav} keys={keys} to={asksFor} />
+        : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null}
+            lost={asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : ""} />}
     </main>
   );
+}
+
+/** How much is open in a batch, and that something of the reader's own wasn't sent. */
+function Mark({ open, unsent }: { open: number; unsent: number }) {
+  const says = [open && count(open, "open comment"), unsent && `${count(unsent, "comment")} not sent`].filter(Boolean).join(", ");
+  return says ? <span className={`sl-mark${unsent ? " unsent" : ""}`} title={says}><span aria-hidden>{open || "✎"}</span><span className="vh">, {says}</span></span> : null;
+}
+
+/** The comment that an address names, and where it stands. null: it names none; undefined: that isn't known yet; `id` 0: the review
+ * has no such comment. It stays where it was found: what becomes of it takes nobody away from what they read. */
+function useAsked(v: SlidesView, id: number | null): (Target & { at: Spot | null }) | null | undefined {
+  const { comments, commentsLoaded } = useWs().data, { index, pending } = useTalk();
+  const [found, setFound] = useState<{ of: number; target: Target & { at: Spot | null } } | null>(null);
+  if (id === null) { if (found) setFound(null); return null; }
+  if (found?.of === id) return found.target;
+  if (!commentsLoaded || pending) return undefined;
+  const c = comments.find((x) => x.id === id), root = c && comments.find((x) => x.id === (c.parent_id ?? c.id));
+  const at = root ? spotOf(root.anchor_kind, root.anchor, v, index) : null;
+  const target = { id: root?.id ?? 0, at, line: at && root!.anchor_kind === "line" ? lineAt(shownLine(root!.anchor, v.files, index)) : null };
+  setFound({ of: id, target });
+  return target;
 }

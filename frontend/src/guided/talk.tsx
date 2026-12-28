@@ -195,7 +195,7 @@ export const AskContext = createContext<((b: Box) => { about: string; more: Reac
 
 /** A box for a new comment. Sent or given up, it gives the focus back to what had it, unless the reader has gone on. */
 function DraftBox({ box: b }: { box: Box }) {
-  const { data } = useWs(), { drafts } = useTalk(), el = useRef<HTMLDivElement>(null);
+  const { data } = useWs(), { of: { said }, drafts } = useTalk(), el = useRef<HTMLDivElement>(null);
   const close = () => {
     const from = drafts.from(b.key), at = document.activeElement;
     const mine = !at || at === document.body || el.current?.contains(at);
@@ -204,7 +204,7 @@ function DraftBox({ box: b }: { box: Box }) {
     drafts.drop(b.key);
     if (mine) (from?.isConnected && from.checkVisibility() && from !== document.body ? from : line)?.focus({ preventScroll: true });
   };
-  const on = useLineName(b.anchor), under = useContext(AskContext)?.(b), asks = !!(b.anchor.question || (b.kind === "batch" && b.anchor.text));
+  const on = useLineName(b.anchor), under = useContext(AskContext)?.(b), asks = !!(b.anchor.question || (b.kind === "batch" && said.get(String(b.anchor.key))?.has(String(b.anchor.text))));
   useEffect(() => { if (drafts.from(b.key)) el.current!.scrollIntoView({ block: "nearest" }); }, [drafts, b.key]);        // nothing moves when it is all in sight
   return (
     <div ref={el} className="gd-box" data-box={b.key} data-question={b.anchor.question ? "" : undefined}>

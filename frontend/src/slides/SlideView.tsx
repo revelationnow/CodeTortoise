@@ -1,6 +1,6 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Side } from "../scenes/Picture";
-import Change, { type Now } from "./Change";
+import Change, { type Now, type Target } from "./Change";
 import { useCallers } from "./callers";
 import { linesAt, linesOf, valuesAt } from "./moment";
 import { topicsOf } from "./order";
@@ -16,15 +16,15 @@ const SOON = 250;
 type Part = "left" | "film" | "code";
 
 /** One batch at one of its topics: what is told, the picture of it, and the code, all on one screen. `keys`: gets the keys that are the slide's
- * own while it stands. On a phone it shows one `part` at a time. */
-export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
-  { slide: Slide; topic: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void; nav: ReactNode;
+ * own while it stands. On a phone it shows one `part` at a time. `to`: the comment that its address leads to. */
+export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, to }:
+  { slide: Slide; topic: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void; nav: ReactNode; to: Target | null;
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
   const all = topicsOf(s), t = all[topic] ?? null, lines = t?.lines ?? NO_LINES;
   const side: Side = t && t !== s.solution ? "before" : "now", view = s.scene?.scene[side] ? s.scene : null, act = view?.scene[side] ?? null;
   const play = usePlay(act, `${s.key} ${side}`), { shown, toggle, send } = play, callers = useCallers();
-  const [full, setFull] = useState(false), [part, setPart] = useState<Part>("left"), [of, setOf] = useState(topic);
-  if (of !== topic) { setOf(topic); setFull(false); setPart("left"); }                  // another topic opens as every slide does
+  const [full, setFull] = useState(false), opens: Part = to?.line ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to });
+  if (of.topic !== topic || (to && of.to !== to)) { setOf({ topic, to }); setFull(false); setPart(opens); }                  // another topic opens as every slide does
 
   const runs = useMemo(() => (view ? linesOf(view, side) : []), [view, side]);
   const known = useMemo(() => !!view && anyPath(view, side, callers), [view, side, callers]), waits = callers === undefined, topicKey = `${s.key} ${side}`;
@@ -34,6 +34,14 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
     const t = setTimeout(() => setLate(topicKey), SOON);
     return () => clearTimeout(t);
   }, [waits, topicKey]);
+  const soon = !!act && waits && late !== topicKey, box = useRef<HTMLDivElement>(null), went = useRef<Target | null>(null);
+  useLayoutEffect(() => {                                  // to the comment that the address leads to, once it can be seen
+    const el = to && !soon && went.current !== to && box.current!.querySelector<HTMLElement>(`[data-comment="${to.id}"]`);
+    if (!el) return;
+    went.current = to;
+    if (!to.line) el.scrollIntoView({ block: "nearest" });                               // the code goes to a line's by itself
+    el.focus({ preventScroll: true });
+  }, [to, soon]);
   const paths = known || waits || late === topicKey, run = view && act && shown && linesAt(view, side, shown.told, shown.t);
   const next: Now | null = view && act && shown && run ? {
     key: JSON.stringify([s.key, side, shown.step, run.lines, run.ran]), lines: run.lines, ran: run.ran, reach: reachAt(view, side, shown.told, shown.t, callers), paths,
@@ -52,15 +60,15 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
   });
   const parts: [Part, string][] = [["left", "Explanation"], ...(act ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]];
   return (
-    <div tabIndex={-1} onFocusCapture={(e) => { if (e.target instanceof HTMLTextAreaElement && play.playing) send({ do: "pause" }); }}
-      className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}${act && waits && late !== topicKey ? " soon" : ""}`}>
+    <div ref={box} tabIndex={-1} onFocusCapture={(e) => { if (e.target instanceof HTMLTextAreaElement && play.playing) send({ do: "pause" }); }}
+      className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}${soon ? " soon" : ""}`}>
       <div className="sl-parts" role="group" aria-label="What the slide shows">
         {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}</button>)}
       </div>
       <Topics slide={s} at={topic} read={read} onTopic={onTopic} />
       <div className="sl-right">
         <Player view={view} side={side} play={play} nav={nav} none={s.scene ? "The animation is with the solution" : "No animation"} />
-        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull}
+        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull} to={to}
           title={t ? `${s.short}. ${t.name}: ${t.title}` : s.short} />
       </div>
     </div>

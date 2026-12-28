@@ -90,7 +90,7 @@ export function Diff({ path, rows, whole, hunks, fns, split, label }:
 
 /** The box itself: the rows of the runs shown, and a control for each that is folded. `side`: null: each row is numbered as in its own
  * version. `need`: a row that has to be drawn, however far down. `gap`: draws that control, which says where it opens (`then`) before it does. */
-export function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, side, split = false, heads: headsUpTo = NO_HEADS, label, look, need: asked = -1, gap }:
+export function Lines({ of: { path, rows, keys, holder, boxes, wanted, said: talked }, runs, side, split = false, heads: headsUpTo = NO_HEADS, label, look, need: asked = -1, gap }:
   { of: ReturnType<typeof useRows>; runs: Run[]; side: Side | null; split?: boolean; heads?: (upTo: number) => ReadonlyMap<number, Head>; label: string;
     look?: Look; need?: number; gap: (run: Run, then: (row: number) => void) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null), goTo = useRef<string | null>(null);
@@ -98,7 +98,7 @@ export function Lines({ of: { path, rows, keys, holder, boxes, wanted }, runs, s
   const cut = useMemo(() => lead(rows), [rows]), { lines, placeOf } = useTalk(), own = useLineBox(path, holder);
   const byLine = useLineKeys(true, (key) => own.toggle(rows[keys.indexOf(key)], null, true), own.shut);
   const all = runs.reduce((n, r) => n + (r.kind === "gap" ? 0 : r.end - r.start), 0);
-  const must = [wanted, asked, ...boxes.map((b) => keys.indexOf(placeOf(b)!))];               // drawn, however far down they are
+  const must = [wanted, asked, ...(look ? talked : []), ...boxes.map((b) => keys.indexOf(placeOf(b)!))];               // drawn, however far down they are
   const need = Math.max(...must.map((i) => (i < 0 ? 0 : runs.reduce((n, r) => n + (r.kind === "gap" ? 0 : Math.max(0, Math.min(r.end, i + 1) - r.start)), 0))));
   if (need > upTo) setUpTo(need);
   const heads = useMemo(() => headsUpTo(upTo), [headsUpTo, upTo]);

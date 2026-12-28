@@ -108,3 +108,12 @@ export const bare = (v: SlidesView) => {
   v.batches[0].scene = s;
 };
 export const MAIN = { name: "main", path: "app/main.c", line: 11 };
+
+/** Takes away all that was said in the review of this worker's tests, which only its owner may do. */
+export async function forget(page: Page) {
+  if (!made) return;
+  await login(page, "demo");
+  const id = (await made).split("/").at(-1);
+  const all: { id: number; parent_id: number | null }[] = await (await page.request.get(`/api/reviews/${id}/comments`)).json();
+  for (const c of all) if (c.parent_id === null) await page.request.delete(`/api/comments/${c.id}`);
+}

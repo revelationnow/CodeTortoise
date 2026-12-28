@@ -64,7 +64,7 @@ const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files",
 /** A place, a question or another row of a chapter that has checks, as `at` of the read names it, or a comment by its number; "line-" and one of
  * these: the line a comment on it goes, or went, on; or a batch's second topic. And what the page has outside its chapters: a finding nobody judged, a comment, or the
  * list of the batches. */
-const SPOT = /^((line-)?(place|question|comment)|dispute|also|also-group|unknown|untested)-\d+$|^solution$/, AT_END = /^((line-)?comment-\d+|unjudged-\d+|batches)$/;
+const SPOT = /^((line-)?(place|question|comment)|dispute|also|also-group|unknown|untested)-\d+$|^solution$/, AT_END = /^((line-)?comment-\d+|unjudged-\d+|batches|comments)$/;
 
 function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);

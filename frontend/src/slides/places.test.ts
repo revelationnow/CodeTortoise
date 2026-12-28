@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import type { Comment } from "../api";
+import { commentOf, openIn, spotOf, thingOf, unsentIn } from "./places";
+import type { Slide, SlidesView, TopicView } from "./types";
+
+const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quote: "", by: "", inferred: false, lines: [] });
+const slide = (n: number, issue: TopicView | null, solution: TopicView | null) => ({ n, key: `slide-${n}`, short: `S${n}`, issue, solution }) as Slide;
+const view = { batches: [slide(1, topic("The issue", "Lost"), topic("The solution", "Kept")), slide(2, null, null)],
+  files: { "src/a.c": { depot: "//d/src/a.c", cls: [], maps: {}, functions: [] } } } as unknown as SlidesView;
+const index = new Map([["src/a.c|new|3", { text: "x = 1;", n: 1 }], ["src/a.c|old|3", { text: "x = 0;", n: 1 }], ["src/a.c|new|9", { text: "", n: 2 }], ["src/a.c|new|11", { text: "", n: null }]]);
+const at = (kind: string, anchor: Record<string, unknown>, own?: boolean) => { const s = spotOf(kind, anchor, view, index, own); return s && [s.batch, s.topic]; };
+const line = (n: number, side = "new", text?: string) => ({ path: "//d/src/a.c", side, line: n, ...(text === undefined ? {} : { text }) });
+
+describe("where a comment stands", () => {
+  it("a line of the code before with the issue, any other with the solution", () => {
+    expect([at("line", line(3)), at("line", line(3, "old")), at("line", line(9))]).toEqual([[1, 1], [1, 0], [2, 0]]);
+  });
+  it("nowhere when its line is gone, says something else, or is in no batch", () => {
+    expect([at("line", line(4)), at("line", line(3, "new", "x = 7;")), at("line", line(11))]).toEqual([null, null, null]);
+  });
+  it("on the topic whose words it keeps, else on the batch's last, where a draft has none", () => {
+    const on = (key: string, text: string) => ({ key, title: "t", text });
+    expect(at("batch", on("slide-1", "The issue: Lost"))).toEqual([1, 0]);
+    expect(at("batch", on("slide-1", "The issue: Gone"))).toEqual([1, 1]);
+    expect(at("batch", on("slide-1", "The issue: Gone"), true)).toBeNull();
+    expect(at("batch", on("slide-9", "The issue: Lost"))).toBeNull();
+  });
+  it("nowhere when it is on the review, a file, or a thing of Explore's", () => {
+    for (const kind of ["review", "file", "finding", "scene"]) expect(at(kind, { key: "slide-1" })).toBeNull();
+  });
+  it("is named by its line or its topic", () => {
+    expect(thingOf({ anchor_kind: "line", anchor: line(3, "old") } as unknown as Comment, view)).toBe("a.c, old line 3");
+    expect(thingOf({ anchor_kind: "batch", anchor: { text: "The issue: Lost" } } as unknown as Comment, view)).toBe("The issue");
+  });
+});
+
+it("counts what is open and unsent in a batch, and what no batch shows", () => {
+  const root = (resolved: boolean) => ({ resolved }) as Comment, box = { key: "k", kind: "line" as const, anchor: {}, start: "" }, one = { batch: 1, topic: 0 };
+  const p = { roots: [{ root: root(false), at: one }, { root: root(true), at: one }, { root: root(false), at: null }], drafts: [{ box, own: true, at: null }, { box, own: false, at: one }], review: true };
+  expect([openIn(p, 1), openIn(p, null), openIn(p, 2), unsentIn(p, 1), unsentIn(p, null)]).toEqual([1, 1, 0, 0, 2]);
+});
+
+it("reads the comment an address names", () => {
+  expect(["comment-12", "line-comment-3", "solution", undefined].map(commentOf)).toEqual([12, 3, null, null]);
+});

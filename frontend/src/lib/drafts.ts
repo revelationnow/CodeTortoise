@@ -72,6 +72,8 @@ export class Drafts {
   }
 
   boxes(): Box[] { return this.open_; }
+  /** Those the reader wrote in, until they are sent or given up. */
+  written(): Box[] { return this.open_.filter((b) => b.wrote || this.own(b)); }
   text(key: string): string | undefined { return this.texts.get(key); }
 
   write(key: string, text: string) {
