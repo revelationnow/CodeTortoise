@@ -107,6 +107,8 @@ _TIES = re.compile(
     r"|even|when(?:ever)?|while|if|until|once|where|provided|as long as|in (?:that|this|which) case|apart from|besides|other than"
     r"|without|unlike|also|too|again|anymore|no longer|not|n't|never|here|there|which|both|neither|either|another|others?"
     r"|the (?:first|second|third|last|former|latter|rest|one))\b|n't\b", re.I)
+_LEANS = re.compile(r"\W*(?:it|its|this|that|they|their|theirs|these|those|such|so|then|thus|therefore|hence|otherwise|but|yet"
+                    r"|however|instead|also|both|neither|either|the (?:same|latter|former|rest|others?))\b", re.I)
 # ", so only tests can notice" follows from the sentence itself, unless it has a condition of its own
 _SO = re.compile(r", so only tests (?:(?!\b(?:unless|except|if|when|while|until|but)\b)[^,;:])*$", re.I)
 _NOT_THERE = re.compile(r"\b(?:nothing|nobody|no \w+)\b[^.;]{0,40}?\b(?:here|shows?|shown|visible)\b"
@@ -235,6 +237,11 @@ def in_code_read(sentence: str, limit: str = READ) -> str:
 def ties(sentence: str) -> bool:
     """Whether a sentence may lean on what stands before it, or limit that. When in doubt it does."""
     return _TIES.search(_SO.sub("", mask(sentence))) is not None
+
+
+def leans(sentence: str) -> bool:
+    """Whether a sentence opens with a word that points back, so that it says something else without the one before it."""
+    return _LEANS.match(mask(sentence)) is not None
 
 
 def complaint(text: str) -> str:

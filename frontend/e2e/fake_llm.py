@@ -193,7 +193,8 @@ def rewrite(user: str) -> dict:
     return out
 
 
-GUIDED = ("Find out why", "Check each claim", "Group the changes", "Explain the batch", "Write the opening of a review")
+GUIDED = ("Find out why", "Check each claim", "Group the changes", "Explain the batch",
+          "Check what somebody wrote", "Write the opening of a review")
 UNEXPLAINED = "Leave the engine unexplained."             # in a review's design context: its batch gets no explanation
 
 

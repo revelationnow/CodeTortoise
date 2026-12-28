@@ -80,8 +80,8 @@ READ_SHORTS = ["Long writes refused", "Logger level", "UART struct grows", "Engi
 
 
 def read_step(user: str) -> str:
-    """Which call of the guided read a prompt is: "reasons", "check", "batches", "opening", or the title of the batch to
-    explain."""
+    """Which call of the guided read a prompt is: "reasons", "check", "batches", "points", "opening", or the title of the
+    batch to explain."""
     import re
     if user.startswith("Find out why"):
         return "reasons"
@@ -89,6 +89,8 @@ def read_step(user: str) -> str:
         return "check"
     if user.startswith("Group the changes"):
         return "batches"
+    if user.startswith("Check what somebody wrote"):
+        return "points"
     m = re.search(r"^THE BATCH: (.*)$", user, re.M)
     return m.group(1) if m else "opening"
 
@@ -100,6 +102,16 @@ def confirmed(user: str) -> dict:
                         for i in re.findall(r"^(R\d+) \| ", user, re.M)],
             "questions": [{"id": i, "why": "It doesn't say.", "answered": False, "about_code": False}
                           for i in re.findall(r"^(Q\d+) \| ", user, re.M)]}
+
+
+def agreed(user: str) -> dict:
+    """A second look at what was written that finds nothing wrong, and calls each point proven by the first line shown."""
+    import re
+    line = re.search(r"^ *(\d+) [ +~-](?: CL \d+)? \|", user, re.M)
+    return {"sentences": [{"id": i, "why": "The code shows it.", "right": True, "invented": False}
+                          for i in re.findall(r"^(S\d+) \| ", user, re.M)],
+            "points": [{"id": i, "why": "The code shows it.", "right": True, "lines": [int(line[1])] if line else [],
+                        "proven": True} for i in re.findall(r"^(P\d+) \| ", user, re.M)]}
 
 
 def _reasons(user: str) -> dict:
@@ -129,6 +141,8 @@ def read_answer(system: str, user: str) -> dict:
         return _reasons(user)
     if step == "check":
         return confirmed(user)
+    if step == "points":
+        return agreed(user)
     if step == "batches":
         items: dict[str, list[str]] = {t: [] for t in reversed(READ_TITLES)}      # not in reading order
         for pid, row in re.findall(r"^ *([PX]\d+) \| (.*)$", user, re.M):

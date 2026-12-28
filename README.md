@@ -291,7 +291,7 @@ llm:                                # optional; without an AI a review is its ch
     per_person_daily: 100           # calls one person can trigger per day (UTC), across reviews
     per_mention: 10                 # rounds one @tortoise answer may take (the answer is 1 call); owners change it per review
     tier1_per_review: 40            # the strong model's calls for the analysis, per review, in all its runs together
-    read_per_review: 40             # calls for the guided read, by either model, in each run of a review (one per batch and 4 more,
+    read_per_review: 40             # calls for the guided read, by either model, in each run of a review (one per batch and 5 more,
                                     #   up to four times that at worst); a re-run starts again at 0; 0: no guided read is written
     scenes_per_review: 0            # the strong model's calls per review for animated scenes, which no page shows yet; 0: none
 auth:

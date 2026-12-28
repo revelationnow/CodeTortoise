@@ -92,6 +92,20 @@ def statements(v: Any) -> list:
     return [i for i in v if isinstance(i, dict)] if isinstance(v, list) else [v] if isinstance(v, dict) else []
 
 
+def yes_or_no(v: Any) -> bool | None:
+    """None, which is no verdict, for anything but a clear one."""
+    return {"true": True, "false": False}.get(v.strip().lower()) if isinstance(v, str) else v if isinstance(v, bool) else None
+
+
+def by_id(says: str) -> Callable[[Any], list]:
+    """The entries of a list, or of an object that has them, or what they say, under their ids."""
+    def read(v: Any) -> list:
+        if isinstance(v, dict) and says not in v:
+            v = [(e if isinstance(e, dict) else {says: e}) | {"id": i} for i, e in v.items()]
+        return statements(v)
+    return read
+
+
 Text = Annotated[str, BeforeValidator(lambda v: " ".join(v.split()) if isinstance(v, str) else "")]
 Ids = Annotated[list[str], BeforeValidator(_ids), WithJsonSchema({"type": "array", "items": {"type": "string"}})]
 
@@ -274,13 +288,9 @@ class Piece:
         return out
 
     def told(self) -> tuple[str, str]:
-        """What stands under its title, each text within its limits. Whose claim it rests on stands at the end of the one with
-        room for that, else in place of the last sentence."""
+        """What stands under its title."""
         rows, n = self.rows(), len(sentences(self.said.what))
-        both = [rows[:n], rows[n:]]
-        at = next((k for k in (1, 0) if both[k] and _fits([*both[k], RESTS])), int(bool(both[1]))) if self.theirs else None
-        what, hit = (_fitted(some, RESTS if k == at else "") for k, some in enumerate(both))
-        return what, hit
+        return laid_out(rows[:n], rows[n:], self.theirs)
 
     def answers(self, other: Piece) -> bool:
         """Whether this is another wording of a part: the same effect and place, the same checks, else the same facts."""
@@ -291,6 +301,14 @@ class Piece:
         if self.slot == "point" and self.said.checks and not other.shares and set(self.said.checks) == set(other.said.checks):
             return True
         return all(s.key == (s.text,) for s in (self.said, other.said)) and set(self.said.cites) == set(other.said.cites)
+
+
+def laid_out(what: list[str], hit: list[str], theirs: bool) -> tuple[str, str]:
+    """The two texts under a title, each within its limits. That it rests on a person's words (`theirs`) stands at the end of the
+    one with room for that, else in place of the last sentence."""
+    both = [what, hit]
+    at = next((k for k in (1, 0) if both[k] and _fits([*both[k], RESTS])), int(bool(both[1]))) if theirs else None
+    return _fitted(what, RESTS if at == 0 else ""), _fitted(hit, RESTS if at == 1 else "")
 
 
 def _fits(rows: list[str]) -> bool:
@@ -904,7 +922,6 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
     keys = check_ids(facts)
     ch = Chapter(batch=facts.batch.id, why=facts.why, rewritten=facts.rewritten, left_out=asked.left_out, causes=facts.causes,
                  places=facts.places, snippets=[*facts.code, *facts.around])
-    said = 0
     for p in pieces:
         if p.rank == 3:
             ch.dropped.append(p.why)
@@ -950,22 +967,28 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             told.append(Said(text=text, cites=cites))
         if p.cut:
             ch.dropped.append(p.cut)
-        said += 1
-    ch.source = "model" if said else "none"
-    cited = {i for part in (ch.issue, ch.solution, *ch.points, *ch.connections, *ch.disputes, *ch.to_check, *ch.unknown) if part
-             for i in part.cites}
-    ch.behind = [s for s in facts.behind if s.id in cited]
     ch.points += _missing(facts, ch.disputes)
-    for p in ch.points:
-        p.key = point_key(ch, p)
     ch.unknown += [Said(text=k.text, checks=[k.key]) for k in facts.unknown if k.kind != "untested"]
     ch.untested = [Also(check=k.key, kind=k.kind, text=function_of(k), path=k.path, line=k.line) for k in facts.unknown
                    if k.kind == "untested"]
     ch.more = list(_more(facts, ch.connections))
+    settle(ch, facts)
+    return ch
+
+
+def settle(ch: Chapter, facts: ChapterFacts) -> None:
+    """What follows from the texts and points that a chapter has, so also once some are taken out: whether it explains anything,
+    the code behind the change that is cited, the points' keys, and the open checks that nothing names."""
+    parts = [p for p in (ch.issue, ch.solution, *ch.points, *ch.connections, *ch.disputes, *ch.to_check, *ch.unknown) if p]
+    ch.source = "model" if any(not (isinstance(p, Point) and p.kind == "reason" or isinstance(p, Said) and p.checks)
+                               for p in parts) else "none"  # the others are code's
+    cited = {i for p in parts for i in p.cites}
+    ch.behind = [s for s in facts.behind if s.id in cited]
+    for p in ch.points:
+        p.key = point_key(ch, p)
     named = {k for part in (*ch.connections, *ch.points) for k in part.checks}
     ch.also = [Also(check=k.key, kind=k.kind, text=k.text, path=k.path, line=k.line, label=label_of(k))
                for k in facts.offered if k.key not in named]
-    return ch
 
 
 def check_answer(out: Answer, facts: ChapterFacts, asked: Asked) -> tuple[Chapter, list[Problem]]:

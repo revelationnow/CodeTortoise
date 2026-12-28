@@ -16,7 +16,7 @@ from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_v
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Chapter
 from codetortoise.llm.batches import LIMIT
-from codetortoise.llm.chapter_answer import Text, statements
+from codetortoise.llm.chapter_answer import Text, by_id, statements, yes_or_no
 from codetortoise.llm.chapter_prompt import flat
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.scene_ideas import Idea, Ideas, ask_once, drawing, drawn_again, propose, whole_number, without_twins
@@ -210,15 +210,10 @@ def prompt(facts: ChapterFacts, files: Files, laid: Sequence[tuple[list[str], di
 
 
 # ------------------------------------------------------------------ the answer
-def _yes_or_no(v: Any) -> bool | None:
-    """None, which is no verdict, for anything but a clear one."""
-    return {"true": True, "false": False}.get(v.strip().lower()) if isinstance(v, str) else v if isinstance(v, bool) else None
-
-
 class _On(BaseModel):                 # a wrong type in any of these costs that value, not the answer
     id: Text = ""
     why: Text = ""
-    right: Annotated[bool | None, BeforeValidator(_yes_or_no)] = None
+    right: Annotated[bool | None, BeforeValidator(yes_or_no)] = None
 
 
 class _Unclear(BaseModel):
@@ -229,15 +224,6 @@ class _Unclear(BaseModel):
 class _OnPicture(BaseModel):
     scene: Annotated[int | None, BeforeValidator(whole_number)] = None         # None: it isn't said
     unclear: Annotated[list[_Unclear], BeforeValidator(statements)] = Field(default_factory=list)
-
-
-def _by_id(says: str) -> Callable[[Any], list]:
-    """The entries of a list, or of an object that has them, or what they say, under their ids."""
-    def read(v: Any) -> list:
-        if isinstance(v, dict) and says not in v:
-            v = [(e if isinstance(e, dict) else {says: e}) | {"id": i} for i, e in v.items()]
-        return statements(v)
-    return read
 
 
 def _a_source(v: Any) -> str | None:
@@ -252,8 +238,8 @@ class _SourceOf(BaseModel):
 
 
 class _Answer(BaseModel):
-    verdicts: Annotated[list[_On], BeforeValidator(_by_id("right"))] = Field(default_factory=list)
-    sources: Annotated[list[_SourceOf], BeforeValidator(_by_id("source"))] = Field(default_factory=list)
+    verdicts: Annotated[list[_On], BeforeValidator(by_id("right"))] = Field(default_factory=list)
+    sources: Annotated[list[_SourceOf], BeforeValidator(by_id("source"))] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod

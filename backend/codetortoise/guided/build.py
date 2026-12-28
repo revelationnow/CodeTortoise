@@ -1,5 +1,6 @@
 """The guided read of a finished review, made in one go (spec 2026-12-24-guided-read §5, §7): the change in batches, a chapter
-for each, the widest reach first, then the opening. It works on what the review's last run stored.
+for each, the widest reach first, a second look at what the chapters say, then the opening. It works on what the review's last
+run stored.
 
 Each reply of a model is kept as it arrives (`llm/replies.py`), so that stopping half way loses nothing and a second read
 asks only for what changed."""
@@ -28,12 +29,13 @@ from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
 from codetortoise.index.symbols import SymbolIndex, iter_source_files
 from codetortoise.llm import batches as grouping
-from codetortoise.llm import chapter_prompt, chapters, opening, reason_check
+from codetortoise.llm import chapter_prompt, chapters, opening, points, reason_check
 from codetortoise.llm import reasons as motives
 from codetortoise.llm.batches import by_story, make_batches
 from codetortoise.llm.chapters import plain_chapter, write_chapter
 from codetortoise.llm.ledger import Counted, Refused
 from codetortoise.llm.opening import Opening, OpeningFacts, opening_facts, plain_opening, write_opening
+from codetortoise.llm.points import check_points
 from codetortoise.llm.reasons import find_reasons, why
 from codetortoise.llm.replies import Asker
 from codetortoise.llm.stories import CHUNK_SHARE
@@ -260,6 +262,10 @@ class _Reader:
         self.notes += notes
         return out
 
+    def points(self, chapters: list[Chapter], facts: list[ChapterFacts]) -> None:
+        """Takes out of the chapters what a second look finds wrong in them."""
+        self.notes += check_points(self.asker, chapters, {f.batch.id: f for f in facts}, self.limit)
+
     def opening(self, f: OpeningFacts) -> Opening:
         try:
             out, notes = write_opening(self.asker, f, self.limit)
@@ -312,6 +318,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     done = {f.batch.id: r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
             for f in sorted(facts, key=lambda f: -f.batch.reach)}
     chapters = [done[b.id] for b in batches]
+    r.told("points", lambda: r.points(chapters, facts))    # before the opening, which rests on them
     first = r.told("opening", lambda: r.opening(_opening_facts(r.c, batches, chapters, facts)))
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))
     read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, reasons=reasons,
@@ -380,12 +387,16 @@ def dry_run(svc: Services, rid: int, say: Callable[[str], None] = print) -> None
     each = [len(chapter_prompt.prompt(f, limit).text) for f in facts]
     last = len(opening.prompt(_opening_facts(c, batches, [plain_chapter(f) for f in facts], facts), limit).text)
     last = min(limit, last + CHAPTER_CHARS * len(batches))
+    looked = points.facts_size(facts, limit) + CHAPTER_CHARS * len(batches)
     fixed = [(motives.SYSTEM, motives.Answer), (reason_check.SYSTEM, reason_check.Answer),
              (grouping.SYSTEM, grouping.Answer),
-             *[(chapter_prompt.SYSTEM, chapters.Answer)] * len(each), (opening.SYSTEM, opening.Answer)]
-    total = asked + checked + first + sum(each) + last + sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
-    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 4} calls, "
+             *[(chapter_prompt.SYSTEM, chapters.Answer)] * len(each), (points.SYSTEM, points.Answer),
+             (opening.SYSTEM, opening.Answer)]
+    total = asked + checked + first + sum(each) + looked + last
+    total += sum(len(s) + len(json.dumps(a.model_json_schema())) for s, a in fixed)
+    say(f"an estimate of the whole read, with the changes grouped by the rules instead of a model: {len(each) + 5} calls, "
         f"of {svc.cfg.llm.budget.read_per_review} that a run of the review allows (llm.budget.read_per_review); the "
-        f"{len(each)} chapter prompts have {sum(each)} characters ({min(each)} to {max(each)}), the opening's about {last}")
+        f"{len(each)} chapter prompts have {sum(each)} characters ({min(each)} to {max(each)}), the one that checks "
+        f"them about {looked}, the opening's about {last}")
     say(f"about {round(total / TOKEN_CHARS, -2):.0f} input tokens with instructions, an estimate at "
         f"{TOKEN_CHARS} characters a token, if every answer is right at once; answers are not counted")

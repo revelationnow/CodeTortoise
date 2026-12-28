@@ -111,7 +111,7 @@ def fit(build: Callable[[list[str]], str], texts: list[str], limit: int) -> list
     return out
 
 
-def _expected(r_ids: list[str], q_ids: list[str]) -> str:
+def expected(first: str, r_ids: list[str], second: str, q_ids: list[str]) -> str:
     """'Give 10 entries under "reasons", R1 to R10, and 2 under "questions", Q1 and Q2.'"""
     def few(ids: list[str], under: str, what: str = "") -> str:
         if not ids:
@@ -119,7 +119,30 @@ def _expected(r_ids: list[str], q_ids: list[str]) -> str:
         in_row = len(ids) > 2 and int(ids[-1][1:]) - int(ids[0][1:]) == len(ids) - 1
         told = f"{ids[0]} to {ids[-1]}" if in_row else " and ".join(t for t in (", ".join(ids[:-1]), ids[-1]) if t)
         return f'{len(ids)}{what} under "{under}", {told}'
-    return f"Give {few(r_ids, 'reasons', ' entry' if len(r_ids) == 1 else ' entries')}, and {few(q_ids, 'questions')}."
+    return f"Give {few(r_ids, first, ' entry' if len(r_ids) == 1 else ' entries')}, and {few(q_ids, second)}."
+
+
+def ask_all[A: BaseModel](asker: Asker, call: Call[A], ids: set[str], make: Callable[[set[str] | None], str],
+                          said: Callable[[A], set[str]]) -> tuple[A, A | None, list[str]]:
+    """A judge's answer; a second one on the ids that the first says nothing of, if there are any and it came; and notes. `make`:
+    the prompt about these ids alone, None: about all. `said`: the ids that an answer speaks of. Raises as `Asker.ask` does."""
+    def rest(a: A) -> str:
+        return make(ids - said(a))
+
+    def told(a: A | None) -> bool:
+        return a is not None and bool(ids & said(a))
+    tried = asker.ask(call, make(None), lambda a: told(a) or told(asker.kept(call, rest(a))))
+    client, answer = tried.value
+    notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
+    if ids <= said(answer):
+        return answer, None, notes
+    try:
+        return answer, asker.again(client, call, rest(answer), lambda a: told(answer) or told(a)), notes
+    except Refused:
+        notes.append(f"{call.name}: {asker.stopped}; the first answer's verdicts stand")
+    except Exception as e:  # what the first answer says is kept
+        notes.append(f"{call.name}: asked again: {failure_text(e)}; the first answer's verdicts stand")
+    return answer, None, notes
 
 
 def prompt(claims: list[Claims], cls_text: dict[int, str], context: str, limit: int = LIMIT, only: set[str] | None = None) -> str:
@@ -132,11 +155,11 @@ def prompt(claims: list[Claims], cls_text: dict[int, str], context: str, limit: 
         rows = [(c, [x for x in rs if x[0] in only], [x for x in qs if x[0] in only]) for c, rs, qs in rows]
         rows = [row for row in rows if row[1] or row[2]]
     claims = [c for c, _, _ in rows]
-    expected = _expected([i for _, rs, _ in rows for i, _ in rs], [i for _, _, qs in rows for i, _ in qs])
+    wanted = expected("reasons", [i for _, rs, _ in rows for i, _ in rs], "questions", [i for _, _, qs in rows for i, _ in qs])
     whole = [*(cls_text[c.cl].strip() or "(no description)" for c in claims), *([context.strip()] if context.strip() else [])]
 
     def build(texts: list[str]) -> str:
-        out = [ASK, "", expected, *([CUT] if texts != whole else [])]
+        out = [ASK, "", wanted, *([CUT] if texts != whole else [])]
         if texts[len(claims):]:
             out += ["", "WHAT THE CHANGE IS FOR, in the words of the review's owner:", *quoted(texts[-1])]
         for (c, reasons, questions), text in zip(rows, texts, strict=False):
@@ -169,26 +192,14 @@ def confirm(asker: Asker, claims: list[Claims], cls_text: dict[int, str], contex
     ids = {*(f"R{i + 1}" for i in range(sum(len(c.reasons) for c in claims))),
            *(f"Q{i + 1}" for i in range(sum(len(c.questions) for c in claims)))}
 
-    def left(a: Answer) -> set[str]:
-        return ids - {v.id for some, kind in ((a.reasons, "R"), (a.questions, "Q")) for v in some if v.id.startswith(kind)}
-
-    def rest(a: Answer) -> str:
-        return prompt(claims, cls_text, context, limit, left(a))
-
-    def told(a: Answer | None) -> bool:
-        return a is not None and left(a) != ids
-    tried = asker.ask(call, prompt(claims, cls_text, context, limit), lambda a: told(a) or told(asker.kept(call, rest(a))))
-    (client, answer), out, r_ids, q_ids = tried.value, {}, count(1), count(1)
-    notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
-    if gone := left(answer):
-        try:
-            more = asker.again(client, call, rest(answer), lambda a: told(answer) or told(a))
-            answer.reasons += [v for v in more.reasons if v.id in gone]
-            answer.questions += [v for v in more.questions if v.id in gone]
-        except Refused:
-            notes.append(f"{call.name}: {asker.stopped}; the first answer's verdicts stand")
-        except Exception as e:  # what the first answer says is kept
-            notes.append(f"{call.name}: asked again: {failure_text(e)}; the first answer's verdicts stand")
+    def judged(a: Answer) -> set[str]:
+        return {v.id for some, kind in ((a.reasons, "R"), (a.questions, "Q")) for v in some if v.id.startswith(kind)}
+    answer, more, notes = ask_all(asker, call, ids, lambda only: prompt(claims, cls_text, context, limit, only), judged)
+    if more is not None:
+        gone = ids - judged(answer)
+        answer.reasons += [v for v in more.reasons if v.id in gone]
+        answer.questions += [v for v in more.questions if v.id in gone]
+    out, r_ids, q_ids = {}, count(1), count(1)
     for c in claims:
         mine = out[c.cl] = Confirmed([], [], [], [])
         for r, i in zip(c.reasons, r_ids, strict=False):

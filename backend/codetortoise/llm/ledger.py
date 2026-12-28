@@ -24,7 +24,7 @@ PIPELINE = "pipeline"
 TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design")
 # the guided read's, of either model: an allowance of their own for each run of the review, so that neither the read nor the
 # analysis takes the other's (spec 2026-12-24-guided-read §7, R42)
-READ = ("read_reasons", "check_reasons", "read_batches", "read_chapter", "read_opening")
+READ = ("read_reasons", "check_reasons", "read_batches", "read_chapter", "check_points", "read_opening")
 # animated scenes: another of their own, so that they never take a call from the chapters (spec 2026-12-25-animated-scenes §7)
 SCENES = ("draw_scenes", "check_scenes")
 

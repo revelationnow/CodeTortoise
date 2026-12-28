@@ -13,14 +13,14 @@ from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from codetortoise.guided import making
 from codetortoise.guided import scenes as scenes_of
 from codetortoise.guided.making import PARTLY, State, after_restart, start, state_of
-from codetortoise.llm import batches, chapter_prompt, opening, reason_check, reasons, scene_judge, scene_prompt
+from codetortoise.llm import batches, chapter_prompt, opening, points, reason_check, reasons, scene_judge, scene_prompt
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.scene_ideas import Ideas
 from codetortoise.pipeline import CHANGES_STAGES, STAGES, AiPool, JobRunner, RunsAlready, run_review
 from codetortoise.running import alone
 from codetortoise.scenes.model import Scene
 
-READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, opening)}
+READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, points, opening)}
 DRAWS = {scene_prompt.SYSTEM, scene_prompt.SYSTEM_AGAIN, scene_judge.SYSTEM}
 SCENES = {"scenes_per_review": 12}                       # there are none unless the owner sets a number
 NONE = {"none_because": "It changes a name.", "scenes": []}
@@ -716,24 +716,24 @@ def test_scenes_that_cannot_be_stored_say_so(open_, monkeypatch):  # noqa: F811
 
 
 def test_scenes_have_calls_of_their_own(open_):  # noqa: F811
-    svc = open_(answered, read_per_review=8, **SCENES)
+    svc = open_(answered, read_per_review=9, **SCENES)
     start(Inline(svc), 1, "owner")
     u = svc.ledger.usage(1)
     assert (u["used"], u["tier1"]["used"]) == (0, 0)
-    assert (u["read"], u["scenes"]) == ({"used": 8, "budget": 8}, {"used": 4, "budget": 12})
+    assert (u["read"], u["scenes"]) == ({"used": 9, "budget": 9}, {"used": 4, "budget": 12})
 
 
 def test_each_run_of_the_review_can_pay_for_a_read(open_):  # noqa: F811
     """I2: the second or third run of a normal review lost its read, and then its analysis."""
     def forget():                                          # as when each run finds other changes: no reply is of use again
         svc.store.replace_blobs(1, [], ["guided_answer:"], {})
-    svc = open_(answered, read_per_review=8, tier1_per_review=1)
+    svc = open_(answered, read_per_review=9, tier1_per_review=1)
     runner = JobRunner(svc)
     for n in (1, 2, 3):
         _run(runner)
         _idle(runner)
-        assert state_of(svc, 1) == MADE and svc.store.get_blob(1, "guided_read")["calls"] == 8, n
-        assert svc.ledger.usage(1)["read"] == {"used": 8, "budget": 8}
+        assert state_of(svc, 1) == MADE and svc.store.get_blob(1, "guided_read")["calls"] == 9, n
+        assert svc.ledger.usage(1)["read"] == {"used": 9, "budget": 9}
         forget()
     start(runner, 1, "owner")                              # trying again within the run has none left
     _idle(runner)

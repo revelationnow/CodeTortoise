@@ -346,7 +346,7 @@ def _missing(facts: ChapterFacts, listed: list[Place]) -> list[str]:
                                         else [])
 
 
-def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
+def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK, whys: bool = False) -> Asked:
     """What the model is asked, in at most `limit` characters (or as little as can be asked, when that is more), and what
     it may cite. What people wrote, the causes, the checks, the rewritten lines and what is known for certain have a fixed
     share each, and so has the code behind the change, the last of it left out first; what is left of it outlasts all that
@@ -355,8 +355,10 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
     values that come through another place are cut first, then places of a shape already listed, then the other places, then
     the lines round the batch's changes. Its changed lines go last, and are given out snippet by snippet; at the very end
     whole snippets are left out. Room that is left when lines round the changes are cut goes to places again, the most
-    telling first. `ask`: what to do with it all; anything but `ASK` is for another answer than a chapter's."""
+    telling first. `ask`: what to do with it all; anything but `ASK` is for another answer than a chapter's. `whys`: the
+    reasons stand under their ids for that one too."""
     explains = ask is ASK
+    whys |= explains
     room = max(0, limit - len(ask) - FRAME)
     blocks, texts, unread = _people(facts, room // 5)
     people = {f"D{i}": " ".join(t.split()) for i, t in enumerate(texts, 1)}
@@ -372,7 +374,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
     rewritten = rewritten[:fitting(rewritten, room // 16)]
     given = [(KIND_TOLD[r.kind], f"CL {r.cl}'s description" if r.source == "description" else "a comment in the code",
               flat(r.text or r.quote)) for r in facts.why]
-    reasons = [f"R{i} | {' | '.join(r)}" if explains else f"{r[0]}: {r[2]}" for i, r in enumerate(given, 1)]
+    reasons = [f"R{i} | {' | '.join(r)}" if whys else f"{r[0]}: {r[2]}" for i, r in enumerate(given, 1)]
     reasons = reasons[:fitting(reasons, room // 16)]
     said = [flat(k.text) for k in facts.unknown if k.kind != "untested"][:FEW]
     if untested := [function_of(k) for k in facts.unknown if k.kind == "untested"]:
@@ -440,9 +442,9 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
             out.append(CUT)
         out += ["", f"THE BATCH: {flat(facts.batch.title)}", "", "WHAT PEOPLE SAY OF IT (D):",
                 *(row for block in blocks for row in block)]
-        if explains:
-            out += ["", "WHY THE CHANGE WAS MADE (R):",
-                    *(reasons or [NOBODY_SAYS if facts.silent and not facts.why else NOT_CONFIRMED])]
+        if whys:
+            none = NOBODY_SAYS if facts.silent and not facts.why else NOT_CONFIRMED
+            out += ["", "WHY THE CHANGE WAS MADE (R):", *(reasons or [none if explains else none.partition(".")[0] + "."])]
         elif reasons:
             out += ["", "WHY THE CHANGE WAS MADE, as the page already tells it above your text:", *reasons]
         out += ["", "CODE OF THE BATCH (C; a function with no OLD code only gains lines):"]
@@ -480,7 +482,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK) -> Asked:
                  *(flat(t) for i in checks for t in (ids[i].text, ids[i].path)), *said, *(flat(a.text) for a in covered)]
         listed_ids = {*(f"D{i}" for i in range(1, len(blocks) + 1)), *(s.id for s in code), *fit, *(p.id for p in listed),
                       *(s.id for s in apart if beside), *(i for i, *_ in behind[:back]), *checks, *(a.id for a in covered),
-                      *(f"R{i}" for i in range(1, len(reasons) + 1) if explains)}
+                      *(f"R{i}" for i in range(1, len(reasons) + 1) if whys)}
         body = "\n".join(out[1:])
         lines = {int(n) for n in re.findall(r"^ *(\d+) [ +~-](?: CL \d+)? \|", body, re.M)}
         return Asked("\n".join(out), left, listed_ids, "\n".join(own), "\n".join(shown), covered,
