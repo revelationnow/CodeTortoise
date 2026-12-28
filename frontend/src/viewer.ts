@@ -9,6 +9,10 @@ export interface Viewer { user: string; is_owner: boolean; workspace: WorkspaceR
 export const ViewerContext = createContext<Viewer | null>(null);
 export const useViewer = () => useContext(ViewerContext);
 
+/** Whether what the AI and the rules found is for them (spec 2026-12-27-issue-then-solution §4): for the creator, and for everybody in a
+ * review last run before it was the creator's alone. The server sends nobody else any of it. */
+export const seesAll = (d: ReviewDetail | null): boolean => !!d && (d.viewer.is_owner || d.review.findings_open);
+
 /** The viewer a review's detail names; null until it has loaded. */
 export function viewerOf(d: ReviewDetail | null): Viewer | null {
   return d ? { ...d.viewer, workspace: d.workspace } : null;

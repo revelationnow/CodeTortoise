@@ -1,7 +1,9 @@
 """On-demand AI (spec 2026-10-03 §4): explain one flow, finding, file or story when someone asks, once, for everyone.
 
 Each explanation is one job (storyboard.Job) run through the ledger as the person who asked. Its context is rebuilt
-from what the review stored; the result is stored with the review (the board, the findings, the file summaries).
+from what the review stored; the result is stored with the review (the board, the findings, the file summaries). A file's, a
+flow's and a story's are asked for without any finding: they stay for whoever reads them, and findings are the creator's
+alone (spec 2026-12-27-issue-then-solution §4).
 """
 from __future__ import annotations
 
@@ -9,6 +11,7 @@ import difflib
 import hashlib
 import json
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
@@ -96,17 +99,15 @@ def context_for(svc: Services, rid: int) -> tuple[AiContext, Board, list[Finding
     return ctx, board, findings, cs
 
 
-def file_job(ctx: AiContext, board: Board, cs: ChangeSet, path: str, summaries: dict, by: str) -> Job:
-    """New: what changed in one file and what to check, from its diff, its functions' facts and its notes."""
+def file_job(ctx: AiContext, cs: ChangeSet, path: str, summaries: dict, by: str) -> Job:
+    """What changed in one file and what to look at, from its diff and its functions' facts alone: everybody reads it."""
     change = next((f for f in cs.files if f.depot == path), None)
     if change is None:
         raise NotFound(f"{path} is not in this change")
     nodes = [nid for nid, n in ctx.impact.nodes.items() if n.file == change.local and n.kind == "function"]
     diff = "\n".join(difflib.unified_diff(change.before.splitlines(), change.after.splitlines(), "before", "after",
                                           n=3, lineterm=""))
-    notes = "\n".join(f"line {i.line} [{i.severity}] {i.title}: {i.text}" for i in board.impacts if i.path == path)
-    parts = [f"FILE {path} ({change.action})\nDIFF:\n{diff}", "FUNCTIONS:\n" + _facts_for_nodes(ctx.impact, nodes),
-             "NOTES:\n" + (notes or "none")]
+    parts = [f"FILE {path} ({change.action})\nDIFF:\n{diff}", "FUNCTIONS:\n" + _facts_for_nodes(ctx.impact, nodes)]
 
     def apply(out: _FileOut) -> int:
         grounded = bool(set(out.cites) & (set(nodes) | {path}))   # it must cite the file or one of its functions
@@ -129,14 +130,13 @@ def explain(svc: Services, rid: int, user: str, kind: str, target: str) -> None:
     if svc.llm is None or svc.ledger is None:
         raise RuntimeError("no LLM configured")
     ctx, board, findings, cs = context_for(svc, rid)
-    seen = _fingerprint(svc, rid)
+    seen, plain = _fingerprint(svc, rid), replace(ctx, findings=[])
     if kind == "flow":
         fl = next((f for f in board.flows if f.id == target), None)
         if fl is None:
             raise NotFound(f"flow {target} not found")
         trial = fl.model_copy(update={"what_source": "template"})
-        run_job(svc.llm, briefed_job(ctx, brief_context(svc.store, rid, flow=target), lambda: flow_job(ctx, trial)),
-                svc.ledger, rid, user)
+        run_job(svc.llm, flow_job(plain, trial), svc.ledger, rid, user)
         if trial.what_source != "llm":
             raise Unchecked(UNCHECKED)
         with _lock(rid):
@@ -176,8 +176,7 @@ def explain(svc: Services, rid: int, user: str, kind: str, target: str) -> None:
             raise NotFound(f"story {target} was written by the strong model; ask about it in a thread instead")
         trial = d.model_copy(deep=True)
         trial.story.text_source, trial.story.text_files = "template", None
-        run_job(svc.llm, briefed_job(ctx, brief_context(svc.store, rid, story=target), lambda: story_job(ctx, trial)),
-                svc.ledger, rid, user)
+        run_job(svc.llm, story_job(plain, trial), svc.ledger, rid, user)
         if trial.story.text_source != "llm":
             raise Unchecked(UNCHECKED)
         with _lock(rid):
@@ -190,10 +189,7 @@ def explain(svc: Services, rid: int, user: str, kind: str, target: str) -> None:
             boardstore.put_story(svc.store, rid, now)
     elif kind == "file":
         fresh: dict = {}
-        change = next((c for c in cs.files if c.depot == target), None)
-        nodes = [nid for nid, n in ctx.impact.nodes.items() if change and n.file == change.local and n.kind == "function"]
-        run_job(svc.llm, briefed_job(ctx, brief_context(svc.store, rid, nodes=nodes),
-                                     lambda: file_job(ctx, board, cs, target, fresh, user)), svc.ledger, rid, user)
+        run_job(svc.llm, file_job(plain, cs, target, fresh, user), svc.ledger, rid, user)
         if not fresh.get(target, {}).get("summary"):
             raise Unchecked(UNCHECKED)
         with _lock(rid):

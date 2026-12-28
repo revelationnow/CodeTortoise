@@ -37,6 +37,18 @@ export async function login(page: Page, user = "demo") {
   await expect(page.getByRole("heading", { name: "Reviews" })).toBeVisible();
 }
 
+/** Shows `reader` the owner's review as one last run before its findings were its creator's alone, which everybody sees whole: what they ask for is
+ * answered as `owner` gets it, but for who they are. What they do goes to the server, as theirs. */
+export async function shownToAll(reader: Page, owner: Page) {
+  await reader.route(/\/api\/reviews\/\d+(\/(?!events).*)?$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const res = await owner.request.get(route.request().url()), j = await res.json();
+    if (j.viewer) Object.assign(j, { viewer: { user: "bob", is_owner: false }, review: { ...j.review, findings_open: true } });
+    if ("me_today" in j) j.is_owner = false;
+    await route.fulfill({ response: res, json: j });
+  });
+}
+
 /** Holds the server's answers to `url` back until `release()`, which lets through those held and those to come; `held`
  * settles once one is being held. A later `hold` of the same address takes over from this one. */
 export async function hold(page: Page, url: string): Promise<{ held: Promise<void>; release: () => void }> {

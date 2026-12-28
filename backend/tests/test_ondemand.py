@@ -55,18 +55,21 @@ def ai(fx, tmp_path):
     return svc, app, owner, rid, seen
 
 
-def test_a_reviewer_explains_a_flow_and_everyone_sees_it(ai):
+def test_a_flow_is_explained_once_for_the_creator_and_a_file_for_everyone(ai):
     svc, app, owner, rid, _ = ai
+    owner.post(f"/api/reviews/{rid}/share")
     bob = login(app, "bob")
     flows = owner.get(f"/api/reviews/{rid}/board").json()["flows"]
     later = flows[-1]
     assert later["what_source"] == "template"                         # not in the up-front pass
-    r = bob.post(f"/api/reviews/{rid}/explain", json={"kind": "flow", "target": later["id"]})
+    r = owner.post(f"/api/reviews/{rid}/explain", json={"kind": "flow", "target": later["id"]})
     assert r.status_code == 202
     after = next(f for f in owner.get(f"/api/reviews/{rid}/board").json()["flows"] if f["id"] == later["id"])
     assert after["what"] == "main reaches uart_send through logger_flush." and after["what_source"] == "llm"
+    assert bob.post(f"/api/reviews/{rid}/explain", json={"kind": "file", "target": "//fixture/driver/uart.c"}).status_code == 202
     u = bob.get(f"/api/reviews/{rid}/ai").json()
     assert u["by_person"].get("bob") == 1 and u["me_today"] == 1 and u["jobs"][-1]["status"] == "done"
+    assert u["file_summaries"]["//fixture/driver/uart.c"]["summary"]
 
 
 def test_explaining_a_finding_and_summarising_a_file(ai):
@@ -101,12 +104,11 @@ def test_explaining_a_side_effect_judges_it_and_recolours_its_flow_and_story(ai)
         "high", "hazard", "logger_flush assumes Uart::errors only grows.")
     assert flow()["severity"] == "high" and story()["risk"] == "high"
 
-def test_explaining_a_story_retells_its_title_and_summary_for_everyone(ai):
+def test_explaining_a_story_retells_its_title_and_summary(ai):
     svc, app, owner, rid, seen = ai
     ss = owner.get(f"/api/reviews/{rid}/stories").json()
     assert [s["text_source"] for s in ss["stories"]] == ["llm", "template"]     # the up-front pass did the first
-    bob = login(app, "bob")
-    assert bob.post(f"/api/reviews/{rid}/explain", json={"kind": "story", "target": "S2"}).status_code == 202
+    assert owner.post(f"/api/reviews/{rid}/explain", json={"kind": "story", "target": "S2"}).status_code == 202
     s2 = owner.get(f"/api/reviews/{rid}/stories").json()["stories"][1]
     assert s2["title"] == "hal_write's new signature reaches uart_init" and s2["text_source"] == "llm"
     assert ss["stories"][1]["text_files"] is None and s2["text_files"] is None  # unknown: it holds regs.h's fan-out finding
@@ -117,16 +119,17 @@ def test_explaining_a_story_retells_its_title_and_summary_for_everyone(ai):
 
 def test_explain_is_refused_over_the_budget_and_the_owner_raises_it(ai):
     svc, app, owner, rid, _ = ai
+    owner.post(f"/api/reviews/{rid}/share")
     bob = login(app, "bob")
     used = owner.get(f"/api/reviews/{rid}/ai").json()["used"]
     assert used == 7                    # the run: the side-effect verdicts, then 1 flow, 1 story, 1 finding, the summary,
     #                                     and the reading's account of each of its 2 behaviour stories
     assert bob.put(f"/api/reviews/{rid}/ai/budget", json={"budget": 10}).status_code == 403
     assert owner.put(f"/api/reviews/{rid}/ai/budget", json={"budget": used}).json()["budget"] == used
-    r = bob.post(f"/api/reviews/{rid}/explain", json={"kind": "finding", "target": "F1"})
+    r = bob.post(f"/api/reviews/{rid}/explain", json={"kind": "file", "target": "//fixture/driver/uart.c"})
     assert r.status_code == 429 and "this review has used its 7 AI calls" in r.json()["detail"]
     owner.put(f"/api/reviews/{rid}/ai/budget", json={"budget": used + 5})
-    assert bob.post(f"/api/reviews/{rid}/explain", json={"kind": "finding", "target": "F1"}).status_code == 202
+    assert bob.post(f"/api/reviews/{rid}/explain", json={"kind": "file", "target": "//fixture/driver/uart.c"}).status_code == 202
 
 
 def test_bad_targets_and_no_llm(ai, fx, tmp_path):
@@ -296,12 +299,12 @@ def test_asking_for_an_item_already_being_explained_joins_that_job(ai):
     svc, app, owner, rid, _ = ai
     runner = InlineRunner(svc)
     app2 = make_app(svc, runner)
+    owner.post(f"/api/reviews/{rid}/share")
     bob = login(app2, "bob")
-    flow = owner.get(f"/api/reviews/{rid}/board").json()["flows"][-1]["id"]
-    running = {"id": 7, "user": "carol", "kind": "flow", "target": flow, "status": "running", "error": None}
+    running = {"id": 7, "user": "carol", "kind": "file", "target": "//fixture/driver/uart.c", "status": "running", "error": None}
     runner.ai_jobs[rid] = [running]
     before = svc.ledger.used(rid)
-    r = bob.post(f"/api/reviews/{rid}/explain", json={"kind": "flow", "target": flow})
+    r = bob.post(f"/api/reviews/{rid}/explain", json={"kind": "file", "target": "//fixture/driver/uart.c"})
     assert r.status_code == 202 and r.json()["id"] == 7 and svc.ledger.used(rid) == before   # no second call
 
 

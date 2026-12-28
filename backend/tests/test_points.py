@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import make_app
+from helpers import make_app, shown_to_all
 from scripted_llm import READ_TITLES, read_step
 from test_guided_build import _described, _run_again, _steps, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_build import _read as built
@@ -87,7 +87,10 @@ def _marks(svc):
 
 
 def _look_fine(svc, who, *keys):
+    """As the creator does, or as somebody else could while the review showed them its checks."""
+    shown_to_all(svc, who != "owner")
     assert getattr(svc, who).post("/api/reviews/1/checks/marks", json={"keys": keys}).status_code == 200
+    shown_to_all(svc, False)
 
 
 def _again(svc, answer=None):
@@ -220,7 +223,7 @@ def test_a_check_that_a_fine_point_gains_is_marked_too_and_one_reopened_since_is
     server.store.put_blob(1, BLOB, server.read)
     _put(server, "fine")
     assert _marks(server) == {one: "owner"}
-    assert server.bob.post("/api/reviews/1/checks/unmarks", json={"keys": [one]}).status_code == 200
+    assert server.owner.post("/api/reviews/1/checks/unmarks", json={"keys": [one]}).status_code == 200
     server.read = built(server)
     assert _marks(server) == {two: "owner"} and _point(server)["state"] == "fine"
     [p] = [p for ch in server.read.chapters for p in ch.points if p.title == POINT]

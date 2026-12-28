@@ -39,8 +39,8 @@ describe("where a comment stands", () => {
 });
 
 it("shows a reviewer comments on what a review tells everybody, and the creator those on findings too", () => {
-  const one = (anchor_kind: string) => ({ anchor_kind }) as Comment, kinds = ["line", "file", "review", "batch", "scene", "finding", "check", "story", "flow", "chapter", "function", "of a later version"];
-  expect(kinds.filter((k) => mayShow(one(k), "reviewer"))).toEqual(["line", "file", "review", "batch", "scene"]);
+  const one = (anchor_kind: string) => ({ anchor_kind }) as Comment, kinds = ["line", "file", "review", "batch", "scene", "finding", "check", "story", "flow", "chapter", "function", "hidden", "of a later version"];
+  expect(kinds.filter((k) => mayShow(one(k), "reviewer"))).toEqual(["line", "file", "review", "batch", "scene", "hidden"]);
   expect(kinds.filter((k) => mayShow(one(k), "creator"))).toEqual(kinds);
 });
 

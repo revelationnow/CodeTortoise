@@ -30,9 +30,10 @@ export default function FlowStrip({ board, flows, index, onFlow, steps, hideWhat
   const [open, setOpen] = useState(false);
   const [shut, setShut] = useState(false);
   const { button, menu } = useMenu<HTMLUListElement>(open, () => setOpen(false));   // opens on the flow shown
-  const flow = flows[index];
+  const flow = flows[index], all = ws.data.seesAll;          // a reviewer gets the course of a flow, not what was said of it
   if (!flow) return null;
   const byId = new Map(board.nodes.map((n) => [n.id, n]));
+  const titleOf = (f: Board["flows"][number]) => f.title || [...new Set([f.path[0], f.path[f.path.length - 1]])].map((id) => byId.get(id)?.label ?? "…").join(" → ");
   const n = flows.length;
   const warn = flow.severity === "high" || flow.severity === "medium";       // a side effect is red only once judged a hazard
   const why = ws.data.findings.find((f) => flow.findings.includes(f.id) && f.verdict === "hazard")?.verdict_reason;
@@ -44,15 +45,15 @@ export default function FlowStrip({ board, flows, index, onFlow, steps, hideWhat
         <span className="ws-flow-pos">flow {index + 1} of {n}</span>
         <button className="bd-ibtn ws-flow-btn" aria-label="Next flow" title="Next flow" disabled={n < 2}
                 onClick={() => onFlow(wrap(index, 1, n))}>›</button>
-        <span className={`bd-tag ${flow.tag}`}>{flow.tag}</span>
-        <b className="ws-flow-title" title={flow.title}>{flow.title}</b>
+        {all && <span className={`bd-tag ${flow.tag}`}>{flow.tag}</span>}
+        <b className="ws-flow-title" title={titleOf(flow)}>{titleOf(flow)}</b>
         <span className="ws-flow-menu">
           <button ref={button} className="bd-ibtn" aria-label="Every flow" title="Every flow" aria-haspopup="menu" aria-expanded={open}
                   onClick={() => setOpen(!open)}>▾</button>
           {open && (
             <ul role="menu" aria-label="Every flow" ref={menu}>{flows.map((f, i) => (
               <li key={f.id} role="none"><button role="menuitemradio" aria-checked={i === index} tabIndex={-1}
-                onClick={() => { setOpen(false); button.current?.focus(); onFlow(i); }}><span className="muted">{i + 1}</span> {f.title}</button></li>
+                onClick={() => { setOpen(false); button.current?.focus(); onFlow(i); }}><span className="muted">{i + 1}</span> {titleOf(f)}</button></li>
             ))}</ul>
           )}
         </span>
@@ -62,7 +63,7 @@ export default function FlowStrip({ board, flows, index, onFlow, steps, hideWhat
       {!shut && note && <div className="ws-flow-text"><p className="muted">{note}</p></div>}
       {!shut && !note && (
         <div className="ws-flow-text">
-          {!hideWhat && <>
+          {all && !hideWhat && <>
             <AiText ai={flow.what_source === "llm"}><NameText text={flow.what} /></AiText>
             <Explain key={flow.id} kind="flow" target={flow.id} has={flow.what_source === "llm"} ask={{ kind: "flow", anchor: { id: flow.id }, onAsked: ws.data.loadComments }} />
           </>}
@@ -75,13 +76,13 @@ export default function FlowStrip({ board, flows, index, onFlow, steps, hideWhat
                       aria-label={`Open ${node.label}'s code`}>{node.label}</Link></span>;
             })}</p>
           )}
-          <p className={`ws-flow-lands${warn ? " warn" : ""}`}>
+          {all && <><p className={`ws-flow-lands${warn ? " warn" : ""}`}>
             <b>{warn ? "⚠ " : ""}Side effect lands on {byId.get(flow.lands)?.label ?? "a function off this graph"}.</b>{" "}
             <NameText text={flow.effect} />
             {why && <> <AiText as="span" className="ws-flow-why"><NameText text={why} /></AiText></>}</p>
           <p className="ws-flow-check"><NameText text={flow.check} /></p>
           {/* keyed with the Explain above by the flow: ‹ › leave a refused question's or comment's failure and draft with the flow they were for */}
-          <Comments key={flow.id} reviewId={ws.data.id} comments={ws.data.comments} kind="flow" anchor={{ id: flow.id }} onChange={ws.data.loadComments} compact />
+          <Comments key={flow.id} reviewId={ws.data.id} comments={ws.data.comments} kind="flow" anchor={{ id: flow.id }} onChange={ws.data.loadComments} compact /></>}
         </div>
       )}
     </section>

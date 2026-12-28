@@ -1,5 +1,5 @@
 import { devices, expect, type Locator, type Page } from "@playwright/test";
-import { login, reviewMenu, sideways, startReview, STRONG, test } from "./helpers";
+import { login, reviewMenu, shownToAll, sideways, startReview, STRONG, test } from "./helpers";
 
 // e2e/serve-strong.sh's fake strong model (e2e/fake_llm.py) writes the verdict again, shorter when the instruction asks,
 // and a walk-through's title as "A long write, told again".
@@ -73,6 +73,7 @@ test.describe("the design overview's AI menu", () => {
     const context = await browser.newContext({ baseURL: STRONG, viewport: { width: 1440, height: 900 } });
     const other = await context.newPage();
     await login(other, "bob");
+    await shownToAll(other, page);
     await other.goto(base);
     await expect((await rewriteMenu(other)).getByRole("menuitem")).toHaveText(["Rewrite", "Rewrite with an instruction…"]);
     await context.close();
@@ -113,6 +114,7 @@ test.describe("the AI menu says why and keeps focus (phase 4 M6, M7, M8)", () =>
     const context = await browser.newContext({ baseURL: STRONG, viewport: { width: 1440, height: 900 } });
     const other = await context.newPage();
     await login(other, "bob");
+    await shownToAll(other, page);
     await other.goto(base);
     const theirs = verdictRow(other);
     await expect(theirs.getByRole("button", { name: "Rewrite", exact: true })).toBeDisabled();
@@ -153,6 +155,7 @@ test.describe("the AI menu says why and keeps focus (phase 4 M6, M7, M8)", () =>
     const context = await browser.newContext({ baseURL: STRONG, viewport: { width: 1440, height: 900 } });
     const other = await context.newPage();
     await login(other, "bob");
+    await shownToAll(other, page);
     await other.goto(base);
     await expect(verdictRow(other).getByRole("button", { name: "Rewrite", exact: true }))
       .toHaveAccessibleDescription("Pinned by the review's owner");

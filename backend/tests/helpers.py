@@ -26,3 +26,8 @@ def make_app(svc, runner, runner_for=None):
     from codetortoise.workspaces import Registry
     reg = Registry.single(svc, runner)
     return create_app(reg, make_authenticator(reg, runner_for))
+
+
+def shown_to_all(svc, on: bool = True) -> None:
+    """Every review as one last run before its findings were its creator's alone, which shows everybody everything."""
+    svc.store._exec("UPDATE reviews SET shared_at=COALESCE(shared_at, created_at), findings_open=?", (int(on),))

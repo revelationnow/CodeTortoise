@@ -26,6 +26,8 @@ import Detail from "./Detail";
 import { type Crumb, crumbs } from "./crumbs";
 import { useScreen } from "./media";
 import { loadMemory, recall, remember, saveMemory } from "./memory";
+import { isCreators } from "./closed";
+import { CreatorOnly, NotShared } from "./Closed";
 import ClPage from "./ClPage";
 import ClusterPage from "./ClusterPage";
 import FindingPage from "./FindingPage";
@@ -125,7 +127,8 @@ export default function Workspace() {
 
   // an address from before the workspace goes to where that thing lives now (§2.3)
   const changes = d?.mode === "changes";                   // without AI every address of the review opens its one page
-  const settled = !changes && addr.place.kind !== "guided" && data.ready && data.stories !== undefined && data.board !== undefined;
+  const theirs = !!d && !changes && !data.seesAll && isCreators(addr, hash);
+  const settled = !changes && !theirs && addr.place.kind !== "guided" && data.ready && data.stories !== undefined && data.board !== undefined;
   const old = useMemo(() => settled ? legacy(`/${params["*"] ?? ""}`, q, {
     base: root, nodeStory: data.stories?.node_story ?? {}, oneBoard: !!data.board, home,
   }) : null, [settled, params, q, root, home, data.stories, data.board]);
@@ -162,7 +165,9 @@ export default function Workspace() {
         <SignInForm fixed={data.signIn} onDone={() => Promise.all([refreshMe(), data.loadDetail()])} />
       </main>
     );
+  if (data.draftOf) return <NotShared creator={data.draftOf} />;
   if (data.error) return <main className="page error"><div role="alert">{data.error}</div></main>;
+  if (d && theirs) return <CreatorOnly creator={d.review.created_by} to={root} />;
   if (!d || old) return <main className="page muted">Loading…</main>;
   if (changes || onGuided)
     return (
@@ -247,7 +252,7 @@ function Head({ onMenu, drawer }: { onMenu: () => void; drawer: boolean }) {
         {d.ready && <AiPill />}
         <ReviewMenu under={under} />
       </header>
-      {ai?.usageOpen && ai.view?.llm && <Usage top={usageTop} onClose={() => ai.setUsageOpen(false)} />}
+      {ai?.usageOpen && ai.view?.llm && <Usage top={usageTop} log={d.seesAll} onClose={() => ai.setUsageOpen(false)} />}
       {ws.screen === "desktop" && (
         <Resizer size={() => box.current?.offsetHeight ?? HEAD_MIN} edge="bottom" min={HEAD_MIN} max={() => headMax(window.innerHeight)}
                  onSize={setHeight} onDone={(h) => save(keys.headH, h)} onReset={() => { setHeight(null); save(keys.headH, null); }} />
@@ -267,6 +272,7 @@ function Centre() {
     || (p.kind === "finding" && d.findings.some((f) => f.id === p.fid)) || (p.kind === "cl" && !!d.detail?.cls.some((c) => c.cl === p.cl))
     || (p.kind === "cluster" && !!d.overview?.clusters.some((c) => c.id === p.cid))
     || (p.kind === "walk" && !!r?.design?.walks.some((w) => w.id === p.wid));
+  if (p.kind === "index" && !d.seesAll) return <Navigate replace to={ws.whole + (p.tab === "cls" ? "#changeset" : `#${p.tab}`)} />;   // the contents beside the page list them
   if (!exists) return <Missing what={p} />;
   if (p.kind === "whole" && p.view === "graph")
     return d.board ? <div className="ws-page graph"><ReviewGraph board={d.board} /></div> : <Missing what={p} />;

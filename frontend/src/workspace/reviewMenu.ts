@@ -6,7 +6,8 @@ export interface MenuState {
   drift: number;                                  // workspace drift lines (warnings)
   notes: { failed: number; degraded: number };    // stages that failed or degraded
   ai: { used: number; budget: number } | null;    // null: no AI configured
-  reading: boolean;                               // the review has a reading
+  reading: boolean;                               // the review has a reading, and it is for them
+  context: boolean;                               // it was run since there is a design context
   keys: boolean;                                  // the single-key shortcuts are on
   owner: boolean;
   ready: boolean;
@@ -24,6 +25,8 @@ export function menuItems(m: MenuState): MenuItem[] {
   if (!m.slides && m.reading) out.push({ id: "help", label: "How to read this page" });
   if (m.slides || m.reading) {
     out.push({ id: "keys", label: "Single-key shortcuts", checked: m.keys });
+  }
+  if (m.context) {
     out.push({ id: "context", label: "Design context…" });       // the owner edits it, anyone else reads it (spec 2026-11-02 §8)
   }
   if (m.owner && m.ready) out.push({ id: "rerun", label: "Re-run" });

@@ -49,7 +49,7 @@ export default function ReviewMenu({ under, slides = false }: { under: () => num
   const state: MenuState = {
     drift: drift.length, notes: { failed: notes.filter((s) => s.status === "failed").length,
                                   degraded: notes.filter((s) => s.status === "degraded").length },
-    ai: v?.llm ? { used: v.used, budget: v.budget } : null, reading: !!d.reading, keys: keysOn,
+    ai: v?.llm ? { used: v.used, budget: v.budget } : null, reading: !!d.reading, context: slides || !!d.stacked, keys: keysOn,
     owner: !!me?.is_owner, ready: d.ready, strong: !!v?.strong, slides };
   const items = menuItems(state), why = menuAttention(state);
   const fits = { top, maxHeight: `calc(100dvh - ${top + 16}px)` };   // the menu or a panel scrolls inside itself rather than run past 16px above the window's bottom; dvh is the window a phone's browser bars leave

@@ -32,6 +32,24 @@ as do those whose last run promised no explanation: one from before there were g
 `codetortoise review` command. So does a review whose explanation was stored in a form that this version can't show. To
 get one, run the review again (**Re-run**), or make one with the `guided-read` command.
 
+What the AI and the rules find in a change goes to the review's **creator**, the owner of its workspace, who can fix it
+before anybody else looks. Everybody else is a **reviewer**: they get the issue and the solution, the code, the map, who
+calls what, and the comments on those. A review that the AI explains is a **draft** until its creator shares it: until then
+others see it in the list, marked *Not shared yet*, and can't open it. Sharing can't be taken back, and a re-run doesn't. A
+review without an explanation is open from the start.
+
+The server leaves the findings, checks, verdicts, risk, stories' texts and points out of everything it sends a reviewer, on
+every page and in the API, and refuses the addresses that hold nothing else. A reviewer can ask the AI anything; it isn't
+given findings for that, nor discussions that the reviewer can't see. Three things to know:
+
+- With `auth.mode: dev` anybody who types the owner's name is the creator. Use it for demos only.
+- The page that `guided-read --out` writes holds the AI's raw notes and the findings. It is for the creator alone.
+- A comment brought back with **Undo** is a new one, with a new number and time: links to the old one don't find it.
+
+A review that was last run before findings were the creator's shows everybody what it did, until it is run again. From then
+on, reviewers read what people said about a finding as *On something only the creator sees*, without the finding and without
+the AI's answers. New replies in such a discussion are read by everybody too.
+
 **Explore** turns the CLs into a **review board**: a lensed map of the call graph, by architectural layer or by call
 depth, with numbered **flows** that trace *entry → change → where the side effect lands*. The board covers contract
 changes (new return values a caller ignores), state changes (fields written through local pointer/reference aliases and
@@ -504,7 +522,7 @@ Compilers that are neither GCC- nor clang-compatible (IAR, TI `cl6x`, Green Hill
   the changelists touch and on the workspace's view. Without it, files appear as warnings and context code can't be
   fetched.
 - **Viewers see what the owner's workspace can see.** Anyone who can sign in to a Perforce server can open every
-  review of every workspace on that server and fetch any synced file in those workspaces; a review on another server
+  shared review of every workspace on that server and fetch any synced file in those workspaces; a review on another server
   needs a sign-in on that server. Their own Perforce protections are not yet applied to what they read (per-file access
   is planned). If you host code that is restricted to a subset of users, run a separate instance per audience, or put it
   in a workspace on a Perforce server that only that audience can sign in to, with a view that contains only what that
@@ -624,7 +642,7 @@ counted apart from all others.
 The `guided-read` command makes a read without a server, stores it with the review and prints a summary. `--out FILE`
 writes it as one HTML file, to read on any device, a phone too, and to judge: each chapter ends with Right, Thin or
 Wrong, two short questions and a note, and a button copies all the answers as text. The file holds the code it speaks
-of, so share it only with people who may see that code. The review must have run with its analysis, not as changes only.
+of, and the AI's raw notes and findings, so it is for the review's creator alone. The review must have run with its analysis, not as changes only.
 
 ```bash
 uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --dry-run   # sends nothing: the parts, and an estimate

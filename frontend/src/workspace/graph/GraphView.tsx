@@ -215,7 +215,7 @@ export default function GraphView({ board, prefKey, flowIndex, onFlow, flows, st
             ))}</span>
           </div>
           <div className="bd-legend">
-            <span className="sw chg" />changed<span className="sw flow" />selected flow<span className="sw field" />field<span className="sw fx" />side effect
+            <span className="sw chg" />changed<span className="sw flow" />selected flow<span className="sw field" />field{ws.data.seesAll && <><span className="sw fx" />side effect</>}
           </div>
         </div>
       </div>

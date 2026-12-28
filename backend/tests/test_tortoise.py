@@ -54,6 +54,7 @@ def world(fx, tmp_path):
         app = make_app(svc, InlineRunner(svc))
         owner = login(app, "owner")
         rid = owner.post("/api/reviews", json={"cls": [101, 102]}).json()["id"]
+        assert owner.post(f"/api/reviews/{rid}/share").status_code == 200
         return svc, app, rid
     return make
 
@@ -170,37 +171,38 @@ def test_each_anchor_kind_brings_its_context(world):
     svc, app, rid = world(script)
     board = svc.store.get_blob(rid, "board")
     send = next(n for n in board["nodes"] if n["label"] == "uart_send")
-    bob = login(app, "bob")
-    _ask(bob, rid, "@tortoise f?", "function", {"key": send["key"]})
-    _ask(bob, rid, "@tortoise finding?", "finding", {"kind": "contract", "title": "uart_send: new return value(s) -2"})
-    _ask(bob, rid, "@tortoise review?", "review", {})
+    owner = login(app, "owner")
+    _ask(owner, rid, "@tortoise f?", "function", {"key": send["key"]})
+    _ask(owner, rid, "@tortoise finding?", "finding", {"kind": "contract", "title": "uart_send: new return value(s) -2"})
+    _ask(owner, rid, "@tortoise review?", "review", {})
     assert "int uart_send" in script.prompts[0]
     assert "new return value -2" in script.prompts[1]                   # the model reads the finding tidied
-    assert "FLOWS" in script.prompts[2] and "FINDINGS" in script.prompts[2]
+    assert "CALL PATHS:\n" in script.prompts[2] and "uart_send" in script.prompts[2].split("CHANGED FUNCTIONS:", 1)[1]
+    assert "CL 101 by " in script.prompts[2] and "FINDINGS" not in script.prompts[2]            # everybody reads the answer
 
 
 
 def test_a_story_a_flow_and_a_file_bring_their_context(world):
     script = Script({"action": "answer", "text": "uart_send can now return -2.", "cites": ["N9"]})
     svc, app, rid = world(script)
-    bob = login(app, "bob")
-    story = bob.get(f"/api/reviews/{rid}/stories/S1").json()["story"]
+    owner = login(app, "owner")
+    story = owner.get(f"/api/reviews/{rid}/stories/S1").json()["story"]
     flow = svc.store.get_blob(rid, "board")["flows"][0]
-    _ask(bob, rid, "@tortoise story?", "story", {"id": "S1"})
-    _ask(bob, rid, "@tortoise flow?", "flow", {"id": flow["id"]})
-    _ask(bob, rid, "@tortoise file?", "file", {"path": UART})
+    _ask(owner, rid, "@tortoise story?", "story", {"id": "S1"})
+    _ask(owner, rid, "@tortoise flow?", "flow", {"id": flow["id"]})
+    _ask(owner, rid, "@tortoise file?", "file", {"path": UART})
     assert f"STORY S1: {story['title']}" in script.prompts[0] and "FLOW " in script.prompts[0]
     assert f"FLOW {flow['id']}: {flow['title']}" in script.prompts[1] and flow["check"] in script.prompts[1]
     assert f"FILE {UART}" in script.prompts[2] and "int uart_send" in script.prompts[2]
-    replies = [c for c in bob.get(f"/api/reviews/{rid}/comments").json() if c["author"] == "tortoise"]
+    replies = [c for c in owner.get(f"/api/reviews/{rid}/comments").json() if c["author"] == "tortoise"]
     assert [r["anchor_kind"] for r in replies] == ["story", "flow", "file"]
 
 def test_a_question_on_a_check_brings_the_check_its_place_and_source_line(world):
     script = Script({"action": "answer", "text": "flush ignores it.", "cites": []})
     svc, app, rid = world(script)
-    bob = login(app, "bob")
-    k = next(k for k in bob.get(f"/api/reviews/{rid}/reading").json()["checks"] if k["kind"] == "result")
-    _ask(bob, rid, "@tortoise is this fine?", "check", {"key": k["key"]})
+    owner = login(app, "owner")
+    k = next(k for k in owner.get(f"/api/reviews/{rid}/reading").json()["checks"] if k["kind"] == "result")
+    _ask(owner, rid, "@tortoise is this fine?", "check", {"key": k["key"]})
     assert f"CHECK (Result handled the old way): {k['text']}" in script.prompts[0]
     assert f"AT {k['path']}:{k['line']} in {k['function']}" in script.prompts[0]
     assert f"SOURCE LINE: {k['source_line']}" in script.prompts[0]
@@ -318,20 +320,20 @@ def test_a_thread_longer_than_the_prompt_still_keeps_the_newest_read():
 def test_a_question_starts_from_its_anchor_s_story_and_the_change_overview(world):
     script = Script({"action": "answer", "text": "uart_send can now return -2.", "cites": ["N9"]})
     svc, app, rid = world(script)
-    bob = login(app, "bob")
-    story = bob.get(f"/api/reviews/{rid}/stories/S1").json()["story"]
-    _ask(bob, rid, "@tortoise story?", "story", {"id": "S1"})
+    owner = login(app, "owner")
+    story = owner.get(f"/api/reviews/{rid}/stories/S1").json()["story"]
+    _ask(owner, rid, "@tortoise story?", "story", {"id": "S1"})
     context = script.prompts[0].split("CONTEXT:\n", 1)[1]
     assert context.startswith("BRIEF (") and f"STORY: {story['title']}" in context
     assert "CHANGE OVERVIEW:\nCHANGE: 2 CLs" in context
 
 
-def test_a_review_question_never_lists_a_shared_sinks_finding(world):
+def test_a_question_on_a_point_never_lists_a_shared_sinks_finding(world):
     import re
     script = Script({"action": "answer", "text": "ok", "cites": []})
     svc, app, rid = world(script, sinks=["Stats::*"])
     sunk = [f.id for f in svc.store.list_findings(rid) if f.sink]
-    _ask(login(app, "bob"), rid, "@tortoise review?", "review", {})
+    _ask(login(app, "owner"), rid, "@tortoise point?", "point", {"key": "point-1"})
     finds = script.prompts[0].split("FINDINGS:", 1)[1]
     assert sunk and re.search(r"^F\d+ \[", finds, re.M)
     assert not any(re.search(rf"^{i} \[", finds, re.M) for i in sunk)

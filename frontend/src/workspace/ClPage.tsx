@@ -21,8 +21,8 @@ export default function ClPage({ cl }: { cl: number }) {
   const paths = new Set(files.map((f) => f.path));
   const stories = d.stories?.stories.filter((s) => s.cls.includes(cl)) ?? [];
   const findings = d.findings.filter((f) => f.files?.some((p) => paths.has(p)));
-  const { rewrites, rewrittenBy } = clRewrites(d.reading?.rewrites, cl);      // phase 2 §5.4
-  const gaps = (d.reading?.gaps ?? []).filter((g) => g.after_cl === cl || g.before_cl === cl);
+  const { rewrites, rewrittenBy } = clRewrites(d.stacked?.rewrites, cl);      // phase 2 §5.4
+  const gaps = (d.stacked?.gaps ?? []).filter((g) => g.after_cl === cl || g.before_cl === cl);
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const at = (r: Rewrite) => {
     const name = r.function ?? base(r.file), label = `Open ${name}${r.line ? ` at line ${r.line}` : ""}, in all CLs`;

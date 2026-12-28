@@ -294,7 +294,7 @@ def test_a_rerun_by_someone_who_no_longer_owns_the_workspace_is_refused(fx, fx_b
         return real(w)
     monkeypatch.setattr(reg, "guard", given_away_first)
     r = owner.post(f"/api/reviews/{rid}/rerun")
-    assert r.status_code == 403 and r.json()["detail"] == "owner only", r.text
+    assert r.status_code == 403 and r.json()["detail"] == "Only the review's creator sees this.", r.text
     assert reg.get(wid).runner.reviews == []
 
 

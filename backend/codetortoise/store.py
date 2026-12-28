@@ -18,7 +18,7 @@ from codetortoise.vcs.model import ClMeta
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, created_by TEXT,
-  created_at TEXT, status TEXT, risk TEXT, workspace_id INTEGER);
+  created_at TEXT, status TEXT, risk TEXT, workspace_id INTEGER, shared_at TEXT, findings_open INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS workspaces(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
   vcs TEXT NOT NULL, p4port TEXT, client TEXT, p4user TEXT NOT NULL, root TEXT NOT NULL UNIQUE,
   compile_commands TEXT NOT NULL, build_root TEXT, swarm_url TEXT, settings TEXT NOT NULL DEFAULT '',
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS findings(review_id INTEGER, id TEXT, severity TEXT, k
   json TEXT, state TEXT, PRIMARY KEY(review_id, id));
 CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER, parent_id INTEGER,
   author TEXT, body TEXT, anchor_kind TEXT, anchor_json TEXT, resolved INTEGER DEFAULT 0,
-  created_at TEXT, edited_at TEXT);
+  created_at TEXT, edited_at TEXT, was_open INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user TEXT, created_at TEXT, expires_at TEXT);
 CREATE TABLE IF NOT EXISTS session_logins(token_hash TEXT, server TEXT, user TEXT, signed_in_at TEXT,
   PRIMARY KEY(token_hash, server));
@@ -64,7 +64,10 @@ CREATE TABLE IF NOT EXISTS read_ticks(review_id INTEGER, user TEXT, kind TEXT, k
     PRIMARY KEY(review_id, user, kind, key));
 """
 
-ANCHOR_KINDS = {"line", "function", "finding", "chapter", "review", "story", "flow", "file", "check", "batch", "scene"}
+ANCHOR_KINDS = {"line", "function", "finding", "chapter", "review", "story", "flow", "file", "check", "batch", "scene", "point"}
+# What everybody in a review may talk about. The others are what the AI and the rules say of it, which is its creator's alone (spec
+# 2026-12-27-issue-then-solution §4): a kind that is new stays with them until somebody puts it here.
+PUBLIC_KINDS = frozenset({"line", "function", "review", "file", "batch", "scene"})
 # a workspace's own columns (spec 2026-10-31 §5): compile_commands is JSON ("auto", a path or a list), settings YAML
 WORKSPACE_FIELDS = ("name", "vcs", "p4port", "client", "p4user", "root", "compile_commands", "build_root", "swarm_url",
                     "settings")
@@ -149,6 +152,18 @@ class Store:
             reviews = {r[1] for r in self._db.execute("PRAGMA table_info(reviews)")}
             if "workspace_id" not in reviews:        # databases made before workspaces (spec 2026-10-31 §12)
                 self._db.execute("ALTER TABLE reviews ADD COLUMN workspace_id INTEGER")
+            if "shared_at" not in reviews:
+                # Databases made before findings were their creator's alone: these reviews are shared, and until its next run each
+                # shows everybody what it did (`findings_open`), also what is said in it (`was_open`)
+                with self._db:
+                    self._db.execute("BEGIN IMMEDIATE")
+                    if "shared_at" not in {r[1] for r in self._db.execute("PRAGMA table_info(reviews)")}:    # nobody did it yet
+                        self._db.execute("ALTER TABLE reviews ADD COLUMN shared_at TEXT")
+                        self._db.execute("ALTER TABLE reviews ADD COLUMN findings_open INTEGER NOT NULL DEFAULT 0")
+                        self._db.execute("UPDATE reviews SET shared_at=COALESCE(created_at, ''), findings_open=1")
+                        if "was_open" not in {r[1] for r in self._db.execute("PRAGMA table_info(comments)")}:   # made just now
+                            self._db.execute("ALTER TABLE comments ADD COLUMN was_open INTEGER NOT NULL DEFAULT 0")
+                        self._db.execute("UPDATE comments SET was_open=1")
             if self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='swarm_summaries'").fetchone() is None:
                 # The Swarm reviews that got a review's summary. A table of its own: the version before this one fills
                 # `swarm_posts` by position, after its comment went out, so with a sixth column there each retry posts another
@@ -178,15 +193,24 @@ class Store:
             return [dict(r) for r in self._db.execute(sql, params).fetchall()]
 
     # ---- reviews ---------------------------------------------------------
-    def create_review(self, title: str, created_by: str, cls: list[int], workspace_id: int | None = None) -> int:
-        cur = self._exec("INSERT INTO reviews(title, created_by, created_at, status, risk, workspace_id) "
-                         "VALUES(?,?,?,?,?,?)", (title, created_by, _now(), "queued", None, workspace_id))
+    def create_review(self, title: str, created_by: str, cls: list[int], workspace_id: int | None = None,
+                      draft: bool = False) -> int:
+        """`draft`: nobody but its creator sees it until it is shared (`share`)."""
+        now = _now()
+        cur = self._exec("INSERT INTO reviews(title, created_by, created_at, status, risk, workspace_id, shared_at) "
+                         "VALUES(?,?,?,?,?,?,?)", (title, created_by, now, "queued", None, workspace_id, None if draft else now))
         rid = int(cur.lastrowid)
         for cl in sorted(set(cls)):
             self._exec("INSERT INTO review_cls(review_id, cl, status) VALUES(?,?,?)", (rid, cl, "unknown"))
         return rid
 
+    def share(self, rid: int) -> str:
+        """Open a draft to everybody, and say since when it is; nothing closes it again."""
+        self._exec("UPDATE reviews SET shared_at=? WHERE id=? AND shared_at IS NULL", (_now(), rid))
+        return self.get_review(rid)["shared_at"]
+
     def _with_cls(self, r: dict) -> dict:
+        r["findings_open"] = bool(r["findings_open"])
         r["cls"] = [row["cl"] for row in self._all("SELECT cl FROM review_cls WHERE review_id=? ORDER BY cl",
                                                     (r["id"],))]
         return r
@@ -273,12 +297,13 @@ class Store:
     def start_run(self, rid: int, names: list[str], drop: list[str], puts: dict[str, Any]) -> None:
         """A run's start, in one transaction: its stages wait, the blobs named in `drop` go, and `puts` are stored. So whoever
         looks at the stages to see which run a blob is of never finds one run's stages with the other's blobs. A point that was
-        to be fixed before it is open `again` if this run still finds it."""
+        to be fixed before it is open `again` if this run still finds it. From here on what is found is the creator's alone."""
         rows = [(rid, k, _dump(v)) for k, v in puts.items()]
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             self._db.executemany("DELETE FROM blobs WHERE review_id=? AND key=?", [(rid, k) for k in drop])
             self._db.executemany("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", rows)
+            self._db.execute("UPDATE reviews SET findings_open=0 WHERE id=?", (rid,))
             self._db.execute("UPDATE point_marks SET again=1 WHERE review_id=? AND state='fixing'", (rid,))
             self._db.execute("DELETE FROM stages WHERE review_id=?", (rid,))
             self._db.executemany("INSERT INTO stages(review_id, name, status, message) VALUES(?,?,'pending','')",
@@ -420,14 +445,14 @@ class Store:
                     parent_id: int | None = None) -> dict:
         if anchor_kind not in ANCHOR_KINDS:
             raise ValueError(f"bad anchor kind {anchor_kind}")
-        cur = self._exec("INSERT INTO comments(review_id, parent_id, author, body, anchor_kind, anchor_json, "
-                         "created_at) VALUES(?,?,?,?,?,?,?)",
-                         (rid, parent_id, author, body, anchor_kind, json.dumps(anchor), _now()))
+        cur = self._exec("INSERT INTO comments(review_id, parent_id, author, body, anchor_kind, anchor_json, created_at, was_open) "
+                         "VALUES(?,?,?,?,?,?,?,COALESCE((SELECT findings_open FROM reviews WHERE id=?), 0))",
+                         (rid, parent_id, author, body, anchor_kind, json.dumps(anchor), _now(), rid))
         return self.get_comment(int(cur.lastrowid))
 
     def _comment(self, r: dict) -> dict:
         r["anchor"] = json.loads(r.pop("anchor_json"))
-        r["resolved"] = bool(r["resolved"])
+        r["resolved"], r["was_open"] = bool(r["resolved"]), bool(r["was_open"])      # said while everybody saw the findings
         r["ai_meta"] = json.loads(r["ai_meta"]) if r.get("ai_meta") else None
         return r
 
@@ -526,8 +551,9 @@ class Store:
             was = self.point_marks(rid).get(key)
             if anchor is not None and (was is None or (was["state"], was["text"]) != (state, text)):
                 cid = int(self._db.execute(
-                    "INSERT INTO comments(review_id, author, body, anchor_kind, anchor_json, created_at) VALUES(?,?,?,'line',?,?)",
-                    (rid, user, text, json.dumps(anchor), _now())).lastrowid)
+                    "INSERT INTO comments(review_id, author, body, anchor_kind, anchor_json, created_at, was_open) "
+                    "VALUES(?,?,?,'line',?,?,(SELECT findings_open FROM reviews WHERE id=?))",
+                    (rid, user, text, json.dumps(anchor), _now(), rid)).lastrowid)
             if state != "fine":
                 self._take_back(rid, key)
             self._db.execute("INSERT OR REPLACE INTO point_marks(review_id, key, state, user, at, text, checks) "

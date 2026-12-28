@@ -4,6 +4,9 @@ Each round the model replies with JSON: read something (a function, its callers,
 where a name is used) or answer. Reads go through the review's change set, the workspace source (the same validated
 single-file reads as /source) and the symbol index; nothing else. Every round is one ledger call, at most
 `per_mention`; the last round must answer. The answer must cite what it relies on and keep the house style.
+
+Everybody in the review reads an answer to a question on the code, a batch or the whole review, so whoever asks it, the model
+isn't told of findings, checks or what the AI made of them. In a thread that the creator alone sees it is (`PUBLIC_KINDS`).
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ from codetortoise.llm.style import MODES, check_style
 from codetortoise.provenance import merge
 from codetortoise.reading import KIND_LABEL, Check, Reading
 from codetortoise.services import Services
+from codetortoise.store import PUBLIC_KINDS
 from codetortoise.tidy import tidy
 from codetortoise.vcs.model import ChangeSet
 
@@ -269,11 +273,17 @@ def _anchor_context(svc: Services, rid: int, comment: dict, ctx: AiContext, boar
         nodes = [n.id for n in board.nodes if n.layer == a.get("level") and n.id in im.nodes]
         reader.ids.update(nodes)
         return "LAYER FUNCTIONS:\n" + _facts_for_nodes(im, nodes)
-    flows = "\n".join(f"{f.id}: {f.title} — {f.what}" for f in board.flows)
     about = ""
-    if kind in ("batch", "scene"):                           # something the guided read says
+    if kind in ("batch", "scene", "point"):                  # something the guided read says
         said = {"BATCH OF THE CHANGE": a.get("title"), "THE COMMENT IS ABOUT": a.get("text")}
         about = "".join(f"{name}: {text}\n" for name, text in said.items() if text)
+    if kind in PUBLIC_KINDS:
+        cls = "\n".join(f"CL {c.cl} by {c.user}: {c.description}" for c in board.about.cls)
+        ways = dict.fromkeys(" → ".join(im.nodes[n].label for n in f.path if n in im.nodes) for f in board.flows)
+        changed = [n for n in im.changed if n in im.nodes]
+        reader.ids.update(changed)
+        return "\n".join([f"{about}CHANGELISTS:\n{cls}", "CALL PATHS:", *ways, "CHANGED FUNCTIONS:", _facts_for_nodes(im, changed)])
+    flows = "\n".join(f"{f.id}: {f.title} — {f.what}" for f in board.flows)
     told = [f for f in ctx.findings if not f.sink]           # a shared sink's finding is not the change's risk
     finds = "\n".join(f"{f.id} [{f.severity}] {tidy(f.title)}" for f in told)
     reader.ids.update(f.id for f in told)
@@ -287,10 +297,12 @@ def _check(svc: Services, rid: int, key: str) -> Check | None:
     return next((k for k in r.checks + r.cleared if k.key == key), None) if r else None
 
 
-def _anchor_brief(svc: Services, rid: int, comment: dict, ctx: AiContext, board: Board) -> str:
+def _anchor_brief(svc: Services, rid: int, comment: dict, ctx: AiContext) -> str:
     """The brief's part for a question (spec 2026-10-05-two-tier-stories §8): the story of its anchor, if any, and the
-    change overview."""
+    change overview; the overview alone, which is made by code from the changelists, where everybody reads the answer."""
     kind, a = comment["anchor_kind"], comment["anchor"]
+    if kind in PUBLIC_KINDS:
+        return brief_context(svc.store, rid, overview=True)
     kw: dict = {}
     if kind == "story":
         kw["story"] = str(a.get("id"))
@@ -304,12 +316,6 @@ def _anchor_brief(svc: Services, rid: int, comment: dict, ctx: AiContext, board:
         kw["flow"] = str(a.get("id"))
     elif kind == "finding":
         kw["finding"] = next((f for f in ctx.findings if f.kind == a.get("kind") and f.title == a.get("title")), None)
-    elif kind == "function":
-        kw["nodes"] = [i for i, n in ctx.impact.nodes.items() if n.key == a.get("key")]
-    elif kind in ("file", "line"):
-        path, line = a.get("path") or a.get("depot"), a.get("line")
-        kw["nodes"] = [n.id for n in board.nodes if n.path == path and n.change and (
-            line is None or kind == "file" or (n.range and n.range[0] <= int(line) <= n.range[1]))]
     return brief_context(svc.store, rid, overview=True, **kw)
 
 
@@ -338,7 +344,9 @@ def _fit(convo: list[str], max_tokens: int) -> str:
 
 
 def _thread(svc: Services, rid: int, root_id: int, upto: int) -> str:
-    rows = [c for c in svc.store.list_comments(rid) if (c["id"] == root_id or c["parent_id"] == root_id) and c["id"] <= upto]
+    """What was said before. An answer that the AI gave while findings were everybody's may rest on them, and goes no further."""
+    rows = [c for c in svc.store.list_comments(rid) if (c["id"] == root_id or c["parent_id"] == root_id) and c["id"] <= upto
+            and not (c["was_open"] and c["ai_meta"] is not None and c["anchor_kind"] in PUBLIC_KINDS)]
     return "\n".join(f"{c['author']}: {c['body']}" for c in rows if not (c["ai_meta"] or {}).get("pending"))
 
 
@@ -357,9 +365,9 @@ def answer(svc: Services, rid: int, user: str, question: dict, reply_id: int) ->
         ctx, board, findings, cs = context_for(svc, rid)
         reader = _Reader(svc, rid, ctx, cs)
         root = question["parent_id"] or question["id"]
-        known = set(ctx.impact.nodes) | {f.id for f in findings}
+        known = set(ctx.impact.nodes) | ({f.id for f in findings} if question["anchor_kind"] not in PUBLIC_KINDS else set())
         convo = [f"QUESTION: {question['body']}", "THREAD SO FAR:\n" + _thread(svc, rid, root, question["id"]),
-                 "CONTEXT:\n" + "\n\n".join(t for t in (_anchor_brief(svc, rid, question, ctx, board),
+                 "CONTEXT:\n" + "\n\n".join(t for t in (_anchor_brief(svc, rid, question, ctx),
                                                          _anchor_context(svc, rid, question, ctx, board, reader)) if t)]
 
         def rounds(llm) -> str:            # the whole answer, every round of it, is one AI call

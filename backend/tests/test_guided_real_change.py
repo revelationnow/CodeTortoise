@@ -78,8 +78,9 @@ def test_a_side_effect_without_a_check_is_marked_by_its_own_key_which_no_reviewe
     """R34. Explore doesn't list these places, and the slides give the key to the review's creator alone."""
     [own] = _bare(server)
     assert own.startswith("guided-place-") and own not in server.bob.get("/api/reviews/1/slides").text
-    assert server.bob.post(MARKS, json={"keys": [own]}).status_code == 200
-    assert server.owner.get(MARKS).json()[own]["user"] == "bob"
+    assert server.bob.post(MARKS, json={"keys": [own]}).status_code == 403
+    assert server.owner.post(MARKS, json={"keys": [own]}).status_code == 200
+    assert server.owner.get(MARKS).json()[own]["user"] == "owner"
     assert own not in server.owner.get("/api/reviews/1/reading").json()["marks"]
     assert server.owner.post("/api/reviews/1/checks/unmarks", json={"keys": [own]}).status_code == 200
     assert server.owner.get(MARKS).json() == {}

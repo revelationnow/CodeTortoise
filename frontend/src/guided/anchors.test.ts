@@ -66,6 +66,7 @@ describe("where a comment stands on the page", () => {
     expect(aboutHere(comment("scene", { key: "k", act: "now", step: 1, text: "It is refused." }, { gone: false }))).toBe("on a step of the drawing: “It is refused.”");
     expect(aboutHere(comment("review", {}))).toBe("on the whole review");
     for (const kind of ["story", "flow", "chapter", "finding", "function", "check"] as const) expect(aboutHere(comment(kind, {})), kind).toBe("made in Explore");
+    expect(aboutHere(comment("hidden", {}))).toBe("On something only the creator sees");
   });
   it("on a batch keeps the batch's title and the words", () => {
     const one = { key: "k1", title: "Batch 1" };

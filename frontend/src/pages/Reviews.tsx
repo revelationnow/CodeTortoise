@@ -70,7 +70,7 @@ export default function Reviews() {
           </label>
         </div>
         <div className="rv-chips">
-          {CHIPS.map(([c, label]) => (
+          {CHIPS.filter(([c]) => c !== "high" || owner || counts.high > 0 || chip === c).map(([c, label]) => (      // a reviewer isn't told the risk
             <button key={c} className={chip === c ? "on" : ""} aria-pressed={chip === c} onClick={() => setChip(c)}>
               {label} <span>{counts[c]}</span>
             </button>
@@ -98,6 +98,7 @@ export default function Reviews() {
               <span className="sp" />
               {r.headline ? <HeadlinePill h={r.headline} className="rv-headline" />
                 : r.risk && <span className={`rv-risk ${r.risk}`}>{r.risk.toUpperCase()}</span>}
+              {r.shared_at === null && <span className="rv-draft">Not shared yet</span>}
               <span className={`rv-status ${r.status}`}>{LIVE.has(r.status) ? `${r.status}…` : r.status}</span>
               <span className="when">{ago(r.created_at)} · {r.created_by}</span>
             </Link>

@@ -1,6 +1,6 @@
 """The design overview's AI menu (spec 2026-11-02 §10, §11): rewrite one part, with an instruction, and pin it."""
 import pytest
-from helpers import make_app, make_services
+from helpers import make_app, make_services, shown_to_all
 from test_pipeline import _one_story_per_cl, _strong
 from test_web import InlineRunner, login
 
@@ -33,13 +33,19 @@ def _design(c, rid):
     return c.get(f"/api/reviews/{rid}/reading").json()["design"]
 
 
+def _shown_to_all(svc, app):
+    """Another reader of a review last run before the findings were its creator's: such a one shows everybody everything."""
+    shown_to_all(svc)
+    return login(app, "bob")
+
+
 def _job(c, rid):
     return c.get(f"/api/reviews/{rid}/ai").json()["jobs"][-1]
 
 
 def test_anyone_in_the_review_rewrites_a_part_for_everyone_and_it_costs_them_one_call(made):
-    _, app, owner, rid, _ = made
-    bob = login(app, "bob")
+    svc, app, owner, rid, _ = made
+    bob = _shown_to_all(svc, app)
     r = bob.post(f"/api/reviews/{rid}/design/verdict/rewrite", json={})
     assert r.status_code == 202 and (r.json()["kind"], r.json()["target"]) == ("design", "verdict")
     assert (_design(owner, rid)["verdict"], _design(owner, rid)["sources"]["verdict"]) == (AGAIN, "llm")
@@ -60,8 +66,8 @@ def test_a_rewrite_with_an_instruction_puts_the_reader_s_words_in_the_prompt(mad
 
 
 def test_only_the_owner_pins_and_a_pinned_part_is_not_rewritten_until_it_is_unpinned(made):
-    _, app, owner, rid, _ = made
-    bob = login(app, "bob")
+    svc, app, owner, rid, _ = made
+    bob = _shown_to_all(svc, app)
     assert bob.post(f"/api/reviews/{rid}/design/verdict/pin", json={"pinned": True}).status_code == 403
     assert owner.post(f"/api/reviews/{rid}/design/verdict/pin", json={"pinned": True}).json() == {"pinned": True}
     assert _design(bob, rid)["sources"]["verdict"] == "pinned"
@@ -147,7 +153,7 @@ def test_a_rewrite_says_who_asked_and_how_for_everyone_through_a_re_run_and_a_pi
     pin keep that with the words, and the model's fresh words on a new prompt carry none."""
     from codetortoise.pipeline import run_review
     svc, app, owner, rid, _ = made
-    bob = login(app, "bob")
+    bob = _shown_to_all(svc, app)
     assert _design(owner, rid)["rewrites"] == {}
     bob.post(f"/api/reviews/{rid}/design/verdict/rewrite", json={"instruction": "  Make it shorter "})
     steered = {"verdict": {"by": "bob", "instruction": "Make it shorter"}}

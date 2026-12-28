@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Mark, type Names, type Overview,
   type Reading, type ReviewDetail, type StoryDetail, type StorySet } from "../api";
 import { homeOf } from "../guided/state";
+import { seesAll } from "../viewer";
 import { useAiState } from "../lib/ai";
 import { pollLoop } from "../lib/poll";
 import type { ReadTicks } from "../reading/plan";
@@ -36,22 +37,25 @@ export function useReview(id: number) {
   const [error, setError] = useState<string | null>(null);
   const guided = useRef(false);                           // whether the review has, or had here, a guided read (see `apart`)
   const [signIn, setSignIn] = useState<string | null>(null);   // the server to sign in to before this review opens (spec 2026-10-31 §9)
+  const [draftOf, setDraftOf] = useState<string | null>(null);  // whose draft this is, which they haven't shared
   const [stream, setStream] = useState(0);                // the progress stream opened again: it dropped while the run went on
   const [gone, setGone] = useState(false);                // the server refused a look at the review for good (see below)
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401 && e.server) setSignIn(e.server);   // a review on a server the session isn't signed in to
+    else if (e instanceof ApiError && e.status === 403 && (e.body as { creator?: string } | null)?.creator) setDraftOf((e.body as { creator: string }).creator);
     else setError(errorText(e, "The review could not be loaded."));
   }, []);
-  const loadDetail = useCallback(() => api.review(id).then((d) => { setSignIn(null); setGone(false); setDetail(d); return d; })
+  const loadDetail = useCallback(() => api.review(id).then((d) => { setSignIn(null); setDraftOf(null); setGone(false); setDetail(d); return d; })
     .catch(fail), [id, fail]);
   const loadComments = useCallback(() => api.comments(id).then((c) => { setComments(c); setCommentsLoaded(true); }), [id]);
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);
   const loadNames = useCallback(() => api.names(id).then(setNames).catch(() => { /* names fall back to "a function" */ }), [id]);
-  /** The reading, and its marks. The explanation has checks of its own, which the reading knows nothing of: where there is one, all marks. */
-  const loadReading = useCallback(() => Promise.all([api.reading(id), guided.current ? api.marks(id) : null])
-    .then(([r, all]) => { setReading(r); setMarks(all ?? r.marks); }, (e) => setReading(missing(null)(e))), [id]);
+  const all = seesAll(detail);
+  /** The reading, and its marks. A reviewer gets none, and of the reading what it says of the changelists. The explanation has checks of its own, which the reading knows nothing of: where there is one, all marks. */
+  const loadReading = useCallback(() => Promise.all([api.reading(id), all && guided.current ? api.marks(id) : null])
+    .then(([r, every]) => { setReading(r); setMarks(every ?? r.marks); }, (e) => setReading(missing(null)(e))), [id, all]);
   const loadMarks = useCallback(() => api.marks(id).then(setMarks, (e) => setMarks(missing({})(e))), [id]);
   /** The reader's ticks; a failure reaches the caller, and the last ticks stay on screen. */
   const loadTicks = useCallback(() => api.ticks(id).then(setTicks), [id]);
@@ -72,12 +76,12 @@ export function useReview(id: number) {
     loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
   ]).catch(fail), [id, loadComments, loadTicks, fail]);
   const loadResults = useCallback(() => (setReload((k) => k + 1), apart || setFiles(undefined), Promise.all([
-    loadReading(), loadStories(), apart || api.files(id).then(setFiles),
+    loadReading(), all && loadStories(), apart || api.files(id).then(setFiles),
     loadTicks().catch(() => { /* no reading plan until the ticks load */ }),
     api.overview(id).then((ov) => { setOverview(ov); setBoard(null); },
                           (e) => { setOverview(missing(null)(e)); return loadBoard(); }),
-    loadFindings(), loadComments(), loadNames(),
-  ]).catch(fail)), [id, apart, loadBoard, loadStories, loadFindings, loadComments, loadNames, loadReading, loadTicks, fail]);
+    all && loadFindings(), loadComments(), loadNames(),
+  ]).catch(fail)), [id, all, apart, loadBoard, loadStories, loadFindings, loadComments, loadNames, loadReading, loadTicks, fail]);
 
   useEffect(() => { loadDetail(); }, [loadDetail]);
   const status = detail?.review.status;
@@ -182,12 +186,13 @@ export function useReview(id: number) {
   const ai = useAiState(id, ready, people, comments.some((c) => c.ai_meta?.pending), onAiDone, loadComments);
   const about = (board ?? overview)?.about ?? null;
 
-  // the findings so far ([] until they come), and whether they came: a finding's page waits for them
-  return useMemo(() => ({ id, detail, board, overview, stories, findings: findings ?? NONE, findingsLoaded: findings !== undefined,
-                         files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, error, signIn,
+  // the findings so far ([] until they come), and whether they came: a finding's page waits for them. A reviewer's page has no reading,
+  // stories or findings, also when it had them until a run made them the creator's
+  return useMemo(() => ({ id, detail, seesAll: all, board, overview, stories: all ? stories : null, findings: (all && findings) || NONE, findingsLoaded: !all || findings !== undefined,
+                         files, comments, commentsLoaded, names, reading: all ? reading : null, stacked: reading ?? null, marks, ticks, about, reload, error, signIn, draftOf,
                          ready, designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks,
                          loadTicks, tick }),
-                 [id, detail, board, overview, stories, findings, files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, error, signIn, ready,
+                 [id, detail, all, board, overview, stories, findings, files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, error, signIn, draftOf, ready,
                   designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks, loadTicks,
                   tick]);
 }

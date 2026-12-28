@@ -40,6 +40,10 @@ export interface ReviewRow {
   headline?: Headline | null;
   /** Its workspace (spec 2026-10-31 §8); not on the answer to a review just created. */
   workspace?: WorkspaceRef;
+  /** When its creator let the reviewers in; null: it is a draft, which nobody else can open (spec 2026-12-27-issue-then-solution §4). */
+  shared_at: string | null;
+  /** Last run before its findings were its creator's alone: it shows everybody what it did. */
+  findings_open: boolean;
 }
 export interface Stage { name: string; status: StageStatus; message: string; started_at: string | null; finished_at: string | null }
 export interface SwarmInfo { id: number; state: string; state_label?: string; url: string; votes: Record<string, number>; author?: string }
@@ -96,7 +100,9 @@ export interface FileChange {
   /** Where its functions are, where they were asked for. */
   functions?: FnAt[];
 }
-export type AnchorKind = "line" | "function" | "finding" | "chapter" | "review" | "story" | "flow" | "file" | "check" | "batch" | "scene";
+export type AnchorKind = "line" | "function" | "finding" | "chapter" | "review" | "story" | "flow" | "file" | "check" | "batch" | "scene"
+  /** `hidden`: on something that only the creator sees, which the server doesn't tell a reviewer. */
+  | "point" | "hidden";
 export interface Comment {
   id: number; review_id: number; parent_id: number | null; author: string; body: string;
   anchor_kind: AnchorKind; anchor: Record<string, unknown>; resolved: boolean; created_at: string; edited_at: string | null;
@@ -265,6 +271,7 @@ export const api = {
   /** The same, with every function of it. */
   fileFunctions: (id: number, path: string) => call<FileChange>("GET", `/api/reviews/${id}/file?${new URLSearchParams({ path, functions: "true" })}`),
   comments: (id: number) => call<Comment[]>("GET", `/api/reviews/${id}/comments`),
+  share: (id: number) => call<{ shared_at: string }>("POST", `/api/reviews/${id}/share`),
   addComment: (id: number, body: string, anchor_kind: AnchorKind, anchor: Record<string, unknown>, parent_id?: number) =>
     call<Comment>("POST", `/api/reviews/${id}/comments`, { body, anchor_kind, anchor, parent_id }),
   patchComment: (cid: number, patch: { body?: string; resolved?: boolean }) => call<Comment>("PATCH", `/api/comments/${cid}`, patch),

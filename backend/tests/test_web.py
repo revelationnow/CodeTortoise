@@ -2,7 +2,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import make_app, make_services
+from helpers import make_app, make_services, shown_to_all
 
 from codetortoise import boardstore
 from codetortoise.pipeline import JobRunner, run_mode, run_review
@@ -91,6 +91,7 @@ def test_owner_creates_review_others_view_and_comment(env):
     r = owner.post("/api/reviews", json={"cls": [102, 101]})
     assert r.status_code == 200 and r.json()["title"] == "CLs 101, 102"
     rid = r.json()["id"]
+    shown_to_all(svc)
     detail = bob.get(f"/api/reviews/{rid}").json()
     assert detail["review"]["status"] == "degraded" and len(detail["stages"]) == 17
     assert detail["review"]["risk"] == "high"
@@ -587,6 +588,7 @@ def test_any_viewer_marks_a_check_and_a_rerun_keeps_drops_or_reopens_it(env):
     svc, app, _ = env
     owner, rid = _review(app)
     bob = login(app, "bob")
+    shown_to_all(svc)
     checks = owner.get(f"/api/reviews/{rid}/reading").json()["checks"]
     caller = next(k for k in checks if k["kind"] == "caller")
     reader = next(k for k in checks if k["kind"] == "reader")
@@ -607,6 +609,7 @@ def test_any_viewer_marks_a_check_and_a_rerun_keeps_drops_or_reopens_it(env):
     assert set(r["marks"]) == {caller["key"], reader["key"]}
     assert r["marks"][reader["key"]]["changed"] and not r["marks"][caller["key"]]["changed"]
     assert r["threads"][0]["open_checks"] == len(checks) - 1
+    shown_to_all(svc)
     assert bob.delete(f"/api/reviews/{rid}/checks/{quote(caller['key'], safe='')}/mark").json() == {"ok": True}
     assert set(owner.get(f"/api/reviews/{rid}/reading").json()["marks"]) == {reader["key"]}
     c = bob.post(f"/api/reviews/{rid}/comments", json={"body": "fine?", "anchor_kind": "check",
@@ -689,6 +692,7 @@ def test_read_ticks_are_each_readers_own_looks_fine_ticks_the_check_and_a_rerun_
     svc, app, _ = env
     owner, rid = _review(app)
     bob = login(app, "bob")
+    shown_to_all(svc)
     r = owner.get(f"/api/reviews/{rid}/reading").json()
     story, check = r["order"][0], r["checks"][0]["key"]
     assert TestClient(app).get(f"/api/reviews/{rid}/ticks").status_code == 401
@@ -739,7 +743,7 @@ def test_the_request_log_downloads_as_a_zip_and_the_calls_say_how_many_requests_
                                               "stop_reason": "stop", "truncated": False, "repair": False,
                                               "max_output_tokens": None, "prompt_tokens": 1, "completion_tokens": 1,
                                               "request": {"model": "big"}, "response": "{}"}])
-    c = login(app, "bob")
+    c = login(app, "owner")
     [row] = c.get(f"/api/reviews/{rid}/ai/calls").json()
     assert (row["model"], row["requests"]) == ("big", 1)
     r = c.get(f"/api/reviews/{rid}/ai/requests.zip")
@@ -836,6 +840,7 @@ def test_all_look_fine_marks_every_place_of_a_cause_in_one_request_or_none(env):
     svc, app, _ = env
     owner, rid = _review(app)
     bob = login(app, "bob")
+    shown_to_all(svc)
     r = owner.get(f"/api/reviews/{rid}/reading").json()
     keys = [k["key"] for k in r["checks"]][:2]
     assert TestClient(app).post(f"/api/reviews/{rid}/checks/marks", json={"keys": keys}).status_code == 401
@@ -851,6 +856,7 @@ def test_reopen_unmarks_every_place_in_one_request_or_none(env):
     svc, app, _ = env
     owner, rid = _review(app)
     bob = login(app, "bob")
+    shown_to_all(svc)
     keys = [k["key"] for k in owner.get(f"/api/reviews/{rid}/reading").json()["checks"]][:3]
 
     def marked() -> set[str]:
@@ -1090,7 +1096,8 @@ def test_a_viewed_file_is_ticked_for_its_reader_only_and_a_rerun_clears_it(chang
     for bad in (f"102|{UART}", "101|//fixture/nope.c", UART, "101"):              # not in that CL, or no file's key
         assert bob.put(_file_tick(rid, bad)).status_code == bob.delete(_file_tick(rid, bad)).status_code == 404, bad
     assert bob.put(_file_tick(rid, f"102|{UART}")).json()["detail"] == "That file is not in that changelist of this review."
-    assert bob.put(f"{ticks}/story/S1").status_code == bob.put(f"{ticks}/check/k").status_code == 404
+    assert owner.put(f"{ticks}/story/S1").status_code == owner.put(f"{ticks}/check/k").status_code == 404
+    assert bob.put(f"{ticks}/story/S1").status_code == bob.put(f"{ticks}/check/k").status_code == 403
     assert bob.delete(_file_tick(rid, key)).status_code == 200 and bob.get(ticks).json() == none
     bob.put(_file_tick(rid, key))
     owner.post(f"/api/reviews/{rid}/rerun")

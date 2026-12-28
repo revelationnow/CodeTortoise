@@ -65,6 +65,7 @@ export function shownLine(a: Anchor, files: Files, index: Index): string | null 
 /** What a comment was about, for one shown away from it. */
 export function aboutHere(c: Comment): string {
   if (c.anchor_kind === "review") return "on the whole review";
+  if (c.anchor_kind === "hidden") return aboutOf(c);
   return pathOf(c) !== undefined || ["line", "file", "batch", "scene"].includes(c.anchor_kind) ? aboutOf(c) : "made in Explore";
 }
 

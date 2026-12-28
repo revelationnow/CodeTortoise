@@ -67,10 +67,11 @@ def cmd_index(args) -> int:
 
 
 def cmd_review(args) -> int:
-    from codetortoise.pipeline import RunsAlready, run_review
+    from codetortoise.pipeline import RunsAlready, read_follows, run_review
     ws = _workspace(args)
     svc = ws.svc
-    rid = svc.store.create_review(args.title or f"CLs {args.cls}", ws.owner, args.cls, workspace_id=ws.id)
+    rid = svc.store.create_review(args.title or f"CLs {args.cls}", ws.owner, args.cls, workspace_id=ws.id,
+                                  draft=read_follows(svc.cfg, svc))
     try:
         run_review(rid, svc)
     except RunsAlready as e:

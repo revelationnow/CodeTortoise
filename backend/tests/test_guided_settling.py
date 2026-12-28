@@ -107,10 +107,10 @@ def test_a_mark_is_the_same_for_a_point_and_in_explore(server):
     assert keys and _marks(server.owner) == {}
     assert TestClient(server.app).get("/api/reviews/1/checks/marks").status_code == 401
     assert server.owner.post("/api/reviews/1/checks/marks", json={"keys": keys}).status_code == 200
-    got = _marks(server.bob)
+    got = _marks(server.owner)
     assert list(got) == keys and got[keys[0]]["user"] == "owner" and not got[keys[0]]["changed"]
-    assert got == server.bob.get("/api/reviews/1/reading").json()["marks"]
-    server.bob.post("/api/reviews/1/checks/unmarks", json={"keys": keys})
+    assert got == server.owner.get("/api/reviews/1/reading").json()["marks"]
+    server.owner.post("/api/reviews/1/checks/unmarks", json={"keys": keys})
     assert _marks(server.owner) == {}
 
 
@@ -170,9 +170,11 @@ def test_a_lines_anchor_is_bounded_as_a_whole(server):
 
 
 def test_a_line_comment_keeps_the_text_of_its_line_and_one_without_is_taken_as_ever(server):
-    for anchor in (LINE, {**LINE, "text": "    lg->level = 2;", "question": "Is 2 right?"},
-                   {"depot": LOGGER, "side": "new", "line": 7, "cl": None}):
-        assert _comment(server.bob, "line", anchor).json()["anchor"] == anchor
+    asked = {**LINE, "text": "    lg->level = 2;", "question": "Is 2 right?"}
+    for anchor in (LINE, asked, {"depot": LOGGER, "side": "new", "line": 7, "cl": None}):
+        assert _comment(server.owner, "line", anchor).json()["anchor"] == anchor
+    assert _comment(server.bob, "line", LINE).json()["anchor"] == LINE
+    assert all("question" not in c["anchor"] for c in server.bob.get("/api/reviews/1/comments").json())   # the creator's alone
 
 
 def test_markup_in_an_anchor_stays_text(server):

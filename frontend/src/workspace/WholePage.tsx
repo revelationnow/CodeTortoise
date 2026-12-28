@@ -9,6 +9,7 @@ import { aboutOf } from "../changes/changes";
 import Comments from "../components/Comments";
 import ListedThreads from "../components/ListedThreads";
 import AiText from "../components/AiText";
+import { homeOf } from "../guided/state";
 import { counted } from "../lib/tidy";
 import { useWs } from "./context";
 import { pickFlow } from "./flows";
@@ -43,7 +44,7 @@ export function MapSection() {
     {ov && (
       <section aria-labelledby="ws-map" id="map">
         <h2 id="ws-map">The map</h2>
-        <p className="muted">This change is split into {ov.totals.clusters} parts of connected code, riskiest first.
+        <p className="muted">This change is split into {ov.totals.clusters} parts of connected code, {d.seesAll ? "riskiest first" : "by layer"}.
           {ov.merged_over_limit > 0 && ` ${ov.merged_over_limit} small parts were merged to keep the list short.`}</p>
         {bandsOf(ov).map((b) => (
           <section key={b.level} className={`ov-band lv${b.level < 0 ? "x" : b.level % 4}`} aria-label={`Layer ${b.name}`}>
@@ -72,8 +73,8 @@ export function MapSection() {
   </>;
 }
 
-/** The comments made on the guided read's own words, each with what it was about. */
-const ofGuided = (comments: Comment[]) => comments.filter((c) => c.parent_id === null && (c.anchor_kind === "batch" || c.anchor_kind === "scene"))
+/** The comments made on the guided read's own words, and those on what only the creator sees, each with what it was about. */
+const ofGuided = (comments: Comment[]) => comments.filter((c) => c.parent_id === null && ["batch", "scene", "hidden"].includes(c.anchor_kind))
   .map((root) => ({ root, about: aboutOf(root) }));
 
 /** The review's and its layers' comment threads; the overview folds them under its Discussion row (spec
@@ -112,11 +113,12 @@ function OldWhole() {
   const drift = driftSummary(about?.drift ?? []);
   return (
     <div className="ws-page"><div className="ws-text ws-whole">
-      <section aria-labelledby="ws-intent">
+      {d.seesAll ? <section aria-labelledby="ws-intent">
         <h2 id="ws-intent">What this change is trying to do</h2>
         {about ? <AiText className="ws-lead" ai={about.intent_source === "llm"}><NameText text={about.intent} /></AiText>
           : <p className="muted">No summary for this review (reviews made before the board existed have none).</p>}
-      </section>
+      </section> : <p className="ws-lead">All the code of this change: its changelists, its files and what calls what.{" "}
+        {homeOf(d.detail) === "guided" && <>What it is for, and how it does it, is <Link to={ws.base}>in the review</Link>.</>}</p>}
       {about && about.why.length > 0 && (
         <section aria-labelledby="ws-why">
           <h2 id="ws-why">Why it is {risk ?? "flagged"} risk</h2>

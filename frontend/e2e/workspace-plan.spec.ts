@@ -97,7 +97,7 @@ test.describe("desktop", () => {
     await expect(page.getByRole("button", { name: "Mark as read" })).toBeVisible();
   });
 
-  test("stepping onto a place ticks it read for that reader alone; Looks fine marks it for everyone", async ({ page, browser }) => {
+  test("stepping onto a place ticks it read for that reader alone; Looks fine marks it in the review, and a reviewer is told of neither", async ({ page, browser }) => {
     const base = await startReview(page, FOUR);
     const id = base.split("/")[2];
     await page.getByRole("link", { name: "Next open check" }).click();
@@ -108,9 +108,9 @@ test.describe("desktop", () => {
     await expect.poll(async () => (await (await page.request.get(`/api/reviews/${id}/ticks`)).json()).checks).toContain(key);
     const other = await browser.newPage();
     await login(other, "bob");
-    expect((await (await other.request.get(`/api/reviews/${id}/ticks`)).json()).checks).not.toContain(key);
     await page.getByRole("button", { name: "Looks fine & next" }).click();
-    await expect.poll(async () => Object.keys((await (await other.request.get(`/api/reviews/${id}/reading`)).json()).marks)).toContain(key);
+    await expect.poll(async () => Object.keys((await (await page.request.get(`/api/reviews/${id}/reading`)).json()).marks)).toContain(key);
+    for (const what of ["ticks", "reading"]) expect(await (await other.request.get(`/api/reviews/${id}/${what}`)).text()).not.toContain(key);
     await other.close();
   });
 });

@@ -37,6 +37,7 @@ export async function review(page: Page, user = "demo"): Promise<string> {
     const { id } = await res.json();
     await expect.poll(async () => (await (await page.request.get(`/api/reviews/${id}`)).json()).guided, { timeout: 90_000 }).toMatchObject({ state: "ready", read: true });
     await page.request.get(`/api/reviews/${id}/callers`);                         // which are found last, while the slides can be read
+    expect((await page.request.post(`/api/reviews/${id}/share`)).ok()).toBe(true);
     return `/r/${id}`;
   })();
   const base = await made;

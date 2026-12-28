@@ -132,7 +132,7 @@ function RailBody({ show, onPick, hidden = false, folded }: RailProps & { folded
         {group("Needs a person to place these", of.unsorted)}
         {!ss.stories.length && <p className="muted small">No changed functions.</p>}
       </>)}
-      {d.ready && section("findings", `Findings (${d.findings.length})`, (
+      {d.ready && d.seesAll && section("findings", `Findings (${d.findings.length})`, (
         bySeverity(d.findings).map((g) => (
           <div key={g.severity} className="ws-group"><h3>{g.severity}</h3><ul>{g.findings.map((f) => (
             <li key={f.id}>{row({ kind: "finding", fid: f.id }, `Go to finding ${f.id}: ${short(tidy(f.title))}`, <span className="ws-row-top">

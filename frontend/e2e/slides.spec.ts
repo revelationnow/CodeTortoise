@@ -899,10 +899,9 @@ test("nothing the server sends to a reviewer's browser holds a finding, a check,
   const got = await Promise.all(bodies);
   for (const what of ["slides", "callers", "comments", "drift", "ticks"]) expect(got.filter(([p, t]) => p.endsWith(`/${what}`) && t), what).not.toEqual([]);
   for (const [path, body] of got) {
-    // the server still sends the discussion of findings with the comments, which Task 8 ends; the page shows none of it
-    const text = !path.endsWith("/comments") || !body.startsWith("[") ? body : JSON.stringify(JSON.parse(body).filter((c: { id: number; parent_id: number | null }) => !discussed.includes(c.parent_id ?? c.id)));
-    expect(secret.filter((w) => text.includes(JSON.stringify(w).slice(1, -1))), path).toEqual([]);
-    expect(text.match(/"(points|more|verdict|finding|finding_id|severity|unjudged|to_check|taken_out)":(?!null|\d)/g) ?? [], path).toEqual([]);
+    expect(body, path).not.toMatch(/The finding is right|The check is done|The story is long|And an answer to it/);
+    expect(secret.filter((w) => body.includes(JSON.stringify(w).slice(1, -1))), path).toEqual([]);
+    expect(body.match(/"(points|more|verdict|finding|finding_id|severity|unjudged|to_check|taken_out)":(?!null|\d)/g) ?? [], path).toEqual([]);
   }
   await forget(page);
 });

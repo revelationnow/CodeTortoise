@@ -25,8 +25,8 @@ export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesV
 }
 
 /** What everybody in a review may talk about on the slides. The others are what Explore finds and checks, which is the creator's: a kind that is
- * new stays with them until somebody puts it here. */
-const FOR_ALL: ReadonlySet<string> = new Set(["line", "file", "review", "batch", "scene"]);
+ * new stays with them until somebody puts it here. `hidden` is what the server makes of an old one of those: what people said, and not on what. */
+const FOR_ALL: ReadonlySet<string> = new Set(["line", "file", "review", "batch", "scene", "hidden"]);
 export const mayShow = (root: Comment, role: SlidesView["role"]): boolean => role === "creator" || FOR_ALL.has(root.anchor_kind);
 
 /** Whether somebody still has to do something about a comment: it isn't resolved, and no question to the AI that has its answer. */

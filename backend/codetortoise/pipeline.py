@@ -297,7 +297,10 @@ def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
     # the guided read explains the last run's facts, so it goes before anything that may break; none is stored from here on. The
     # queue has said that one waits for this run
     waits = mode == "full" and (store.get_blob(rid, READ_STATE) or {}).get("state") == "waiting"
-    store.start_run(rid, names, [GUIDED_READ, READ_SCENES, READ_CALLERS] + [READ_STATE] * (not waits), {
+    drop = [GUIDED_READ, READ_SCENES, READ_CALLERS] + [READ_STATE] * (not waits)
+    if store.get_review(rid)["findings_open"]:
+        drop.append("file_summaries")          # everybody reads them, and one from before may rest on what becomes the creator's
+    store.start_run(rid, names, drop, {
         "mode": mode,                          # submit_review has said it already; a direct caller has not
         CALLS_FROM: store.last_call()})        # the read of this run has an allowance of its own (R42)
     if svc.ledger:

@@ -129,7 +129,7 @@ export interface Listed { root: Comment; about: string }
 
 const ABOUT: Record<Exclude<AnchorKind, "line" | "file" | "review" | "batch" | "scene">, string> = {
   story: "on a story", check: "on a check", finding: "on a finding", flow: "on a flow", function: "on a function",
-  chapter: "on a layer",
+  chapter: "on a layer", point: "on a point", hidden: "On something only the creator sees",
 };
 
 /** What a comment was about, with the words it was about where it kept them: they may be gone since. */
