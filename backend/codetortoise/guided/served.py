@@ -22,7 +22,7 @@ from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.making import State, shown
 from codetortoise.guided.model import Also
 from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.settling import files_at, marks_on, unjudged
+from codetortoise.guided.settling import files_at, marks_on, point_marks, unjudged
 from codetortoise.guided.slides import Added, Own, People, Role, SlidesView, added, halves, held_by, paths_added, paths_of
 from codetortoise.llm.chapter_prompt import label_of
 from codetortoise.reading import Reading
@@ -130,7 +130,7 @@ def _with_added(store: Store, rid: int, root: str, had: _Slides) -> _Slides:
 def _of_creator(store: Store, rid: int, root: str, held: set[str]) -> People:
     """What only the creator's slides are made from. `held`: from `held_by`."""
     r = Reading.model_validate(store.get_blob(rid, "reading") or {})
-    return People(marked={k for k, m in marks_on(store, rid, r).items() if not m["changed"]},
+    return People(points=point_marks(store, rid), marked={k for k, m in marks_on(store, rid, r).items() if not m["changed"]},
                   unjudged=unjudged(store, rid, root, held),
                   checks={k.key: Also(check=k.key, kind=k.kind, text=k.text, path=k.path, line=k.line, label=label_of(k))
                           for k in r.checks})

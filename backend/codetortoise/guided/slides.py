@@ -8,7 +8,7 @@ it. Nothing is made whole first and then cut. Whatever is new in a read stays un
 Texts are data, raw, and shown as text, as `shapes.py` says."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -72,6 +72,7 @@ from codetortoise.reading import KIND_LABEL
 from codetortoise.scenes.model import Scene
 
 Role = Literal["creator", "reviewer"]
+PointState = Literal["open", "fixing", "fine", "asked"]
 KEY = "slide-"                        # how a slide's key begins
 ORDER: tuple[PointKind, ...] = ("fix", "check", "reason", "note")
 FAR_OFF = 3                           # `Own.far` of a finding that nothing of the batch is near
@@ -154,7 +155,7 @@ class PointView(BaseModel):
     checks: list[str]                 # keys of the open checks it rests on; one of two points stands with the first
     known: list[str]                  # what code knows of its lines, in sentences
     scene: SceneView | None
-    state: Literal["open", "fixing", "fine", "asked"]      # "fine" without `by`: each of its checks was marked "Looks fine"
+    state: PointState                 # "fine" without `by`: each of its checks was marked "Looks fine"
     by: str
     said: str
     again: bool
@@ -421,19 +422,24 @@ def _unworded(check: str, s: _Slide, place: str) -> Also:
                 KIND_LABEL.get(kind, "To check"), path=p.at.path if p else "", line=p.at.line if p else None)
 
 
+def stands(checks: Iterable[str], mark: PointMark | None, marked: Set[str]) -> PointState:
+    """What became of a point that rests on these checks: what its creator did with it, or else whether each of them looks fine."""
+    if mark is not None:
+        return "open" if mark.again else mark.state
+    return "fine" if (rests := set(checks)) and marked >= rests else "open"
+
+
 def _point(p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene | None, people: People) -> PointView:
     if not lines:
         lines = [LineAt(path=k.path, side="after", line=k.line, says=k.text) for key in p.checks
                  if (k := people.checks.get(key)) and k.path and k.line]
     mark = people.points.get(p.key)
-    settled = mark is None and bool(p.checks) and people.marked >= set(p.checks)
-    state = mark.state if mark and not mark.again else "fine" if settled else "open"
     scene = _scene(drawn, people)
     if scene is not None:
         scene.scene = drawn.scene
     return PointView(key=p.key, kind=p.kind, title=p.title, what=p.what, hit=p.hit, ask=p.ask, lines=lines, checks=checks,
-                     known=p.known, scene=scene, state=state, by=mark.user if mark else "", said=mark.text if mark else "",
-                     again=bool(mark and mark.again))
+                     known=p.known, scene=scene, state=stands(p.checks, mark, people.marked), by=mark.user if mark else "",
+                     said=mark.text if mark else "", again=bool(mark and mark.again))
 
 
 # ------------------------------------------------------------------ lines and scenes

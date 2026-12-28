@@ -164,8 +164,9 @@ def _some(scenes: list[ChapterScene]) -> bool:
 
 
 # ------------------------------------------------------------------ starting one
-def start(runner: JobRunner, rid: int, user: str) -> bool:
-    """Makes the read of a finished review, and then its scenes, in the AI pool. False when one is being made. Raises when its
+def start(runner: JobRunner, rid: int, user: str, anew: bool = False) -> bool:
+    """Makes the read of a finished review, and then its scenes, in the AI pool. False when one is being made; `anew`: that one
+    is overtaken instead, since what it is made from has changed, and what was answered for it is used again. Raises when its
     state can't be stored, or no job can be started; nothing is made then. The read there is stays, with its scenes, until the
     new one is stored."""
     store, pool = runner.svc.store, runner.pool
@@ -174,7 +175,7 @@ def start(runner: JobRunner, rid: int, user: str) -> bool:
     mine = Making(runner.svc, secrets.token_hex(8))
     with pool.lock:
         under_way = pool.reads.get(rid)
-        if under_way is not None and (s := _stored(store, rid)) is not None and s.key == under_way.key:
+        if not anew and under_way is not None and (s := _stored(store, rid)) is not None and s.key == under_way.key:
             return False
         store.put_blob(rid, STATE, _Stored(state="making", scenes=_drawn(store, rid), key=mine.key))
         pool.reads[rid] = mine

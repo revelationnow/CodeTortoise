@@ -324,6 +324,10 @@ def _mark(svc):
     svc.store.put_findings(1, [f.model_copy(update={"title": f"{MARKER} {n}", "id": f"{MARKER}{n}", "verdict": None})
                                for n, f in enumerate(svc.store.list_findings(1))])
     svc.store.set_mark(1, f"{MARKER}|1", "owner", MARKER)
+    stamp = svc.store.stamps(1)["read"]
+    for key, state in (("fix", "fixing"), ("check", "fine"), ("note", "asked")):
+        assert svc.store.mark_point(1, f"{MARKER}-{key}", state, MARKER, MARKER, {f"{MARKER}|1": ""}, {}, stamp)[0]
+    svc.store.give_reason(1, 101, MARKER, MARKER)
 
 
 def test_nothing_of_the_creators_is_in_a_reviewers_bytes(server):
@@ -333,6 +337,8 @@ def test_nothing_of_the_creators_is_in_a_reviewers_bytes(server):
     assert MARKER not in his.text and MARKER not in str(his.headers) and MARKER in mine.text
     assert (his.json()["role"], mine.json()["role"]) == ("reviewer", "creator")
     assert mine.json()["batches"][0]["more"]["unjudged"]
+    became = {(p["state"], p["said"]) for p in mine.json()["batches"][0]["points"]}
+    assert became >= {(state, MARKER) for state in ("fixing", "fine", "asked")}
 
 
 @pytest.mark.parametrize("first,second", [("owner", "bob"), ("bob", "owner")])
@@ -439,6 +445,10 @@ def test_what_the_creator_does_renews_only_their_answer(server):
     _settle(server.store)
     now = _ask(server.owner, now.headers["etag"])
     assert "ack" in [u["state"] for b in now.json()["batches"] for u in b["more"]["unjudged"]]
+    point = now.json()["batches"][0]["points"][0]["key"]
+    assert server.owner.put(f"/api/reviews/1/points/{point}", json={"state": "fixing"}).status_code == 200
+    now = _ask(server.owner, now.headers["etag"])
+    assert now.status_code == 200 and now.json()["batches"][0]["points"][0]["state"] == "fixing"
     assert _ask(server.bob, was[server.bob].headers["etag"]).status_code == 304
 
 

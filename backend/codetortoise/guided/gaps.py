@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, Point, point_key
-from codetortoise.guided.parts import Run
+from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, Point, Reason, point_key
+from codetortoise.guided.parts import Part, Run
 
 
 @dataclass
@@ -18,6 +18,18 @@ class Gap:
     cl: int | None = field(default=None, compare=False)    # whose description it is about; None: that of several
     plain: bool = field(default=False, compare=False)      # the changes explain themselves: nobody has to be asked
     of: list[int] = field(default_factory=list, compare=False)       # the changelists that it is about and don't explain themselves
+
+
+def with_given(found: list[ClReasons], parts: Sequence[Part], given: Mapping[int, dict]) -> list[ClReasons]:
+    """What was found on each changelist, with why its creator says it was made (`Store.reasons_given`): word for word, of all its
+    parts, before anything else, and nothing is left to ask of it. A new list; `found` stays as it is."""
+    out = {c.cl: c for c in found}
+    for cl, g in given.items():
+        if mine := [p.id for p in parts if cl in p.cls]:
+            said = Reason(cl=cl, kind="trigger", text="", quote=g["text"], source="creator", parts=mine, by=g["user"])
+            c = out.get(cl) or ClReasons(cl=cl, parts=mine)
+            out[cl] = c.model_copy(update={"reasons": [said, *c.reasons], "questions": [], "unsure": False})
+    return [out[cl] for cl in sorted(out)]
 
 
 def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
@@ -63,7 +75,10 @@ def nobody_says(b: Batch, reasons: Sequence[ClReasons]) -> bool:
 
 
 def _unsaid(c: ClReasons, parts: set[str], named: bool) -> str:
-    """What its description doesn't say about those of its parts, in a sentence; "" when that is nothing, or can't be told."""
+    """What its description doesn't say about those of its parts, in a sentence; "" when that is nothing, or can't be told, or
+    when its creator was asked and has answered."""
+    if any(r.source == "creator" for r in c.reasons):
+        return ""
     mine = [r for r in c.reasons if r.source == "description" and parts & set(r.parts)]
     if not any(r.kind != "noticed" for r in mine):
         if c.unsure:                                       # what couldn't be confirmed may be about these parts

@@ -380,8 +380,9 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK, whys: bool =
     keys = {ids[i].key: i for i in checks}
     rewritten = [flat(t) for t in facts.rewritten]
     rewritten = rewritten[:fitting(rewritten, room // 16)]
-    given = [(KIND_TOLD[r.kind], f"CL {r.cl}'s description" if r.source == "description" else "a comment in the code",
-              flat(r.text or r.quote)) for r in facts.why]
+    whose = {"creator": "CL {}'s description, added by its creator", "description": "CL {}'s description",
+             "code": "a comment in the code"}
+    given = [(KIND_TOLD[r.kind], whose[r.source].format(r.cl), flat(r.text or r.quote)) for r in facts.why]
     reasons = [f"R{i} | {' | '.join(r)}" if whys else f"{r[0]}: {r[2]}" for i, r in enumerate(given, 1)]
     reasons = reasons[:fitting(reasons, room // 16)]
     said = [flat(k.text) for k in facts.unknown if k.kind != "untested"][:FEW]

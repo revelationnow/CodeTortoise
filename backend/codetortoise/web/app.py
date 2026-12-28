@@ -14,9 +14,9 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, StringConstraints, ValidationError, model_validator
 
-from codetortoise import boardstore, filestore
+from codetortoise import boardstore, filestore, points
 from codetortoise.board import drift_lines
 from codetortoise.config import program_settings
 from codetortoise.design_context import BLOB as CONTEXT_BLOB
@@ -156,6 +156,15 @@ class CommentPatch(BaseModel):
     resolved: bool | None = None
 
 
+class PointIn(BaseModel):
+    state: points.To
+    text: str = Field(default="", max_length=4000)         # why it is fine, or what the reviewers are asked
+
+
+class ReasonIn(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
 class SwarmPostIn(BaseModel):
     text: str                         # this and the next as `swarm_summary` gave them to the owner: nothing they didn't see is
     swarm: int | str                  # sent, nor to a Swarm review they didn't see
@@ -223,6 +232,7 @@ def validation_text(errors: list[dict]) -> str:
 
 
 RERUNNING = "the review is being re-run"
+NO_POINT = "this review has no such point now"
 
 
 class SignInRequired(Exception):
@@ -553,6 +563,51 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             if not making.start(a.ws.runner, rid, a.user):
                 raise HTTPException(409, "the explanation is being written; try again when it is done")
         return making.state_of(svc, rid).told(a.is_owner)
+
+    # ---- the creator's points (spec 2026-12-27-issue-then-solution §5); their slides show what became of each ---------------
+    @app.put("/api/reviews/{rid}/points/{key}")
+    def settle_point(rid: int, key: str, body: PointIn, a: Access = Depends(owner_in_review)) -> points.Became:
+        """ "I'll fix it", "Fine as it is" with an optional sentence, which marks its checks too, or a question to the reviewers,
+        which makes a comment of the creator's at the point's line. In place of what was done with it before."""
+        text = body.text.strip()
+        if body.state == "asked" and not text:
+            raise HTTPException(422, "write what you want to ask")
+        state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
+        coming = store.get_review(rid)["status"] not in TERMINAL or state.state in ("waiting", "making")
+        try:
+            became = points.settle(store, rid, canon(str(a.ws.cfg.workspace.root)), key, body.state, a.user, text,
+                                   served.state_notes(state), coming)
+        except points.NoPoint:
+            raise HTTPException(404, NO_POINT) from None
+        except points.CantAsk as e:
+            raise HTTPException(409, str(e)) from None
+        if became.comment is not None and tortoise.mentions(text):
+            ask_tortoise(a, became.comment)
+        return became
+
+    @app.delete("/api/reviews/{rid}/points/{key}")
+    def reopen_point(rid: int, key: str, a: Access = Depends(owner_in_review)) -> points.Became:
+        """Undo: the point as it stands without what was done with it. The check marks that this made go; a comment stays."""
+        try:
+            return points.reopen(store, rid, key)
+        except points.NoPoint:
+            raise HTTPException(404, NO_POINT) from None
+
+    @app.put("/api/reviews/{rid}/reasons/{cl}", status_code=202)
+    def give_reason(rid: int, cl: int, body: ReasonIn, request: Request, a: Access = Depends(owner_in_review)):
+        """Why a changelist was made, in its creator's words: kept, and its batches get new texts in the background. `queued`:
+        whether they do; not where no model explains the review, and not after a run that failed."""
+        cl_row(rid, cl)
+        reg.settle(a.ws)                             # waited for without its guard, as a re-run is
+        with reg.guard(a.ws.id):
+            a = owner_in_review(in_review(rid, request))
+            said = store.give_reason(rid, cl, a.user, body.text)       # first, so that whatever read comes next has it
+            svc = a.ws.svc
+            follows = svc is not None and read_follows(svc.cfg, svc) and store.review_mode(rid) != "changes"
+            status = store.get_review(rid)["status"]               # as it is since that was kept: a run may just have ended
+            if follows and status in TERMINAL and not a.ws.runner.run_waits(rid):
+                follows = status != "failed" and making.start(a.ws.runner, rid, a.user, anew=True)
+        return {**said, "queued": follows}
 
     @app.get("/api/reviews/{rid}/design-context")
     def get_design_context(rid: int, a: Access = Depends(in_review)):

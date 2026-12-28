@@ -243,7 +243,7 @@ class _Chapter:
         why = sorted(self.ch.why, key=lambda r: (r.source == "code", r.cl != self.main))
         kinds = list(dict.fromkeys((r.source, r.kind) for r in why))
         texts = {c.cl: words(c.author_text) for c in self.b.cls}
-        reasons = [ReasonRow(kind=r.kind, told=KIND_TOLD[r.kind], text=r.text, cl=r.cl, source=r.source,
+        reasons = [ReasonRow(kind=r.kind, told=KIND_TOLD[r.kind], text=r.text, cl=r.cl, source=r.source, by=r.by,
                              quote=_quoted(r.quote, [texts.get(r.cl, "")]) if r.source == "description" else r.quote)
                    for r in sorted(why, key=lambda r: kinds.index((r.source, r.kind)))]
         rows, asked, seen = [], 0, set()                   # `seen`: what this chapter asks itself

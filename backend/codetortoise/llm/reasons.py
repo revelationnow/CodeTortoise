@@ -370,9 +370,9 @@ def _settled(cl: int, parts: list[str], plain: bool, c: Confirmed, unsure: bool,
                      unsure=unsure or c.unjudged or answered and not kinds & {"trigger", "problem"})
 
 
-def _place(r: Reason) -> tuple[bool, int]:
+def _place(r: Reason) -> tuple[int, int]:
     """Where a reason stands among others: a person's words before those read from the code, then by its kind."""
-    return r.source == "code", KINDS.index(r.kind)
+    return ("creator", "description", "code").index(r.source), KINDS.index(r.kind)
 
 
 def why(batch: Batch, found: list[ClReasons]) -> list[Reason]:

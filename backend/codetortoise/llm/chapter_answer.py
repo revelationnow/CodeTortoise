@@ -492,7 +492,7 @@ class Checker:
         elif p.slot == "solution" and said.cites and all(i[0] in "KDR" for i in said.cites):
             self.wrong(p, "cites only open checks and people's words, which prove nothing")
         elif p.slot in ("issue", "solution", "point", "connection") and not as_theirs(said.text) and any(
-                i[0] == "D" or i in self.reasons and self.reasons[i].source == "description" for i in said.cites):
+                i[0] == "D" or i in self.reasons and self.reasons[i].source != "code" for i in said.cites):
             p.theirs = True
             self.wrong(p, 'rests on what a person says (D, R) and tells it as a fact: write "The author says …", or, when the code '
                           "shows it, cite the code alone", theirs=True)
@@ -912,7 +912,7 @@ def _missing(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
     changes explain themselves."""
     yield from (contradicted(d, facts) for d in disputes)
     for g in facts.gaps:
-        given = any(r.source == "description" and r.kind != "noticed" and g.cl in (None, r.cl) for r in facts.why)
+        given = any(r.source != "code" and r.kind != "noticed" and g.cl in (None, r.cl) for r in facts.why)
         asks = list(zip(g.questions, g.cls, strict=True))
         if not given and not g.plain:
             asks += [(Ask(text=ASKED, about="trigger"), cl) for cl in g.of or [g.cl][:not asks] if cl not in g.cls]

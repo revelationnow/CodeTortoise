@@ -44,7 +44,7 @@ class Reason(BaseModel):
     kind: Kind
     text: str                         # "": the passage doesn't say quite what the text did, so it speaks for itself
     quote: str                        # the whole sentence, or comment, exact but on one line
-    source: Literal["description", "code"]
+    source: Literal["creator", "description", "code"]      # "creator": the answer to what they were asked
     parts: list[str]                  # the changelist's parts it is about
     names_who: bool = False           # its passage says who noticed, reported or asked for it, or nobody could rule that out
     by: str = ""                      # the person who gave it, word for word; "": the changelist's description or lines
@@ -72,8 +72,8 @@ class ClReasons(BaseModel):
     told_by_owner: bool = False       # what triggered it stands in the text of the review's owner, and only there
 
     def given(self) -> bool:
-        """Whether its description says why, of any of its parts."""
-        return any(r.source == "description" and r.kind != "noticed" for r in self.reasons)
+        """Whether its creator or its description says why, of any of its parts."""
+        return any(r.source != "code" and r.kind != "noticed" for r in self.reasons)
 
     def found(self) -> str:
         """What was found, in a line."""
@@ -84,7 +84,8 @@ class ClReasons(BaseModel):
                     about.setdefault(r.kind, set()).update(r.parts)
             return ", ".join(told[0].lower() + told[1:] + " (for part of the change)" * (not about[k] >= set(self.parts))
                              for k, told in KIND_TOLD.items() if k in about)
-        said = [f"{where}: {told}" for source, where in (("description", "in its description"), ("code", "inferred from the code"))
+        said = [f"{where}: {told}" for source, where in (("creator", "told by its creator"), ("description", "in its description"),
+                                                          ("code", "inferred from the code"))
                 if (told := kinds(source))]
         if self.unsure and not said:
             return "the description may give a reason, but it couldn't be confirmed"
@@ -222,7 +223,7 @@ class Chapter(BaseModel):
         the changelist whose change this mostly is. Its reason goes before any other's, whose changelist is then named. `quoted`:
         how the words of a reason without a text are shown."""
         for of, some in (("", [r for r in self.why if main in (None, r.cl)]), (" (CL {})", self.why)):
-            for source, name in (("description", "Why"), ("code", "Why, inferred from the code")):
+            for source, name in (("creator", "Why"), ("description", "Why"), ("code", "Why, inferred from the code")):
                 mine = _by_kind(some, source)
                 if mine:
                     best = next((r for r in mine if r.text), mine[0])
@@ -230,9 +231,10 @@ class Chapter(BaseModel):
         return ""
 
     def told(self, main: int | None = None) -> Reason | None:
-        """The reason that somebody gave, those of the changelist `main` before any other's; None: nobody did."""
-        mine = _by_kind([r for r in self.why if r.cl == main], "description")
-        return next(iter(mine or _by_kind(self.why, "description")), None)
+        """The reason that somebody gave, those of the changelist `main` before any other's, and what its creator was asked for
+        before its description; None: nobody did."""
+        return next((r for some in ([r for r in self.why if r.cl == main], self.why) for source in ("creator", "description")
+                     for r in _by_kind(some, source)), None)
 
 
 def _by_kind(reasons: list[Reason], source: str) -> list[Reason]:

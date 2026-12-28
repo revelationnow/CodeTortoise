@@ -15,7 +15,7 @@ from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
 from codetortoise.guided.shapes import HIDDEN, FileAt, FnAt, UnjudgedRow
-from codetortoise.guided.slides import People, SlidesView, slides
+from codetortoise.guided.slides import People, PointMark, SlidesView, slides
 from codetortoise.llm.tortoise import mentions
 from codetortoise.reading import Reading, marks_seen
 from codetortoise.sequence import line_maps
@@ -64,6 +64,12 @@ def marks_on(store: Store, rid: int, r: Reading) -> dict[str, dict]:
     by a line of code: none has changed."""
     marks, own = store.list_marks(rid), own_marks(store, rid)
     return {**marks_seen(r, marks), **{k: {**m, "changed": False} for k, m in marks.items() if k in own}}
+
+
+def point_marks(store: Store, rid: int) -> dict[str, PointMark]:
+    """What the creator did with the points, by their keys. For the creator alone."""
+    return {k: PointMark(state=m["state"], user=m["user"], text=m["text"], again=m["again"])
+            for k, m in store.point_marks(rid).items()}
 
 
 def with_gone(store: Store, rid: int, comments: list[dict]) -> list[dict]:

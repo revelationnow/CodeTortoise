@@ -23,7 +23,7 @@ from codetortoise.gates import Sources
 from codetortoise.guided.background import Analysed, with_background
 from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
-from codetortoise.guided.gaps import ask_once, gaps, nobody_says
+from codetortoise.guided.gaps import ask_once, gaps, nobody_says, with_given
 from codetortoise.guided.lookup import Look
 from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
@@ -332,6 +332,8 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     batches = r.told("batches", r.batches)
     if not batches:
         raise ReadFailed(f"review {rid} changes nothing to explain")
+    # what their creators were asked for joins them only here, so that neither the reasons nor the batches are asked about again
+    reasons = with_given(reasons, r.c.parts, svc.store.reasons_given(rid))
     facts = [r.c.facts(b, reasons, paths=scenes_on(svc)) for b in batches]
     done = {f.batch.id: r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
             for f in sorted(facts, key=lambda f: -f.batch.reach)}
@@ -349,6 +351,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
     svc.store.replace_blobs(rid, [SCENES], [], {BLOB: read}, same_run)       # scenes are of the read they were drawn for
     _drop_marks(svc.store, rid)
+    _carry_over(svc.store, rid, read)
     return read, {f.batch.id: f for f in facts}
 
 
@@ -361,6 +364,15 @@ def _drop_marks(store: Store, rid: int) -> None:
             store.clear_marks(rid, [k for k in mine if k not in named])
     except Exception:
         log.exception("the marks of the last guided read of review %s couldn't be dropped", rid)
+
+
+def _carry_over(store: Store, rid: int, read: GuidedRead) -> None:
+    """What the creator did with the points of the last read, on those of this one. The read stands without this."""
+    from codetortoise.points import carry_over  # it imports this module
+    try:
+        carry_over(store, rid, read)
+    except Exception:
+        log.exception("what became of the points of review %s couldn't be carried over", rid)
 
 
 # ------------------------------------------------------------------ what is printed

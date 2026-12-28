@@ -305,12 +305,17 @@ def _top(ch: ChapterView) -> str:
     return f'<div class="top{" ai" * ch.ai}">{title}</div><p class="facts">{", ".join(_files(ch.files))}</p>{"".join(said)}'
 
 
+def _whose(r: ReasonRow) -> str:
+    return _e(f"{r.by}, on CL {r.cl}" if r.source == "creator" else f"CL {r.cl}'s description" if r.source == "description"
+              else f"CL {r.cl}, changed lines")
+
+
 def _reasons(mine: list[ReasonRow]) -> str:
     out = []
     for told, some in groupby(mine, key=lambda r: r.told):
         said = "".join((f'<p class="ai">{_prose(r.text)}</p>' if r.text else "")
                        + f'<p class="quote">“{_e(r.quote)}” <span>'
-                       f"{f'CL {r.cl}&#x27;s description' if r.source == 'description' else f'CL {r.cl}, changed lines'}"
+                       f"{_whose(r)}"
                        "</span></p>" for r in some)
         out.append(f"<li><b>{told}</b>{said}</li>")
     return f'<ul class="reasons">{"".join(out)}</ul>' if out else ""

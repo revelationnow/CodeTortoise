@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS briefs(review_id INTEGER PRIMARY KEY, cache_key TEXT,
 CREATE INDEX IF NOT EXISTS ix_briefs_key ON briefs(cache_key);
 CREATE TABLE IF NOT EXISTS check_marks(review_id INTEGER, key TEXT, user TEXT, at TEXT, source_line TEXT,
     PRIMARY KEY(review_id, key));
+CREATE TABLE IF NOT EXISTS point_marks(review_id INTEGER, key TEXT, state TEXT, user TEXT, at TEXT, text TEXT,
+    again INTEGER NOT NULL DEFAULT 0, checks TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, key));
+CREATE TABLE IF NOT EXISTS reasons_given(review_id INTEGER, cl INTEGER, user TEXT, at TEXT, text TEXT,
+    PRIMARY KEY(review_id, cl));
 CREATE TABLE IF NOT EXISTS read_ticks(review_id INTEGER, user TEXT, kind TEXT, key TEXT, at TEXT,
     PRIMARY KEY(review_id, user, kind, key));
 """
@@ -75,7 +79,7 @@ _STAMPED = [                          # the name, the table, and which of its ro
     ("code", "blobs", "({row}.key IN ('board', 'changed_files') OR {row}.key GLOB 'board:*' OR {row}.key GLOB 'changed_file:*')"),
     ("findings", "blobs", "{row}.key = 'reading'"), ("findings", "findings", "1"),
     ("ticks", "read_ticks", "{row}.kind = 'batch'"),       # who reviewed which batch
-    ("marks", "check_marks", "1")]
+    ("marks", "check_marks", "1"), ("marks", "point_marks", "1")]
 
 
 def _stamping() -> str:
@@ -123,6 +127,9 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(comments)")}
             if "ai_meta" not in cols:                # databases made before @tortoise
                 self._db.execute("ALTER TABLE comments ADD COLUMN ai_meta TEXT")
+            marks = {r[1] for r in self._db.execute("PRAGMA table_info(check_marks)")}
+            if "point" not in marks:                 # databases made before points were settled: whose "Fine as it is" made a mark
+                self._db.execute("ALTER TABLE check_marks ADD COLUMN point TEXT NOT NULL DEFAULT ''")
             calls = {r[1] for r in self._db.execute("PRAGMA table_info(llm_calls)")}
             if "model" not in calls:                 # databases made before the request log
                 self._db.execute("ALTER TABLE llm_calls ADD COLUMN model TEXT")
@@ -252,12 +259,14 @@ class Store:
 
     def start_run(self, rid: int, names: list[str], drop: list[str], puts: dict[str, Any]) -> None:
         """A run's start, in one transaction: its stages wait, the blobs named in `drop` go, and `puts` are stored. So whoever
-        looks at the stages to see which run a blob is of never finds one run's stages with the other's blobs."""
+        looks at the stages to see which run a blob is of never finds one run's stages with the other's blobs. A point that was
+        to be fixed before it is open `again` if this run still finds it."""
         rows = [(rid, k, _dump(v)) for k, v in puts.items()]
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             self._db.executemany("DELETE FROM blobs WHERE review_id=? AND key=?", [(rid, k) for k in drop])
             self._db.executemany("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", rows)
+            self._db.execute("UPDATE point_marks SET again=1 WHERE review_id=? AND state='fixing'", (rid,))
             self._db.execute("DELETE FROM stages WHERE review_id=?", (rid,))
             self._db.executemany("INSERT INTO stages(review_id, name, status, message) VALUES(?,?,'pending','')",
                                  [(rid, n) for n in names])
@@ -484,6 +493,89 @@ class Store:
         """A re-run drops the marks of checks it no longer finds."""
         for key in set(self.list_marks(rid)) - keep:
             self.clear_mark(rid, key)
+
+    # ---- what the creator did with the points (spec 2026-12-27-issue-then-solution §5), for the creator alone -------------
+    def point_marks(self, rid: int) -> dict[str, dict]:
+        return {r["key"]: r | {"again": bool(r["again"]), "checks": json.loads(r["checks"])} for r in self._all(
+            "SELECT key, state, user, at, text, again, checks FROM point_marks WHERE review_id=? ORDER BY key", (rid,))}
+
+    def mark_point(self, rid: int, key: str, state: str, user: str, text: str, lines: dict[str, str], heirs: dict[str, str],
+                   read: str | None, anchor: dict | None = None) -> tuple[bool, int | None]:
+        """Settle a point, in one transaction with all that goes with it. `lines`: the checks it rests on and the line of code
+        each is at: a `fine` one marks those that look fine to nobody yet. `heirs`: as in `reopen_point`. `anchor`: of one that
+        is `asked`, the line its comment goes to, which is made once for the same text. `read`: the stamp of the read that all
+        this was looked up in. Whether that is still the review's, and nothing is written if not; and the comment's id."""
+        cid = None
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if self.stamps(rid).get("read") != read:
+                return False, None
+            was = self.point_marks(rid).get(key)
+            if anchor is not None and (was is None or (was["state"], was["text"]) != (state, text)):
+                cid = int(self._db.execute(
+                    "INSERT INTO comments(review_id, author, body, anchor_kind, anchor_json, created_at) VALUES(?,?,?,'line',?,?)",
+                    (rid, user, text, json.dumps(anchor), _now())).lastrowid)
+            if state != "fine":
+                self._take_back(rid, key, heirs)
+            self._db.execute("INSERT OR REPLACE INTO point_marks(review_id, key, state, user, at, text, checks) "
+                             "VALUES(?,?,?,?,?,?,?)", (rid, key, state, user, _now(), text, json.dumps(sorted(lines))))
+            if state == "fine":
+                self._look_fine(rid, key, user, lines)
+        return True, cid
+
+    def widen_point(self, rid: int, key: str, lines: dict[str, str]) -> None:
+        """A new read rests a point on these checks: if it is `fine`, those that it didn't rest on before are marked too. One
+        that it did, and somebody reopened, stays open."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            was = self.point_marks(rid).get(key)
+            if was is not None and was["state"] == "fine" and {*was["checks"]} != lines.keys():
+                self._look_fine(rid, key, was["user"], {k: lines[k] for k in lines.keys() - {*was["checks"]}})
+                self._db.execute("UPDATE point_marks SET checks=? WHERE review_id=? AND key=?",
+                                 (json.dumps(sorted(lines)), rid, key))
+
+    def reopen_point(self, rid: int, key: str, checks: list[str], heirs: dict[str, str]) -> None:
+        """Take back what was done with a point, with the check marks that this made, but not a comment. One of these checks may
+        also be of another point that is fine: `heirs`, check -> that point's key, and stays marked for it. A point that nobody
+        marked was settled through its `checks`, so the marks of those go, whoever made them."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if self._db.execute("DELETE FROM point_marks WHERE review_id=? AND key=?", (rid, key)).rowcount:
+                self._take_back(rid, key, heirs)
+            else:
+                self._db.executemany("DELETE FROM check_marks WHERE review_id=? AND key=?", [(rid, k) for k in checks])
+
+    def drop_point_marks(self, rid: int, keys: Collection[str]) -> None:
+        """Of points that are gone. The marks of their checks stay: these are open checks that look fine to somebody."""
+        with self._lock, self._db:
+            self._db.executemany("DELETE FROM point_marks WHERE review_id=? AND key=?", [(rid, k) for k in keys])
+
+    def _look_fine(self, rid: int, point: str, user: str, lines: dict[str, str]) -> None:
+        """Mark these checks for a point, but not one that is marked already, unless its line of code has changed since."""
+        at = _now()
+        self._db.executemany("INSERT OR IGNORE INTO read_ticks(review_id, user, kind, key, at) VALUES(?,?,'check',?,?)",
+                             [(rid, user, k, at) for k in lines])
+        self._db.executemany(
+            "INSERT INTO check_marks(review_id, key, user, at, source_line, point) VALUES(?,?,?,?,?,?) ON CONFLICT(review_id, key) "
+            "DO UPDATE SET user=excluded.user, at=excluded.at, source_line=excluded.source_line, point=excluded.point "
+            "WHERE check_marks.source_line<>excluded.source_line", [(rid, k, user, at, line, point) for k, line in lines.items()])
+
+    def _take_back(self, rid: int, point: str, heirs: dict[str, str]) -> None:
+        for check, heir in heirs.items():
+            self._db.execute("UPDATE check_marks SET point=? WHERE review_id=? AND key=? AND point=? AND EXISTS "
+                             "(SELECT 1 FROM point_marks WHERE review_id=? AND key=? AND state='fine')",
+                             (heir, rid, check, point, rid, heir))
+        self._db.execute("DELETE FROM check_marks WHERE review_id=? AND point=?", (rid, point))
+
+    def give_reason(self, rid: int, cl: int, user: str, text: str) -> dict:
+        """Why a changelist was made, in its creator's own words; in place of what they said before."""
+        at = _now()
+        self._exec("INSERT OR REPLACE INTO reasons_given(review_id, cl, user, at, text) VALUES(?,?,?,?,?)",
+                   (rid, cl, user, at, text))
+        return {"cl": cl, "text": text, "by": user, "at": at}
+
+    def reasons_given(self, rid: int) -> dict[int, dict]:
+        return {r["cl"]: r for r in self._all("SELECT cl, user, at, text FROM reasons_given WHERE review_id=? ORDER BY cl", (rid,))}
 
     # ---- read ticks (spec 2026-10-07-review-reading-phase2 §6) -----------
     def set_tick(self, rid: int, user: str, kind: str, key: str) -> None:
