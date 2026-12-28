@@ -1,9 +1,12 @@
-import { Fragment, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, type AnchorKind, type Comment, errorText } from "../api";
 import { useViewer } from "../viewer";
 import { useAi } from "../lib/ai";
 import { aiAvailability } from "../lib/aiState";
 import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
+import { reveal } from "../lib/reveal";
+import { undoable } from "../lib/undo";
+import { count, spell } from "../guided/text";
 import { insertMention, mentionOptions, mentionQuery, mentionsAi, TORTOISE } from "../lib/mention";
 import Logo from "./Logo";
 import AiText from "./AiText";
@@ -80,69 +83,112 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
 
 /** One box for a new comment, whose words are kept as a draft (lib/drafts.ts). Sent, it goes (`onClose`) once the list with the comment
  * is in; Cancel takes it away, and is called Discard once the reader wrote in it (`own`). A
- * question to the AI is one that mentions it, which the reader needn't write; `about`: what it asks about. */
-export function NewComment({ reviewId, box: b, onChange, onClose, own, autoFocus, about }:
-  { reviewId: number; box: Box; onChange: Reload; onClose: () => void; own: () => boolean; autoFocus?: boolean; about?: string }) {
+ * question to the AI is one that mentions it, which the reader needn't write; `about`: what it asks about; `onTurn` makes a question of
+ * a comment, and takes that back. `onSent`: what the server made of it, before the list has it. */
+export function NewComment({ reviewId, box: b, onChange, onClose, own, autoFocus, about, onTurn, onSent }:
+  { reviewId: number; box: Box; onChange: Reload; onClose: () => void; own: () => boolean; autoFocus?: boolean; about?: string; onTurn?: (asks: boolean) => void; onSent?: (c: Comment) => void }) {
   const post = useFailure(() => Promise.resolve(onChange()).then(onClose));
   return (
     <div className="comments">
       <Composer draft={b.key} start={b.start} autoFocus={autoFocus} placeholder={b.asks ? `Ask about ${about ?? "this"}` : "Leave a comment…"} onCancel={onClose} own={own} send={b.asks ? "Ask" : undefined}
-                onSubmit={(body) => post.run(() => api.addComment(reviewId, b.asks && !mentionsAi(body) ? `@${TORTOISE} ${body}` : body, b.kind, b.anchor),
+                turn={onTurn && { name: b.asks ? "Comment instead" : "Ask AI", go: () => onTurn(!b.asks) }}
+                onSubmit={(body) => post.run(() => api.addComment(reviewId, b.asks && !mentionsAi(body) ? `@${TORTOISE} ${body}` : body, b.kind, b.anchor).then(onSent),
                                              b.asks ? "The question could not be posted." : "The comment could not be posted.")} />
       <Failure said={post.said} />
     </div>
   );
 }
 
-/** One thread, with Reply and Resolve: also for a list of threads with no place to start another. */
-export function Thread({ root, replies, reviewId, onChange }:
-  { root: Comment; replies: Comment[]; reviewId: number; onChange: Reload }) {
+const SHORT = 140;
+/** The start of a comment, on one line. */
+export const startOf = (body: string) => { const t = spell(body.replace(/\s+/g, " ").trim()); return t.length > SHORT ? `${t.slice(0, SHORT - 1)}…` : t; };
+
+/** One thread, with Reply and Resolve: also for a list of threads with no place to start another. One that was resolved is a line until it is
+ * opened, unless it was `asked` for; the one the reader resolves stays as it is, with Reopen. */
+export function Thread({ root, replies, reviewId, onChange, asked = false, onSent }:
+  { root: Comment; replies: Comment[]; reviewId: number; onChange: Reload; asked?: boolean; onSent?: (c: Comment) => void }) {
   const act = useFailure(onChange);                  // a reply, Resolve or Reopen that was refused
+  const drafts = useContext(DraftsContext), draft = `reply:${root.id}`, link = useRef<HTMLButtonElement>(null), back = useRef(false), box = useRef<HTMLDivElement>(null);
+  const [writes, setWrites] = useState(() => drafts?.text(draft) !== undefined), [pressed, setPressed] = useState(false);
+  const [folds] = useState(() => root.resolved), [open, setOpen] = useState(() => !folds || asked || writes);
+  useEffect(() => { if (asked) setOpen(true); }, [asked]);
+  useEffect(() => { if (!writes && back.current) { back.current = false; link.current?.focus({ preventScroll: true }); } }, [writes]);
+  const shut = () => { const at = document.activeElement; back.current = !at || at === document.body || !!box.current?.contains(at); setWrites(false); setPressed(false); };
+  const line = root.resolved && folds;
   return (
-    <div className={`thread ${root.resolved ? "resolved" : ""}`}>
-      {[root, ...replies].map((c) => <CommentView key={c.id} c={c} onChange={onChange} />)}
-      <div className="thread-actions">
-        <Composer small placeholder="Reply…" draft={`reply:${root.id}`}
-                  onSubmit={(body) => act.run(() => api.addComment(reviewId, body, root.anchor_kind, root.anchor, root.id),
-                                              "The reply could not be posted.")} />
-        <button className="link small" onClick={() => act.run(() => api.patchComment(root.id, { resolved: !root.resolved }),
-                                                               `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`)}>
-          {root.resolved ? "Reopen" : "Resolve"}
-        </button>
-      </div>
+    <div ref={box} className={`thread ${root.resolved ? "resolved" : ""}${line && !open ? " folded" : ""}`}>
+      {line && <button type="button" className="cm-fold" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Resolved: {root.author}, {startOf(root.body)}</button>}
+      {(!line || open) && <>
+        {[root, ...replies].map((c) => <CommentView key={c.id} c={c} reviewId={reviewId} answers={c === root ? replies.length : 0} onChange={onChange} />)}
+        <div className="thread-actions">
+          {writes ? <Composer small placeholder="Reply…" draft={draft} autoFocus={pressed} onCancel={() => { drafts?.drop(draft); shut(); }} own={() => !!drafts?.text(draft)?.trim()}
+                              onSubmit={(body) => act.run(() => api.addComment(reviewId, body, root.anchor_kind, root.anchor, root.id).then(onSent), "The reply could not be posted.")
+                                .then((sent) => { if (sent) shut(); return sent; })} />
+            : <button type="button" ref={link} className="link small" onClick={() => { setPressed(true); setWrites(true); }}>Reply</button>}
+          <button className="link small" onClick={() => act.run(() => api.patchComment(root.id, { resolved: !root.resolved }),
+                                                                 `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`)}>
+            {root.resolved ? "Reopen" : "Resolve"}
+          </button>
+        </div>
+      </>}
       <Failure said={act.said} />
     </div>
   );
 }
 
-function CommentView({ c, onChange }: { c: Comment; onChange: Reload }) {
+/** Ctrl or Cmd with Enter, which sends. */
+const sends = (e: KeyboardEvent) => e.key === "Enter" && (e.ctrlKey || e.metaKey);
+
+/** `answers`: how many go with it when it is deleted. */
+function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId: number; answers: number; onChange: Reload }) {
   const me = useViewer();
   const usage = useAi();
   const act = useFailure(onChange);                  // a delete or an edit that was refused
   const drafts = useContext(DraftsContext), draft = `edit:${c.id}`;
-  const [editing, setEditing] = useState(() => drafts?.text(draft) !== undefined);
+  const [editing, setEditing] = useState(() => drafts?.text(draft) !== undefined), [asks, setAsks] = useState(false);
   const [body, setBody] = useDraft(draft, c.body);
-  const shut = () => { setEditing(false); drafts?.drop(draft); };
+  const box = useRef<HTMLDivElement>(null), edit = useRef<HTMLButtonElement>(null), del = useRef<HTMLButtonElement>(null), pressed = useRef(false);
+  const shut = () => { pressed.current = true; setEditing(false); drafts?.drop(draft); };
+  useLayoutEffect(() => {                            // the reader pressed it: the box is in sight, to be written on; shut again, they are where they were
+    if (!pressed.current) return;
+    pressed.current = false;
+    if (!editing) { edit.current?.focus({ preventScroll: true }); return; }
+    const el = box.current!.querySelector("textarea")!;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+    reveal(box.current!);
+  }, [editing]);
   const ai = c.author === TORTOISE;
   const mine = me?.user === c.author && !ai;
   const meta = c.ai_meta;
+  const save = () => { if (body.trim()) act.run(() => api.patchComment(c.id, { body }).then(shut), "The edit could not be saved."); };
+  const remove = () => { setAsks(false); return act.run(() => api.deleteComment(c.id), "The comment could not be deleted."); };
+  // what others wrote, or the AI answers, can't be brought back: it asks
+  const question = answers || !mine ? `Delete ${mine ? "this" : `${c.author}'s comment`}${answers ? ` and ${count(answers, "answer")}` : ""}?`
+    : mentionsAi(c.body) ? "Delete this question to the AI?" : "";
+  const onDelete = () => {
+    if (question) { setAsks(true); return; }
+    remove().then((gone) => {
+      if (gone) undoable.offer({ text: "Comment deleted.", failed: "The comment could not be brought back.",
+        undo: () => api.addComment(reviewId, c.body, c.anchor_kind, c.anchor, c.parent_id ?? undefined).then(() => onChange()) });
+    });
+  };
+  const keep = () => { setAsks(false); del.current?.focus({ preventScroll: true }); };
   return (
-    <div className={`comment${ai ? " ai" : ""}${meta?.pending ? " pending" : ""}`}>
+    <div className={`comment${ai ? " ai" : ""}${meta?.pending ? " pending" : ""}`} data-c={c.id}>
       <div className="comment-head">
         {ai && <Logo size={16} />}
         <strong>{c.author}</strong>
         <span className="muted small">{c.created_at.replace("T", " ").slice(0, 16)}{c.edited_at ? " (edited)" : ""}</span>
-        {mine && !editing && <button className="link small" onClick={() => setEditing(true)}>edit</button>}
-        {(mine || me?.is_owner) && (
-          <button className="link small" onClick={() => act.run(() => api.deleteComment(c.id), "The comment could not be deleted.")}>delete</button>
-        )}
+        {mine && !editing && <button className="link small" ref={edit} onClick={() => { pressed.current = true; setEditing(true); }}>edit</button>}
+        {(mine || me?.is_owner) && <button className="link small" ref={del} aria-expanded={question ? asks : undefined} onClick={onDelete}>delete</button>}
       </div>
+      {asks && <Asks question={question} onDelete={remove} onKeep={keep} />}
       {editing ? (
-        <div className="stack">
-          <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} />
+        <div className="stack" ref={box}>
+          <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); save(); } }} />
           <div>
-            <button onClick={() => act.run(() => api.patchComment(c.id, { body }).then(shut),
-                                           "The edit could not be saved.")}>Save</button>
+            <button disabled={!body.trim()} onClick={save}>Save</button>
             <button className="link" onClick={() => { act.clear(); shut(); }}>Cancel</button>
           </div>
         </div>
@@ -161,29 +207,45 @@ function CommentView({ c, onChange }: { c: Comment; onChange: Reload }) {
   );
 }
 
-/** `onSubmit` settles to whether the text went: the draft stays in its box when it did not. */
-function Composer({ onSubmit, placeholder, small, autoFocus, draft, start = "", onCancel, own, send = small ? "Reply" : "Comment" }:
+/** Asks before what can't be brought back is deleted, where delete was pressed. */
+function Asks({ question, onDelete, onKeep }: { question: string; onDelete: () => void; onKeep: () => void }) {
+  const box = useRef<HTMLDivElement>(null), keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => { keep.current!.focus({ preventScroll: true }); reveal(box.current!); }, []);
+  return (
+    <div className="cm-ask" role="group" aria-label={question} ref={box} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onKeep(); } }}>
+      <span>{question}</span> <button type="button" onClick={onDelete}>Delete</button> <button type="button" className="link small" ref={keep} onClick={onKeep}>Keep</button>
+    </div>
+  );
+}
+
+const none = () => () => { /* nothing to hear of */ };
+
+/** `onSubmit` settles to whether the text went: the draft stays in its box when it did not. Until then the box is locked, also where the page
+ * draws it anew meanwhile. `turn`: makes something else of what is written. */
+function Composer({ onSubmit, placeholder, small, autoFocus, draft, start = "", onCancel, own, send = small ? "Reply" : "Comment", turn }:
   { onSubmit: (body: string) => Promise<boolean>; placeholder: string; small?: boolean; autoFocus?: boolean; draft?: string; start?: string;
-    onCancel?: () => void; own?: () => boolean; send?: string }) {
+    onCancel?: () => void; own?: () => boolean; send?: string; turn?: { name: string; go: () => void } }) {
   const [body, setBody] = useDraft(draft, start);
-  const [busy, setBusy] = useState(false);
+  const drafts = useContext(DraftsContext), kept = draft === undefined ? null : drafts, [here, setHere] = useState(false);
+  const busy = useSyncExternalStore(kept?.subscribe ?? none, () => (kept ? kept.sending(draft!) : here)), setBusy = (on: boolean) => (kept ? kept.send(draft!, on) : setHere(on));
   return (
     <form className={`composer ${small ? "small" : ""}`} onSubmit={(e) => {
       e.preventDefault();
-      if (!body.trim()) return;
+      if (busy || !body.trim()) return;
       setBusy(true);
       onSubmit(body.trim()).then((sent) => { if (sent) setBody(""); }).finally(() => setBusy(false));
     }}>
-      <MentionBox rows={small ? 1 : start ? 4 : 2} value={body} placeholder={placeholder} autoFocus={autoFocus} onChange={setBody} />
-      <button disabled={busy || !body.trim()}>{send}</button>
+      <MentionBox rows={small ? 1 : start ? 4 : 2} value={body} placeholder={placeholder} autoFocus={autoFocus} readOnly={busy} onChange={setBody} />
+      <button disabled={busy || !body.trim()} title="Ctrl+Enter">{busy ? "Sending…" : send}</button>
+      {turn && <button type="button" disabled={busy} onClick={turn.go}>{turn.name}</button>}
       {onCancel && <button type="button" className="link small" disabled={busy} onClick={onCancel}>{own?.() ? "Discard" : "Cancel"}</button>}
     </form>
   );
 }
 
 /** A comment textarea with the @ menu (spec 2026-10-03 §6): @tortoise first, then the review's people. */
-function MentionBox({ value, onChange, rows, placeholder, autoFocus }:
-  { value: string; onChange: (v: string) => void; rows: number; placeholder: string; autoFocus?: boolean }) {
+function MentionBox({ value, onChange, rows, placeholder, autoFocus, readOnly }:
+  { readOnly?: boolean; value: string; onChange: (v: string) => void; rows: number; placeholder: string; autoFocus?: boolean }) {
   const ai = useAi();
   const box = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
@@ -193,10 +255,25 @@ function MentionBox({ value, onChange, rows, placeholder, autoFocus }:
     const el = box.current;
     if (el && document.activeElement === el) el.setSelectionRange(el.value.length, el.value.length);
   }, []);
+  const menu = useRef<HTMLUListElement>(null);
   const q = mentionQuery(value, caret);
   const options = q && q.start !== closedAt ? mentionOptions(q.query, ai?.people ?? [], aiAvailability(ai?.view ?? null)) : [];
   const open = options.length > 0;
   const at = Math.min(active, options.length - 1);
+  useLayoutEffect(() => {                                  // over everything, whatever panel the box scrolls in: under it, or above it where there is more room
+    const el = menu.current;
+    if (!open || !el) return;
+    el.showPopover?.();
+    const place = () => {
+      const b = box.current!.getBoundingClientRect(), high = el.offsetHeight, under = b.bottom + 2;
+      el.style.left = `${Math.max(8, Math.min(b.left, window.innerWidth - el.offsetWidth - 8))}px`;
+      el.style.top = `${under + high <= window.innerHeight - 8 || b.top < window.innerHeight - b.bottom ? under : Math.max(8, b.top - high - 2)}px`;
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => { window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
+  }, [open, options.length]);
   const pick = (i: number) => {
     const o = options[i];
     if (!q || !o || o.disabled) { setClosedAt(q?.start ?? null); return; }
@@ -208,7 +285,7 @@ function MentionBox({ value, onChange, rows, placeholder, autoFocus }:
   const track = (el: HTMLTextAreaElement) => setCaret(el.selectionStart ?? el.value.length);
   return (
     <span className="mention-box">
-      <textarea ref={box} rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus}
+      <textarea ref={box} rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus} readOnly={readOnly}
                 aria-autocomplete="list" aria-expanded={open}
                 onChange={(e) => {
                   onChange(e.target.value);
@@ -218,6 +295,7 @@ function MentionBox({ value, onChange, rows, placeholder, autoFocus }:
                 }}
                 onSelect={(e) => track(e.currentTarget)}
                 onKeyDown={(e) => {
+                  if (sends(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); return; }
                   if (!open) return;
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
@@ -232,7 +310,7 @@ function MentionBox({ value, onChange, rows, placeholder, autoFocus }:
                   }
                 }} />
       {open && (
-        <ul className="mention-menu" role="listbox" aria-label="Mention">
+        <ul className="mention-menu" role="listbox" aria-label="Mention" popover="manual" ref={menu}>
           {options.map((o, i) => (
             <li key={o.name} role="option" aria-selected={i === at} aria-disabled={o.disabled}
                 className={`${i === at ? "on" : ""}${o.disabled ? " off" : ""}`}

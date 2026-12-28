@@ -67,13 +67,19 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
     while (a < b) { const mid = (a + b + 1) >> 1; if (all[mid].getBoundingClientRect().top <= y) a = mid; else b = mid - 1; }
     return all[a].dataset.key!;
   }, []);
+  const held = useRef<{ el: Element; y: number } | null>(null);
+  const deep = (el: Element) => el.getBoundingClientRect().top - box.current!.getBoundingClientRect().top + box.current!.scrollTop;
+  /** What is read, or written, stays where it is when something comes above it. */
+  const hold = useCallback(() => { const h = held.current; if (h?.el.isConnected) box.current!.scrollTop += deep(h.el) - h.y; }, []);
   const where = useCallback(() => {
     if (!box.current) return;                              // its last scroll may be told after it is gone
-    const { top, bottom } = box.current.getBoundingClientRect(), next: Record<string, string> = {};
+    const { top, bottom, left } = box.current.getBoundingClientRect(), next: Record<string, string> = {};
     for (const [path, shelf] of shelves.current) {
       const at = box.current.querySelector(`[data-path="${CSS.escape(path)}"]`)?.getBoundingClientRect();
       if (at && at.bottom > top && at.top < bottom) { const key = readAt(path); next[path] = key ? shelf.nameAt(key) : ""; }
     }
+    const el = (writes(box.current) ? document.activeElement : document.elementFromPoint(left + 60, top + parseFloat(getComputedStyle(box.current).scrollPaddingTop) + 2))?.closest("[data-key], .gd-box, .gd-said");
+    held.current = el && box.current.contains(el) ? { el, y: deep(el) } : null;
     setNames((was) => (Object.entries(next).some(([k, v]) => was[k] !== v) ? { ...was, ...next } : was));
   }, [readAt]);
 
@@ -97,11 +103,11 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   }, [goes]);                                              // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { followNow.current(false); where(); }, [split, full, where]);
   useEffect(() => {                                        // a file's text came, or the panel got another size: the line stays where it is, until the reader scrolls
-    const el = box.current!, seen = new ResizeObserver(() => { if (pinned.current) followNow.current(false); where(); });
+    const el = box.current!, seen = new ResizeObserver(() => { if (pinned.current && !writes(el)) followNow.current(false); else hold(); where(); });
     seen.observe(el);
     seen.observe(el.firstElementChild!);
     return () => seen.disconnect();
-  }, [where]);
+  }, [where, hold]);
   const letGo = () => { pinned.current = false; };
   const canShow = useCallback((a: At) => s.files.some((f) => f.path === a.path) || shelves.current.get(a.path)?.keyOf(a) != null, [s]);
   const onPick = useCallback((at: At) => setPicked(now?.lines[0] && sameLine(at, now.lines[0]) ? null : { at, when }), [now, when]);

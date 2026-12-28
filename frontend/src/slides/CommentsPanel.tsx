@@ -1,11 +1,11 @@
 import { useId, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import type { Comment } from "../api";
-import Comments from "../components/Comments";
+import Comments, { startOf } from "../components/Comments";
 import { aboutHere } from "../guided/anchors";
 import Prose from "../guided/Prose";
 import { Threads, useTalk } from "../guided/talk";
-import { count, spell } from "../guided/text";
+import { count } from "../guided/text";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { mayShow, type Placed, spotOf, thingOf } from "./places";
@@ -20,10 +20,6 @@ export function usePlaced(v: SlidesView): Placed {
   const boxes = drafts.written().map((box) => ({ box, own: drafts.own(box), at: spotOf(box.kind, box.anchor, v, index, true) }));
   return { roots, drafts: pending ? boxes.filter((b) => b.at) : boxes, review: drafts.here("review").length > 0 };       // a line of a file that is on its way isn't gone
 }
-
-const SHORT = 140;
-/** The start of a comment, on one line. */
-const short = (body: string) => { const t = spell(body.replace(/\s+/g, " ").trim()); return t.length > SHORT ? `${t.slice(0, SHORT - 1)}…` : t; };
 
 /** All that was said in the review: on the whole of it, on each batch, with a link to where it stands, and what no batch shows, which is
  * told with what it was about. */
@@ -61,7 +57,7 @@ function Entry({ root: c, view, batch }: { root: Comment; view: SlidesView; batc
   const ws = useWs(), answers = ws.data.comments.filter((x) => x.parent_id === c.id).length;
   return (
     <li className={c.resolved ? "done" : undefined}>
-      <Link to={ws.link(place({ kind: "guided", batch, spot: `comment-${c.id}` }))}><span><b>{c.author}:</b> {short(c.body)}</span>
+      <Link to={ws.link(place({ kind: "guided", batch, spot: `comment-${c.id}` }))}><span><b>{c.author}:</b> {startOf(c.body)}</span>
         <small>{[thingOf(c, view), answers && count(answers, "answer"), c.resolved && "Resolved"].filter(Boolean).join(", ")}</small></Link>
     </li>
   );

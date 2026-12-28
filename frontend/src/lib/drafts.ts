@@ -24,6 +24,7 @@ export class Drafts {
   private holders: { id: number; places: ReadonlySet<string> }[] = [];
   private seen = new Set<() => void>();
   private last = 0;
+  private away = new Set<string>();                        // on their way to the server
 
   /** `who`: the review and the reader, "7.ana": nobody finds another's words. */
   constructor(private who: string, private shelf: Shelf | null) {
@@ -80,6 +81,24 @@ export class Drafts {
     if (text || this.open_.some((b) => b.key === key)) this.texts.set(key, text); else this.texts.delete(key);
     this.open_ = this.open_.map((b) => (b.key === key && !b.wrote && this.own(b) ? { ...b, wrote: true } : b));
     this.changed();
+  }
+
+  /** Makes a question to the AI of a box, or a comment again; its words stay. */
+  turn(key: string, asks: boolean) {
+    this.open_ = this.open_.map((b) => (b.key === key ? { ...b, asks } : b));
+    this.changed();
+  }
+
+  /** Whether a box's words are on their way: until it is known what became of them it takes no others, wherever it is shown. */
+  sending(key: string): boolean { return this.away.has(key); }
+  send(key: string, on: boolean) {
+    if (on) this.away.add(key); else this.away.delete(key);
+    this.tell();
+  }
+
+  /** The replies and edits that are being written, by the comment they are of. */
+  answers(): { key: string; to: number }[] {
+    return [...this.texts].filter(([, t]) => t.trim()).flatMap(([key]) => { const m = /^(?:reply|edit):(\d+)$/.exec(key); return m ? [{ key, to: Number(m[1]) }] : []; });
   }
 
   /** What the texts under `hereKey` of this kind are about. */

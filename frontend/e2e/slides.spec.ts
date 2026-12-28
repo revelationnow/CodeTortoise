@@ -1065,11 +1065,11 @@ test("writing pauses the animation, and the code stays where it is", async ({ pa
   await page.locator('.gd-line[data-new="18"]').click();
   await expect(page.locator(".gd-thread .gd-box textarea")).toBeFocused();
   await expect(play(page)).toHaveText("Play");
-  const top = await code(page).evaluate((e) => e.scrollTop);
+  const at = async () => (await page.locator(".gd-thread .gd-box textarea").boundingBox())!.y, top = await at();
   await page.locator(".sl-bar").nth(3).evaluate((e) => (e as HTMLElement).click());               // as a screen reader presses it: the focus stays in the box
   await expect(moment(page, 4)).toHaveAttribute("aria-current", "step");
   await page.waitForTimeout(500);
-  expect(await code(page).evaluate((e) => e.scrollTop)).toBe(top);
+  expect(Math.abs(await at() - top)).toBeLessThan(1);                                                    // on the screen, also when the note at a line above goes
 });
 
 test("Who calls it? asked while the callers are looked for is answered when they come", async ({ page }) => {

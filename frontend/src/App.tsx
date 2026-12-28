@@ -4,6 +4,7 @@ import { api, type Me } from "./api";
 import InsecureBanner from "./components/InsecureBanner";
 import Logo from "./components/Logo";
 import ThemeSwitch from "./components/ThemeSwitch";
+import UndoNote from "./components/UndoNote";
 import { accountLabel } from "./lib/signin";
 import Health from "./pages/Health";
 import Login from "./pages/Login";
@@ -65,6 +66,7 @@ export default function App() {
     <MeContext.Provider value={me}>
       <RefreshMeContext.Provider value={refreshMe}>
         <InsecureBanner />
+        <UndoNote />
         <header className={`topbar${menu ? " open" : ""}`}>
           <Link to="/" className="brand"><Logo size={28} />CodeTortoise</Link>
           {me && (

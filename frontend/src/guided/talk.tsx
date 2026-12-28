@@ -1,8 +1,13 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLocation } from "react-router-dom";
 import { api, type Comment } from "../api";
 import { NewComment, Thread } from "../components/Comments";
 import { type Box, type Drafts, DraftsContext, draftsOf } from "../lib/drafts";
+import { useAi } from "../lib/ai";
 import { useViewer } from "../viewer";
+import { mentionsAi, TORTOISE } from "../lib/mention";
+import { panelOf, reveal } from "../lib/reveal";
+import { commentOf } from "../slides/places";
 import { useWs } from "../workspace/context";
 import { type Batch, batchAnchor, cut, type Index, lineOf, rowAnchor, rowKey, shownLine, withFiles } from "./anchors";
 import { linesOf, wholeFile } from "./diff";
@@ -28,6 +33,10 @@ interface Talk {
   load: (path: string) => void;
   /** A file's text is on its way that a comment may be on. */
   pending: boolean;
+  /** The reader's own comment is with the server: it comes into sight with the list, and so does the AI's answer to it. */
+  sent: (c: Comment) => void;
+  /** A box has gone: the panel is where the reader left it. */
+  settle: () => void;
 }
 
 const TalkContext = createContext<Talk | null>(null);
@@ -83,9 +92,38 @@ export function TalkProvider({ of, children }: { of: Talked; children: ReactNode
       return known.get(b.key)!;
     };
   }, [files, index]);
-  const talk = useMemo(() => ({ of, index, drafts, lines, placeOf, whole, functions, load, pending }),
-                       [of, index, drafts, lines, placeOf, whole, functions, load, pending]);
+  const own = useOwn(data.comments);
+  const talk = useMemo(() => ({ of, index, drafts, lines, placeOf, whole, functions, load, pending, ...own }),
+                       [of, index, drafts, lines, placeOf, whole, functions, load, pending, own]);
   return <TalkContext.Provider value={talk}><DraftsContext.Provider value={drafts}>{children}</DraftsContext.Provider></TalkContext.Provider>;
+}
+
+const typing = () => document.activeElement instanceof HTMLTextAreaElement;
+/** What the reader has just said or asked comes into sight when the list has it. The answer of the AI does too, if they asked, unless they write
+ * by then or have scrolled elsewhere. Nothing else that comes moves anything. */
+function useOwn(comments: Comment[]): Pick<Talk, "sent" | "settle"> {
+  const said = useRef<{ id: number; from: Element | null } | null>(null);
+  const waits = useRef<{ root: number; id: number; box: HTMLElement; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const mine = said.current && comments.find((c) => c.id === said.current!.id);
+    if (mine) {
+      const { from } = said.current!, find = (id: number) => { const all = [...document.querySelectorAll<HTMLElement>(`[data-c="${id}"]`)].filter((e) => e.checkVisibility()); return all.find((e) => from?.contains(e)) ?? all[0]; };
+      said.current = null;
+      const el = find(mine.id), last = comments.filter((c) => c.id > mine.id && c.parent_id === (mine.parent_id ?? mine.id) && c.author === TORTOISE).at(-1), box = el && panelOf(el);
+      if (el) reveal(mine.parent_id === null ? el.closest(".thread") ?? el : el, (last && find(last.id)) || (mine.parent_id === null ? undefined : el));
+      box?.dispatchEvent(new Event("scroll"));             // where it is now is where the reader is
+      waits.current = box && mentionsAi(mine.body) ? { root: mine.parent_id ?? mine.id, id: mine.id, box, top: box.scrollTop } : null;
+    }
+    const w = waits.current, answer = w && comments.find((c) => c.parent_id === w.root && c.id > w.id && c.author === TORTOISE && !c.ai_meta?.pending);
+    if (!w || !answer) return;
+    waits.current = null;
+    const el = [...w.box.querySelectorAll<HTMLElement>(`[data-c="${answer.id}"]`)].find((e) => e.checkVisibility());
+    if (el && w.box.isConnected && !typing() && Math.abs(w.box.scrollTop - w.top) < 2) { reveal(el); w.box.dispatchEvent(new Event("scroll")); }
+  }, [comments]);
+  return useMemo(() => ({
+    sent: (c) => { said.current = { id: c.id, from: document.activeElement?.closest(".gd-code, .sl-topic, .sl-comments") ?? null }; },
+    settle: () => { const w = waits.current; if (w) requestAnimationFrame(() => { w.top = w.box.scrollTop; }); },
+  }), []);
 }
 
 /** The open boxes that stand in this part of the page, which shows `places`. */
@@ -103,12 +141,13 @@ export function useBoxes(places: readonly string[]): { holder: number; boxes: Bo
 
 /** Threads and open boxes at one place. */
 export function Threads({ roots, boxes }: { roots: Comment[]; boxes: Box[] }) {
-  const { data } = useWs();
+  const { data } = useWs(), { sent } = useTalk(), asked = commentOf(useLocation().hash.slice(1));
   return (
     <>
       {roots.map((root) => (
         <div key={root.id} data-comment={root.id} tabIndex={-1} className="gd-said">
-          <Thread root={root} replies={data.comments.filter((c) => c.parent_id === root.id)} reviewId={data.id} onChange={data.loadComments} />
+          <Thread root={root} replies={data.comments.filter((c) => c.parent_id === root.id)} reviewId={data.id} onChange={data.loadComments} onSent={sent}
+                  asked={asked !== null && data.comments.some((c) => c.id === asked && (c.parent_id ?? c.id) === root.id)} />
         </div>
       ))}
       {boxes.map((b) => <DraftBox key={b.key} box={b} />)}
@@ -121,7 +160,7 @@ export const AskContext = createContext<((b: Box) => { about: string; more: Reac
 
 /** A box for a new comment. Sent or given up, it gives the focus back to what had it, unless the reader has gone on. */
 function DraftBox({ box: b }: { box: Box }) {
-  const { data } = useWs(), { of: { said }, drafts } = useTalk(), el = useRef<HTMLDivElement>(null);
+  const { data } = useWs(), { of: { said }, drafts, sent, settle } = useTalk(), ai = useAi()?.view?.llm, el = useRef<HTMLDivElement>(null);
   const close = () => {
     const from = drafts.from(b.key), at = document.activeElement;
     const mine = !at || at === document.body || el.current?.contains(at);
@@ -129,12 +168,15 @@ function DraftBox({ box: b }: { box: Box }) {
     const line = key && el.current!.closest(".gd-code")?.querySelector<HTMLElement>(`[data-line="${CSS.escape(key)}"]`) || null;
     drafts.drop(b.key);
     if (mine) (from?.isConnected && from.checkVisibility() && from !== document.body ? from : line)?.focus({ preventScroll: true });
+    settle();
   };
+  const turn = (asks: boolean) => { turned.current = true; drafts.turn(b.key, asks); el.current!.querySelector("textarea")!.focus({ preventScroll: true }); }, turned = useRef(false);
   const under = useContext(AskContext)?.(b), known = b.kind === "batch" && said.get(String(b.anchor.key))?.has(String(b.anchor.text));
-  useEffect(() => { if (drafts.from(b.key)) el.current!.scrollIntoView({ block: "nearest" }); }, [drafts, b.key]);        // nothing moves when it is all in sight
+  useEffect(() => { if (drafts.from(b.key) || turned.current) reveal(el.current!); }, [drafts, b.key, b.asks]);
   return (
     <div ref={el} className="gd-box" data-box={b.key}>
-      <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={!!drafts.from(b.key)} about={under?.about} />
+      <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={!!drafts.from(b.key)} about={under?.about}
+                  onSent={sent} onTurn={b.kind === "line" && ai ? turn : undefined} />
       {b.asks && under?.more}
       {known && !b.asks && <p className="muted small">Posted as a comment on this batch. The author sees it when they open this review.</p>}
     </div>

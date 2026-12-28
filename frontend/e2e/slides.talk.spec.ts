@@ -59,6 +59,7 @@ test("two people talk on a new line, an old line and a topic: they answer, chang
   await expect(first).toBeVisible();
   await expect(first.getByRole("button", { name: "edit" })).toHaveCount(0);       // it is another's
   await expect(first.getByRole("button", { name: "delete" })).toHaveCount(0);
+  await first.getByRole("button", { name: "Reply" }).click();
   await first.getByPlaceholder("Reply…").fill("One is a refused write");
   await first.getByRole("button", { name: "Reply" }).click();
   await expect(first).toContainText("One is a refused write");

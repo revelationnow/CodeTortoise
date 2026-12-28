@@ -75,12 +75,15 @@ test("a line comment, its reply and Resolve work and survive a reload", async ({
   await thread.getByPlaceholder("Leave a comment…").fill("Why two?");
   await thread.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(thread.locator(".comment-body")).toHaveText(["Why two?"]);
+  await thread.getByRole("button", { name: "Reply" }).click();
   await thread.getByPlaceholder("Reply…").fill("The driver's own code.");
   await thread.getByRole("button", { name: "Reply" }).click();
   await expect(thread.locator(".comment-body")).toHaveText(["Why two?", "The driver's own code."]);
   await thread.getByRole("button", { name: "Resolve" }).click();
   await expect(thread.getByRole("button", { name: "Reopen" })).toBeVisible();
   await page.reload();
+  await expect(thread.locator(".comment-body")).toHaveCount(0);                   // a line, until it is asked for
+  await thread.getByRole("button", { name: "Resolved: demo, Why two?" }).click();
   await expect(thread.locator(".comment-body")).toHaveText(["Why two?", "The driver's own code."]);
   await expect(thread.getByRole("button", { name: "Reopen" })).toBeVisible();
 });
@@ -505,6 +508,7 @@ test.describe("a review analysed after it was read without AI", () => {
     }
     await expect(code.locator(".ws-file-others, .cm-off")).toHaveCount(0);
     const thread = code.locator(".bd-thread", { hasText: "Why two?" });
+    await thread.getByRole("button", { name: "Reply" }).click();
     await thread.getByPlaceholder("Reply…").fill("The driver's own code.");
     await thread.getByRole("button", { name: "Reply" }).click();
     await expect(thread.locator(".comment-body")).toHaveText(["Why two?", "The driver's own code."]);

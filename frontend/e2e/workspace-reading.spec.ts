@@ -152,6 +152,7 @@ test.describe("desktop", () => {
     const aboutThread = thread.locator(":scope > [role=alert]"), aboutComment = comment.getByRole("alert");
 
     const reply = thread.getByPlaceholder("Reply…");                       // a reply
+    await thread.getByRole("button", { name: "Reply", exact: true }).click();
     await reply.fill("and log it");
     await thread.getByRole("button", { name: "Reply", exact: true }).click();
     await expect(aboutThread).toHaveText("The reply could not be posted.");
@@ -229,10 +230,11 @@ test.describe("desktop", () => {
     const resolve = thread.getByRole("button", { name: "Resolve", exact: true }), reopen = thread.getByRole("button", { name: "Reopen", exact: true });
 
     const reply = thread.getByPlaceholder("Reply…");                       // a reply
+    await thread.getByRole("button", { name: "Reply", exact: true }).click();
     await reply.fill("and log it");
     await thread.getByRole("button", { name: "Reply", exact: true }).click();
     await expect(aboutThread).toHaveText(done);
-    await expect(reply, "the reply went, so its box empties").toHaveValue("");
+    await expect(reply, "the reply went, so its box closes").toHaveCount(0);
     await expect(panel.getByText("The reply could not be posted."), "…and the post is not called a failure").toHaveCount(0);
     expect((await stored(page)).filter((c) => c.body === "and log it"), "it did land, once").toHaveLength(1);
     reloading.on = false;                                                  // Resolve, with the list back: it shows the reply, and the alert goes
