@@ -20,7 +20,7 @@ from test_guided_parts import _change
 from codetortoise.cli import main
 from codetortoise.gates import Sources, _Spans
 from codetortoise.guided import build, lookup
-from codetortoise.guided.build import ReadFailed, build_read, dry_run, summary
+from codetortoise.guided.build import ReadFailed, build_read, dry_run, gathered, summary
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, Chapter, Dispute, GuidedRead, Point, Said, Topic
 from codetortoise.guided.parts import Part
@@ -1113,3 +1113,16 @@ def test_a_report_broken_off_leaves_the_old_one(open_, command, capsys, tmp_path
     err = capsys.readouterr().err
     assert "no space left" in err and "kept" in err and out.read_text() == "old"
     assert [p.name for p in tmp_path.glob("*read.html*")] == ["read.html"]
+
+
+def test_the_facts_have_the_calls_that_lead_to_the_code_shown(open_):
+    """For the animated scenes. The search is made ready once for all batches."""
+    c = gathered(open_(), 1)
+    b = next(b for b in _read(open_(copy=False)).batches if "driver/uart.c" in b.files)
+    f = c.facts(b)
+    told = {(s.side, *(x.name for x in s.frames)) for s in f.stacks}
+    assert {("before", "main", "logger_write", "uart_send"), ("after", "main", "logger_flush", "uart_send")} <= told
+    assert c.calls is c.calls and c.calls.index is c.index
+    changed = {(s.path, s.side) for s in f.code if s.changed}
+    assert (f.stacks[0].frames[-1].path, f.stacks[0].side) in changed
+    assert ChapterFacts.model_validate_json(f.model_dump_json()).stacks == f.stacks

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from codetortoise.guided.stacks import Frame, Stack
 from codetortoise.scenes import room
 from codetortoise.scenes.check import Files, Row, problems, rows
 from codetortoise.scenes.model import Scene
@@ -95,7 +96,7 @@ def many_things(scene):
 
 
 def many_rows(scene):
-    scene["now"]["steps"][0]["values"] += [{"name": f"v{i}", "value": "1", "source": "field"} for i in range(5)]
+    scene["now"]["steps"][0]["values"].append({"name": "more", "value": "1", "source": "field"})
 
 
 def many_lines(scene):
@@ -149,11 +150,12 @@ SPOILS = [
     # limits
     ("an act over 30 seconds", "rebase-graph", edit("before.steps.0.takes", 25), "Before: it lasts 35.4 seconds"),
     ("over 60 things", "radio-packet", many_things, "Now: it has 62 things"),
-    ("over 8 state rows", "radio-packet", many_rows, "The scene: it lists 9 values"),
+    ("over 4 values", "radio-packet", many_rows, "The scene: it lists 5 values"),
+    ("a long sentence", "rebase-graph", edit("now.steps.1.text", "x" * 91), "Now, step 2: its text has 91 characters"),
     ("over 14 code lines", "radio-lanes", many_lines, "The scene: it shows 21 lines"),
     ("too few steps", "rebase-graph", lambda s: s["now"]["steps"].__delitem__(slice(2, None)), "Now: it has 2 steps"),
-    ("too many steps", "rebase-graph", lambda s: s["now"]["steps"].extend(s["now"]["steps"][3:4] * 4),
-     "Now: it has 9 steps"),
+    ("too many steps", "rebase-graph", lambda s: s["now"]["steps"].extend(s["now"]["steps"][3:4] * 2),
+     "Now: it has 7 steps"),
     ("nothing to confirm", "rebase-graph", edit("confirm", []), "The scene: it has 0 sentences to confirm"),
     ("a sentence to confirm twice", "rebase-graph", edit("confirm", ["It is so.", "Yes.", "it is  so"]),
      'The scene: it asks twice to confirm "it is  so"'),
@@ -392,6 +394,86 @@ def test_a_value_is_held_against_the_line_its_own_actor_runs():
     data["scene"]["now"]["steps"][0]["runs"][2]["line"] = 2             # but now A runs another line
     found = [p for p in problems(*made(data)) if p.startswith("Now")]
     assert found == ['Now, step 1: the value "tries" of B is "1", but line 1, which runs then, sets tries to 7.']
+
+
+# ------------------------------------------------------------------ the calls that lead to a line
+FREES = ["static struct job *job_new(void)", "{", "    return calloc(1, sizeof(struct job));", "}", "",
+         "void job_free(struct job *j)", "{", "    free(j->name);", "    free(j);", "}"]
+
+
+def path_to(name, id_="S1", side="after", path="job.c", included_by=""):
+    return Stack(id=id_, side=side, goes_on=False, included_by=included_by,
+                 frames=[Frame(name="main", path="app.c", line=4), Frame(name=name, path=path, line=None)])
+
+
+def with_paths(runs, stacks, path="job.c", rows=FREES, before=None):
+    """What is wrong with a scene of an added file whose steps run these (line, stack) pairs."""
+    step = {"text": "It runs.", "takes": 1, "source": "code", "moves": [{"thing": "a", "do": "look", "to": "good"}],
+            "runs": [{"after": n / 10, "line": line, "stack": stack} for n, (line, stack) in enumerate(runs)]}
+    scene = {"name": "Small", "pitch": "Small.", "layout": {"kind": "graph"},
+             "code": [{"path": path, "old": None, "new": [1, len(rows)]}],
+             "before": None, "now": {"things": [{"id": "a", "kind": "dot", "at": "0,0"}], "steps": [step] * 3}, "confirm": ["So."]}
+    scene, files = made({"files": {"old": {}, "new": {path: rows}}, "scene": scene})
+    files.stacks, files.before = stacks, before
+    return problems(scene, files)
+
+
+BOTH = [path_to("job_new"), path_to("job_free", "S2")]
+
+
+def test_an_act_may_run_lines_of_several_functions_each_with_its_own_path():
+    assert with_paths([(3, "S1"), (8, "S2"), (9, "S2"), (None, "")], BOTH) == []
+
+
+@pytest.mark.parametrize(("run", "says"), [
+    ((8, "S9"), 'there is no call path "S9" for line 8 of job.c in the new code. Use "S2".'),
+    ((8, "S1"), 'line 8 of job.c is not in job_new, where the call path "S1" ends. Use "S2".'),
+    ((8, "S3"), 'there is no call path "S3" for line 8 of job.c in the new code. Use "S2".'),            # one of the old code
+    ((8, ""), 'line 8 of job.c runs without its call path. Use "S2".'),
+    ((5, "S2"), 'line 5 of job.c is not in job_free, where the call path "S2" ends. Leave "stack" out.'),
+    ((None, "S2"), 'no line runs, and yet there is a call path, "S2". Leave "stack" out.'),
+])
+def test_a_line_s_path_ends_in_its_own_function(run, says):
+    found = with_paths([(3, "S1"), run], [*BOTH, path_to("job_free", "S3", "before")])
+    assert found == [f"Now, step 1: {says} The same in steps 2 and 3."]
+
+
+def test_a_path_in_another_file_is_none_of_this_line_s():
+    [found] = with_paths([(8, "S2")], [path_to("job_free", "S2", path="other.c"), path_to("job_free", "S4")])
+    assert 'line 8 of job.c is not in job_free of other.c, where the call path "S2" ends. Use "S4".' in found
+
+
+def test_where_no_path_was_offered_none_is_asked_for():
+    assert with_paths([(3, ""), (8, "")], []) == []
+    assert with_paths([(3, "S1"), (8, "")], BOTH[:1]) == []                    # none leads to job_free
+
+
+def test_a_method_is_known_by_its_whole_name():
+    rows = ["int A::go() {", "    return 1;", "}", "int B::go() {", "    return 2;", "}"]
+    stacks = [path_to("n::A::go", "S1", path="m.cpp"), path_to("n::B::go", "S2", path="m.cpp")]
+    assert with_paths([(2, "S1"), (5, "S2")], stacks, "m.cpp", rows) == []
+    assert "is not in n::A::go" in with_paths([(5, "S1")], stacks, "m.cpp", rows)[0]
+
+
+def test_a_header_s_line_outside_functions_has_the_path_of_its_header():
+    rows = ["#define N 1", "static inline int n(void)", "{", "    return N;", "}"]
+    top = Stack(id="S1", side="after", goes_on=False, included_by="a.c", frames=[Frame(name="", path="n.h", line=None)])
+    stacks = [top, path_to("n", "S2", path="n.h", included_by="a.c")]
+    assert with_paths([(1, "S1"), (4, "S2")], stacks, "n.h", rows) == []
+    assert "Use \"S1\"." in with_paths([(1, "S2")], stacks, "n.h", rows)[0]
+    assert "Use \"S2\"." in with_paths([(4, "S1")], stacks, "n.h", rows)[0]
+
+
+def test_a_batch_that_repairs_or_changes_has_both_acts():
+    says = "The scene: Before is missing. Show the same situation in the old code first."
+    assert with_paths([(3, "")], [], before=True) == [says]
+    assert with_paths([(3, "")], [], before=False) == with_paths([(3, "")], []) == []
+    scene, files = spoiled("rebase-graph", edit("before", None))               # removed lines are shown
+    assert problems(scene, files) == ["The scene: Before is missing, though the code shown has removed lines."]
+    files.before = False
+    assert problems(scene, files) == []
+    files.before = True
+    assert problems(scene, files) == [says]
 
 
 # ------------------------------------------------------------------ what is no scene at all

@@ -864,10 +864,7 @@ class _Chapter:
         paths = dict.fromkeys([*self.b.files, *(p for p in self.lines.runs if self.lines.of(p, self.n))])
         changes = [self.lines.file(p, self.n) for p in paths]
         marks = [r.mark for f in changes for h in f.hunks for r in h.rows]
-        scene = None
-        if drawn is not None and drawn.scenes:
-            best = drawn.best if 0 <= drawn.best < len(drawn.scenes) else 0
-            scene = SceneView(scene=drawn.scenes[best], rows=drawn.rows[best])
+        scene = SceneView(scene=drawn.scene, rows=drawn.rows) if drawn is not None and drawn.scene is not None else None
         return ChapterView(
             n=self.n, key=self.said, title=self.b.title, ai=not self.b.other, changelists=cls, files=self.b.files,
             source=ch.source, why=self.why(), first="The need" if ch.kind == "new" else "The issue",
@@ -982,7 +979,7 @@ def view(read: GuidedRead, scenes: list[ChapterScene], title: str = "", report: 
     readers keep the marks of all reviews in one browser. `report`: folded places and missing reasons as the report has them;
     the rulings R18, R20 and R21 are for the page alone."""
     by = {c.batch: c for c in reversed(read.chapters)}
-    drawn = {s.batch: s for s in scenes}
+    drawn = {s.batch: s for s in scenes if not s.point}      # a point is for the creator alone, and so is its scene
     number = {b.id: n for n, b in enumerate(read.batches, 1)}
     lines, seen, asked = _Lines(read), set(), {}
     batches, chapters = [], []

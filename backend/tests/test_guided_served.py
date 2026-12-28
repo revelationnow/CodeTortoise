@@ -118,7 +118,7 @@ def _settle(s):
 
 def _scene(svc):
     scene = Scene.model_validate(idea("One"))
-    svc.store.put_blob(1, SCENES, [ChapterScene(batch=b.id, scenes=[scene], rows=[[]]) for b in svc.read.batches])
+    svc.store.put_blob(1, SCENES, [ChapterScene(batch=b.id, key="k", scene=scene) for b in svc.read.batches])
 
 
 def _another(svc):

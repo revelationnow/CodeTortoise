@@ -87,8 +87,11 @@ class Ledger:
                                (rid, started))[0]["n"]
 
     def scenes_left(self, rid: int) -> int:
-        """How many more calls the review's animated scenes may take."""
-        return max(0, self.limits.scenes_per_review - self._count(rid, f"IN {_sql(SCENES)}"))
+        """How many more calls the animated scenes may take in the review's last run."""
+        return max(0, self.limits.scenes_per_review - self._scenes_used(rid))
+
+    def _scenes_used(self, rid: int) -> int:
+        return self._count(rid, f"IN {_sql(SCENES)}", self._run_from(rid))
 
     def _count(self, rid: int, purposes: str, after: int = 0) -> int:
         """`after`: only calls newer than this one."""
@@ -113,7 +116,7 @@ class Ledger:
                     if self.read_used(rid) >= n else None)
         if rid is not None and purpose in SCENES:
             n = self.limits.scenes_per_review
-            return f"this review has used its {n} AI calls for animated scenes" if not self.scenes_left(rid) else None
+            return f"this run of the review has used its {n} AI calls for scenes" if not self.scenes_left(rid) else None
         if rid is not None:
             budget = self.budget(rid)
             if self.used(rid) >= budget:
@@ -191,7 +194,7 @@ class Ledger:
         return {"used": len(counted) - len(tier1) - len(scenes) - len(read), "budget": self.budget(rid),
                 "tier1": {"used": len(tier1), "budget": self.limits.tier1_per_review},
                 "read": {"used": self.read_used(rid), "budget": self.limits.read_per_review},      # of the last run
-                "scenes": {"used": len(scenes), "budget": self.limits.scenes_per_review},
+                "scenes": {"used": self._scenes_used(rid), "budget": self.limits.scenes_per_review},       # of the last run
                 "by_person": dict(Counter(c["user"] for c in counted)),
                 "by_purpose": dict(Counter(c["purpose"] for c in counted)), "calls": calls}
 

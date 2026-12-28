@@ -290,7 +290,7 @@ class ChapterView(BaseModel):
     removed: int
     loose: list[PlaceSet]             # places the chapter has and lists nowhere
     gone: int                         # places it lists and doesn't have
-    scene: SceneView | None = None    # the suggested one
+    scene: SceneView | None = None
     none_because: str = ""            # why a model drew none; "" without a scene: the page shows nothing about scenes there
 
 

@@ -58,8 +58,8 @@ from codetortoise.llm.chapters import write_chapter  # noqa: E402
 from codetortoise.llm.client import LlmClient  # noqa: E402
 from codetortoise.llm.ledger import Ledger, Refused  # noqa: E402
 from codetortoise.llm.replies import Asker  # noqa: E402
-from codetortoise.llm.scene_ideas import files_of, redraw  # noqa: E402
-from codetortoise.llm.scene_judge import checked_ideas, judge, with_sources  # noqa: E402
+from codetortoise.llm.scene_judge import checked  # noqa: E402
+from codetortoise.llm.scene_prompt import Subject, files_of  # noqa: E402
 from codetortoise.llm.tiers import TiersFailed  # noqa: E402
 from codetortoise.scenes.check import rows  # noqa: E402
 from codetortoise.scenes.model import Scene  # noqa: E402
@@ -879,20 +879,19 @@ class Trial:
     def chapter_requests(self, change: str) -> int:
         return sum(r["change"] == change and r["what"].startswith(f"{CHAPTER} ") for r in list(self.budget.rows.values()))
 
-    def stills(self, change: str, facts: ChapterFacts, name: str) -> Callable[[list[Scene]], list[bytes]] | None:
+    def stills(self, change: str, facts: ChapterFacts, name: str) -> Callable[[Scene], bytes] | None:
         """Draws the sheets, and keeps them as the judge sees them. None when it is to see none."""
         if not self.looks:
             return None
         looks = iter(range(1, 100))
 
-        def draw(scenes: list[Scene]) -> list[bytes]:
+        def draw(scene: Scene) -> bytes:
             look = next(looks)
-            got = self.browser.sheets([drawing(s, facts) for s in scenes])
+            [png] = self.browser.sheets([drawing(scene, facts)])
             folder = self.out / change / "sheets"
             folder.mkdir(parents=True, exist_ok=True)
-            for n, png in enumerate(got, 1):
-                (folder / f"{name}-look{look}-{n}.png").write_bytes(png)
-            return got
+            (folder / f"{name}-look{look}.png").write_bytes(png)
+            return png
         return draw
 
     def safe(self, e: BaseException) -> str:
@@ -961,9 +960,9 @@ class Trial:
                         + ("the older one doesn't answer today's prompt" if cid in self.texts else "the older folder has none")
                     ), flush=True)
                 result |= {"chapter": chapter.model_dump(mode="json"), "notes": notes}
-                ideas = checked_ideas(asker, facts, chapter, self.stills(cid, facts, "ideas"))
-                result |= self.ended(asker) | {"best": ideas.best, "none_because": ideas.none_because,
-                           "scenes": [s.model_dump(mode="json") for s in ideas.scenes], "notes": [*notes, *ideas.notes]}
+                drawn = checked(asker, Subject(facts, chapter), self.stills(cid, facts, "scene"))
+                result |= self.ended(asker) | {"none_because": drawn.none_because, "notes": [*notes, *drawn.notes],
+                           "scenes": [drawn.scene.model_dump(mode="json")] if drawn.scene else []}
             except Refused as e:
                 result |= {"state": "stopped", "why": self.budget.refused, "notes": [e.reason]}
             except TiersFailed:
@@ -975,31 +974,19 @@ class Trial:
         self.keep_calls(cid)
         write_json(self.out / cid / "result.json", result)
         why = f": {'; '.join(result['notes'])}" if result["state"] != "done" else ""
-        print(f"{cid}: {result['state']}, {len(result.get('scenes', []))} scenes, ${result['cost']:.2f}{why}", flush=True)
+        came = "a scene" if result.get("scenes") else "no scene"
+        print(f"{cid}: {result['state']}, {came}, ${result['cost']:.2f}{why}", flush=True)
 
     def wish(self, w: dict) -> None:
-        """One scene drawn again as somebody wishes, and checked. It is shown whatever the check says, with what it says."""
+        """A scene drawn again as somebody wishes, and checked, as the product does it."""
         cid = w["id"]
         facts = ChapterFacts.model_validate(read_json(self.out / cid / "facts.json"))
-        first = Scene.model_validate(w["scene"])
+        chapter = Chapter.model_validate(read_json(self.out / cid / "result.json")["chapter"])
         try:
             asker, _ = self.asker(cid)
-            new, changed, notes = redraw(asker, facts, first, w["wish"])
-            w |= {"again": None, "changed": changed, "notes": notes}
-            if new:
-                sheets = None
-                try:
-                    if draw := self.stills(cid, facts, f"wish{w['number']}"):
-                        sheets = draw([new])
-                except Exception as e:
-                    notes.append(f"nobody looked at the pictures ({self.safe(e)}), only at what the scenes say of the code")
-                [v], more = judge(asker, facts, [new], sheets)
-                to = with_sources(new, v, files_of(facts))
-                notes += [*more, *to.refused, *(f"A second look found this wrong: {x}" for x in v.wrong),
-                          *(f"Hard to follow: {x}" for x in v.unclear)]
-                if v.missing:
-                    notes.append(f"A second look said nothing of: {'; '.join(v.missing.values())}")
-                w["again"] = to.scene.model_dump(mode="json")
+            drawn = checked(asker, Subject(facts, chapter), self.stills(cid, facts, f"wish{w['number']}"),
+                            was=Scene.model_validate(w["scene"]), wish=w["wish"])
+            w |= {"again": drawn.scene and drawn.scene.model_dump(mode="json"), "changed": drawn.changed, "notes": drawn.notes}
             w |= self.ended(asker)
         except Exception as e:
             w |= {"state": "failed", "notes": [*w.get("notes", []), self.safe(e)]}
@@ -1008,7 +995,7 @@ class Trial:
               + (f": {'; '.join(w['notes'])}" if w["notes"] else ""), flush=True)
 
 
-def wishes(trial: Trial, only: str | None, text: str | None, scene: int | None) -> None:
+def wishes(trial: Trial, only: str | None, text: str | None) -> None:
     """Keeps a new wish, then sends each that has no answer yet."""
     path = trial.out / "wishes.json"
     all_ = read_json(path, [])
@@ -1017,12 +1004,9 @@ def wishes(trial: Trial, only: str | None, text: str | None, scene: int | None) 
             die("which change is the wish for? Give --only ID")
         changes(trial.out, only)
         result = read_json(trial.out / only / "result.json", {})
-        scenes = result.get("scenes") or die(f"{only} has no scene to draw again")
-        n = result["best"] if scene is None else scene - 1
-        if not 0 <= n < len(scenes):
-            die(f"{only} has scenes 1 to {len(scenes)}")
-        if not any(w["id"] == only and w["wish"] == text and w["scene"] == scenes[n] for w in all_):
-            all_.append({"number": len(all_) + 1, "id": only, "wish": text, "scene": scenes[n], "state": "new", "notes": []})
+        [scene] = result.get("scenes") or die(f"{only} has no scene to draw again")
+        if not any(w["id"] == only and w["wish"] == text and w["scene"] == scene for w in all_):
+            all_.append({"number": len(all_) + 1, "id": only, "wish": text, "scene": scene, "state": "new", "notes": []})
         write_json(path, all_)
 
     def one(w: dict) -> None:
@@ -1039,30 +1023,30 @@ def dry_run(out: Path, clones: Clones, only: str | None) -> None:
     budget = Budget(out / "costs.jsonl")
     ran = [budget.of(c["id"]) for c in changes(out) if (read_json(out / c["id"] / "result.json") or {}).get("state") == "done"]
     total = 0.0
-    print(f"{'change':<28} {'chapter':>9} {'scenes':>9}   estimate   (characters of the prompts)")
+    print(f"{'change':<28} {'chapter':>9} {'scene':>9}   estimate   (characters of the prompts)")
     for c in changes(out, only):
         if c["state"] == "spare" and not only:
             continue
         facts = facts_of(git := clones[c["project"]], commit(git, c))
         first = chapter_prompt.SYSTEM + chapter_prompt.prompt(facts).text
-        second = scene_prompt.SYSTEM + scene_prompt.prompt(facts, files_of(facts), Chapter(batch="B1"))
-        for name, text in (("chapter", first), ("scenes", second)):
+        second = scene_prompt.SYSTEM + scene_prompt.prompt(Subject(facts, Chapter(batch="B1")))
+        for name, text in (("chapter", first), ("scene", second)):
             path = out / c["id"] / "dry-run" / f"{name}.txt"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        # the chapter; the scenes; a look with 3 sheets; and for half of the changes a new drawing and another look
-        sent = tokens(first) + tokens(second) * (1 + 1 + 0.5 + 0.5) + 1.5 * (3 * IMAGE_TOKENS + 6000)
-        got = 5000 + 20000 + 8000 + 0.5 * (15000 + 8000)
+        # the chapter; the scene; a look with its sheet; and for half of the changes a new drawing and another look
+        sent = tokens(first) + tokens(second) * (1 + 1 + 0.5 + 0.5) + 1.5 * (IMAGE_TOKENS + 2000)
+        got = 5000 + 10000 + 4000 + 0.5 * (10000 + 4000)
         cost = (sent * IN + got * OUT) / 1e6
         total += cost
         print(f"{c['id']:<28} {len(first):>9,} {len(second):>9,}     ${cost:.2f}")
-    print(f"Together about ${total:.2f}. This guesses 5,000 to 20,000 tokens for a reply. Nothing was sent.")
+    print(f"Together about ${total:.2f}. This guesses 4,000 to 10,000 tokens for a reply. Nothing was sent.")
     if ran:
         print(f"Really spent on the {len(ran)} done so far: ${sum(ran) / len(ran):.2f} each; in all ${budget.spent:.2f}.")
 
 
 # ------------------------------------------------------------------ the page
-ABOUT = ["Bug fixes from public projects, each explained in words and in animated scenes. For each one, say whether the scenes are "
+ABOUT = ["Bug fixes from public projects, each explained in words and in an animated scene. For each one, say whether the scene is "
          "clearer than the text.",
          "The texts and scenes were made by AI{by} from public code. The projects have not reviewed them.",
          "The AI was given each author's message, the changed functions, and functions in the same files that call them or are "
@@ -1104,8 +1088,8 @@ def unwrapped(text: str) -> list[str | dict]:
     return out
 
 
-_FROM = re.compile(r"^(?:second look at )?(?:scenes|chapter)(?: of)? B1(?:, drawn again)?: ")
-_LEFT = re.compile(r'^".*" (?:is left out|couldn\'t be put right|came twice)', re.S)
+_FROM = re.compile(r"^(?:second look at )?(?:the )?(?:scene of|chapter) B1(?:, drawn again)?: ")
+_LEFT = re.compile(r'^".*" (?:is left out|was given up|came back unchanged)', re.S)
 
 
 def status(result: dict) -> str:
@@ -1117,9 +1101,9 @@ def status(result: dict) -> str:
         return f"This one was stopped {by}. What was done until then is shown."
     said = []
     for name in dict.fromkeys(result.get("unanswered", [])):
-        said.append("The scenes could not be checked. What was not checked is marked or left out." if name.startswith("second look")
-                    else "Scenes that needed another drawing could not be drawn again." if name.endswith("drawn again")
-                    else "The AI was asked for scenes in vain.")
+        said.append("The scene could not be checked, so it is left out." if name.startswith("second look")
+                    else "The scene could not be drawn again." if name.endswith("drawn again")
+                    else "The AI was asked for a scene in vain.")
     if not said:
         return "Something went wrong here. What was done until then is shown."
     return f"{' '.join(said)} No usable answer came."
@@ -1162,7 +1146,7 @@ def item(out: Path, change: dict, wished: list[dict], mark: str = "") -> dict:
     of = [[n for n in notes if n not in left and n.startswith(f'"{s.name}"')] for s in scenes]
     none = result.get("none_because", "")
     if not scenes and result["state"] == "done" and not none:
-        none = "None of the scenes held up when they were checked." if left else "No scene came back."
+        none = "The scene did not hold up when it was checked." if left else "No scene came back."
     redrawn = [w for w in wished if w["state"] != "new"]
     # an answer belongs to what was judged: another text or drawing asks for another
     judged = json.dumps([told, none, result.get("scenes"), [w["again"] for w in redrawn if w.get("again")]], sort_keys=True)
@@ -1171,7 +1155,7 @@ def item(out: Path, change: dict, wished: list[dict], mark: str = "") -> dict:
         "heading": about["subject"], "message": unwrapped(about["body"]), "told": told, "status": status(result), "none": none,
         "left": left,
         "more": [n for n in notes if n not in left and not any(n in own for own in of)],
-        "scenes": [drawing(s, facts, own, n == result["best"]) for n, (s, own) in enumerate(zip(scenes, of, strict=True))],
+        "scenes": [drawing(s, facts, own) for s, own in zip(scenes, of, strict=True)],
         "wishes": [{"wish": w["wish"], "changed": w.get("changed", ""), "notes": [_FROM.sub("", n) for n in w["notes"]],
                     "status": status(w), "first": drawing(Scene.model_validate(w["scene"]), facts),
                     "again": drawing(Scene.model_validate(w["again"]), facts) if w.get("again") else None}
@@ -1257,13 +1241,12 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
     ap.add_argument("--only", metavar="ID", help="one change of changes.json, a spare too")
     ap.add_argument("--limit", "--limit-usd", dest="limit", type=float, metavar="DOLLARS",
                     help=f"for all runs in this folder together, instead of the config's limit_usd (default {LIMIT_USD:g})")
-    ap.add_argument("--no-stills", action="store_true", help="run, wish: the scenes are checked without pictures of them")
+    ap.add_argument("--no-stills", action="store_true", help="run, wish: a scene is checked without a picture of it")
     ap.add_argument("--texts-from", type=Path, metavar="DIR",
                     help="run: an older --out folder, whose chapter texts are used again where the prompt is the same")
     ap.add_argument("--jobs", type=int, choices=range(1, JOBS + 1), default=1, help="changes side by side")
     ap.add_argument("--again", action="store_true", help="run: also what is done; usable replies to unchanged prompts are kept")
     ap.add_argument("--text", help="wish: what to change, in plain words; without it, the wishes with no answer yet are sent")
-    ap.add_argument("--scene", type=int, help="wish: which scene, from 1 (default: the suggested one)")
     args = ap.parse_args(argv)
     own = settings(args.config)
     repos = args.repos or (args.config.parent / own["repos"] if own.get("repos") else None)
@@ -1290,7 +1273,7 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
         print(f"The limit is ${limit:.2f} for all runs in this folder; ${trial.budget.spent:.2f} of it is spent"
               + ("; scenes are checked without pictures" if args.no_stills else ""), flush=True)
         if args.command == "wish":
-            wishes(trial, args.only, args.text, args.scene)
+            wishes(trial, args.only, args.text)
         else:
             todo = [c for c in changes(args.out, args.only) if args.only or c["state"] != "spare"]
             trial.each([c for c in todo if args.again

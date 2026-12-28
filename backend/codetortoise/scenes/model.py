@@ -88,6 +88,7 @@ class Run(BaseModel):
     excerpt: int = 0                  # which of Scene.code, from 0
     line: int | None                  # its number in the old file (Before) or the new (Now); None: nothing of it runs
     thing: str = ""                   # what the line acts on
+    stack: str = ""                   # the id of the call path that led to this line, of those offered; "" when there is none
 
 
 class Value(BaseModel):

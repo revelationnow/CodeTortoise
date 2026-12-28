@@ -20,7 +20,7 @@ from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import VERSION, ReadFailed, make_read
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import GuidedRead
-from codetortoise.guided.scenes import CALLS, make_scenes, stored_scenes
+from codetortoise.guided.scenes import CALLS, ChapterScene, make_scenes, stored_scenes, wanted
 from codetortoise.guided.view import troubles
 from codetortoise.llm.ledger import PIPELINE
 from codetortoise.llm.replies import Asker
@@ -154,7 +154,12 @@ def _ended(store: Store, rid: int, key: str, why: str) -> _Stored:
 
 
 def _drawn(store: Store, rid: int) -> Literal["none", "ready"]:
-    return "ready" if any(c.scenes for c in stored_scenes(store.get_blob(rid, SCENES) or [], rid)) else "none"
+    return "ready" if _some(stored_scenes(store.get_blob(rid, SCENES) or [], rid)) else "none"
+
+
+def _some(scenes: list[ChapterScene]) -> bool:
+    """Whether a chapter has a scene. One for a point is its creator's alone, and a state is told to everybody."""
+    return any(c.scene is not None and not c.point for c in scenes)
 
 
 # ------------------------------------------------------------------ starting one
@@ -272,8 +277,7 @@ def _make(svc: Services, rid: int, key: str) -> None:
         why = str(e) if isinstance(e, ReadFailed) else f"{type(e).__name__}: {e}"[:300]
         _put(store, rid, _ended(store, rid, key, why))
         return
-    draws = svc.strong is not None and svc.cfg.llm.budget.scenes_per_review >= CALLS and any(
-        c.source == "model" for c in read.chapters)
+    draws = svc.strong is not None and svc.cfg.llm.budget.scenes_per_review >= CALLS and bool(wanted(read))
     lacks = "; ".join(troubles(read))
     why = f"{PARTLY}: {lacks}"[:MOST_SAID] if lacks else ""
     if _put(store, rid, _Stored(state="ready", why=why, scenes="making" if draws else "none", key=key)) and draws:
@@ -301,7 +305,7 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
         log.exception("the scenes of review %s failed", rid)
         _put(store, rid, _Stored(state="ready", why=lacks or f"{OF_SCENES}: {type(e).__name__}: {e}"[:300], key=key))
         return
-    some = any(c.scenes for c in drawn)
+    some = _some(drawn)
     why = lacks or (f"{OF_SCENES}: {asker.stopped}" if asker.stopped and not some else "")
     done = _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)
     if not _put(store, rid, done, {SCENES: drawn}, same_read):

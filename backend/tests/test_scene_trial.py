@@ -14,11 +14,12 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_scene_ideas import idea
+from test_scene_ideas import ACTOR, again, drew, idea
+from test_scene_judge import redone, says
 
 from codetortoise.llm import chapter_prompt
 from codetortoise.llm.ledger import Refused
-from codetortoise.llm.scene_ideas import files_of
+from codetortoise.llm.scene_prompt import files_of
 from codetortoise.scenes.check import problems
 from codetortoise.scenes.model import Scene
 
@@ -325,6 +326,9 @@ def _told():
             "solution": {"title": "Nearest call first", "what": "It takes the nearest call.", "hit": "", "cites": ["C2"]}}
 
 
+FAULTY = {"scene": drew(idea("One", ACTOR))}               # it goes back once
+
+
 def scripted(**change):
     """Answers each kind of request; `change` gives another answer to one kind: a dict, a response or an exception."""
     def answer(request):
@@ -334,13 +338,9 @@ def scripted(**change):
         images = isinstance(user, list)
         user = user[-1]["text"] if images else user
         kind = "chapter" if system.startswith("You are a senior") else "judge" if system.startswith("You check") else \
-            "again" if "SCENES TO DRAW AGAIN:" in user else "scenes"
+            "again" if "THE SCENE TO DRAW AGAIN:" in user else "scene"
         asked.append((kind, images))
-        ids = re.findall(r"^ *(\d+\.[A-Z]\S*) \| ", user, re.M)
-        out = {"chapter": _told(),
-               "scenes": {"best": 1, "scenes": [idea("One"), idea("Two"), idea("Three", ("now.steps.1.runs.0.line", 99))]},
-               "again": {"scenes": []},
-               "judge": {"verdicts": [{"id": i, "why": "", "right": True} for i in ids]}}[kind]
+        out = {"chapter": _told(), "scene": drew(idea("One")), "again": again(redone("Better")), "judge": says()}[kind]
         out = change.get(kind, out)
         out = out(user) if callable(out) else out
         if isinstance(out, Exception):
@@ -397,23 +397,34 @@ scene_trial: {{repos: "{repo.folder.parent}"}}
 def test_a_run_keeps_all_and_a_second_one_sends_nothing(lab, repo, capsys):
     sender, asked = scripted()
     lab(sender)
-    assert asked == [("chapter", False), ("scenes", False), ("judge", True), ("again", False)] * 2
+    assert asked == [("chapter", False), ("scene", False), ("judge", True)] * 2
     said = capsys.readouterr().out
-    assert "Spent in all $1.12 of $15.00, in 8 requests" in said               # 8 times 10,000 in and 5,000 out
+    assert "Spent in all $0.84 of $15.00, in 6 requests" in said               # 6 times 10,000 in and 5,000 out
     n = len(asked)
     lab(sender)
     lab(sender, "--again")                                                    # the kept replies answer the same prompts
     assert len(asked) == n
     folder = lab.folder / lab.ids[0]
     assert {p.name for p in folder.iterdir()} >= {"facts.json", "change.json", "result.json", "calls", "sheets"}
-    assert {p.name for p in (folder / "sheets").iterdir()} == {"ideas-look1-1.png", "ideas-look1-2.png"}
+    assert {p.name for p in (folder / "sheets").iterdir()} == {"scene-look1.png"}
     first = json.loads((folder / "calls" / "call-1" / "1.json").read_text())
     assert first["request"]["system"].startswith("You are a senior") and "oldest call first" in json.dumps(first["response"])
     item = lab.data()["items"][0]
     assert [t["name"] for t in item["told"]] == ["The issue", "The solution"]
-    assert [s["marked"] for s in item["scenes"]] == [False, True]
-    assert len(item["left"]) == 1 and item["left"][0].startswith('"Three" is left out: ') and item["scenes"][0]["rows"]
+    [scene] = item["scenes"]
+    assert scene["marked"] and scene["rows"] and scene["scene"]["name"] == "One" and item["left"] == []
     assert item["message"] == [WHY] and item["link"].startswith("https://github.com/x/lift/commit/")
+
+
+def test_a_scene_that_is_wrong_goes_back_once(lab):
+    sender, asked = scripted(**FAULTY)
+    lab(sender, "--only", lab.ids[0])
+    assert [k for k, _ in asked] == ["chapter", "scene", "again", "judge"]
+    assert [s["scene"]["name"] for s in lab.data()["items"][0]["scenes"]] == ["Better"]
+    lab(scripted(**FAULTY, again=again(idea("One", ACTOR)))[0], "--only", lab.ids[1])
+    item = lab.data()["items"][1]
+    assert item["scenes"] == [] and item["left"][0].startswith('"One" is left out: ')
+    assert item["none"] == "The scene did not hold up when it was checked."
 
 
 def test_nothing_kept_holds_the_key_or_a_path_of_this_machine(lab, repo, capsys):
@@ -446,14 +457,14 @@ def test_dry_run_and_page_need_no_key_and_send_nothing(lab, monkeypatch, capsys)
         trial.main([command, "--out", str(lab.folder), "--config", str(lab.folder.parent / "config.yaml")], never)
     said = capsys.readouterr().out
     assert lab.ids[0] in said and "Together about $" in said and "Nothing was sent" in said
-    assert "Suggest animated scenes" in (lab.folder / lab.ids[0] / "dry-run" / "scenes.txt").read_text()
+    assert "Draw 1 animated scene" in (lab.folder / lab.ids[0] / "dry-run" / "scene.txt").read_text()
     assert [i["status"] for i in lab.data()["items"]] == ["Not run yet."] * 2
 
 
 def test_the_limit_stops_before_the_call_that_could_pass_it(lab, capsys):
     sender, asked = scripted()
-    lab(sender, "--limit-usd", "1.0")                       # a scenes call may cost over $0.70, and $0.14 is spent on each
-    assert asked == [("chapter", False), ("scenes", False), ("judge", True)][:len(asked)] and 1 <= len(asked) < 4
+    lab(sender, "--limit-usd", "1.0")                       # a scene's call may cost over $0.70, and $0.14 is spent on each
+    assert asked == [("chapter", False), ("scene", False), ("judge", True)][:len(asked)] and 1 <= len(asked) < 4
     spent = sum(r.get("cost", 0) for r in lab.costs())
     refused = 0.14 * len(asked)
     assert spent == pytest.approx(refused) and "Stopped: " in capsys.readouterr().out
@@ -469,7 +480,7 @@ def test_the_limit_in_force_is_said_before_anything_is_sent(lab, tmp_path, capsy
     for args, limit in (((), "9.00"), (("--limit", "2.5"), "2.50"), (("--limit", "20"), "20.00")):
         lab(scripted()[0], *args)
         assert capsys.readouterr().out.startswith(f"The limit is ${limit} for all runs in this folder; $")
-    assert "$1.12 of it is spent" in [lab(scripted()[0]), capsys.readouterr().out][1]
+    assert "$0.84 of it is spent" in [lab(scripted()[0]), capsys.readouterr().out][1]
 
 
 @pytest.mark.parametrize("bad", ["nan", "inf", "0", "-1"])
@@ -499,12 +510,12 @@ def test_chapter_texts_of_an_older_folder_are_used_again(lab, tmp_path, capsys):
     sender, asked = scripted()
     lab(sender, *args)
     said = capsys.readouterr().out
-    assert [k for k, _ in asked] == ["scenes", "judge", "again"] * 2            # the scenes are asked for anew
+    assert [k for k, _ in asked] == ["scene", "judge"] * 2                     # the scenes are asked for anew
     assert all(f"{i}: its chapter text is used again" in said for i in lab.ids)
     assert there() == before
     first = json.loads((new / lab.ids[0] / "result.json").read_text())
     assert first["chapter"] == lab.result(0)["chapter"] and first["state"] == "done"
-    assert sum(r.get("cost", 0) for r in map(json.loads, (new / "costs.jsonl").read_text().splitlines())) == pytest.approx(0.84)
+    assert sum(r.get("cost", 0) for r in map(json.loads, (new / "costs.jsonl").read_text().splitlines())) == pytest.approx(0.56)
 
 
 def test_a_chapter_text_for_another_prompt_or_none_is_written_anew(lab, tmp_path, monkeypatch, capsys):
@@ -546,11 +557,11 @@ def test_one_failing_change_leaves_the_others(lab):
         return httpx.ReadTimeout("late") if "<b>one" in user else _told()
     lab(scripted(chapter=chapter)[0])
     assert [lab.result(n)["state"] for n in (0, 1)] == ["done", "failed"]
-    assert len(lab.data()["items"][0]["scenes"]) == 2 and "Something went wrong" in lab.data()["items"][1]["status"]
+    assert len(lab.data()["items"][0]["scenes"]) == 1 and "Something went wrong" in lab.data()["items"][1]["status"]
 
 
 def test_a_reply_that_never_came_counts_with_its_largest_cost(lab, capsys):
-    lab(scripted(scenes=httpx.ReadTimeout("late"))[0], "--only", lab.ids[0])
+    lab(scripted(scene=httpx.ReadTimeout("late"))[0], "--only", lab.ids[0])
     sent, booked = [r for r in lab.costs() if r["request"] == 2]
     assert sent["what"] == "draw_scenes B1" and booked["cost"] == sent["largest"] > 32768 * 20 / 1e6
     assert "ReadTimeout" in booked["how"]
@@ -562,25 +573,26 @@ def reply(text, stop="end_turn"):
                                                   "usage": {"input_tokens": 10_000, "output_tokens": 5_000}})
 
 
-BAD = {"timeout": lambda user: httpx.ReadTimeout("late"), "cut off": reply('{"scenes": [{"na', "max_tokens"),
+BAD = {"timeout": lambda user: httpx.ReadTimeout("late"), "cut off": reply('{"scene": {"na', "max_tokens"),
        "refusal": reply("", "refusal"), "no JSON": reply("I would rather not."), "nothing": reply("{}"),
        "400": lambda user: httpx.Response(400, json={"error": {"message": "nope"}})}
 
 
 @pytest.mark.parametrize("bad", BAD)
-@pytest.mark.parametrize("kind", ["scenes", "judge", "again"])
+@pytest.mark.parametrize("kind", ["scene", "judge", "again"])
 def test_a_call_with_no_usable_answer_is_a_failure_and_goes_again(lab, kind, bad):
-    lab(scripted(**{kind: BAD[bad]})[0], "--only", lab.ids[0])
+    first = FAULTY if kind == "again" else {}
+    lab(scripted(**first, **{kind: BAD[bad]})[0], "--only", lab.ids[0])
     item = lab.data()["items"][0]
     assert lab.result(0)["state"] == "failed" and not item["none"] and item["told"]
-    said = {"scenes": "asked for scenes", "judge": "could not be checked", "again": "could not be drawn again"}[kind]
+    said = {"scene": "asked for a scene", "judge": "could not be checked", "again": "could not be drawn again"}[kind]
     assert said in item["status"]
-    assert len(item["scenes"]) == (2 if kind == "again" else 0)                # what was usable is kept
-    sender, asked = scripted()
+    assert item["scenes"] == []
+    sender, asked = scripted(**first)
     lab(sender, "--only", lab.ids[0])
-    missing = {"scenes": ["scenes", "judge", "again"], "judge": ["judge"], "again": ["again"]}[kind]
+    missing = {"scene": ["scene", "judge"], "judge": ["judge"], "again": ["again", "judge"]}[kind]
     assert [k for k, _ in asked] == missing
-    assert lab.result(0)["state"] == "done" and len(lab.data()["items"][0]["scenes"]) == 2
+    assert lab.result(0)["state"] == "done" and len(lab.data()["items"][0]["scenes"]) == 1
 
 
 def test_a_first_look_that_fails_is_made_good_by_the_second(lab):
@@ -589,20 +601,20 @@ def test_a_first_look_that_fails_is_made_good_by_the_second(lab):
     def judge(user):
         for bad in looks:
             return bad
-        return {"verdicts": [{"id": i, "why": "", "right": True} for i in re.findall(r"^ *(\d+\.[A-Z]\S*) \| ", user, re.M)]}
+        return says()(user)
     lab(scripted(judge=judge)[0], "--only", lab.ids[0])
-    assert lab.result(0)["state"] == "done" and len(lab.result(0)["scenes"]) == 2
+    assert lab.result(0)["state"] == "done" and len(lab.result(0)["scenes"]) == 1
 
 
-def test_scenes_that_stand_whole_in_a_cut_off_reply_are_kept(lab):
-    text = json.dumps({"best": 0, "scenes": [idea("One"), idea("Two")]})
-    lab(scripted(scenes=reply(text[:-40], "max_tokens"))[0], "--only", lab.ids[0])
+def test_a_scene_that_stands_whole_in_a_cut_off_reply_is_kept(lab):
+    text = json.dumps(drew(idea("One")))
+    lab(scripted(scene=reply(text[:-1], "max_tokens"))[0], "--only", lab.ids[0])
     result = lab.result(0)
     assert (result["state"], [s["name"] for s in result["scenes"]]) == ("done", ["One"])
-    assert any("only the scenes that stand whole" in n for n in result["notes"])
+    assert any("used where it stands whole" in n for n in result["notes"])
 
 
-SLOW = {"scenes": [{"scene_number": 0, "changed": "It is slower.", "scene": idea("Slow", ("now.steps.0.takes", 3.8))}]}
+SLOW = again(redone("Slow"), "It is slower.")
 
 
 @pytest.mark.parametrize("bad", BAD)
@@ -612,7 +624,7 @@ def test_a_wish_with_no_usable_answer_goes_again(lab, kind, bad):
     lab(scripted(**{"again": SLOW, kind: BAD[bad]})[0], "--only", lab.ids[0], "--text", "Slower.", command="wish")
     [w] = json.loads((lab.folder / "wishes.json").read_text())
     [shown] = lab.data()["items"][0]["wishes"]
-    assert w["state"] == "failed" and bool(shown["again"]) == (kind == "judge")
+    assert w["state"] == "failed" and shown["again"] is None
     assert ("could not be checked" if kind == "judge" else "could not be drawn again") in shown["status"]
     sender, asked = scripted(again=SLOW)
     lab(sender, command="wish")
@@ -717,7 +729,7 @@ def test_a_spare_that_took_a_place_is_marked():
 
 
 def test_none_is_shown_with_its_reason(lab):
-    lab(scripted(scenes={"none_because": "It only renames a variable.", "scenes": []})[0])
+    lab(scripted(scene=drew(None, "It only renames a variable."))[0])
     assert [(i["none"], i["scenes"], i["status"]) for i in lab.data()["items"]] == [("It only renames a variable.", [], "")] * 2
 
 
@@ -773,36 +785,32 @@ def test_a_wish_s_judge_gets_no_picture_either(lab):
 
 def test_a_wish_takes_the_sources_that_the_judge_puts_right(lab):
     def judge(user):
-        ids = re.findall(r"^ *(\d+\.[A-Z]\S*) \| ", user, re.M)
-        return {"verdicts": [{"id": i, "why": "", "right": True} for i in ids], "sources": [{"id": "1.N2", "source": "field"}]}
+        return says(sources=[{"id": "N2", "source": "field"}])(user)
     lab(scripted()[0])
     lab(scripted(again=SLOW, judge=judge)[0], "--only", lab.ids[0], "--text", "Slower.", command="wish")
     [w] = json.loads((lab.folder / "wishes.json").read_text())
-    before = SLOW["scenes"][0]["scene"]["now"]["steps"]
+    before = SLOW["scene"]["now"]["steps"]
     assert before[1]["source"] == "code" and [s["source"] for s in w["again"]["now"]["steps"]] == [
         "field" if n == 1 else s["source"] for n, s in enumerate(before)]
 
 
 def test_a_wish_is_sent_once_and_shown_beside_the_first_drawing(lab):
     lab(scripted()[0])
-    new = {"scenes": [{"scene_number": 0, "changed": "It is slower.", "scene": idea("Slow", ("now.steps.0.takes", 3.8))}]}
-    sender, asked = scripted(again=new)
+    sender, asked = scripted(again=SLOW)
     lab(sender, "--only", lab.ids[0], "--text", "Slower, please.", command="wish")
     lab(sender, command="wish")
     assert asked == [("again", False), ("judge", True)]
     [w] = lab.data()["items"][0]["wishes"]
     assert (w["wish"], w["changed"], w["notes"]) == ("Slower, please.", "It is slower.", [])
-    assert (w["first"]["scene"]["name"], w["again"]["scene"]["name"]) == ("Two", "Slow")
+    assert (w["first"]["scene"]["name"], w["again"]["scene"]["name"]) == ("One", "Slow")
 
 
-def test_a_wish_that_fails_the_check_is_shown_with_what_was_said(lab):
+def test_a_wish_that_fails_the_check_says_why(lab):
     lab(scripted()[0])
-    lab(scripted(again={"scenes": [{"scene_number": 0, "changed": "", "scene": idea("Slow")}]},
-                 judge=lambda user: {"verdicts": [{"id": "1.B2", "why": "It climbs.", "right": False}]})[0],
-        "--only", lab.ids[0], "--text", "Down first.", "--scene", "1", command="wish")
+    lab(scripted(again=SLOW, judge=says(["B2"]))[0], "--only", lab.ids[0], "--text", "Down first.", command="wish")
     [w] = lab.data()["items"][0]["wishes"]
-    assert w["first"]["scene"]["name"] == "One" and w["again"]
-    assert "A second look found this wrong: Before, step 2: It climbs." in w["notes"] and "said nothing of" in w["notes"][1]
+    assert w["first"]["scene"]["name"] == "One" and w["again"] is None
+    assert any('"Slow" is left out' in n and "Before, step 2" in n for n in w["notes"])
 
 
 # ------------------------------------------------------------------ money

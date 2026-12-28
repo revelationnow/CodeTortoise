@@ -207,7 +207,7 @@
         },
         {"text": "The label still points at Z, so the branch is whole.", "takes": 2.4, "source": "field"},
         {
-          "text": "You run it again. X′ and Y′ are already there, Z is copied too, and only now does the label move, once.",
+          "text": "You run it again. Now Z is copied too, and only then does the label move, once.",
           "takes": 5.2,
           "source": "code",
           "moves": [

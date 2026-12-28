@@ -293,7 +293,8 @@ llm:                                # optional; without an AI a review is its ch
     tier1_per_review: 40            # the strong model's calls for the analysis, per review, in all its runs together
     read_per_review: 40             # calls for the guided read, by either model, in each run of a review (one per batch and 5 more,
                                     #   up to four times that at worst); a re-run starts again at 0; 0: no guided read is written
-    scenes_per_review: 0            # the strong model's calls per review for animated scenes, which no page shows yet; 0: none
+    scenes_per_review: 48           # the strong model's calls for animated scenes, in each run of a review (at most 4 for each
+                                    #   scene; no page shows them yet); 0, or leaving it out: none are drawn
 auth:
   mode: p4                          # sign in with Perforce credentials ("dev" accepts any name: demos only)
 analysis:
@@ -614,10 +615,12 @@ nothing more is sent for it, and from their next run reviews open on Explore. Wh
 explanation, the page says so and the owner can **Try again**. Without a model there is none, and a review opens on its
 Changes page, or on Explore with `analysis.without_ai: full`.
 
-**Animated scenes** are off by default, and no page shows them yet, so leave them off. A number in
-`llm.budget.scenes_per_review` has `llm.strong` draw some after each guided read, until three chapters have one, at up
-to 4 calls a chapter (a number below 4 makes none). They are stored with the review, and their calls are counted apart
-from all others.
+**Animated scenes** are off unless `llm.budget.scenes_per_review` has a number, and no page shows them yet. With one,
+`llm.strong` draws them after each guided read: one scene for each batch that repairs, adds or changes something, those
+that reach furthest first, and then one for each point that the change's creator has to fix. A second call checks each
+scene against the code, and one that is wrong goes back once, so a scene takes at most 4 calls. None is started with
+fewer than 4 left, and each run of the review starts counting anew. They are stored with the review, and their calls are
+counted apart from all others.
 
 The `guided-read` command makes a read without a server, stores it with the review and prints a summary. `--out FILE`
 writes it as one HTML file, to read on any device, a phone too, and to judge: each chapter ends with Right, Thin or

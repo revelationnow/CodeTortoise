@@ -9,7 +9,8 @@ export interface Slot { id: string; name: string; col?: number; row?: number }
 export interface Layout { kind: "lanes" | "graph" | "places" | "grid"; slots?: Slot[]; cells?: number; counts?: Partial<Record<Look, string>>; panel?: string }
 export interface Thing { id: string; kind: "box" | "dot" | "bar" | "label" | "link"; label?: string; look?: Look; at?: string; ends?: [string, string] | null; shown?: boolean }
 export interface Move { thing: string; after?: number; takes?: number; do: "appear" | "disappear" | "go" | "grow" | "look" | "label"; to?: string }
-export interface Run { after?: number; actor?: string; excerpt?: number; line: number | null; thing?: string }
+/** `stack`: the id of the call path that led to the line, "S1"; the scene comes with its paths. */
+export interface Run { after?: number; actor?: string; excerpt?: number; line: number | null; thing?: string; stack?: string }
 export interface Value { after?: number; actor?: string; name: string; value: string; code?: string; source: Source }
 export interface Step { text: string; takes: number; source: Source; moves?: Move[]; runs?: Run[]; values?: Value[] }
 export interface Act { things: Thing[]; steps: Step[] }

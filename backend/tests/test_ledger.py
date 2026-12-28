@@ -132,7 +132,7 @@ def test_animated_scenes_count_against_neither_other_budget(tmp_path):
     for purpose in ("draw_scenes", "check_scenes"):
         ledger.call(_llm(), rid, None, purpose, "B1", _ask)
     assert ledger.scenes_left(rid) == 0
-    with pytest.raises(Refused, match="this review has used its 2 AI calls for animated scenes"):
+    with pytest.raises(Refused, match="this run of the review has used its 2 AI calls for scenes"):
         ledger.call(_llm(), rid, None, "draw_scenes", "B2", _ask)
     ledger.call(_llm(), rid, None, "stories", "x", _ask)
     ledger.call(_llm(), rid, "bob", "flow", "FL1", _ask)
@@ -155,6 +155,18 @@ def _reads(ledger, rid, n):
 
 def _starts(ledger, rid):
     ledger.store.start_run(rid, ["ingest"], [], {CALLS_FROM: ledger.store.last_call()})
+
+
+def test_scenes_are_counted_for_each_run(tmp_path):
+    ledger, _, rid = _ledger(tmp_path, scenes_per_review=2)
+    for _run in range(2):
+        _starts(ledger, rid)
+        assert ledger.scenes_left(rid) == 2 and ledger.usage(rid)["scenes"]["used"] == 0
+        for purpose in ("draw_scenes", "check_scenes"):
+            ledger.call(_llm(), rid, None, purpose, "B1", _ask)
+        assert ledger.scenes_left(rid) == 0 and ledger.usage(rid)["scenes"] == {"used": 2, "budget": 2}
+        with pytest.raises(Refused, match="this run of the review has used its 2 AI calls for scenes"):
+            ledger.call(_llm(), rid, None, "draw_scenes", "B2", _ask)
 
 
 def test_the_read_and_the_analysis_take_no_call_from_each_other(tmp_path):

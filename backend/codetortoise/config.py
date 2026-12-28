@@ -83,7 +83,8 @@ class LlmBudget(BaseModel):
     per_mention: int = 10          # rounds one @tortoise answer may take (one AI call however many); the owner sets it per review
     tier1_per_review: int = 40     # strong-model calls per review, all runs: stories, merge and risk passes (spec 2026-10-05 §9)
     read_per_review: int = 40      # calls for the guided read, of whichever model, in each run of a review (spec 2026-12-24 §7)
-    # strong-model calls per review for animated scenes (spec 2026-12-25-animated-scenes §7); 0: none, as no page shows them yet
+    # strong-model calls for animated scenes, in each run of a review, at most 4 a scene (spec 2026-12-27-issue-then-solution §5);
+    # 0: none, as no page shows them yet
     scenes_per_review: int = 0
 
 

@@ -156,7 +156,7 @@
           ]
         },
         {
-          "text": "It clashes once, then waits a random gap. This wait is the price: it can be longer than before.",
+          "text": "It clashes once, then waits a random gap. The price: that wait can be longer than before.",
           "takes": 4.5,
           "source": "code",
           "moves": [

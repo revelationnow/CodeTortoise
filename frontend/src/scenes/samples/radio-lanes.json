@@ -44,9 +44,7 @@
           "source": "field",
           "values": [
             {"after": 0, "actor": "A", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
-            {"after": 0, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
             {"after": 0, "actor": "B", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
-            {"after": 0, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
             {"after": 0, "name": "channel", "value": "free", "source": "field"}
           ]
         },
@@ -73,9 +71,7 @@
             {"after": 0.041, "name": "channel", "value": "A and B at once", "source": "field"},
             {"after": 1.916, "name": "channel", "value": "free", "source": "field"},
             {"after": 1.916, "actor": "A", "name": "tries", "value": "1", "code": "tries", "source": "code"},
-            {"after": 1.916, "actor": "B", "name": "tries", "value": "1", "code": "tries", "source": "code"},
-            {"after": 1.916, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
-            {"after": 1.916, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"}
+            {"after": 1.916, "actor": "B", "name": "tries", "value": "1", "code": "tries", "source": "code"}
           ]
         },
         {
@@ -97,10 +93,6 @@
             {"after": 0.834, "actor": "B", "line": 5, "thing": "b-data-2"}
           ],
           "values": [
-            {"after": 0.292, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 0.292, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 0.834, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
-            {"after": 0.834, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
             {"after": 0.834, "name": "channel", "value": "A sends", "source": "field"},
             {"after": 0.875, "name": "channel", "value": "A and B at once", "source": "field"}
           ]
@@ -144,23 +136,11 @@
             {"after": 1.083, "name": "channel", "value": "free", "source": "field"},
             {"after": 1.083, "actor": "A", "name": "tries", "value": "2", "code": "tries", "source": "code"},
             {"after": 1.083, "actor": "B", "name": "tries", "value": "2", "code": "tries", "source": "code"},
-            {"after": 1.083, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
-            {"after": 1.083, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"},
-            {"after": 1.625, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 1.625, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 2.167, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
-            {"after": 2.167, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
             {"after": 2.167, "name": "channel", "value": "A sends", "source": "field"},
             {"after": 2.208, "name": "channel", "value": "A and B at once", "source": "field"},
             {"after": 4.083, "name": "channel", "value": "free", "source": "field"},
             {"after": 4.083, "actor": "A", "name": "tries", "value": "3", "code": "tries", "source": "code"},
             {"after": 4.083, "actor": "B", "name": "tries", "value": "3", "code": "tries", "source": "code"},
-            {"after": 4.083, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
-            {"after": 4.083, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"},
-            {"after": 4.625, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 4.625, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 5.167, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
-            {"after": 5.167, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
             {"after": 5.167, "name": "channel", "value": "A sends", "source": "field"},
             {"after": 5.208, "name": "channel", "value": "A and B at once", "source": "field"}
           ]
@@ -183,9 +163,7 @@
           "values": [
             {"after": 0.666, "name": "channel", "value": "free", "source": "field"},
             {"after": 0.666, "actor": "A", "name": "tries", "value": "4", "code": "tries", "source": "code"},
-            {"after": 0.666, "actor": "B", "name": "tries", "value": "4", "code": "tries", "source": "code"},
-            {"after": 1, "actor": "A", "name": "waits", "value": "gave up", "code": "tx_give_up", "source": "code"},
-            {"after": 1, "actor": "B", "name": "waits", "value": "gave up", "code": "tx_give_up", "source": "code"}
+            {"after": 0.666, "actor": "B", "name": "tries", "value": "4", "code": "tries", "source": "code"}
           ]
         }
       ]
@@ -231,21 +209,15 @@
           ],
           "values": [
             {"after": 0, "actor": "A", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
-            {"after": 0, "actor": "A", "name": "win", "value": "4 slots", "code": "win", "source": "illustration"},
-            {"after": 0, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
+            {"after": 0, "name": "win of each", "value": "4 slots", "code": "win", "source": "illustration"},
             {"after": 0, "actor": "B", "name": "tries", "value": "0", "code": "tries", "source": "illustration"},
-            {"after": 0, "actor": "B", "name": "win", "value": "4 slots", "code": "win", "source": "illustration"},
-            {"after": 0, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
             {"after": 0, "name": "channel", "value": "free", "source": "field"},
             {"after": 0.667, "name": "channel", "value": "A sends", "source": "field"},
             {"after": 0.708, "name": "channel", "value": "A and B at once", "source": "field"},
             {"after": 2.583, "actor": "A", "name": "tries", "value": "1", "code": "tries", "source": "code"},
             {"after": 2.583, "actor": "B", "name": "tries", "value": "1", "code": "tries", "source": "code"},
             {"after": 2.583, "name": "channel", "value": "free", "source": "field"},
-            {"after": 2.583, "actor": "A", "name": "waits", "value": "2 slots", "source": "illustration"},
-            {"after": 2.625, "actor": "A", "name": "win", "value": "8 slots", "code": "win", "source": "code"},
-            {"after": 2.625, "actor": "B", "name": "win", "value": "8 slots", "code": "win", "source": "code"},
-            {"after": 2.625, "actor": "B", "name": "waits", "value": "7 slots", "source": "illustration"}
+            {"after": 2.625, "name": "win of each", "value": "8 slots", "code": "win", "source": "code"}
           ]
         },
         {
@@ -266,11 +238,7 @@
             {"after": 0.834, "actor": "A", "line": 6, "thing": "a-data-2"}
           ],
           "values": [
-            {"after": 0.292, "actor": "A", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 0.334, "actor": "B", "name": "waits", "value": "6 slots", "source": "illustration"},
-            {"after": 0.834, "actor": "A", "name": "waits", "value": "–", "source": "illustration"},
-            {"after": 0.834, "name": "channel", "value": "A sends", "source": "field"},
-            {"after": 0.875, "actor": "B", "name": "waits", "value": "5 slots", "source": "illustration"}
+            {"after": 0.834, "name": "channel", "value": "A sends", "source": "field"}
           ]
         },
         {
@@ -293,12 +261,7 @@
             {"after": 2.667, "actor": "B", "line": 6, "thing": "b-data-2"}
           ],
           "values": [
-            {"after": 0.5, "actor": "B", "name": "waits", "value": "4 slots", "source": "illustration"},
-            {"after": 1.042, "actor": "B", "name": "waits", "value": "3 slots", "source": "illustration"},
-            {"after": 1.583, "actor": "B", "name": "waits", "value": "2 slots", "source": "illustration"},
             {"after": 1.833, "name": "channel", "value": "free", "source": "field"},
-            {"after": 2.125, "actor": "B", "name": "waits", "value": "1 slot", "source": "illustration"},
-            {"after": 2.667, "actor": "B", "name": "waits", "value": "–", "source": "illustration"},
             {"after": 2.667, "name": "channel", "value": "B sends", "source": "field"}
           ]
         },

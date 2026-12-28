@@ -15,7 +15,7 @@ from codetortoise.guided import scenes as scenes_of
 from codetortoise.guided.making import PARTLY, State, after_restart, start, state_of
 from codetortoise.llm import batches, chapter_prompt, opening, points, reason_check, reasons, scene_judge, scene_prompt
 from codetortoise.llm.client import LlmError
-from codetortoise.llm.scene_ideas import Ideas
+from codetortoise.llm.scene_judge import Drawn
 from codetortoise.pipeline import CHANGES_STAGES, STAGES, AiPool, JobRunner, RunsAlready, run_review
 from codetortoise.running import alone
 from codetortoise.scenes.model import Scene
@@ -23,7 +23,7 @@ from codetortoise.scenes.model import Scene
 READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, points, opening)}
 DRAWS = {scene_prompt.SYSTEM, scene_prompt.SYSTEM_AGAIN, scene_judge.SYSTEM}
 SCENES = {"scenes_per_review": 12}                       # there are none unless the owner sets a number
-NONE = {"none_because": "It changes a name.", "scenes": []}
+NONE = {"none_because": "It changes a name.", "scene": None}
 WAITING, MAKING = State(state="waiting"), State(state="making")
 MADE = State(state="ready", read=True)
 READY = State(state="ready", scenes="ready", read=True)
@@ -76,8 +76,8 @@ def _drawn(monkeypatch, *batches_with_one):
     """Each chapter gets a scene, or those named."""
     from test_scene_ideas import idea
     scene = Scene.model_validate(idea("Lift"))
-    monkeypatch.setattr(scenes_of, "checked_ideas", lambda asker, facts, chapter, stills: Ideas(
-        [scene] if not batches_with_one or chapter.batch in batches_with_one else [], 0, "", []))
+    monkeypatch.setattr(scenes_of, "checked", lambda asker, about: Drawn(
+        scene if not batches_with_one or about.chapter.batch in batches_with_one else None))
 
 
 # ------------------------------------------------------------------ the state
@@ -102,7 +102,8 @@ def test_the_state_follows_a_run(fx, tmp_path):
     told = [s for n, s in enumerate(seen) if n == 0 or s != seen[n - 1]]
     assert told == [WAITING, MAKING, State(state="ready", scenes="making", read=True)]
     assert state_of(svc, 1) == MADE and len(svc.store.get_blob(1, "guided_read")["batches"]) == 4
-    assert [(c["none_because"], c["scenes"]) for c in svc.store.get_blob(1, "guided_scenes")] == [("It changes a name.", [])] * 4
+    assert [(c["none_because"], c["scene"]) for c in svc.store.get_blob(1, "guided_scenes") if not c["point"]] \
+        == [("It changes a name.", None)] * 4
     assert svc.store.get_review(1)["status"] == "degraded" and runner.busy() is None
 
 
@@ -111,7 +112,7 @@ def test_scenes_are_ready_when_a_chapter_has_one(open_, monkeypatch):  # noqa: F
     _drawn(monkeypatch)
     assert start(Inline(svc), 1, "owner")
     assert state_of(svc, 1) == READY
-    assert [len(c["scenes"]) for c in svc.store.get_blob(1, "guided_scenes")] == [1, 1, 1]
+    assert all(c["scene"] for c in svc.store.get_blob(1, "guided_scenes"))
 
 
 @pytest.mark.parametrize("why", ["no model", "a changes run", "the setting"])

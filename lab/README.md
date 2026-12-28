@@ -122,9 +122,9 @@ No story title or summary shows an absolute path.
 
 ## Animated scenes on public changes
 
-`lab/scene_trial.py` tries animated scenes (spec 2026-12-25-animated-scenes §8) on bug fixes from five public projects, picked by
-rule, and makes one page to judge them by. It needs none of the lab's servers. Only `run` and `wish` send anything, and they cost
-money.
+`lab/scene_trial.py` tries animated scenes (spec 2026-12-27-issue-then-solution §5), one a change, on bug fixes from five public
+projects, picked by rule, and makes one page to judge them by. It needs none of the lab's servers. Only `run` and `wish` send
+anything, and they cost money.
 
 1. Make the clones yourself, all in one folder: `git`, `lwip`, `zstd`, `rocksdb`, `FreeRTOS-Kernel`. The script never clones or
    fetches. A commit whose parent or files a shallow clone lacks is passed over, and counted.
@@ -149,15 +149,15 @@ in a spare, exchange the two `state`s in `changes.json` and leave the order alon
 
 Beside the changed code, the AI gets code behind the change from the commit's whole tree: functions that the message names, and what
 writes or reads the same fields. A clone has no analysis, so fields are compared by name, and the prompt says so. `ID/dry-run/` shows
-it under "BACKGROUND CODE (H)".
+it under "BACKGROUND CODE (H)". It has no call paths either: they come from the analysis.
 
 A call that brings nothing usable (a timeout, a refusal, a cut-off or empty reply) makes its change `failed`: the page says what
 didn't happen, and the next `run` or `wish` asks for just that again. `run --again` takes finished changes too: it uses every kept
 reply again and asks only where the prompt has changed or the kept reply has nothing usable. When the server can't be reached or
 keeps failing, no other change is started. Ctrl-C waits for the replies on their way, which are paid for, and sends no more. An
-answer on the page belongs to the text and scenes it was given for: after a new drawing, that change asks again.
+answer on the page belongs to the text and scene it was given for: after a new drawing, that change asks again.
 
-`run` and `wish` take `--no-stills`: the second look then gets no pictures, and no browser starts. In a new `--out` folder (copy
+`run` and `wish` take `--no-stills`: the second look then gets no picture, and no browser starts. In a new `--out` folder (copy
 `changes.json` into it), `run --texts-from OLDER` uses the chapter texts of an older folder again where today's prompt is the same,
 and says so for each change. The older folder is only read.
 

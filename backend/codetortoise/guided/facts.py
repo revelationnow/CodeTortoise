@@ -19,6 +19,7 @@ from codetortoise.guided.gaps import Gap
 from codetortoise.guided.model import Batch, Reason, Snippet
 from codetortoise.guided.parts import Part, Run, Side
 from codetortoise.guided.places import Cause, Place, declaration_key, joins
+from codetortoise.guided.stacks import Stack
 from codetortoise.reading import Check, Reading, rel_path
 from codetortoise.sequence import FileLines
 
@@ -71,6 +72,7 @@ class ChapterFacts(BaseModel):
     covered: list[Coverage] = Field(default_factory=list)  # A1…
     texts: dict[str, tuple[list[str], list[str]]] = Field(default_factory=dict)    # by path: every line of each file above, old and
                                                            # new. For animated scenes, which number unchanged lines in both
+    stacks: list[Stack] = Field(default_factory=list)      # S1…: the calls that lead to the functions shown, also for scenes
 
     def place(self, pid: str | None) -> Place | None:
         return next((p for p in self.places if p.id == pid), None)

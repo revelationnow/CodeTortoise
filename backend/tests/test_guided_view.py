@@ -384,10 +384,9 @@ def _keys(read, scenes=()):
     return [c.key for c in _of(read, scenes).chapters]
 
 
-def _scene(batch, best=0):
-    scenes = [Scene.model_validate(idea(n)) for n in ("One", "Two")]
-    rows = [[], [{"excerpt": 0, "old": None, "new": 1, "text": "x"}]]
-    return ChapterScene(batch=batch, scenes=scenes, rows=rows, best=best)
+def _scene(batch, name="One", **more):
+    return ChapterScene(batch=batch, key=f"scene-{batch}", scene=Scene.model_validate(idea(name)),
+                        rows=[{"excerpt": 0, "old": None, "new": 1, "text": "x"}], **more)
 
 
 def test_a_chapter_is_found_again_in_a_read_made_anew():
@@ -410,13 +409,22 @@ def test_a_chapter_is_found_again_in_a_read_made_anew():
 
 
 # ------------------------------------------------------------------ scenes
-def test_a_chapter_has_its_suggested_scene():
-    v = _of(_read(), [ChapterScene(batch="B2", none_because="It changes a name."), _scene("B1", best=1)])
+def test_a_chapter_has_its_scene():
+    v = _of(_read(), [ChapterScene(batch="B2", key="k", none_because="It changes a name."), _scene("B1", "Two")])
     one, two = v.chapters
     assert one.scene.scene.name == "Two" and [r.text for r in one.scene.rows] == ["x"] and one.none_because == ""
     assert two.scene is None and two.none_because == "It changes a name."
-    assert _of(_read(), [_scene("B1", best=9)]).chapters[0].scene.scene.name == "One"
     assert all(c.scene is None and c.none_because == "" for c in _of(_read()).chapters)
+
+
+def test_a_scene_for_a_point_is_served_to_nobody():
+    """It tells what its creator has to repair."""
+    point = _scene("B1", "What still goes wrong", point="point-1")
+    none = ChapterScene(batch="B2", point="point-2", key="k", none_because="It never happens.")
+    for scenes in ([point, none], [_scene("B1"), point, none], [point, none, _scene("B1")]):
+        v = _of(_read(), scenes)
+        assert "still goes wrong" not in v.model_dump_json() and "never happens" not in v.model_dump_json()
+        assert bool(v.chapters[0].scene) == (len(scenes) == 3)
 
 
 # ------------------------------------------------------------------ the route
@@ -452,13 +460,13 @@ def test_a_scene_that_cannot_be_read_costs_only_itself(open_, caplog):  # noqa: 
     built(svc)
     good = _scene("B2").model_dump(mode="json")
     unknown, short = _scene("B1").model_dump(mode="json"), _scene("B3").model_dump(mode="json")
-    unknown["scenes"][0]["layout"]["kind"] = "spiral"
-    short["rows"] = []
+    unknown["scene"]["layout"]["kind"] = "spiral"
+    del short["key"]
     svc.store.put_blob(1, SCENES, [unknown, good, short, None])
     got = _client(svc).get("/api/reviews/1/guided")
     assert got.status_code == 200
     assert [ch["scene"] and ch["scene"]["scene"]["name"] for ch in got.json()["chapters"]] == [None, "One", None, None]
-    assert sum("scenes" in r.getMessage() and "review 1" in r.getMessage() for r in caplog.records) == 3
+    assert sum("stored scene" in r.getMessage() and "review 1" in r.getMessage() for r in caplog.records) == 3
     assert _client(svc, "owner").post("/api/reviews/1/guided").status_code == 202              # nor does it stand in a retry's way
 
 

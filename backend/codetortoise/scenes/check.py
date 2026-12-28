@@ -12,7 +12,7 @@ import functools
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import PurePath
@@ -20,13 +20,15 @@ from pathlib import PurePath
 import tree_sitter as ts
 from pydantic import BaseModel
 
-from codetortoise.cparse import CPP_EXTS, _parser_for, is_source
+from codetortoise.cparse import CPP_EXTS, _parser_for, is_source, parse_source
+from codetortoise.guided.stacks import Stack
 from codetortoise.linediff import matched_opcodes
 from codetortoise.scenes import room
 from codetortoise.scenes.model import Act, Excerpt, Layout, Move, Run, Scene, Step, Thing, Value
 
-SECONDS, THINGS, VALUES, LINES, ACTORS = 30, 60, 8, 14, 4          # of an act (§3); the values and lines of a scene
-STEPS, CONFIRM = (3, 8), (1, 4)
+SECONDS, THINGS, VALUES, LINES, ACTORS = 30, 60, 4, 14, 4          # of an act (§3); the values and lines of a scene
+STEPS, CONFIRM = (3, 6), (1, 4)
+TEXT = 90                                                       # characters of a step's text: a line or two under the picture
 COLUMNS, ROWS = 8, 5
 IN_ONE_PLACE, IN_THE_PANEL, LANES, CELLS = 4, 8, 8, 100            # more could be drawn, but not seen at once
 IN_ONE_LANE, IN_THE_LANES = 8, 24
@@ -50,6 +52,8 @@ class Files:
     old: dict[str, list[str]]
     new: dict[str, list[str]]
     given: dict[str, tuple[set[int], set[int]]]
+    stacks: list[Stack] = field(default_factory=list)      # the call paths offered for the lines given
+    before: bool | None = None        # whether a scene has to have a Before; None: when it shows removed lines
 
 
 # ------------------------------------------------------------------ the code shown
@@ -236,7 +240,10 @@ def _whole(scene: Scene, files: Files, shown: list[Row], wrong: set[int]) -> Ite
         yield "its code is empty, but lines run or values name the code. Give at least one excerpt."
     if len(shown) > LINES:
         yield f"it shows {len(shown)} lines of code. At most {LINES} fit."
-    if scene.before is None and not torn and any(r.new is None for r in shown):       # torn: they may not be removed
+    if scene.before is None and files.before:
+        yield "Before is missing. Show the same situation in the old code first."
+    elif scene.before is None and files.before is None and any(r.new is None for r in shown) and not torn:
+        # torn: they may not be removed
         yield "Before is missing, though the code shown has removed lines."
     listed = {(v.actor, v.name) for act in (scene.before, scene.now) if act for s in act.steps for v in s.values}
     if len(listed) > VALUES:
@@ -324,6 +331,7 @@ class _ActCheck:
         """`names`: those in the code shown, None when that can't be told; `wrong`: the excerpts that can't be shown."""
         self.scene, self.act, self.names, self.wrong = scene, act, names, wrong
         self.version = "old" if act is scene.before else "new"
+        self.stacks = {s.id: s for s in files.stacks if s.side == ("before" if self.version == "old" else "after")}
         self.lines = files.old if act is scene.before else files.new
         self.things = {t.id: t for t in act.things}
         self.running = {r.actor for s in act.steps for r in s.runs if r.line is not None}
@@ -373,6 +381,8 @@ class _ActCheck:
     def _step(self, s: Step, has_actors: bool, ran: bool) -> Iterator[str]:
         """`ran`: a line of the code has run by its end. A step may tell what came of lines that ran before it."""
         late = s.takes + _ABOUT
+        if len(s.text) > TEXT:
+            yield f"its text has {len(s.text)} characters. At most {TEXT} fit."
         if "creator" in (s.source, *(v.source for v in s.values)):
             yield 'only the creator\'s own words have the source "creator". Use code, field or illustration.'
         for thing in dict.fromkeys([*(m.thing for m in s.moves), *(r.thing for r in s.runs if r.thing)]):
@@ -437,6 +447,8 @@ class _ActCheck:
                 yield f'"{name}" isn\'t a name in the code shown.'
 
     def _run(self, r: Run) -> Iterator[str]:
+        if r.line is None and r.stack:
+            yield f'no line runs, and yet there is a call path, "{r.stack}". Leave "stack" out.'
         if r.line is None or r.excerpt in self.wrong or not self.scene.code:
             return
         if not 0 <= r.excerpt < len(self.scene.code):
@@ -447,6 +459,26 @@ class _ActCheck:
             yield f"line {r.line} isn't among the {self.version} lines of excerpt {r.excerpt}: it has none."
         elif not span[0] <= r.line <= span[1]:
             yield f"line {r.line} isn't among the {self.version} lines of excerpt {r.excerpt}, {span[0]} to {span[1]}."
+        else:
+            yield from self._led_to(r, self.scene.code[r.excerpt].path)
+
+    def _led_to(self, r: Run, path: str) -> Iterator[str]:
+        """A line's call path ends in the function that the line is in."""
+        text = "\n".join(self.lines.get(path, []))
+        stack, line = self.stacks.get(r.stack), f"line {r.line} of {path}"
+        if stack and _ends_at(stack, path, text, r.line):
+            return
+        right = [f'"{s.id}"' for s in self.stacks.values() if _ends_at(s, path, text, r.line)]
+        use = f"Use {' or '.join(right)}." if right else 'Leave "stack" out.'
+        if stack:
+            end = stack.frames[-1]
+            of = f" of {end.path}" if end.path != path else ""
+            where = f"in {end.name}{of}" if end.name else f"outside the functions{of or f' of {path}'}"
+            yield f'{line} is not {where}, where the call path "{r.stack}" ends. {use}'
+        elif r.stack:
+            yield f'there is no call path "{r.stack}" for {line} in the {self.version} code. {use}'
+        elif right:
+            yield f"{line} runs without its call path. {use}"
 
     def _at_rest(self) -> Iterator[tuple[int, str]]:
         """What the end of each step shows where it can't be drawn. A fault that stays is told once."""
@@ -519,6 +551,31 @@ class _ActCheck:
                 of = f" of {v.actor}" if v.actor else ""
                 yield n, (f'the value "{v.name}"{of} is "{v.value}", but line {r.line}, which runs then, '
                           f"sets {v.code} to {literal}.")
+
+
+# ------------------------------------------------------------------ a call path against its line
+@functools.lru_cache(maxsize=64)
+def _functions(path: str, text: str) -> tuple[tuple[str, int, int], ...]:
+    """The functions of a file: name, first and last line."""
+    return tuple((f.qualname, f.start_line, f.end_line) for f in parse_source(path, text, "auto").functions)
+
+
+def _ends_at(stack: Stack, path: str, text: str, line: int) -> bool:
+    """Whether a call path leads to the function that a line is in. True too where the text alone can't tell."""
+    end = stack.frames[-1]
+    if end.path != path:
+        return False
+    functions = _functions(path, text)
+    inside = max((f for f in functions if f[1] <= line <= f[2]), key=lambda f: f[1], default=None)
+    if inside is None or not end.name:
+        return inside is None and not (end.name and any(_one_name(f[0], end.name) for f in functions))
+    return _one_name(inside[0], end.name) or not any(_one_name(f[0], end.name) for f in functions)
+
+
+def _one_name(a: str, b: str) -> bool:
+    """Whether two names can be of one function: either may leave out the scopes round it."""
+    a, b = (n.replace("(anonymous namespace)::", "") for n in (a, b))
+    return a == b or a.endswith(f"::{b}") or b.endswith(f"::{a}")
 
 
 # ------------------------------------------------------------------ a value against its line
