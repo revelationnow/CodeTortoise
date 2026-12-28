@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from codetortoise.config import Config
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import VERSION, ReadFailed, make_read
+from codetortoise.guided.callers import callers
 from codetortoise.guided.drawing import troubles
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import GuidedRead
@@ -249,7 +250,12 @@ def _work(runner: JobRunner, rid: int) -> None:
         with pool.lock:
             if pool.reads[rid] is m:
                 del pool.reads[rid]
-                return
+                break
+    try:                                                   # so that the page has them at once
+        if has_read(m.svc.store, rid):
+            callers(m.svc, rid)
+    except Exception:
+        log.exception("who calls the functions of review %s couldn't be kept", rid)
 
 
 def _leave_nothing_open(store: Store, rid: int, key: str) -> None:

@@ -22,6 +22,7 @@ from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
 from codetortoise.guided import making, served, settling
+from codetortoise.guided.callers import callers
 from codetortoise.guided.slides import Role
 from codetortoise.health import HealthReport
 from codetortoise.impact import ImpactModel, Node
@@ -514,6 +515,13 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
         return sent(served.slides_answer(store, rid, canon(str(a.ws.cfg.workspace.root)), a.role, served.state_notes(state))
                     if state.read else None, request)
+
+    @app.get("/api/reviews/{rid}/callers")
+    def get_callers(rid: int, request: Request, a: Access = Depends(in_review)) -> Response:
+        """Who calls the functions that the slides show (a `Callers`, guided/callers.py): facts of the code, so the same for
+        everybody in the review. 404 and 304 as for `get_slides`. It takes seconds the first time after a read is made."""
+        there = making.state_in(store, rid, a.ws.cfg, a.ws.svc).read
+        return sent(served.packed(callers(bundle(a.ws), rid).model_dump_json().encode()) if there else None, request)
 
     def sent(got: served.Answer | None, request: Request) -> Response:
         if got is None:

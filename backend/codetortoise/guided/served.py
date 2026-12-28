@@ -102,7 +102,7 @@ def _stamps(store: Store, rid: int) -> dict[str, str]:
     return {what: stamp for what, stamp in store.stamps(rid).items() if what in _OF_READ}
 
 
-def _packed(body: bytes) -> Answer:
+def packed(body: bytes) -> Answer:
     return Answer(gzip.compress(body, 6, mtime=0), hashlib.sha256(body).hexdigest()[:32])
 
 
@@ -119,7 +119,7 @@ def answer(store: Store, rid: int, root: str) -> Answer | None:
             return None
         if (kept := _answers.get(key)) is not None and kept[0] == now:
             return kept[1]
-        got = _packed(_joined(store, rid, root, made))
+        got = packed(_joined(store, rid, root, made))
         _answers[key] = now, got
         return got
 
@@ -199,7 +199,7 @@ def _with_ticks(store: Store, rid: int, s: _Slides) -> Answer:
     who = store.all_ticks(rid, "batch")
     batches = [b[:-1] + b"," + more + b',"reviewed_by":' + _json(who.get(key, [])) + b"}"
                for (key, b), more in zip(s.each, s.added, strict=True)]
-    return _packed(s.rest[:-1] + b',"files":' + s.files[1] + b',"batches":[' + b",".join(batches) + b"]}")
+    return packed(s.rest[:-1] + b',"files":' + s.files[1] + b',"batches":[' + b",".join(batches) + b"]}")
 
 
 def _json(what: object) -> bytes:

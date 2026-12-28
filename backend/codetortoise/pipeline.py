@@ -32,6 +32,7 @@ from codetortoise.facts.treesitter_extractor import extract_tu_treesitter
 from codetortoise.facts_prep import prepare_facts
 from codetortoise.grouping import StoryPlan, rules_plan
 from codetortoise.guided.blobs import BLOB as GUIDED_READ
+from codetortoise.guided.blobs import CALLERS as READ_CALLERS
 from codetortoise.guided.blobs import CALLS_FROM, OWN_MARK
 from codetortoise.guided.blobs import REPLIES as READ_REPLIES
 from codetortoise.guided.blobs import SCENES as READ_SCENES
@@ -295,7 +296,7 @@ def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
     # the guided read explains the last run's facts, so it goes before anything that may break; none is stored from here on. The
     # queue has said that one waits for this run
     waits = mode == "full" and (store.get_blob(rid, READ_STATE) or {}).get("state") == "waiting"
-    store.start_run(rid, names, [GUIDED_READ, READ_SCENES] + [READ_STATE] * (not waits), {
+    store.start_run(rid, names, [GUIDED_READ, READ_SCENES, READ_CALLERS] + [READ_STATE] * (not waits), {
         "mode": mode,                          # submit_review has said it already; a direct caller has not
         CALLS_FROM: store.last_call()})        # the read of this run has an allowance of its own (R42)
     if svc.ledger:
