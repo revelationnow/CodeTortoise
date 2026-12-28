@@ -16,13 +16,16 @@ const callersOf = (f: Called | null | undefined): string => (!f ? "callers not k
 const sentence = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const FOUND = "Worked out from calls that were found in the code. There may be others.";
 
+/** Whether "Who calls it?" can be asked there of what `r` shows. */
+export const offersWho = (r: Reach | null | undefined, loading: boolean): boolean => !!r && (!!r.called || loading) && SOURCES.test(r.at.path);
+
 /** How the line that is lit was reached, the first caller first, in a split under the code; `reach` null: no line runs yet. It says where
  * nobody knows. What it is called, which moment it is of and "Who calls it?" stand left of it, in the same place whatever it shows.
  * `before`: the old code. `line`: no line of the topic has a known path, so one row is all it takes. `onWho` answers who calls the function
  * of the line; `asked`: that stands open. */
 export default function CallStack({ reach: r, line, before, asked, onWho, ...places }: { reach: Reach | null; line: boolean; before: boolean; asked: boolean; onWho: () => void } & Places) {
   const loading = useCallers() === undefined;
-  const who = r && (r.called || loading) && SOURCES.test(r.at.path) ? <button type="button" className="link sl-whob" aria-expanded={asked} onClick={onWho}>Who calls it?</button> : null;
+  const who = offersWho(r, loading) ? <button type="button" className="link sl-whob" aria-expanded={asked} onClick={onWho}>Who calls it?</button> : null;
   if (line) return <OneLine r={r} who={who} loading={loading} {...places} />;
   return (
     <Split at={r}>{(ref, high, up) => (

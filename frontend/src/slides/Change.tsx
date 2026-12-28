@@ -8,7 +8,7 @@ import { count, spell } from "../guided/text";
 import type { CodeRow } from "../guided/types";
 import type { Box } from "../lib/drafts";
 import { useShortcutsOn } from "../workspace/shortcuts";
-import CallStack from "./CallStack";
+import CallStack, { offersWho } from "./CallStack";
 import { calledAt, useCallers } from "./callers";
 import { FileDiff, Guest, type Shelf } from "./FileDiff";
 import { type At, sameLine } from "./moment";
@@ -128,13 +128,13 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
     return () => { comment.current = null; };
   }, [comment, goes, outAt, readAt]);
   const shutWho = useCallback(() => { setWho(null); box.current!.parentElement!.querySelector<HTMLElement>(".sl-stack .sl-whob")?.focus({ preventScroll: true }); }, []);
-  const above = useContext(AskContext);
+  const above = useContext(AskContext), under = offersWho(now?.reach, callers === undefined);       // "Who calls it?" stands under the code already
   const asks = useCallback((b: Box) => {
     const at = b.kind === "line" ? lineAt(placeOf(b)) : null;
     if (!at) return above!(b);
     const called = calledAt(callers, at), name = called?.name ?? functions(at.path).find((f) => f.side === at.side && f.first <= at.line && at.line <= f.last)?.name;
-    return { about: name ? `${spell(name)}()` : `line ${at.line}`, more: <>{above!(b).more}{name && <Who called={called} canShow={canShow} onPick={onPick} />}</> };
-  }, [above, placeOf, callers, functions, canShow, onPick]);
+    return { about: name ? `${spell(name)}()` : `line ${at.line}`, more: <>{above!(b).more}{name && !under && <Who called={called} canShow={canShow} onPick={onPick} />}</> };
+  }, [above, placeOf, callers, functions, canShow, onPick, under]);
 
   const tip = useCallback(({ path, row }: { path: string; row: CodeRow }): ReactNode => {
     const on = (a: At) => a.path === path && (a.side === "after" ? row.new : row.old) === a.line;
@@ -182,7 +182,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
 
 const Fragmented = ({ text }: { text: string }) => <span><Prose text={text} /></span>;
 
-/** "Who calls it?" under a question to the AI, which costs no call. */
+/** "Who calls it?" under a question to the AI, which costs no call, where the call stack doesn't have it. */
 function Who(p: Omit<React.ComponentProps<typeof WhoCalls>, "onClose">) {
   const [open, setOpen] = useState(false), button = useRef<HTMLButtonElement>(null);
   return <><button ref={button} type="button" className="sl-btn sl-whob" aria-expanded={open} title="From the code, without the AI" onClick={() => setOpen(!open)}>Who calls it?</button>{open && <WhoCalls {...p} onClose={() => { setOpen(false); button.current!.focus({ preventScroll: true }); }} />}</>;

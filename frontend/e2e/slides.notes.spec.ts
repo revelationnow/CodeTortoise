@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { SlidesView } from "../src/slides/types";
 import { GUIDED } from "./helpers";
 import { back, code, fits, forget, next, review, SHORTS, SIZES, slides, STOPS, tabs, test, topic } from "./slides.helpers";
 
@@ -31,6 +32,16 @@ test("whatever isn't sent has a pencil on its tab and its topic, and stands unde
   await expect(mark(page, SHORTS[0]).locator("[aria-hidden]")).toHaveText("✎");     // though a comment is open there too
   await expect(mark(page, SHORTS[0])).toHaveAttribute("title", "1 open comment, 1 comment not sent");
   expect(await lefts(page)).toEqual(were);                                        // the tabs stay where they are
+  await tab(page, SHORTS[1]).click();                                             // so they do at the first mark that a tab gets
+  await expect(tab(page, SHORTS[1])).toHaveAccessibleName(SHORTS[1]);
+  const bare = await lefts(page);
+  await button(page.locator(".sl-topic.open"), "Comment").click();
+  await page.locator(".sl-topic.open .gd-box textarea").fill("Which level");
+  await expect(mark(page, SHORTS[1])).toHaveAttribute("title", "1 comment not sent");
+  expect(await lefts(page)).toEqual(bare);
+  await button(page.locator(".sl-topic.open"), "Discard").click();
+  await tab(page, SHORTS[0]).click();
+  await next(page).click();
   await button(page.locator(".sl-topic.open"), "Comment").click();
   await page.locator(".sl-topic.open .gd-box textarea").fill("Is 64 enough");
   await button(thread(page, "Good."), "Reply").click();
@@ -135,6 +146,54 @@ test("with many batches a tab has a dot for what was said there, which nobody ta
   await expect(one).toHaveAttribute("title", /1 open comment$/);
   await expect(one).toHaveAccessibleName(/1 open comment$/);
   expect(await fits(page)).toEqual([]);
+});
+
+const NAMES = ["Refused long writes", "Logger level", "UART struct grows", "Engine steps by 3", "Flash pages erased", "Clock set twice", "Watchdog fed late"];
+const seven = (v: SlidesView) => {
+  const all = v.batches;
+  v.batches = NAMES.map((short, i) => ({ ...structuredClone(all[i % 4]), n: i + 1, key: `slide-${i}`, short }));
+};
+const numbered = (page: Page) => tabs(page).evaluate((e) => e.classList.contains("many"));
+const over = (page: Page) => tabs(page).evaluate((e) => e.scrollWidth - e.clientWidth);
+
+test("names that don't fit give way to numbers, at one width and whatever is open, and not while one writes", async ({ page }) => {
+  let more = "";
+  await slides(page, (v) => { seven(v); if (more) v.headline = more; });
+  const base = await review(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base);
+  await expect(tabs(page).getByRole("link")).toHaveCount(8);
+  expect(await over(page), "all in sight").toBeLessThanOrEqual(0);
+  // wherever the names have just room, no tab that is opened, and no mark, turns them into numbers or back
+  let named = 900, not = 2400;
+  const at = async (width: number) => { await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(60); return numbered(page); };
+  expect([await at(named), await at(not)]).toEqual([true, false]);
+  while (not - named > 1) { const mid = (named + not) >> 1; if (await at(mid)) named = mid; else not = mid; }
+  for (const [width, many] of [[not, false], [named, true]] as const) {
+    await at(width);
+    for (let i = 0; i < 8; i++) {
+      await tabs(page).getByRole("link").nth(i).click();
+      await expect(tabs(page).getByRole("link").nth(i)).toHaveAttribute("aria-current", "page");
+      expect(await numbered(page), `${width}, tab ${i}`).toBe(many);
+      expect(await over(page), `${width}, tab ${i}`).toBeLessThanOrEqual(0);
+    }
+  }
+  await at(not);                                                                  // a newer explanation takes some of the room
+  await page.goto(`${base}/b/2`);
+  await button(page.locator(".sl-topic.open"), "Comment").click();
+  await page.locator(".sl-topic.open .gd-box textarea").fill("Which");
+  more = "Told in other words";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("button", { name: "Show it" })).toBeVisible();
+  expect(await numbered(page)).toBe(false);
+  await next(page).click();
+  await expect.poll(() => numbered(page)).toBe(true);
+  expect(await over(page)).toBeLessThanOrEqual(0);
+  const were = await lefts(page);
+  await button(page.locator(".sl-topic.open"), "Comment").click();
+  await page.locator(".sl-topic.open .gd-box textarea").fill("Which");
+  await expect(tabs(page).locator("[aria-current] .sl-mark")).toHaveAttribute("title", /not sent/);
+  expect(await lefts(page), "a number that gets its first dot").toEqual(were);
 });
 
 for (const size of SIZES)

@@ -716,8 +716,8 @@ test("Ask AI asks: about the line that runs, or the one that is read, and says w
   await expect(box.getByPlaceholder("Ask about uart_send()")).toBeFocused();
   await expect(box.getByRole("button", { name: "Ask", exact: true })).toBeVisible();
   await expect(box).toContainText("Everyone in this review sees the question and the answer.");
-  await box.getByRole("button", { name: "Who calls it?" }).click();
-  await expect(box.locator(".sl-who li")).toHaveText(["logger_writelogger.c:13", "logger_flushlogger.c:22"]);
+  await expect(stack(page).getByRole("button", { name: "Who calls it?" })).toBeVisible();
+  await expect(box.getByRole("button", { name: "Who calls it?" })).toHaveCount(0);
   expect(await fits(page)).toEqual([]);
   const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/comments"));
   await page.route("**/comments", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 503, json: { detail: "Not now" } }) : route.fallback()));
@@ -734,6 +734,17 @@ test("Ask AI asks: about the line that runs, or the one that is read, and says w
   await expect(card).toContainText("Everyone in this review sees the question and the answer.");
   await card.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(card.getByPlaceholder("Leave a comment…")).toBeVisible();
+});
+
+test("where no call stack stands under the code, a question about a line has Who calls it?", async ({ page }) => {
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await expect(stack(page)).toHaveCount(0);
+  await page.locator('.gd-line[data-new="18"]').click();
+  const box = page.locator(".gd-thread .gd-box");
+  await box.getByRole("button", { name: "Ask AI" }).click();
+  await box.getByRole("button", { name: "Who calls it?" }).click();
+  await expect(box.locator(".sl-who li")).toHaveText(["logger_writelogger.c:13", "logger_flushlogger.c:22"]);
+  expect(await fits(page)).toEqual([]);
 });
 
 test("Ask AI is about the line at the reading line when the lit one is out of sight", async ({ page }) => {
@@ -966,7 +977,7 @@ test("a line that a topic speaks of has a quiet mark until something runs", asyn
   await expect(marked(page)).toHaveCount(0);
 });
 
-test("the overview fits with six systems and its legend, and tabs that don't fit show that there are more", async ({ page }) => {
+test("the overview fits with six systems and its legend, and seven tabs whose names don't fit are numbers", async ({ page }) => {
   await slides(page, (v) => {
     const four = v.systems;
     v.systems = [...four, ...["storage/engine", "top level"].map((name, i) => ({ ...four[1], name, does: "Keeps what the others hand over, for as long as anybody may still ask for it", batches: [1 + i, 3, 4] }))];
@@ -978,9 +989,8 @@ test("the overview fits with six systems and its legend, and tabs that don't fit
   await expect(map.getByText("Green: you have reviewed it.")).toBeInViewport({ ratio: 1 });
   expect(await page.locator(".sl-list").evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
   expect(await fits(page)).toEqual([]);
-  await expect(nav).toHaveAttribute("data-more", "right");
+  await expect(nav).toHaveAttribute("data-more", "");                              // as numbers they fit
   await page.locator(".sl-list a").last().click();
-  await expect(nav).toHaveAttribute("data-more", "left");
   await expect(nav.locator("[aria-current]")).toBeInViewport({ ratio: 1 });
 });
 
@@ -1237,6 +1247,11 @@ for (const size of SIZES)
     await expect(tabs(page).locator("[aria-current]")).toHaveText("Refused long writes 07");
     await expect(tabs(page).locator("[aria-current]")).toBeInViewport({ ratio: 0.95 });
     if (size.width > 1000) expect(await tabs(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);      // all in sight
+    else {                                                                          // those that aren't are told of
+      await expect(tabs(page)).toHaveAttribute("data-more", "left right");
+      await tabs(page).getByRole("link").last().click();
+      await expect(tabs(page)).toHaveAttribute("data-more", "left");
+    }
     const wide = await tabs(page).getByRole("link", { name: "Refused long writes 09" }).evaluate((e) => e.clientWidth);
     expect(wide).toBeLessThan(60);
     expect(wide).toBeGreaterThanOrEqual(24);
@@ -1268,7 +1283,7 @@ test("a function with a name of 80 characters, and a batch of 30 files, fit and 
     await expect(uart.locator(".sl-fn")).toHaveAttribute("title", NAME);
     await uart.getByRole("button", { name: "Ask AI" }).click();
     await expect(page.locator(".gd-box textarea")).toHaveAttribute("placeholder", `Ask about ${NAME}()`);
-    await page.locator(".gd-box").getByRole("button", { name: "Who calls it?" }).click();
+    await stack(page).getByRole("button", { name: "Who calls it?" }).click();
     expect(await fits(page), `${size.width}`).toEqual([]);
     expect(await code(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
     await page.locator(".gd-box").getByRole("button", { name: "Cancel" }).click();

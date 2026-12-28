@@ -38,7 +38,7 @@ export default function SlidesPage(props: { view: SlidesView; line: ReactNode; a
 const aboutTopic = (b: Box) => ({ about: String(b.anchor.text ?? "").split(":")[0].toLowerCase() || "this batch",
   more: <p className="muted small">Everyone in this review sees the question and the answer.</p> });
 
-/** With more tabs than this only the open one has its name; the others are their numbers. */
+/** With more tabs than this, or where their names don't fit, only the open one has its name; the others are their numbers. */
 const MANY = 8;
 /** Where a key belongs to what has the focus. */
 const typing = (el: Element | null) => !!el?.closest("input, textarea, select, [contenteditable=true], [role=menu], [role=dialog]");
@@ -47,7 +47,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const ws = useWs(), navigate = useNavigate(), ai = useAi(), { data, addr } = ws, ticks = data.ticks?.batches;
   const spot = addr.place.kind === "guided" ? addr.place.spot : undefined, asksFor = useAsked(v, commentOf(spot)), shows = asksFor?.at;
   const batch = shows ? shows.batch : asksFor || addr.place.kind !== "guided" ? null : addr.place.batch ?? null, placed = usePlaced(v);
-  const stops = useMemo(() => stopsOf(v), [v]), many = stops.length > MANY, slide = stops.find((b) => b.n === batch) ?? null, all = slide ? topicsOf(slide) : [];
+  const stops = useMemo(() => stopsOf(v), [v]), [roomy, setRoomy] = useState(true), many = stops.length > MANY || !roomy, slide = stops.find((b) => b.n === batch) ?? null, all = slide ? topicsOf(slide) : [];
   const topic = shows ? shows.topic : spot === "solution" ? Math.max(0, all.length - 1) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
@@ -114,11 +114,24 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     const el = tabs.current!, left = el.scrollLeft > 1, right = el.scrollLeft < el.scrollWidth - el.clientWidth - 1;
     el.dataset.more = [left && "left", right && "right"].filter(Boolean).join(" ");
   }, []);
+  /** Whether every name fits: as wide as they are at most, whichever is open or reviewed, so that only a change of the room or of the batches
+   * can turn names into numbers and back. Not while the reader writes: no tab moves then. */
+  const measure = useCallback(() => {
+    const el = tabs.current!, last = el.lastElementChild as HTMLElement;
+    if (document.activeElement instanceof HTMLTextAreaElement) return;
+    const was = el.className;
+    el.className = "widest";
+    const needs = last.offsetLeft + last.offsetWidth;
+    el.className = was;
+    setRoomy(needs <= el.clientWidth);
+  }, []);
+  useLayoutEffect(measure, [measure, stops, at]);
+  useLayoutEffect(() => { toTab(); edges(); }, [many, edges]);
   useEffect(() => {
-    const seen = new ResizeObserver(() => { if (tabs.current) { toTab(); edges(); } });       // told of its going, too
+    const seen = new ResizeObserver(() => { if (tabs.current) { measure(); toTab(); edges(); } });       // told of its going, too
     seen.observe(tabs.current!);
     return () => seen.disconnect();
-  }, [edges]);
+  }, [edges, measure]);
   const bar = useRef<HTMLElement>(null), under = useCallback(() => (bar.current?.getBoundingClientRect().bottom ?? 50) + 6, []), [top, setTop] = useState(56);
   useLayoutEffect(() => { if (ai?.usageOpen) setTop(under()); }, [ai?.usageOpen, under]);
   const named = useShortcutsOn(), says = `${next.first}${next.first.includes(":") ? "," : ":"} ${next.second}`;
@@ -141,10 +154,10 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     }}>
       <header className="sl-tabs" ref={bar}>
         <nav aria-label="Batches" className={many ? "many" : undefined} ref={tabs} onScroll={edges}>
-          <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} dot={many} /></Link>
+          <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
           {stops.map((b) => { const said = tells(openIn(placed, b.n), unsentIn(placed, b.n)); return (
             <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={many ? [spell(`${b.short}. ${b.title}`), said].filter(Boolean).join("\n") : spell(b.title)} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
-              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i>{many && b !== slide && b.n !== OTHER ? <>{b.n}<span className="vh"><Prose text={b.short} /></span></> : <Prose text={b.short} />}{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} dot={many} />
+              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i>{b.n !== OTHER && <span className="no" data-n={b.n} />}<span className={b.n === OTHER ? undefined : "name"}><Prose text={b.short} /></span>{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
             </Link>); })}
         </nav>
         {line}
@@ -161,12 +174,12 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
 }
 
 const tells = (open: number, unsent: number) => [open && count(open, "open comment"), unsent && notSent(unsent)].filter(Boolean).join(", ");
-/** That something of the reader's own wasn't sent, else how much is open in a batch. Its place is kept, so that no tab moves when it comes; `dot`: among
- * tabs that are numbers it is none. */
-function Mark({ open, unsent, dot }: { open: number; unsent: number; dot: boolean }) {
+/** That something of the reader's own wasn't sent, else how much is open in a batch. Its place is kept, so that no tab moves when it comes; among
+ * tabs that are numbers it is a dot, which takes none. */
+function Mark({ open, unsent }: { open: number; unsent: number }) {
   const says = tells(open, unsent);
-  if (!says) return dot ? null : <span className="sl-mark none" aria-hidden />;
-  return <span className={`sl-mark${unsent ? " unsent" : ""}${dot ? " dot" : ""}`} title={says}><span aria-hidden>{dot ? "" : unsent ? "✎" : open}</span><span className="vh">{says}</span></span>;
+  if (!says) return <span className="sl-mark none" aria-hidden />;
+  return <span className={`sl-mark${unsent ? " unsent" : ""}`} title={says}><span aria-hidden>{unsent ? "✎" : open}</span><span className="vh">{says}</span></span>;
 }
 
 /** Where what the reader has written stands, when a link of the list leads to it: a reply with the comment that the address names (`on`), a new one
