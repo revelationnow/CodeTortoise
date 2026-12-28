@@ -95,12 +95,12 @@ a wrong result, a check that tests the wrong thing. A harm of another kind, whic
 [], and "why" names what is missing.
   A check on the wrong thing does its harm at the check. The code has to show what was made or set just before, and that the \
 check tests something else. What a failure that goes unseen leads to needn't be shown.
-  Freeing memory once that the code got from its caller is a harm only when something below shows that the memory is still \
-the caller's: it was passed as, or reached through, a pointer to const; a caller that is shown goes on using or freeing it; \
-or a comment or a description says so. Then the line that frees it proves the harm, also when the code kept it and frees it \
-later, unless a comment, a description or the code shown says that ownership passes. Without such a sign the code may be \
-meant to take the memory over, so the harm isn't proven. A function whose job is to free what it is handed does no harm by \
-it. Keeping a pointer, without a line that frees it, proves nothing.
+  Freeing memory once that the code got from its caller is a harm only when something below shows that the memory is \
+still the caller's: it was passed as, or reached through, a pointer to const; a caller that is shown uses or frees it \
+after that line has freed it; or a comment or a description says so. Then the line that frees it proves the harm, also \
+when the code kept it and frees it later, unless a comment, a description or the code shown says that ownership \
+passes. Without such a sign the code may be meant to take the memory over, so the harm isn't proven. A function whose \
+job is to free what it is handed does no harm by it. Keeping a pointer, without a line that frees it, proves nothing.
 
 WHAT THE FACTS MEAN
 - Numbered lines after a C, H or L heading are code. "+" marks a line that the batch adds, "-" one that it removes, and "~" \

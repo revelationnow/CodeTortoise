@@ -565,7 +565,8 @@ def test_the_prompt_asks_what_can_be_answered_from_the_code(uart):  # noqa: F811
         assert said.lower() in text.lower(), said
     rules = text.split("BATCH B1")[0]
     assert "null" not in rules and "easy to miss" not in rules
-    for said in ("a pointer to const", "goes on using or freeing it", "Without such a sign", "whose job is to free",          # N1
+    for said in ("a pointer to const", "uses or frees it after that line has freed it", "Without such a sign",         # N1
+                 "whose job is to free",
                  "Keeping a pointer", "that isn't shown here, and no E, L, A, R or D bears that out",                         # N2
                  "that nothing written here cites", "hidden from the writer too", 'The exception is an issue\'s "nobody could'):
         assert said in rules, said
