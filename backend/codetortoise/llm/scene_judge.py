@@ -14,7 +14,6 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_validator
 
-from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.chapter_answer import Text, by_id, statements, yes_or_no
 from codetortoise.llm.chapter_prompt import flat
 from codetortoise.llm.replies import Asker, Call
@@ -61,7 +60,9 @@ _WHY = '"why" is 1 short sentence, written before you decide; "right", "before" 
 SYSTEM = f"{_WHO}{{{_VERDICTS}, {_SOURCES}, {_SHOWS}}}. {_WHY}"
 SYSTEM_SEEING = f"{_WHO}{{{_VERDICTS}, {_SOURCES}, {_SHOWS}, {_PICTURES}}}. {_WHY}"
 
-ASK = f"""Check the scene at the end against the change below. Whoever reviews this change will believe what it shows. A \
+def _ask(fault: str) -> str:
+    """`fault`: the act that shows what goes wrong, and the code that does it."""
+    return f"""Check the scene at the end against the change below. Whoever reviews this change will believe what it shows. A \
 false claim in it misleads every one of them. A true one that you refuse does little harm. So when in doubt, say false.
 
 The scene goes through 1 situation, step by step: in the old code (Before) and in the new code (Now). Each step has a sentence, \
@@ -71,8 +72,8 @@ version of the code, such as one in the caller, keeps them from getting here, an
 the lines and the whole scene are false, and "why" names that line.
 
 First go through the code yourself with these inputs, the old and the new, line by line. Then compare.
-{CLAIM} So look for this before all else: does the fault that Before shows really come about by the code below, from the first \
-step on? When that code rules it out, the whole scene is false, whatever the author says.
+{CLAIM} So look for this before all else: does the fault that {fault} below, from the \
+first step on? When that code rules it out, the whole scene is false, whatever the author says.
 "verdicts": 1 entry for every id below, with that id. "why" names the line that decides it. When you say false, "why" tells what \
 the code really does instead, so that the scene can be put right.
 
@@ -99,8 +100,8 @@ THE ORDER OF THE LINES (BL for Before, NL for Now): right when the old code, or 
 these inputs, each on the thing named with it. Lines that don't matter may be left out. Look also at the lines that the scene \
 doesn't show: an early return, a check in the caller, or a loop that ends sooner may change the outcome. Before is right only \
 when it shows what the old code really does. When several actors run code, the order is right if it can happen. \
-Behind some lines stands the call path (S) by which the scene says that they were reached: false when this situation can't come \
-that way.
+Behind some lines stands the call path (S) by which the scene says that they were reached: false when this situation can't have \
+come that way. A line that names no path is no fault: the paths listed are only some of those there are.
 THE WHOLE SCENE (W): right when Before and Now show the same situation, with the same inputs and the same events from \
 outside, so that every difference between them comes from the change; and when its name, its pitch and the labels that are \
 there from the start claim nothing false. What the end says of a scene \
@@ -110,6 +111,10 @@ what that text tells of Before has happened by the end of that act, and "now" wh
 the scene itself, in what moves or in the values, while the lines run that cause it: an act that ends too early, shows something \
 else, or only says it in a sentence is false. It needn't show every detail of the text. "why" tells what is missing. Give only \
 "now" when there is no Before, or when the text tells nothing of it."""
+
+
+ASK = _ask("Before shows really come about by the old code")
+ASK_POINT = _ask("Now shows really come about by the new code")
 
 PICTURES = """THE PICTURE
 The image is the sheet of the scene. It has a still of each step, taken at its end, with a label: "Before 2" is step 2 of Before. \
@@ -209,7 +214,7 @@ def _acts(scene: Scene, about: Subject) -> list[str]:
     return [*(["before"] if scene.before and about.before else []), *(["now"] if about.now else [])]
 
 
-def prompt(about: Subject, scene: Scene, seeing: bool, missed: Collection[str] = (), limit: int = LIMIT) -> str:
+def prompt(about: Subject, scene: Scene, seeing: bool, missed: Collection[str] = ()) -> str:
     """What the judge is asked. `seeing`: the scene's sheet comes with it. `missed`: the ids that an earlier answer left out."""
     rows, ids = _laid_out(scene, about.files)
     acts = _acts(scene, about)
@@ -219,7 +224,7 @@ def prompt(about: Subject, scene: Scene, seeing: bool, missed: Collection[str] =
     if missed:                        # it also makes this another prompt, which no kept reply answers
         rest.append(f"An earlier answer said nothing of some, so take care with these: {', '.join(missed)}")
     rest += ["", f"Now reply with the JSON object: {{{_VERDICTS}, {_SOURCES}, {_SHOWS}{f', {_PICTURES}' if seeing else ''}}}"]
-    return about_change(about, "\n\n".join([ASK, *([PICTURES] if seeing else []), BELOW]), rest, limit)
+    return about_change(about, "\n\n".join([ASK_POINT if about.point else ASK, *([PICTURES] if seeing else []), BELOW]), rest)
 
 
 # ------------------------------------------------------------------ the answer
@@ -441,8 +446,8 @@ def _with_id(scene: Scene, i: str) -> Step | Value:
 
 
 # ------------------------------------------------------------------ the calls
-def judge(asker: Asker, about: Subject, scene: Scene, sheet: bytes | None = None, missed: Collection[str] | None = None,
-          limit: int = LIMIT) -> tuple[Verdict, list[str]]:
+def judge(asker: Asker, about: Subject, scene: Scene, sheet: bytes | None = None,
+          missed: Collection[str] | None = None) -> tuple[Verdict, list[str]]:
     """A verdict on a scene, and notes. One call, whatever comes back. `sheet`: as from `Stills`. `missed`: this is the second look,
     and what the first said nothing of. When no whole answer comes, everything is missing. Never raises."""
     ids, acts = _laid_out(scene, about.files)[1], _acts(scene, about)
@@ -452,7 +457,7 @@ def judge(asker: Asker, about: Subject, scene: Scene, sheet: bytes | None = None
     call = Call(PURPOSE, about.target + (" (again)" if missed is not None else ""), f"second look at the {about.name}",
                 "checked a scene", SYSTEM_SEEING if sheet else SYSTEM, _AnswerSeeing if sheet else _Answer,
                 (sheet,) if sheet else (), usable=lambda a: read(a).judged)
-    answer, notes = ask_once(asker, call, prompt(about, scene, bool(sheet), missed or (), limit), _bare_list(call.schema),
+    answer, notes = ask_once(asker, call, prompt(about, scene, bool(sheet), missed or ()), _bare_list(call.schema),
                              "its verdicts are read all the same")
     return read(answer or _Answer()), notes
 
@@ -547,7 +552,7 @@ class Drawn:
     changed: str = ""                 # in the model's words, when an earlier scene was drawn again
 
 
-def checked(asker: Asker, about: Subject, stills: Stills | None = None, limit: int = LIMIT, was: Scene | None = None,
+def checked(asker: Asker, about: Subject, stills: Stills | None = None, was: Scene | None = None,
             wish: str = "") -> Drawn:
     """A scene that a second look confirms, or `was` drawn again as its creator wishes. Four calls at most: the drawing; a look at
     it, when code accepts it; a new drawing, when something is wrong with it; a look at that, or at what the first look said
@@ -558,7 +563,7 @@ def checked(asker: Asker, about: Subject, stills: Stills | None = None, limit: i
 
     def look_at(idea: Idea, stills: Stills | None, missed: Collection[str] | None = None) -> Verdict:
         sheet, blind = _drawn(stills, idea.scene, name)
-        found, more = judge(asker, about, idea.scene, sheet, missed, limit)
+        found, more = judge(asker, about, idea.scene, sheet, missed)
         out.notes += [*blind, *more]
         to = with_sources(idea.scene, found, about.files)
         out.notes += [f'{name}: "{idea.name}", {r}' for r in to.refused]
@@ -570,9 +575,9 @@ def checked(asker: Asker, about: Subject, stills: Stills | None = None, limit: i
         return found
 
     if was is None:
-        first, out.none_because, notes = propose(asker, about, limit)
+        first, out.none_because, notes = propose(asker, about)
     else:
-        first, notes = drawn_again(asker, about, Idea(_raw(was), was, []), wish, limit)
+        first, notes = drawn_again(asker, about, Idea(_raw(was), was, []), wish)
         if first and first.scene == was:
             first, notes = None, [*notes, f'{name}: "{was.name}" came back unchanged']
     out.notes += notes
@@ -583,7 +588,7 @@ def checked(asker: Asker, about: Subject, stills: Stills | None = None, limit: i
     if look:
         first.faults = [*look.wrong, *look.unclear]
     if first.faults:
-        new, notes = drawn_again(asker, about, first, wish, limit)
+        new, notes = drawn_again(asker, about, first, wish)
         out.notes += notes
         if new:
             new.repeats = _repeats(new, first, look)

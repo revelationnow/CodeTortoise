@@ -418,6 +418,7 @@ def with_paths(runs, stacks, path="job.c", rows=FREES, before=None):
     return problems(scene, files)
 
 
+OR_NONE = ' if this situation gets there by it, or leave "stack" out.'
 BOTH = [path_to("job_new"), path_to("job_free", "S2")]
 
 
@@ -426,10 +427,9 @@ def test_an_act_may_run_lines_of_several_functions_each_with_its_own_path():
 
 
 @pytest.mark.parametrize(("run", "says"), [
-    ((8, "S9"), 'there is no call path "S9" for line 8 of job.c in the new code. Use "S2".'),
-    ((8, "S1"), 'line 8 of job.c is not in job_new, where the call path "S1" ends. Use "S2".'),
-    ((8, "S3"), 'there is no call path "S3" for line 8 of job.c in the new code. Use "S2".'),            # one of the old code
-    ((8, ""), 'line 8 of job.c runs without its call path. Use "S2".'),
+    ((8, "S9"), 'there is no call path "S9" for line 8 of job.c in the new code. Use "S2"' + OR_NONE),
+    ((8, "S1"), 'line 8 of job.c is not in job_new, where the call path "S1" ends. Use "S2"' + OR_NONE),
+    ((8, "S3"), 'there is no call path "S3" for line 8 of job.c in the new code. Use "S2"' + OR_NONE),    # one of the old code
     ((5, "S2"), 'line 5 of job.c is not in job_free, where the call path "S2" ends. Leave "stack" out.'),
     ((None, "S2"), 'no line runs, and yet there is a call path, "S2". Leave "stack" out.'),
 ])
@@ -440,7 +440,12 @@ def test_a_line_s_path_ends_in_its_own_function(run, says):
 
 def test_a_path_in_another_file_is_none_of_this_line_s():
     [found] = with_paths([(8, "S2")], [path_to("job_free", "S2", path="other.c"), path_to("job_free", "S4")])
-    assert 'line 8 of job.c is not in job_free of other.c, where the call path "S2" ends. Use "S4".' in found
+    assert 'line 8 of job.c is not in job_free of other.c, where the call path "S2" ends. Use "S4" if' in found
+
+
+def test_a_line_may_do_without_a_path_though_one_is_offered():
+    """The paths offered are a few of those there are. This situation may come by another, and a false path is worse than none."""
+    assert with_paths([(3, ""), (8, "")], BOTH) == with_paths([(3, "S1"), (8, "")], BOTH) == []
 
 
 def test_where_no_path_was_offered_none_is_asked_for():
@@ -460,8 +465,8 @@ def test_a_header_s_line_outside_functions_has_the_path_of_its_header():
     top = Stack(id="S1", side="after", goes_on=False, included_by="a.c", frames=[Frame(name="", path="n.h", line=None)])
     stacks = [top, path_to("n", "S2", path="n.h", included_by="a.c")]
     assert with_paths([(1, "S1"), (4, "S2")], stacks, "n.h", rows) == []
-    assert "Use \"S1\"." in with_paths([(1, "S2")], stacks, "n.h", rows)[0]
-    assert "Use \"S2\"." in with_paths([(4, "S1")], stacks, "n.h", rows)[0]
+    assert "Use \"S1\" if" in with_paths([(1, "S2")], stacks, "n.h", rows)[0]
+    assert "Use \"S2\" if" in with_paths([(4, "S1")], stacks, "n.h", rows)[0]
 
 
 def test_a_batch_that_repairs_or_changes_has_both_acts():

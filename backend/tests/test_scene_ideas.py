@@ -396,11 +396,12 @@ PATHS = [Stack(id="S1", side="before", goes_on=False,
          Stack(id="S4", side="after", goes_on=False, included_by="lift.c", frames=[Frame(name="", path="lift.h", line=None)])]
 
 
-def test_the_prompt_says_when_a_line_needs_its_call_path_and_when_it_has_none():
-    """The example has no paths, and must not teach that none are needed."""
+def test_the_prompt_asks_for_the_path_of_this_situation_and_for_none_when_it_is_not_listed():
+    """The example has no paths, and must not teach that none are wanted."""
     text = " ".join(told(facts=lift().model_copy(update={"stacks": PATHS})).split())
     assert '"line": null when no line shown is running.' in text and "is shown is" not in text
-    assert "every run of a line in a function that a listed path of this act's version ends in names such a path" in text
+    assert "name the listed path that ends in the line's function and by which this situation gets there" in text
+    assert "When none of those listed is the way it gets there, leave \"stack\" out: a false path is worse than none" in text
     assert "its runs name no call path, as none are listed for it" in text
 
 
@@ -409,18 +410,64 @@ def test_the_call_paths_are_offered_by_their_ids():
     assert """
 S1 | OLD | main (app.c line 9) > run_lift in lift.c
 S2 | NEW | ... > serve (app.c line 12) > run_lift in lift.c
-S3 | NEW | reset in lift.c; no caller is known
+S3 | NEW | reset in lift.c; no caller outside tests is known
 S4 | NEW | lift.h, outside its functions; lift.c includes it
 """ in text
     assert about(lift().model_copy(update={"stacks": PATHS})).files.stacks == PATHS
-    assert "CALL PATHS (S)" in text and "CALL PATHS (S)" in told() and "none is known: leave \"stack\" out" in told()
+    assert "CALL PATHS (S)" in text and "CALL PATHS (S)" in told() and "none is listed" in told()
 
 
-def test_a_scene_without_the_paths_offered_goes_back():
-    facts = lift().model_copy(update={"stacks": [s.model_copy(update={"frames": [Frame(name="", path="lift.c", line=None)]})
-                                                 for s in PATHS[:2]]})
-    got = asked(scripted(drew(idea("One"))), facts)[0]
-    assert any("runs without its call path. Use \"S1\"." in f for f in got.faults)
+def test_a_scene_may_leave_a_path_out_and_may_not_name_a_wrong_one():
+    facts = lift().model_copy(update={"stacks": PATHS[:2]})
+    assert asked(scripted(drew(idea("One"))), facts)[0].faults == []
+    got = asked(scripted(drew(idea("One", ("now.steps.1.runs.0.stack", "S1")))), facts)[0]
+    assert any('there is no call path "S1" for line 21 of lift.c in the new code.' in f for f in got.faults)
+
+
+def test_the_heading_says_which_callers_are_not_listed():
+    text = told(facts=lift().model_copy(update={"stacks": PATHS}))
+    heading = next(row for row in text.split("\n") if row.startswith("CALL PATHS (S)"))
+    for said in ("at most 3 for each function", "from tests", "outside this code", "through pointers", "several functions"):
+        assert said in heading
+
+
+def test_whoever_draws_checks_and_judges_has_the_same_paths_when_the_list_is_cut():
+    many = [PATHS[1].model_copy(update={"id": f"S{n}"}) for n in range(1, 400)]
+    cut = Subject(lift().model_copy(update={"stacks": many}), CHAPTER, limit=60_000)
+    listed = re.findall(r"^(S\d+) \| ", scene_prompt.prompt(cut), re.M)
+    assert 10 < len(listed) < 399 and [s.id for s in cut.files.stacks] == listed
+    scene = Scene.model_validate(idea("One"))
+    assert re.findall(r"^(S\d+) \| ", scene_judge.prompt(cut, scene, False), re.M) == listed
+    scene = Scene.model_validate(idea("One", ("now.steps.1.runs.0.stack", "S399")))
+    [fault] = [p for p in problems(scene, cut.files) if "S399" in p]
+    assert 'there is no call path "S399"' in fault and f'"{listed[-1]}"' in fault
+
+
+def test_the_time_of_a_step_agrees_with_its_words_and_the_act():
+    """As many words as fit in a step, and as many steps as an act may have, must not ask for more time than there is."""
+    for text in RULES:
+        assert "2 to 5 seconds" not in text
+        assert "1 second for every 3 of its words, and at least 2 seconds" in text
+        assert "In an act of 6 steps that leaves 5 seconds, or 15 words, for each on average" in text
+
+
+def test_only_a_batch_is_told_of_a_check_added_to_old_code():
+    said = "When a check is added to old code, there is a Before"
+    assert said in ASK and said in AGAIN and said not in ASK_POINT and said not in AGAIN_POINT
+
+
+def test_what_the_text_leaves_open_is_said():
+    changed = CHAPTER.model_copy(update={"kind": "changed", "issue": None})
+    assert "Nothing is said of the old code. Before shows what it does in the same situation." in the_end(told(changed))
+    lost = the_end(told(CHAPTER.model_copy(update={"solution": None})))
+    assert "Nothing is said of the new code. Now shows what it does in the same situation." in lost
+    assert "Nothing is said of" not in the_end(told()) and "Nothing is said of" not in the_end(told(point=POINT))
+    assert "When \"before\" is null, Now shows the situation alone" in ASK
+
+
+def test_there_is_always_something_to_confirm():
+    """The check wants at least one sentence, so the prompt may not make it depend on the scene."""
+    assert all("There is always at least 1 such thing" in text for text in RULES)
 
 
 def test_the_prompt_tells_every_field_and_word_of_the_format():
@@ -492,7 +539,7 @@ def test_the_prompt_keeps_within_its_limit():
     rows = [f"    step_{n}();" for n in range(3000)]
     facts = lift(rows, [*rows[:1500], "    added();", *rows[1500:]], [snippet("C1", "after", FIRST, rows, [FIRST + 1500])])
     llm = scripted({"none_because": "No."})
-    propose(Asker(llm), about(facts), limit=60_000)
+    propose(Asker(llm), Subject(facts, CHAPTER, limit=60_000))
     assert len(llm.prompts[0]) <= 60_000
 
 

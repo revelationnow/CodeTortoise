@@ -98,11 +98,16 @@ def test_a_chapter_s_lines_get_the_paths_to_their_functions(split, demo, shop): 
     lines_hold_calls(shop, got)
 
 
-def test_the_changed_functions_come_first_for_a_list_may_be_cut(shop):
-    shown = {"app/main.c": (set(), {9, 11}), "driver/uart.c": ({5, 20}, {5, 20}), "service/logger.c": ({12}, {13})}
-    got = stacks_for(shop.facts, shop.src, shown, first={"service/logger.c": ({12}, {13})})
-    assert [(s.side, s.frames[-1].name) for s in got[:2]] == [("after", "logger_write"), ("before", "logger_write")]
-    assert len(got) > 2 and [s.id for s in got[:2]] == ["S1", "S2"]
+def test_the_batch_s_functions_come_first_each_with_one_path_before_a_second(shop):
+    """For a list may be cut."""
+    shown = {"app/main.c": (set(), {9, 11}), "driver/uart.c": ({5, 15}, {5, 20}), "service/logger.c": ({12}, {13})}
+    first = {"service/logger.c": ({12}, {13}), "driver/uart.c": ({15}, {20})}
+    got = stacks_for(shop.facts, shop.src, shown, first=first)
+    ends = [(s.side, s.frames[-1].name) for s in got]
+    once = [("after", "uart_send"), ("after", "logger_write"), ("before", "uart_send"), ("before", "logger_write")]
+    assert sorted(ends[:4]) == sorted(once) and ends[4:6] == [("after", "uart_send"), ("before", "uart_send")]
+    assert len(got) > 6 and [s.id for s in got] == [f"S{n}" for n in range(1, len(got) + 1)]
+    assert sorted(ends) == sorted((s.side, s.frames[-1].name) for s in stacks_for(shop.facts, shop.src, shown))
 
 
 # ------------------------------------------------------------------ small workspaces
@@ -165,6 +170,38 @@ def test_a_name_that_something_else_has_too_is_no_call(tmp_path):
             "b.c": "static int send(int n)\n{\n    return n;\n}\nint b(void)\n{\n    return send(1);\n}\n"}
     s = _parsed_from(tmp_path, base, EDIT)
     assert paths(s, "send") == ["send"]
+
+
+OTHER = "int send(int n)\n{\n    return -n;\n}\n"                 # another function of the name, as of another program
+
+
+def test_a_call_that_may_mean_another_function_is_left_out_and_the_path_says_so(tmp_path):
+    base = {**SEND, "other.c": OTHER, "a.c": USE + "int a(void)\n{\n    return send(1);\n}\n"}
+    s = _parsed_from(tmp_path, base, EDIT)
+    assert paths(s, "send") == paths(s, "send", "before") == ["… send"]
+
+
+def test_two_parsed_functions_of_one_key_are_not_told_apart(tmp_path):
+    base = {**SEND, "other.c": OTHER, "a.c": USE + "int a(void)\n{\n    return send(1);\n}\n"}
+    s = ws(tmp_path, base, {**EDIT, "other.c": OTHER.replace("-n", "-n - 1")})
+    assert set(paths(s, "send")) == {"… send"}
+
+
+def test_a_parsed_call_too_may_mean_a_function_that_only_the_index_knows(tmp_path):
+    base = {**SEND, "other.c": OTHER, "a.c": USE + "int a(void)\n{\n    return send(1);\n}\n"}
+    s = ws(tmp_path, base, EDIT)
+    for side in ("before", "after"):
+        all_ = getattr(s.x.c, side)
+        all_[:] = [fx for fx in all_ if not fx.tu.file.endswith("other.c")]
+        assert any(e.callee_name == "send" and not e.callee.startswith("name:") for fx in all_ for e in fx.calls)
+    s.facts = FactSet(s.x, s.index)
+    assert paths(s, "send") == ["… send"]
+
+
+def test_a_static_function_or_a_test_s_of_the_same_name_leaves_a_parsed_call_as_it_is(tmp_path):
+    base = {**SEND, "other.c": "static " + OTHER, "a.c": USE + "int a(void)\n{\n    return send(1);\n}\n",
+            "tests/fake.c": OTHER}
+    assert paths(ws(tmp_path, base, EDIT), "send") == ["a 4 > send"]
 
 
 def _parsed_from(tmp_path, base, *cls):

@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from typing import get_args
 
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Chapter, Point, Topic
-from codetortoise.guided.stacks import Stack
+from codetortoise.guided.model import Chapter, Point, Snippet, Topic
+from codetortoise.guided.stacks import MOST, Stack
 from codetortoise.linediff import matched_opcodes
 from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.chapter_prompt import flat
@@ -29,6 +29,7 @@ SAID = 600                            # characters shown of a text that the scen
 FAULT = 500                           # and of what is wrong with a scene
 WISH = 2000
 PACE = 3                              # words a reader takes in a second, beside the picture
+EACH = check.SECONDS // check.STEPS[1]                     # seconds for a step, when an act has as many as it may
 SAME = "THE SAME LINES IN BOTH VERSIONS"             # headings
 PATHS = "CALL PATHS (S)"
 SHOW = "WHAT THE SCENE HAS TO SHOW"
@@ -188,7 +189,8 @@ until what the text under "{SHOW}" tells of the old code has happened; then in t
 situation. If the change repairs nothing, show what one had to do without. If you find none, give no scene and say why.
 3. Both acts, Before and Now, show that same situation: the same things with the same ids in the same places, the same start, the \
 same events from outside. So the only difference on the screen is the one the change makes. Before ends where one sees what was \
-wrong or missing. Now ends at the same moment, gone right. If the new way costs something, show that too."""
+wrong or missing. Now ends at the same moment, gone right. If the new way costs something, show that too. When "before" is null, \
+Now shows the situation alone."""
 _STILL_WRONG = f"""2. Find 1 situation in which the new code still goes wrong as the text under "{SHOW}" tells, the smallest that \
 shows it: 3 items, not 20. It must be able to happen: in the new code, no check in a caller shown below keeps it from getting \
 there, and no code below undoes the fault before it does harm. Go through it in the new code, line by line, with real values, \
@@ -198,8 +200,11 @@ otherwise in the same situation: then it shows the same things with the same ids
 events from outside. Otherwise "before" is null."""
 
 
-def _rules(what: str) -> str:
-    """How to draw. `what`: items 2 and 3."""
+_ADDED = " When a check is added to old code, there is a Before: the old code without it."
+
+
+def _rules(what: str, before: str = "") -> str:
+    """How to draw. `what`: items 2 and 3; `before`: more on when there is a Before."""
     return f"""WHAT TO DRAW
 1. Draw the thing itself, in its own field. Ask what this code is for, and what people in that field would draw on a whiteboard \
 to explain the matter to a colleague. Those are your things, with the names that field uses. Don't draw functions that call each \
@@ -212,9 +217,10 @@ steps are free of this: the first step, which may only set the scene, and a clos
 mind: can one still see what happened?
 5. Put in "values" the few that change and matter to the outcome, at most {check.VALUES}: what the code holds, and what it means \
 outside. Change each at the moment when the picture does. Leave out those that never change, unless they explain why it goes wrong.
-6. Let one thing happen at a time, unless the point is that 2 happen at once. A step takes 2 to 5 seconds, and never less than 1 \
-second for every {PACE} of its words: the picture may stand still while one reads. A move takes 0.3 to 1.5 seconds, or longer for \
-a long way.
+6. Let one thing happen at a time, unless the point is that 2 happen at once. A step takes 1 second for every \
+{PACE} of its words, and at least 2 seconds, or longer when its moves need it: the picture may stand still while one reads. In an \
+act of {check.STEPS[1]} steps that leaves {EACH} seconds, or {EACH * PACE} words, for each on average. A move takes 0.3 to 1.5 \
+seconds, or longer for a long way.
 7. Explain a word of the field where it first comes up, or do without it. Don't put code in a sentence. Don't call anything a \
 thread, story, piece, flow or part, unless the code or the author does.
 
@@ -230,7 +236,8 @@ too, as a full sentence that one can answer with yes or no. Never pass off somet
 known.
 There are no other sources, and beyond that no sentence mixes 2: tell what the picture has shown and what that means in the \
 world in 2 steps, or leave 1 out.
-In "confirm" stands what the scene relies on and the code doesn't say.
+In "confirm" stands what the scene relies on and the code doesn't say. There is always at least 1 such thing, if only that the \
+situation you chose comes up in use.
 
 THE FORMAT
 A scene is JSON. It names places, never pixels. Leave out a field marked ? where the value given here is right. There are no \
@@ -279,11 +286,12 @@ holds that same line under its own number. "{SAME}" at the end tells the numbers
 nothing but added lines, and "new" only when it holds nothing but removed ones.
 - Which lines run: Before runs old lines, by their old numbers, and Now new lines, by their new ones. So Before never runs an \
 added line, nor Now a removed one. Each line is inside its excerpt; excerpts are counted from 0.
-- Call paths: Before takes those marked OLD, and Now those marked NEW. In "stack", every run of a line in a function that a listed \
-path of this act's version ends in names such a path. For a line of a header outside its functions, that is a path which ends in \
-the header. An act may run lines of several functions, each with a path of its own. Leave "stack" out when no listed path ends \
-where the line is, and when "line" is null.
-- "before": the end says whether it may be null. When a check is added to old code, there is a Before: the old code without it.
+- Call paths: Before takes those marked OLD, and Now those marked NEW. In "stack" of each run, name the listed path that ends in \
+the line's function and by which this situation gets there. For a line of a header outside its functions, that is a path that \
+ends in the header. An act may run lines of several functions, each with a path of its own. The list holds only some of the \
+paths there are. When none of those listed is the way it gets there, leave "stack" out: a false path is worse than none. Leave \
+it out too when "line" is null.
+- "before": the end says whether it may be null.{before}
 - Actors: name them when more than 1 runs code at once, at most {check.ACTORS}, and then in every run of that act. An actor whose \
 value has a "code" name runs a line in that act.
 - Values: at most {check.VALUES} rows, counting both acts together, and each actor's own. So use the same names in both. "code" \
@@ -357,7 +365,7 @@ and say in "changed", in 1 sentence, what is different now. If it can't be true 
 {rules}"""
 
 
-ASK, AGAIN = (f(_SEEN, _rules(_BOTH_ACTS)) for f in (_ask, _again))
+ASK, AGAIN = (f(_SEEN, _rules(_BOTH_ACTS, _ADDED)) for f in (_ask, _again))
 ASK_POINT, AGAIN_POINT = (f(_SEEN_WRONG, _rules(_STILL_WRONG)) for f in (_ask, _again))
 
 
@@ -368,6 +376,7 @@ class Subject:
     facts: ChapterFacts
     chapter: Chapter
     point: Point | None = None
+    limit: int = LIMIT                # characters of a prompt
 
     @property
     def name(self) -> str:
@@ -381,9 +390,9 @@ class Subject:
 
     @functools.cached_property
     def files(self) -> Files:
-        """What the scene is checked against."""
+        """What the scene is checked against. It has the call paths that there is room for, and the prompts list these."""
         out = files_of(self.facts)
-        out.stacks = self.facts.stacks
+        out.stacks = self.facts.stacks[:fitting([_path(s) for s in self.facts.stacks], self.limit // 8)]
         out.before = False if self.point else True if self.chapter.kind in ("fix", "changed") else None
         return out
 
@@ -406,8 +415,12 @@ class Subject:
             if self.before:
                 out += ["THE NEED. Before, if there is one, ends when this is seen:" if self.chapter.kind == "new" else
                         "THE ISSUE. Before ends when this has happened:", f"> {self.before}"]
+            elif self.files.before:
+                out.append("Nothing is said of the old code. Before shows what it does in the same situation.")
             if self.now:
                 out += ["THE SOLUTION. Now takes the same example through the new code, and ends when this has:", f"> {self.now}"]
+            else:
+                out.append("Nothing is said of the new code. Now shows what it does in the same situation.")
             out.append('It needs both acts: "before" is not null.' if self.files.before else
                        'If there was nothing before, "before" is null. Then no removed line is shown.')
         return out
@@ -425,17 +438,22 @@ def pairs(old: list[str], new: list[str]) -> list[tuple[int, int]]:
 
 
 def files_of(facts: ChapterFacts) -> Files:
-    """The files of a chapter, and the lines of them that its facts show. An unchanged line shown as new is known as an old one
+    """The files of a chapter, and the lines of them that its facts show."""
+    return Files({p: old for p, (old, _) in facts.texts.items()}, {p: new for p, (_, new) in facts.texts.items()},
+                 lines_of(facts, [*facts.code, *facts.around, *facts.fuller, *facts.behind]))
+
+
+def lines_of(facts: ChapterFacts, snippets: Sequence[Snippet]) -> dict[str, tuple[set[int], set[int]]]:
+    """By file, the lines of both versions that some of its snippets show. An unchanged line shown as new is known as an old one
     too: `_same_lines` tells its number."""
-    out = Files({}, {}, {})
+    out = {}
     for path, (old, new) in facts.texts.items():
         shown: dict[str, set[int]] = {"before": set(), "after": set()}
-        for s in (*facts.code, *facts.around, *facts.fuller, *facts.behind):
+        for s in snippets:
             if s.path == path:
                 shown[s.side].update(range(s.first, s.first + len(s.rows)))
         same = [(a, b) for a, b in pairs(old, new) if a in shown["before"] or b in shown["after"]]
-        out.old[path], out.new[path] = old, new
-        out.given[path] = shown["before"] | {a for a, _ in same}, shown["after"] | {b for _, b in same}
+        out[path] = shown["before"] | {a for a, _ in same}, shown["after"] | {b for _, b in same}
     return out
 
 
@@ -465,32 +483,34 @@ def _path(s: Stack) -> str:
     row = " > ".join([*(["..."] if s.goes_on else []), *said, f"{flat(end.name)} in {flat(end.path)}" if end.name else
                       f"{flat(end.path)}, outside its functions"])
     more = [f"{flat(s.included_by)} includes it"] if s.included_by and not end.name else \
-        ["no caller is known"] if end.name and not way and not s.goes_on else []
+        ["no caller outside tests is known"] if end.name and not way and not s.goes_on else []
     return f"{s.id} | {'OLD' if s.side == 'before' else 'NEW'} | {'; '.join([row, *more])}"
 
 
-def about_change(about: Subject, ask: str, rest: Sequence[str], limit: int) -> str:
-    """The rules, the change, what the scene has to show, and `rest`, in about `limit` characters: the facts give way, down to half
-    of it."""
-    same, paths = _same_lines(about.files), [_path(s) for s in about.files.stacks]
-    same, paths = same[:fitting(same, limit // 8)], paths[:fitting(paths, limit // 8)]
+def about_change(about: Subject, ask: str, rest: Sequence[str]) -> str:
+    """The rules, the change, what the scene has to show, and `rest`, in about as many characters as it may have: the
+    facts give way, down to half of them."""
+    limit, same, stacks = about.limit, _same_lines(about.files), about.files.stacks
+    same = same[:fitting(same, limit // 8)]
+    more = f" There was no room for {cut} more." if (cut := len(about.facts.stacks) - len(stacks)) else ""
     end = "\n".join([
         "", "", f"{SAME}, of those shown above (the others were removed or added):", *(same or ["none"]), "",
-        f"{PATHS} to the functions whose lines you see, by the calls of that version (\"...\" where more calls may lead there):",
-        *(paths or ['none is known: leave "stack" out']), "", *about.show(), "", *rest])
+        f"{PATHS} to the functions whose lines you see, by the calls of that version, at most {MOST} for each function. Calls "
+        "from tests, from outside this code, through pointers, and those that may mean several functions aren't listed. \"...\" "
+        f"says that more calls may lead there.{more}",
+        *([_path(s) for s in stacks] or ["none is listed"]), "", *about.show(), "", *rest])
     return chapter_prompt(about.facts, max(limit - len(end), limit // 2), ask).text + end
 
 
-def prompt(about: Subject, limit: int = LIMIT) -> str:
+def prompt(about: Subject) -> str:
     """What is asked for the first drawing."""
     asks = [d.asks() for d in about.chapter.disputes]
     rest = ["THE AUTHOR IS ASKED ABOUT THIS, since the code contradicts it. Don't draw it as true:",
             *(f"> {flat(a, SAID)}" for a in asks), ""] if asks else []
-    return about_change(about, ASK_POINT if about.point else ASK, [*rest, f"Now reply with the JSON object: {_SCENE}"], limit)
+    return about_change(about, ASK_POINT if about.point else ASK, [*rest, f"Now reply with the JSON object: {_SCENE}"])
 
 
-def prompt_again(about: Subject, raw: object, faults: Sequence[str], earlier: Sequence[str] = (), wish: str = "",
-                 limit: int = LIMIT) -> str:
+def prompt_again(about: Subject, raw: object, faults: Sequence[str], earlier: Sequence[str] = (), wish: str = "") -> str:
     """What is asked for a scene that has to change: its JSON, what is wrong with it, and what was wrong with the drawing before
     it. `wish`: what the change's creator would like, in their own words."""
     rest = []
@@ -506,4 +526,4 @@ def prompt_again(about: Subject, raw: object, faults: Sequence[str], earlier: Se
     if earlier:
         rest += ["Said of the drawing before it, and to be right in the next:", *(f"- {flat(f, FAULT)}" for f in earlier)]
     rest += ["", f"Now reply with the JSON object: {_REDRAWN}"]
-    return about_change(about, AGAIN_POINT if about.point else AGAIN, rest, limit)
+    return about_change(about, AGAIN_POINT if about.point else AGAIN, rest)

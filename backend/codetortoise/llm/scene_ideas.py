@@ -13,7 +13,6 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError, model_validator
 
-from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.chapter_answer import Text
 from codetortoise.llm.chapter_prompt import flat
 from codetortoise.llm.ledger import Refused
@@ -151,11 +150,11 @@ def ask_once[A: BaseModel](asker: Asker, call: Call[A], text: str, save: Callabl
         return None, [f"{call.name}: {failure_text(e)}"]
 
 
-def propose(asker: Asker, about: Subject, limit: int = LIMIT) -> tuple[Idea | None, str, list[str]]:
+def propose(asker: Asker, about: Subject) -> tuple[Idea | None, str, list[str]]:
     """A model's scene, with what code finds wrong with it; why the model gave none; and notes. One call, whatever comes back.
     Never raises."""
     call = Call(PURPOSE, about.target, about.name, "drew a scene", SYSTEM, _Answer, usable=lambda a: a.says)
-    answer, notes = ask_once(asker, call, prompt(about, limit), _saved(_Answer))
+    answer, notes = ask_once(asker, call, prompt(about), _saved(_Answer))
     if answer is None:
         return None, "", notes
     if answer.scene is not None:
@@ -165,12 +164,12 @@ def propose(asker: Asker, about: Subject, limit: int = LIMIT) -> tuple[Idea | No
     return None, answer.none_because, notes
 
 
-def drawn_again(asker: Asker, about: Subject, old: Idea, wish: str = "", limit: int = LIMIT) -> tuple[Idea | None, list[str]]:
+def drawn_again(asker: Asker, about: Subject, old: Idea, wish: str = "") -> tuple[Idea | None, list[str]]:
     """What one call makes of a scene with its `faults`, or of its creator's `wish`: with what code finds wrong with it, None when
     nothing came; and notes. Never raises."""
     call = Call(PURPOSE, f"{about.target} ({'wish' if wish else 'again'})", f"{about.name}, drawn again", "drew a scene again",
                 SYSTEM_AGAIN, _Redrawn, usable=lambda a: a.says)
-    answer, notes = ask_once(asker, call, prompt_again(about, old.raw, old.faults, old.earlier, wish, limit), _saved(_Redrawn))
+    answer, notes = ask_once(asker, call, prompt_again(about, old.raw, old.faults, old.earlier, wish), _saved(_Redrawn))
     if answer is None:
         return None, notes
     if answer.scene is None:

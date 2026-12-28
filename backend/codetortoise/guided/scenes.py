@@ -18,9 +18,11 @@ from codetortoise.llm.scene_judge import Drawn, checked
 from codetortoise.llm.scene_prompt import Subject
 from codetortoise.scenes import check
 from codetortoise.scenes.model import Scene
+from codetortoise.services import Services
 
 log = logging.getLogger(__name__)
 CALLS = 4                             # what a scene may cost: fewer would leave a drawing that nobody checked
+NO_ISSUE = "What was wrong before could not be confirmed, so there is nothing for Before to show."
 NO_TEXT = "No text of this change could be confirmed, so there is nothing to show."
 
 
@@ -34,6 +36,11 @@ class ChapterScene(BaseModel):
     stacks: list[Stack] = Field(default_factory=list)      # the call paths that its lines name
     none_because: str = ""            # why there is none; "" when there is one, or when none could be kept: see `notes`
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way, and which drawings were left out
+
+
+def scenes_on(svc: Services) -> bool:
+    """Whether scenes are drawn at all: there is a strong model, and calls enough for one."""
+    return svc.strong is not None and svc.cfg.llm.budget.scenes_per_review >= CALLS
 
 
 def wanted(read: GuidedRead) -> list[tuple[Chapter, Point | None]]:
@@ -58,8 +65,10 @@ def draw(asker: Asker, facts: ChapterFacts, chapter: Chapter, point: Point | Non
     """A scene for a batch, or for a point of it. When fewer calls are left than it may cost, it gets only what kept replies give,
     which cost nothing: so a re-run on unchanged code has its scenes again. Never raises."""
     about = Subject(facts, chapter, point)
-    if not about.before and not about.now:
-        return ChapterScene(batch=chapter.batch, point=_name(point), key=_key(about, None), none_because=NO_TEXT)
+    none = NO_TEXT if not about.before and not about.now else \
+        NO_ISSUE if point is None and chapter.kind == "fix" and not about.before else ""
+    if none:
+        return ChapterScene(batch=chapter.batch, point=_name(point), key=_key(about, None), none_because=none)
     return _kept(asker, about, lambda: checked(asker, about))
 
 

@@ -463,22 +463,24 @@ class _ActCheck:
             yield from self._led_to(r, self.scene.code[r.excerpt].path)
 
     def _led_to(self, r: Run, path: str) -> Iterator[str]:
-        """A line's call path ends in the function that the line is in."""
+        """The call path that a line names ends in the function that the line is in. A line may name none: those offered are a few
+        of those there are, and a false one is worse than none."""
         text = "\n".join(self.lines.get(path, []))
+        if not r.stack:
+            return
         stack, line = self.stacks.get(r.stack), f"line {r.line} of {path}"
         if stack and _ends_at(stack, path, text, r.line):
             return
         right = [f'"{s.id}"' for s in self.stacks.values() if _ends_at(s, path, text, r.line)]
-        use = f"Use {' or '.join(right)}." if right else 'Leave "stack" out.'
+        use = f"Use {' or '.join(right)} if this situation gets there by it, or leave \"stack\" out." if right else \
+            'Leave "stack" out.'
         if stack:
             end = stack.frames[-1]
             of = f" of {end.path}" if end.path != path else ""
             where = f"in {end.name}{of}" if end.name else f"outside the functions{of or f' of {path}'}"
             yield f'{line} is not {where}, where the call path "{r.stack}" ends. {use}'
-        elif r.stack:
+        else:
             yield f'there is no call path "{r.stack}" for {line} in the {self.version} code. {use}'
-        elif right:
-            yield f"{line} runs without its call path. {use}"
 
     def _at_rest(self) -> Iterator[tuple[int, str]]:
         """What the end of each step shows where it can't be drawn. A fault that stays is told once."""

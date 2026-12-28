@@ -229,7 +229,21 @@ def test_the_judge_knows_by_which_calls_a_line_is_reached():
     judge(Asker(llm), about(facts), scene)
     assert "0 s: line 21 runs, on call5 (S1): next = oldest(calls);" in llm.prompts[0]
     assert "S1 | OLD | main (app.c line 9) > run_lift in lift.c" in llm.prompts[0]
-    assert "false when this situation can't come that way" in " ".join(llm.prompts[0].split())
+    assert "false when this situation can't have come that way" in " ".join(llm.prompts[0].split())
+
+
+def test_a_line_without_a_path_is_no_fault_to_the_judge():
+    text = " ".join(shown().split())
+    assert "A line that names no path is no fault: the paths listed are only some of those there are" in text
+
+
+def test_the_judge_looks_for_the_fault_in_the_act_that_shows_it():
+    """A point is about the new code, which Now shows; it may have no Before at all."""
+    llm = scripted(drew(idea("One")), says())
+    looked(llm, subject=about(point=POINT))
+    first = "does the fault that {} shows really come about by the {} code below"
+    assert first.format("Now", "new") in llm.prompts[1] and first.format("Before", "old") not in llm.prompts[1]
+    assert first.format("Before", "old") in shown() and first.format("Now", "new") not in shown()
 
 
 # ------------------------------------------------------------------ a scene drawn again as its creator wishes
@@ -802,7 +816,7 @@ def test_the_judge_holds_the_authors_claim_against_the_code_behind_it():
     assert names(out) == [] and '"1st" is left out' in told(out)
     text = llm.prompts[1]
     assert scene_prompt.CLAIM in text
-    assert "does the fault that Before shows really come about by the code below, from the first" in text
+    assert "does the fault that Before shows really come about by the old code below, from the first" in text
     assert "   42   |     drop(calls);" in text and "> `forget()` leaves the call on the list." in text
 
 

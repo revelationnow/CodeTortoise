@@ -1119,10 +1119,25 @@ def test_the_facts_have_the_calls_that_lead_to_the_code_shown(open_):
     """For the animated scenes. The search is made ready once for all batches."""
     c = gathered(open_(), 1)
     b = next(b for b in _read(open_(copy=False)).batches if "driver/uart.c" in b.files)
-    f = c.facts(b)
+    assert c.facts(b).stacks == []                         # nobody has asked for them
+    f = c.facts(b, paths=True)
     told = {(s.side, *(x.name for x in s.frames)) for s in f.stacks}
     assert {("before", "main", "logger_write", "uart_send"), ("after", "main", "logger_flush", "uart_send")} <= told
     assert c.calls is c.calls and c.calls.index is c.index
-    changed = {(s.path, s.side) for s in f.code if s.changed}
-    assert (f.stacks[0].frames[-1].path, f.stacks[0].side) in changed
+    code = {(s.path, s.side) for s in f.code}
+    assert (f.stacks[0].frames[-1].path, f.stacks[0].side) in code
     assert ChapterFacts.model_validate_json(f.model_dump_json()).stacks == f.stacks
+
+
+def test_a_path_search_that_breaks_costs_only_the_paths(open_, monkeypatch, caplog):
+    monkeypatch.setattr(build, "stacks_for", lambda *a, **k: 1 / 0)
+    read = _read(open_(scenes_per_review=48))
+    assert all(ch.source == "model" for ch in read.chapters) and "ZeroDivisionError" in caplog.text
+
+
+@pytest.mark.parametrize(("budget", "looked"), [(48, True), (3, False), (0, False)])
+def test_the_paths_are_looked_for_only_when_scenes_are_drawn(open_, monkeypatch, budget, looked):
+    asked = []
+    monkeypatch.setattr(build, "stacks_for", lambda *a, **k: asked.append(1) or [])
+    _read(open_(scenes_per_review=budget))
+    assert bool(asked) is looked

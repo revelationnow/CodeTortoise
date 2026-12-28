@@ -28,7 +28,8 @@ from codetortoise.guided.lookup import Look
 from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
-from codetortoise.guided.stacks import FactSet, stacks_for
+from codetortoise.guided.scenes import scenes_on
+from codetortoise.guided.stacks import FactSet, Stack, stacks_for
 from codetortoise.index.symbols import SymbolIndex, iter_source_files
 from codetortoise.llm import batches as grouping
 from codetortoise.llm import chapter_prompt, chapters, opening, points, reason_check
@@ -40,7 +41,7 @@ from codetortoise.llm.opening import Opening, OpeningFacts, opening_facts, plain
 from codetortoise.llm.points import check_points
 from codetortoise.llm.reasons import find_reasons, why
 from codetortoise.llm.replies import Asker
-from codetortoise.llm.scene_prompt import files_of
+from codetortoise.llm.scene_prompt import files_of, lines_of
 from codetortoise.llm.stories import CHUNK_SHARE
 from codetortoise.llm.tiers import TiersFailed
 from codetortoise.pieces import PieceSet
@@ -108,8 +109,8 @@ class Change:
         """The calls of both versions, for the paths that lead to a batch's code."""
         return FactSet(self.x, self.index)
 
-    def facts(self, batch: Batch, reasons: Sequence[ClReasons] = ()) -> ChapterFacts:
-        """Everything the batch's chapter may rest on."""
+    def facts(self, batch: Batch, reasons: Sequence[ClReasons] = (), paths: bool = False) -> ChapterFacts:
+        """Everything the batch's chapter may rest on. `paths`: with the call paths, which only a scene needs."""
         checks = chapter_checks(batch, self.reading, self.x.c.findings, self.parts, self.ps.node_piece)
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
@@ -122,8 +123,15 @@ class Change:
                 changed[(r.path, r.side)].update(range(r.first, r.last + 1))
         with self.look.passing():                          # it looks through many files, and keeps lines alone
             facts = with_background(facts, Analysed(self.x, self.look, self.index, self.files, changed))
-            lines = {path: (changed[(path, "before")], changed[(path, "after")]) for path, _ in [*changed]}
-            return facts.model_copy(update={"stacks": stacks_for(self.calls, self.src, files_of(facts).given, first=lines)})
+            return facts.model_copy(update={"stacks": self._stacks(facts)}) if paths else facts
+
+    def _stacks(self, facts: ChapterFacts) -> list[Stack]:
+        """The ways to the functions shown, the batch's own first. Never raises: a chapter is whole without them."""
+        try:
+            return stacks_for(self.calls, self.src, files_of(facts).given, first=lines_of(facts, facts.code))
+        except Exception:
+            log.exception("the call paths of batch %s", facts.batch.id)
+            return []
 
 
 def _ready(svc: Services, rid: int) -> str:
@@ -324,7 +332,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     batches = r.told("batches", r.batches)
     if not batches:
         raise ReadFailed(f"review {rid} changes nothing to explain")
-    facts = [r.c.facts(b, reasons) for b in batches]
+    facts = [r.c.facts(b, reasons, paths=scenes_on(svc)) for b in batches]
     done = {f.batch.id: r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
             for f in sorted(facts, key=lambda f: -f.batch.reach)}
     chapters = [done[b.id] for b in batches]

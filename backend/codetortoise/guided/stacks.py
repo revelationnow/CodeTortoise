@@ -25,6 +25,7 @@ from codetortoise.guided.source import _call_of, _Code, _declared_by
 from codetortoise.index.symbols import SymbolIndex
 from codetortoise.reading import rel_path
 
+MOST = 3                              # paths of one function
 FRAMES = 8                            # shown of a path, the fold among them
 START = 3                             # those before the fold
 ALIKE = 8                             # files read to see whether a function of the same name is another one
@@ -43,7 +44,8 @@ class Stack(BaseModel):
     """One way to reach the last frame's function, from the outermost caller found."""
     id: str                           # "S1"
     side: Side                        # the version whose calls these are
-    goes_on: bool                     # the search for callers stopped at the first frame: others may call it
+    goes_on: bool                     # others may call the first frame: the search stopped there, or a call was left out that
+                                      # may mean another function of its name
     included_by: str = ""             # when the last frame is in a header: a source file that includes it
     frames: list[Frame]
 
@@ -64,21 +66,22 @@ class FactSet:
         return self._sides[side]
 
 
-def stacks_to(facts: FactSet, src: Sources, functions: list[str], side: Side, most: int = 3) -> list[Stack]:
+def stacks_to(facts: FactSet, src: Sources, functions: list[str], side: Side, most: int = MOST) -> list[Stack]:
     """The ways to reach each of these functions, given by their keys, in one version: the shortest first, each by another direct
     caller, at most `most` for a function. One that nothing is known to call has a path of its own frame alone."""
     calls = facts.calls(src, side)
-    return _numbered(_paths(calls, [at for key in functions for at in calls.of_key.get(key, ())], most))
+    return _numbered(s for ways in _paths(calls, [at for key in functions for at in calls.of_key.get(key, ())], most) for s in ways)
 
 
 Lines = Mapping[str, tuple[Collection[int], Collection[int]]]         # by path, those of the old version and of the new
 
 
-def stacks_for(facts: FactSet, src: Sources, shown: Lines, most: int = 3, first: Lines | None = None) -> list[Stack]:
-    """The ways to reach every function that has one of the lines `shown`; those with one of the lines `first` come first, as
-    whoever has little room cuts the end. A header's lines outside functions have a path too, which only names a file that
-    includes it; a build file has none."""
-    root, out, rest = facts.x.c.root.rstrip("/"), [], []
+def stacks_for(facts: FactSet, src: Sources, shown: Lines, most: int = MOST, first: Lines | None = None) -> list[Stack]:
+    """The ways to reach every function that has one of the lines `shown`. Whoever has little room cuts the end, so the functions
+    with one of the lines `first` come first, and of these, as of the others, each has one path before any has a second. A
+    header's lines outside functions have a path too, which only names a file that includes it; a build file has none."""
+    root = facts.x.c.root.rstrip("/")
+    ranked: list[tuple[bool, int, Stack]] = []             # whether it isn't among the first, and its place among its function's
     for n, side in ((1, "after"), (0, "before")):
         calls = facts.calls(src, side)
         ends: list[At] = []
@@ -93,11 +96,12 @@ def stacks_for(facts: FactSet, src: Sources, shown: Lines, most: int = 3, first:
             early = {inside.get(line) for line in (first or {}).get(path, ((), ()))[n] if line in inside}
             soon |= early - {None}
             if is_header(path) and None in inside.values():
-                (out if None in early else rest).append(Stack(id="", side=side, goes_on=False, included_by=calls.includer(file),
-                                 frames=[Frame(name="", path=path, line=None)]))
-        out += _paths(calls, [at for at in ends if at in soon], most)
-        rest += _paths(calls, [at for at in ends if at not in soon], most)
-    return _numbered([*out, *rest])
+                ranked.append((None not in early, 0, Stack(id="", side=side, goes_on=False, included_by=calls.includer(file),
+                                                       frames=[Frame(name="", path=path, line=None)])))
+        for late in (False, True):
+            for ways in _paths(calls, [at for at in ends if (at not in soon) is late], most):
+                ranked += [(late, n, s) for n, s in enumerate(ways)]
+    return _numbered(s for *_, s in sorted(ranked, key=lambda r: r[:2]))
 
 
 def _numbered(stacks: Iterable[Stack]) -> list[Stack]:
@@ -121,6 +125,8 @@ class _Calls:
         self.left = READ
         self._codes: dict[str, _Code] = {}
         self._callers: dict[At, list[tuple[At, int]]] = {}
+        self._unsure: set[At] = set()                # of those in `_callers`: a call may mean it, or another function
+        self._alike: dict[At, tuple[list[At], bool]] = {}
         mine, other = (self.x.c.after, self.x.c.before) if side == "after" else (self.x.c.before, self.x.c.after)
         self._add(mine)
         # a file that the change leaves alone reads the same in the other version, and so do its calls
@@ -158,7 +164,8 @@ class _Calls:
         self._add([extract_tu_treesitter(TuRequest(file=path, args=[], variant=self.side,
                                                    unsaved={path: self.src.text(path, self.side)}))])
         self.known.add(path)
-        self._callers.clear()
+        for found in (self._callers, self._unsure, self._alike):
+            found.clear()
         return True
 
     def holding(self, path: str, line: int) -> At | None:
@@ -178,9 +185,16 @@ class _Calls:
         count."""
         if at not in self._callers:
             found: dict[At, int] = {}
+            unsure = False
             for e in list(self.sites.get(_last(self.fns[at].qualname), ())):
-                if not self.is_test(e.file) and (by := self._caller(e)) not in (None, at) and self._called(e) == at:
+                if self.is_test(e.file) or (by := self._caller(e)) in (None, at):
+                    continue
+                some, sure = self._called(e)
+                if at in some and sure:
                     found[by] = min(found.get(by, e.line), e.line)
+                unsure |= at in some and not sure
+            if unsure:
+                self._unsure.add(at)
             self._callers[at] = sorted(found.items(), key=lambda c: (c[0][0], c[1]))
         return self._callers[at]
 
@@ -188,24 +202,36 @@ class _Calls:
         mine = [at for at in self.of_key.get(e.caller, ()) if at[0] == e.file]
         return next((at for at in mine if at[1] <= e.line <= self.fns[at].end_line), None)
 
-    def _called(self, e: CallEdge) -> At | None:
-        """The function that a call reaches, None unless only one can be meant."""
+    def _called(self, e: CallEdge) -> tuple[list[At], bool]:
+        """The functions that a call may reach, and whether that is sure: only one can be meant."""
         if known := self.of_key.get(e.callee):
             here = [at for at in known if at[0] == e.file] or known
-            return here[0] if len(here) == 1 else None
+            return (here, False) if len(here) > 1 else (here, True) if here[0][0] == e.file else self._and_alike(here[0])
         by_text, name = e.callee.startswith("name:"), _last(e.callee_name)
         if not self._all_named(name):
-            return None
+            return self.named[name], False
         some = [at for at in self.named[name] if by_text or self.fns[at].qualname == e.callee_name]
         some = [at for at in some if at[0] == e.file] or \
             [at for at in some if not self.fns[at].is_static and not self.is_test(at[0])]
-        if len(some) != 1 or by_text and not self._says(e, name, self.fns[some[0]].qualname):
-            return None
-        return some[0]
+        return [at for at in some if not by_text or self._says(e, name, self.fns[at].qualname)], len(some) == 1
 
-    def _all_named(self, name: str) -> bool:
-        """Reads the files that define a function of this name too. False when there are too many to tell which one is meant."""
-        paths = {d.path for d in self.index.defs(name) if not self.is_test(d.path)} - self.known if self.index else set()
+    def _and_alike(self, at: At) -> tuple[list[At], bool]:
+        """A parsed function that a call elsewhere names, with those of the same name in files that weren't parsed: the call may
+        be of another program, which has that one."""
+        if at not in self._alike:
+            f, name = self.fns[at], _last(self.fns[at].qualname)
+            whole = f.is_static or self._all_named(name, f.qualname)
+            others = [] if f.is_static else [
+                o for o in self.named[name] if o != at and self.fns[o].qualname == f.qualname
+                and self.fns[o].usr.startswith("ts:") and not self.fns[o].is_static and not self.is_test(o[0])]
+            self._alike[at] = [at, *others], whole and not others
+        return self._alike[at]
+
+    def _all_named(self, name: str, qualname: str = "") -> bool:
+        """Reads the files that define a function of this name too, or of this whole name. False when there are too many to tell
+        which one is meant."""
+        paths = {d.path for d in self.index.defs(name) if not self.is_test(d.path) and qualname in ("", d.qualname)} - self.known \
+            if self.index else set()
         return len(paths) <= ALIKE and all([self.read(p) for p in sorted(paths)])
 
     def _says(self, e: CallEdge, name: str, qualname: str) -> bool:
@@ -240,7 +266,10 @@ class _Calls:
         return {r.path for r in self.index.callers_of(_last(f.qualname)) if r.caller and not self.is_test(r.path)} - self.known
 
     def goes_on(self, at: At) -> bool:
-        return not self.is_entry(at) and bool(self._elsewhere(at))
+        if self.is_entry(at):
+            return False
+        self.callers(at)
+        return at in self._unsure or bool(self._elsewhere(at))
 
     def forget_code(self) -> None:
         """Lets go of the syntax trees, which take much room."""
@@ -287,8 +316,8 @@ def _own(code: _Code, name: str) -> bool:
 
 
 # ------------------------------------------------------------------ the paths
-def _paths(calls: _Calls, ends: list[At], most: int) -> list[Stack]:
-    """The paths to these functions, each function's shortest first."""
+def _paths(calls: _Calls, ends: list[At], most: int) -> list[list[Stack]]:
+    """The paths to each of these functions, the shortest first."""
     try:
         calls.near(ends)
         up, unseen = _climb(calls, ends)
@@ -304,8 +333,8 @@ def _paths(calls: _Calls, ends: list[At], most: int) -> list[Stack]:
                     ways.append((first[by][1], way))
             ways = ways or [(False, [call]) for call in up[end]]      # functions that only call each other
             ways.sort(key=lambda w: (w[0], len(w[1]), w[1][-1]))
-            out += [_stack(calls, [*way, (end, None)], stopped) for stopped, way in ways[:most]] or [
-                _stack(calls, [(end, None)], end in unseen or calls.goes_on(end))]
+            out.append([_stack(calls, [*way, (end, None)], stopped) for stopped, way in ways[:most]] or [
+                _stack(calls, [(end, None)], end in unseen or calls.goes_on(end))])
         return out
     finally:
         calls.forget_code()

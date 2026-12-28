@@ -110,6 +110,18 @@ def test_what_is_kept_is_used_again_when_the_allowance_is_spent(asker):
     assert [bool(c.scene) for c in first] == [True, False] and first[1].none_because == "It changes a name."
 
 
+def test_a_repair_whose_issue_was_dropped_gets_none_and_costs_no_call(asker):
+    """It needs a Before, and nobody can say what that has to come to. A point of it has a text of its own."""
+    read, facts = _read({"B1": 9, "B2": 5}, kinds={"B2": "changed"}, points={"B1": [_point()]})
+    read.chapters[0].issue = read.chapters[1].issue = None
+    llm = _model({})
+    out = make_scenes(asker(llm), read, facts)
+    assert out[0].scene is None and out[0].key and out[0].none_because == \
+        "What was wrong before could not be confirmed, so there is nothing for Before to show."
+    assert [(c.batch, c.point, bool(c.scene)) for c in out[1:]] == [("B2", "", True), ("B1", "point-1", True)]
+    assert llm.asked() == ["B2", "B2", "B1.", "B1."]
+
+
 def test_a_batch_without_a_text_to_show_costs_no_call(asker):
     read, facts = _read({"B1": 9})
     read.chapters[0].issue = read.chapters[0].solution = None

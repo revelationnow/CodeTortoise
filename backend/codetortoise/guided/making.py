@@ -20,7 +20,7 @@ from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import VERSION, ReadFailed, make_read
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import GuidedRead
-from codetortoise.guided.scenes import CALLS, ChapterScene, make_scenes, stored_scenes, wanted
+from codetortoise.guided.scenes import ChapterScene, make_scenes, scenes_on, stored_scenes, wanted
 from codetortoise.guided.view import troubles
 from codetortoise.llm.ledger import PIPELINE
 from codetortoise.llm.replies import Asker
@@ -277,7 +277,7 @@ def _make(svc: Services, rid: int, key: str) -> None:
         why = str(e) if isinstance(e, ReadFailed) else f"{type(e).__name__}: {e}"[:300]
         _put(store, rid, _ended(store, rid, key, why))
         return
-    draws = svc.strong is not None and svc.cfg.llm.budget.scenes_per_review >= CALLS and bool(wanted(read))
+    draws = scenes_on(svc) and bool(wanted(read))
     lacks = "; ".join(troubles(read))
     why = f"{PARTLY}: {lacks}"[:MOST_SAID] if lacks else ""
     if _put(store, rid, _Stored(state="ready", why=why, scenes="making" if draws else "none", key=key)) and draws:
