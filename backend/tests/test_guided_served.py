@@ -11,11 +11,13 @@ from helpers import make_app
 from test_guided_build import _read as built
 from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import Inline, _login
+from test_guided_slides import _tainted
 from test_scene_ideas import idea
 
 from codetortoise.guided import making, served, settling
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.scenes import ChapterScene, stored_scenes
+from codetortoise.guided.slides import slides
 from codetortoise.guided.view import view
 from codetortoise.paths import canon
 from codetortoise.scenes.model import Scene
@@ -317,8 +319,166 @@ def test_a_database_from_before_the_stamps_is_served_and_stamped_from_then_on(se
 
 def test_what_a_tick_or_a_comment_finds_goes_by_the_stamp(server):
     keys = set(settling.kept_in(server.store, 1))
-    assert keys == {c["key"] for c in _fresh(server)["chapters"]}
+    assert keys == {*(c["key"] for c in _fresh(server)["chapters"]), *(b["key"] for b in _slides(server.bob).json()["batches"])}
     server.store.replace_blobs(1, [BLOB], [], {})
     assert settling.kept_in(server.store, 1) == {} and settling.own_marks(server.store, 1) == frozenset()
     server.store.put_blob(1, BLOB, server.read)
     assert set(settling.kept_in(server.store, 1)) == keys
+
+
+# ------------------------------------------------------------------ the slides, each role its own
+SLIDES = "/api/reviews/1/slides"
+MARKER = "MARKER"
+
+
+def _slides(c, tag=None):
+    return c.get(SLIDES, headers={"If-None-Match": tag} if tag else {})
+
+
+def _mark(svc):
+    """Everything that only the creator may see holds the marker, in the read, its scenes and the rest of the store."""
+    read, scenes = _tainted(svc.read)
+    svc.store.replace_blobs(1, [], [], {BLOB: read, SCENES: scenes, STATE: {"state": "ready", "why": MARKER}})
+    reading = svc.store.get_blob(1, "reading")
+    for k in reading["checks"]:
+        k.update(text=MARKER, key=f"{MARKER}|{k['key']}")
+    svc.store.put_blob(1, "reading", reading)
+    svc.store.put_findings(1, [f.model_copy(update={"title": f"{MARKER} {n}", "id": f"{MARKER}{n}", "verdict": None})
+                               for n, f in enumerate(svc.store.list_findings(1))])
+    svc.store.set_mark(1, f"{MARKER}|1", "owner", MARKER)
+
+
+def test_nothing_of_the_creators_is_in_a_reviewers_bytes(server):
+    _mark(server)
+    his, mine = _slides(server.bob), _slides(server.owner)
+    assert his.status_code == mine.status_code == 200
+    assert MARKER not in his.text and MARKER not in str(his.headers) and MARKER in mine.text
+    assert (his.json()["role"], mine.json()["role"]) == ("reviewer", "creator")
+    assert mine.json()["batches"][0]["more"]["unjudged"]
+
+
+@pytest.mark.parametrize("first,second", [("owner", "bob"), ("bob", "owner")])
+def test_neither_role_gets_what_is_kept_for_the_other(server, first, second):
+    _mark(server)
+    a, b = _slides(getattr(server, first)), _slides(getattr(server, second))
+    assert a.headers["etag"] != b.headers["etag"] and a.content != b.content
+    for c, own, other in ((getattr(server, first), a, b), (getattr(server, second), b, a)):
+        assert _slides(c, own.headers["etag"]).status_code == 304
+        again = _slides(c, other.headers["etag"])
+        assert (again.status_code, again.content) == (200, own.content)
+        assert again.headers["cache-control"] == "private, no-cache" and "Cookie" in again.headers["vary"]
+    nobody = TestClient(server.app).get(SLIDES, headers={"If-None-Match": a.headers["etag"]})
+    assert nobody.status_code == 401 and "etag" not in nobody.headers and b"batches" not in nobody.content
+
+
+def test_a_role_nobody_knows_gets_what_a_reviewer_gets(server):
+    root = canon(str(server.cfg.workspace.root))
+    odd, his = (served.slides_answer(server.store, 1, root, role, []) for role in ("", "reviewer"))
+    assert odd.body() == his.body() and b'"points":null' in his.body()
+
+
+def test_the_creators_answer_has_every_open_check_and_finding_nobody_judged(server):
+    v = _slides(server.owner).json()
+    reading = server.store.get_blob(1, "reading")["checks"]
+    texts = {k["key"]: k["text"] for k in reading if k["kind"] != "cleared"}
+    rows = [r for b in v["batches"] for a in b["more"]["rows"] for r in a["rows"]]
+    found = [*(k for b in v["batches"] for p in b["points"] for k in p["checks"]), *(r["check"] for r in rows),
+             *(k for b in v["batches"] for u in b["more"]["unknown"] for k in u["checks"])]
+    assert sorted(found) == sorted(texts)
+    assert {r["text"] for r in rows if r["check"].startswith("result|")} == {t for k, t in texts.items() if k.startswith("result|")}
+    mine = [u["finding"] for b in v["batches"] for u in b["more"]["unjudged"]]
+    assert mine and sorted(mine) == sorted(u["finding"] for u in _fresh(server)["unjudged"])
+
+
+def test_a_tick_renews_the_slides_and_makes_nothing_again(server, monkeypatch):
+    n = []
+    monkeypatch.setattr(served, "slides", lambda *a: n.append(a[2]) or slides(*a))
+    old = _ask(server.owner)
+    was = {c: _slides(c) for c in (server.owner, server.bob)}
+    key = was[server.bob].json()["batches"][1]["key"]
+    assert server.bob.put(f"/api/reviews/1/ticks/batch/{key}").status_code == 200
+    server.store.set_tick(1, "dana", "batch", key)
+    for c, r in was.items():
+        now = _slides(c, r.headers["etag"])
+        assert now.status_code == 200 and [b["reviewed_by"] for b in now.json()["batches"]] == [[], ["bob", "dana"], [], []]
+    assert n == ["creator", "reviewer"] and _ask(server.owner, old.headers["etag"]).status_code == 304
+    server.store.clear_tick(1, "dana", "batch", key)
+    server.bob.delete(f"/api/reviews/1/ticks/batch/{key}")
+    assert all(_slides(c, r.headers["etag"]).status_code == 304 for c, r in was.items())
+    server.store.set_tick(1, "bob", "file", "x")           # says nothing of a batch
+    assert server.store.stamps(1)["ticks"] and all(_slides(c, r.headers["etag"]).status_code == 304 for c, r in was.items())
+
+
+def test_what_the_creator_does_renews_only_their_answer(server):
+    was = {c: _slides(c) for c in (server.owner, server.bob)}
+    [check] = [r["check"] for a in was[server.owner].json()["batches"][0]["more"]["rows"] for r in a["rows"]
+               if r["check"].startswith("result|")]
+    assert server.owner.post(f"/api/reviews/1/checks/{check}/mark").status_code == 200
+    now = _slides(server.owner, was[server.owner].headers["etag"])
+    assert now.status_code == 200 and now.json()["batches"][0]["more"]["marked"] == [check]
+    _settle(server.store)
+    now = _slides(server.owner, now.headers["etag"])
+    assert "ack" in [u["state"] for b in now.json()["batches"] for u in b["more"]["unjudged"]]
+    assert _slides(server.bob, was[server.bob].headers["etag"]).status_code == 304
+
+
+@pytest.mark.parametrize("what", ["another read", "the boards", "the changed files"])
+def test_the_slides_are_never_stale(server, what):
+    was = {c: _slides(c) for c in (server.owner, server.bob)}
+    CHANGES[what](server)
+    for c, r in was.items():
+        assert _slides(c, r.headers["etag"]).status_code == 200, what
+
+
+def test_the_files_of_the_slides_are_those_they_name(server):
+    whole = _fresh(server)["files"]
+    his = _slides(server.bob).json()
+    assert his["files"]["driver/uart.c"] == whole["driver/uart.c"] and his["files"]["app/main.c"]["depot"]
+    assert set(his["files"]) >= {f["path"] for b in his["batches"] for f in (*b["files"], *b["reached"])}
+
+
+def test_everybody_is_told_that_a_new_one_is_being_made(server, monkeypatch):
+    assert _slides(server.bob).json()["notes"] == []
+    server.store.put_blob(1, STATE, {"state": "making", "scenes": "making", "why": MARKER})
+    assert _slides(server.bob).json()["notes"] == ["A new explanation is being written. Until it is ready, this is the one before."]
+    server.store.put_blob(1, STATE, {"state": "ready", "scenes": "making"})
+    assert _slides(server.bob).json()["notes"] == ["The animations are still being made."]
+    server.store.put_blob(1, STATE, {"state": "ready", "why": MARKER})
+    assert _slides(server.bob).json()["notes"] == ["A later try to explain this review failed. This is the one before."]
+    monkeypatch.setattr(making, "read_follows", lambda *a: False)
+    assert _slides(server.bob).json()["notes"] == ["No model writes explanations here now. This is the last one."]
+    server.store.replace_blobs(1, [BLOB, SCENES], [], {})
+    assert _slides(server.bob).status_code == 404
+
+
+def test_a_tick_and_a_comment_find_a_slide_by_its_key(server):
+    _scene(server)
+    b = _slides(server.bob).json()["batches"][0]
+    assert settling.kept_in(server.store, 1)[b["key"]]["now", 0] == b["scene"]["scene"]["now"]["steps"][0]["text"]
+    assert server.bob.get("/api/reviews/1/ticks").json()["batches"] == []
+    assert server.bob.put("/api/reviews/1/ticks/batch/slide-0000").status_code == 404
+
+    def say(kind, anchor):
+        return server.bob.post("/api/reviews/1/comments", json={"body": "Hm", "anchor_kind": kind, "anchor": anchor})
+    assert say("batch", {"key": b["key"], "title": b["title"], "text": b["issue"]["title"]}).status_code == 200
+    on = {"key": b["key"], "act": "now", "step": 0, "text": b["scene"]["scene"]["now"]["steps"][0]["text"]}
+    assert say("scene", on).status_code == say("scene", {**on, "text": "Another"}).status_code == 200
+    assert say("batch", {"key": "slide-0", "title": "t", "text": ""}).status_code == 422
+    assert [c.get("gone") for c in server.bob.get("/api/reviews/1/comments").json()] == [None, False, True]
+
+
+def test_a_few_reviews_have_their_slides_kept(server):
+    store = server.store
+    for n in range(served.MOST + 2):
+        rid = store.create_review("more", "owner", [101]) if n else 1
+        store.put_blob(rid, BLOB, server.read)
+        assert all(served.slides_answer(store, rid, "/w", role, []) for role in ("creator", "reviewer"))
+    assert len(served._slides) == 2 * served.MOST
+
+
+def test_everyones_ticks_by_what_they_are_on(tmp_path):
+    s = Store(tmp_path / "t.db")
+    rid = s.create_review("t", "owner", [1])
+    for user, kind, key in (("bob", "batch", "a"), ("ann", "batch", "a"), ("ann", "batch", "b"), ("ann", "file", "a")):
+        s.set_tick(rid, user, kind, key)
+    assert s.all_ticks(rid, "batch") == {"a": ["ann", "bob"], "b": ["ann"]} and s.all_ticks(rid + 1, "batch") == {}

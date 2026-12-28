@@ -13,6 +13,7 @@ from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
 from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, FnAt, OpenRow, PlaceRow, ReadView, UnjudgedRow
+from codetortoise.guided.slides import People, slides
 from codetortoise.guided.view import view
 from codetortoise.reading import Reading, marks_seen
 from codetortoise.sequence import line_maps
@@ -31,8 +32,8 @@ _known: dict[tuple, tuple[dict[str, Steps], frozenset[str]]] = {}            # b
 
 
 def kept_in(store: Store, rid: int) -> dict[str, Steps]:
-    """The chapters of the review's stored read by their key, each with the steps of its scene: what a tick or a comment finds
-    again."""
+    """The slides of the review's stored read by their key, and its chapters by theirs, each with the steps of its scene: what a
+    tick or a comment finds again."""
     return _kept(store, rid)[0]
 
 
@@ -47,9 +48,10 @@ def _kept(store: Store, rid: int) -> tuple[dict[str, Steps], frozenset[str]]:
     if (known := _known.get(key)) is None:
         chapters, own, found = {}, frozenset(), store.get_blobs(rid, [BLOB, SCENES])
         if (made := shown(found.get(BLOB))) is not None:
-            v = view(made, stored_scenes(found.get(SCENES) or [], rid))
+            drawn = stored_scenes(found.get(SCENES) or [], rid)
+            v = view(made, drawn)
             own = frozenset(k for r in v.checklist for k in r.checks if k.startswith(OWN_MARK))
-            for ch in v.chapters:
+            for ch in (*v.chapters, *slides(made, drawn, "reviewer", People()).batches):
                 acts = {a: getattr(ch.scene.scene, a) for a in ("before", "now")} if ch.scene is not None else {}
                 chapters[ch.key] = {(a, i): s.text for a, act in acts.items() if act for i, s in enumerate(act.steps)}
         if len(_known) >= KNOWN:
@@ -86,10 +88,13 @@ def _paths(v: ReadView) -> set[str]:
 
 
 def files_of(store: Store, rid: int, root: str, v: ReadView) -> dict[str, FileAt]:
-    """Each file of the read with its depot path, by which comments go, and whose lines are whose. A file that neither the
+    return files_at(store, rid, root, _paths(v))
+
+
+def files_at(store: Store, rid: int, root: str, paths: Set[str]) -> dict[str, FileAt]:
+    """Each of these files of the read with its depot path, by which comments go, and whose lines are whose. A file that neither the
     change nor a board holds keeps the path it has here. Of a changed file also where its functions are, as the boards know them."""
-    root = root.rstrip("/") + "/"
-    paths, out = _paths(v), {}
+    root, out = root.rstrip("/") + "/", {}
     for f in filestore.listing(store, rid):
         path = f["local"].removeprefix(root) or f["depot"]
         if path in paths:
@@ -120,21 +125,27 @@ def _plain(title: str) -> str:
 
 
 def list_unjudged(store: Store, rid: int, root: str, v: ReadView) -> None:
-    """Lists the high and medium findings that no model has judged and no chapter holds (§5.3). How far a changed header reaches is
-    one that has no check at all, so no chapter gets it."""
-    root, held = root.rstrip("/") + "/", {k for r in v.checklist for k in r.checks}
+    """Lists them (`unjudged`) at the end of the page."""
+    v.unjudged += unjudged(store, rid, root, {k for r in v.checklist for k in r.checks})
+    first = sum(r.kind == "place" for r in v.checklist)
+    v.checklist[first:first] = [OpenRow(n=0, kind="unjudged", **u.model_dump(include={"at", "text", "path", "line", "checks"}))
+                                for u in v.unjudged]
+
+
+def unjudged(store: Store, rid: int, root: str, held: Set[str]) -> list[UnjudgedRow]:
+    """The high and medium findings that no model has judged, and whose check isn't among those `held` by a chapter (§5.3). How far
+    a changed header reaches is one that has no check at all, so no chapter gets it."""
+    root, out = root.rstrip("/") + "/", []
     checks = {k["finding"]: k["key"] for k in (store.get_blob(rid, "reading") or {}).get("checks", []) if k.get("finding")}
     for f in store.list_findings(rid):
         key = checks.get(f.id)
         if f.verdict is None and f.severity in ("high", "medium") and not f.sink and key not in held:
             at = next((e for e in f.evidence if e.file and e.line), None) or next((e for e in f.evidence if e.file), None)
-            v.unjudged.append(UnjudgedRow(
-                at=f"unjudged-{len(v.unjudged) + 1}", finding=f.id, text=_plain(f.title),
+            out.append(UnjudgedRow(
+                at=f"unjudged-{len(out) + 1}", finding=f.id, text=_plain(f.title),
                 path=at.file.removeprefix(root) if at else "", line=at.line if at else None,
                 checks=[key] if key else [], state=f.state))
-    first = sum(r.kind == "place" for r in v.checklist)
-    v.checklist[first:first] = [OpenRow(n=0, kind="unjudged", **u.model_dump(include={"at", "text", "path", "line", "checks"}))
-                                for u in v.unjudged]
+    return out
 
 
 def _cut(text: str) -> str:

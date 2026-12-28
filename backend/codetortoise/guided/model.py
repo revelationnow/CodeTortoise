@@ -47,6 +47,7 @@ class Reason(BaseModel):
     source: Literal["description", "code"]
     parts: list[str]                  # the changelist's parts it is about
     names_who: bool = False           # its passage says who noticed, reported or asked for it, or nobody could rule that out
+    by: str = ""                      # the person who gave it, word for word; "": the changelist's description or lines
 
 
 class Ask(BaseModel):
@@ -221,11 +222,21 @@ class Chapter(BaseModel):
         how the words of a reason without a text are shown."""
         for of, some in (("", [r for r in self.why if main in (None, r.cl)]), (" (CL {})", self.why)):
             for source, name in (("description", "Why"), ("code", "Why, inferred from the code")):
-                mine = [r for kind in ("trigger", "problem", "origin") for r in some if (r.source, r.kind) == (source, kind)]
+                mine = _by_kind(some, source)
                 if mine:
                     best = next((r for r in mine if r.text), mine[0])
                     return f"{name}{of.format(best.cl)}: " + (best.text or f"“{quoted(best)}”")
         return ""
+
+    def told(self, main: int | None = None) -> Reason | None:
+        """The reason that somebody gave, those of the changelist `main` before any other's; None: nobody did."""
+        mine = _by_kind([r for r in self.why if r.cl == main], "description")
+        return next(iter(mine or _by_kind(self.why, "description")), None)
+
+
+def _by_kind(reasons: list[Reason], source: str) -> list[Reason]:
+    """Those of one source that say why, what triggered the change first."""
+    return [r for kind in ("trigger", "problem", "origin") for r in reasons if (r.source, r.kind) == (source, kind)]
 
 
 def point_key(chapter: Chapter, p: Point) -> str:

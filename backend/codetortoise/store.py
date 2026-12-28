@@ -70,15 +70,17 @@ FINDING_STATES = "finding_states"    # blob: the states people gave findings tha
 
 # What an answer that is dear to make was made from, by a name: `Store.stamps`. Triggers keep it, so that no writer can forget to,
 # an older version or another process on this database neither, and the stamp changes in the transaction of what it stands for.
-_STAMPED = {
-    "read": "{row}.key IN ('guided_read', 'guided_scenes')",
-    "code": "({row}.key IN ('board', 'changed_files') OR {row}.key GLOB 'board:*' OR {row}.key GLOB 'changed_file:*')",
-    "findings": "{row}.key = 'reading'"}
+_STAMPED = [                          # the name, the table, and which of its rows
+    ("read", "blobs", "{row}.key IN ('guided_read', 'guided_scenes')"),
+    ("code", "blobs", "({row}.key IN ('board', 'changed_files') OR {row}.key GLOB 'board:*' OR {row}.key GLOB 'changed_file:*')"),
+    ("findings", "blobs", "{row}.key = 'reading'"), ("findings", "findings", "1"),
+    ("ticks", "read_ticks", "{row}.kind = 'batch'"),       # who reviewed which batch
+    ("marks", "check_marks", "1")]
 
 
 def _stamping() -> str:
     out = ["CREATE TABLE IF NOT EXISTS stamps(review_id INTEGER, what TEXT, stamp TEXT, PRIMARY KEY(review_id, what));"]
-    for what, table, when in [*((w, "blobs", c) for w, c in _STAMPED.items()), ("findings", "findings", "1")]:
+    for what, table, when in _STAMPED:
         for event in ("INSERT", "UPDATE", "DELETE"):
             row = "OLD" if event == "DELETE" else "NEW"
             # no INSERT OR REPLACE: the statement that sets a trigger off overrides how its own handle a conflict
@@ -478,7 +480,7 @@ class Store:
 
     # ---- read ticks (spec 2026-10-07-review-reading-phase2 §6) -----------
     def set_tick(self, rid: int, user: str, kind: str, key: str) -> None:
-        """`user` has read the story, check, file or batch `key`; nobody else sees it."""
+        """`user` has read the story, check or file `key`, which nobody else sees, or reviewed the batch, which everybody does."""
         self._exec("INSERT OR IGNORE INTO read_ticks(review_id, user, kind, key, at) VALUES(?,?,?,?,?)",
                    (rid, user, kind, key, _now()))
 
@@ -491,6 +493,13 @@ class Store:
                 "checks": [r["key"] for r in rows if r["kind"] == "check"],
                 "files": [r["key"] for r in rows if r["kind"] == "file"],
                 "batches": [r["key"] for r in rows if r["kind"] == "batch"]}
+
+    def all_ticks(self, rid: int, kind: str) -> dict[str, list[str]]:
+        """Everyone's ticks of one kind: what they are on -> who, by name."""
+        out: dict[str, list[str]] = {}
+        for r in self._all("SELECT key, user FROM read_ticks WHERE review_id=? AND kind=? ORDER BY key, user", (rid, kind)):
+            out.setdefault(r["key"], []).append(r["user"])
+        return out
 
     def clear_ticks(self, rid: int) -> None:
         """A run starts every reader over (§6.5), but for the batches of the guided read that say what they said."""

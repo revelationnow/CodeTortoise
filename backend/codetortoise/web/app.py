@@ -22,6 +22,7 @@ from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
 from codetortoise.guided import making, served, settling
+from codetortoise.guided.slides import Role
 from codetortoise.health import HealthReport
 from codetortoise.impact import ImpactModel, Node
 from codetortoise.init_config import scan
@@ -88,7 +89,7 @@ class RoundsIn(BaseModel):
     rounds: int = Field(ge=1, le=50)
 
 
-ChapterKey = Annotated[StrictStr, Field(pattern=r"\Aguided-read-[0-9a-f]{20}\z")]
+ChapterKey = Annotated[StrictStr, Field(pattern=r"\A(?:guided-read|slide)-[0-9a-f]{20}\z")]
 About = Annotated[StrictStr, Field(max_length=4000)]       # what a comment was about, kept for when that is gone
 
 
@@ -244,6 +245,11 @@ class Access:
     @property
     def is_owner(self) -> bool:
         return self.user == self.ws.owner
+
+    @property
+    def role(self) -> Role:
+        """The creator of a review is the owner of its workspace, who alone can start one; everybody else reviews."""
+        return "creator" if self.is_owner else "reviewer"
 
 
 @dataclass
@@ -498,7 +504,18 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         """The review's guided read with the scenes there are, as data for its page (a `ReadView`, guided/shapes.py). 404 when none
         of its last run is stored, or none that this code can show; one that is made anew meanwhile changes nothing until it is
         there. 304 to a reader who has it already; whether they may have it at all was asked before."""
-        got = guided_answer(rid, a)
+        return sent(guided_answer(rid, a), request)
+
+    @app.get("/api/reviews/{rid}/slides")
+    def get_slides(rid: int, request: Request, a: Access = Depends(in_review)) -> Response:
+        """The review as slides, as whoever asks may see it (a `SlidesView`, guided/slides.py): its creator with their points and
+        open checks, everybody else without. The role comes from the session alone, and nothing in the request can choose it. 404
+        and 304 as for `get_guided`."""
+        state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
+        return sent(served.slides_answer(store, rid, canon(str(a.ws.cfg.workspace.root)), a.role, served.state_notes(state))
+                    if state.read else None, request)
+
+    def sent(got: served.Answer | None, request: Request) -> Response:
         if got is None:
             raise HTTPException(404, "this review has no explanation that can be shown")
         headers = {"ETag": f'W/"{got.tag}"', "Cache-Control": "private, no-cache", "Vary": "Cookie, Accept-Encoding"}

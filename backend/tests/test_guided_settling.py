@@ -17,6 +17,7 @@ from test_web import FakeSwarm
 
 from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.settling import kept_in
+from codetortoise.guided.slides import KEY as SLIDE
 from codetortoise.pipeline import run_review
 from codetortoise.sequence import line_maps
 from codetortoise.swarm import SwarmError, SwarmNoAnswer
@@ -452,7 +453,7 @@ def test_a_question_without_checks_is_open_until_what_was_asked_on_it_is_resolve
 
 def test_what_is_kept_of_a_read_is_worked_out_once(server, monkeypatch):
     was = kept_in(server.store, 1)
-    assert set(was) == {c["key"] for c in server.seen["chapters"]}
+    assert {k for k in was if not k.startswith(SLIDE)} == {c["key"] for c in server.seen["chapters"]} and len(was) == 8
     monkeypatch.setattr("codetortoise.guided.settling.view", None)
     assert kept_in(server.store, 1) == was
     server.store.replace_blobs(1, [BLOB], [], {})
