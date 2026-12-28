@@ -385,7 +385,9 @@ LOOKED = [f'chapter B1: {what}: "it leaks {k}": Line 18 says "otherwise".' for k
     (["second look at B1, B2: big: it leaks; nobody checked the issues, solutions and points"],
      ["Nobody checked the issues, solutions and points of batch 1, batch 2."]),
     (["second look at B2: asked again: it leaks; the first answer's verdicts stand"],
-     ["The second look at batch 2 was not finished; what its first answer says stands."]),
+     ["The second look at batch 2 was not finished; what it said first stands."]),
+    (["reasons: asked again: it leaks; the first answer's verdicts stand"],
+     ["The check of the reasons was not finished; what it said first stands."]),
     (["second look: big: it leaks; small checked what was written"],
      ["The second look was made by another model than the first."])])
 def test_a_note_on_the_second_look_says_what_happened_and_to_how_many_texts(notes, told):

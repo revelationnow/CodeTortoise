@@ -122,16 +122,17 @@ def expected(first: str, r_ids: list[str], second: str, q_ids: list[str]) -> str
     return f"Give {few(r_ids, first, ' entry' if len(r_ids) == 1 else ' entries')}, and {few(q_ids, second)}."
 
 
-def ask_all[A: BaseModel](asker: Asker, call: Call[A], ids: set[str], make: Callable[[set[str] | None], str],
+def ask_all[A: BaseModel](asker: Asker, call: Call[A], ids: set[str], make: Callable[[set[str] | None, A | None], str],
                           said: Callable[[A], set[str]]) -> tuple[A, A | None, list[str]]:
     """A judge's answer; a second one on the ids that the first says nothing of, if there are any and it came; and notes. `make`:
-    the prompt about these ids alone, None: about all. `said`: the ids that an answer speaks of. Raises as `Asker.ask` does."""
+    the prompt about these ids alone, after this first answer; None: about all. `said`: the ids that an answer speaks of.
+    Raises as `Asker.ask` does."""
     def rest(a: A) -> str:
-        return make(ids - said(a))
+        return make(ids - said(a), a)
 
     def told(a: A | None) -> bool:
         return a is not None and bool(ids & said(a))
-    tried = asker.ask(call, make(None), lambda a: told(a) or told(asker.kept(call, rest(a))))
+    tried = asker.ask(call, make(None, None), lambda a: told(a) or told(asker.kept(call, rest(a))))
     client, answer = tried.value
     notes = [] if tried.tier == "strong" else [tried_note(call.name, tried.failures, done_text(tried, call.did))]
     if ids <= said(answer):
@@ -194,7 +195,7 @@ def confirm(asker: Asker, claims: list[Claims], cls_text: dict[int, str], contex
 
     def judged(a: Answer) -> set[str]:
         return {v.id for some, kind in ((a.reasons, "R"), (a.questions, "Q")) for v in some if v.id.startswith(kind)}
-    answer, more, notes = ask_all(asker, call, ids, lambda only: prompt(claims, cls_text, context, limit, only), judged)
+    answer, more, notes = ask_all(asker, call, ids, lambda only, _: prompt(claims, cls_text, context, limit, only), judged)
     if more is not None:
         gone = ids - judged(answer)
         answer.reasons += [v for v in more.reasons if v.id in gone]

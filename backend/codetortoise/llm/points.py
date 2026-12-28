@@ -67,7 +67,8 @@ somebody reads your "why" without this page: say what the code does instead, and
 and in the solution, which tells what the new code does. Everyone who reviews the change believes them. Hold an issue against \
 the old code, and a solution against the new. Read a sentence with those before it under the same heading, but judge each by \
 itself: when 1 of them is wrong, only that one is. A title is judged as a sentence is, but for this. \
-{TITLE_RULE} The text under the title or the short name of a batch is its issue and its solution.
+{TITLE_RULE} The text under the title or the short name of a batch is its issue and its solution, and \
+where it has neither, the code below.
   Some of the entries stand by themselves, and a line above each says what it is. "alone" is true for them, and "right" is false \
 in these cases too:
   the title or the short name of a batch, which says what the change does: it claims more than a title may;
@@ -348,8 +349,10 @@ class _Block:
     asked: Asked                      # the facts as they are shown
 
 
-def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = None) -> _Block:
-    """A batch's facts and what was written of it, in at most `room` characters, or as little as can be shown."""
+def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = None,
+           gone: Collection[str] = ()) -> _Block:
+    """A batch's facts and what was written of it, in at most `room` characters, or as little as can be shown. `only`: the ids of
+    the entries to ask about again, None: all for the first time. `gone`: those of the sentences that an answer took out."""
     cited = _cited(b, only)
     asked = [e for e in b.entries if only is None or e.id in only]
 
@@ -360,10 +363,13 @@ def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = No
             return ", ".join(on) + (f", of which {', '.join(gone)} can't be shown here" if gone else "")
 
         def under(slot: Literal["issue", "solution"], title: str) -> list[str]:
-            """The text under a title that is asked about again without it."""
-            if only is None or any(e.slot == slot and e.where != "title" for e in asked) or not (t := getattr(b.chapter, slot)):
+            """What was judged before of the text under a title that is asked about again, and stands."""
+            t: Topic | None = getattr(b.chapter, slot)
+            if only is None or t is None:
                 return []
-            return [f'  {title}, judged already: "{flat(f"{t.what} {t.hit}".strip())}"']
+            out = {e.text for e in b.entries if e.slot == slot and e.where != "title" and (e.id in only or e.id in gone)}
+            rows = [s for s in sentences(f"{t.what} {t.hit}") if s not in out]
+            return [f'  {title}, judged already: "{flat(" ".join(rows))}"'] if any(s != RESTS for s in rows) else []
         out = ["", "", f"WRITTEN OF BATCH {b.id}, to be judged:"]
         if names := [e for e in asked if e.slot == "batch"]:
             out += ["What the batch is called, for what the change does:", *(f"{e.id} | {e.where} | {flat(e.text)}" for e in names),
@@ -373,7 +379,8 @@ def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = No
                 topic: Topic = getattr(b.chapter, slot)
                 out.append(f"{what}. It rests on {rests(cited[slot])}:")
                 out += [f"{e.id} | {'title | ' * (e.where == 'title')}{flat(e.text)}" for e in asked if e.slot == slot]
-                out += under(slot, "The text under it")
+                if any(e.slot == slot and e.where == "title" for e in asked):
+                    out += under(slot, "The text under it")
                 if _rests(topic):
                     out.append(f'  The page says under it: "{RESTS}"')
         for e in (e for e in asked if e.said is not None):
@@ -455,8 +462,11 @@ def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, Chapter
                     "checked what was written", SYSTEM, Answer)
         ids = {i for b in blocks for i in b.ids}
 
-        def make(only: set[str] | None, blocks: list[_Block] = blocks) -> str:
-            return _text(blocks if only is None else [_block(b.batch, much, room, only) for b in blocks if only & {*b.ids}])
+        def make(only: set[str] | None, first: Answer | None, blocks: list[_Block] = blocks) -> str:
+            if only is None or first is None:
+                return _text(blocks)
+            said = {v.id: [v] for v in first.sentences if v.whole}
+            return _text([_block(b.batch, much, room, only, _gone(b.batch, said)) for b in blocks if only & {*b.ids}])
         try:
             first, more, said = ask_all(asker, call, ids, make, _judged)
         except (TiersFailed, Refused) as e:
@@ -475,6 +485,12 @@ def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, Chapter
             notes += _applied(b, verdicts, titles, shorts)
     rename([f.batch for f in facts.values()], titles, shorts)
     return notes
+
+
+def _gone(b: _Batch, said: dict[str, list[_OnSentence]]) -> set[str]:
+    """The sentences of an issue and a solution that an answer takes out: what it refuses, and what leans on that."""
+    refused = {i for i, some in said.items() if any(v.refused for v in some)}
+    return refused.union(*(_leaning([e for e in b.entries if e.slot == slot], refused, said) for slot in ("issue", "solution")))
 
 
 def _judged(a: Answer) -> set[str]:
@@ -533,16 +549,14 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
         tell(e, "gave way to another", refused[e.id])
     for slot in ("issue", "solution"):
         mine = [e for e in b.entries if e.slot == slot]
-        went: list[_Entry] = []
-        for e in mine:
-            if went and e.id not in refused and _needs(e, went, verdicts.get(e.id, [])):
-                refused[e.id] = "it leans on a sentence before it, which went"
-            went += [e] * (e.where != "title" and e.id in refused)
+        refused |= dict.fromkeys(_leaning(mine, refused, verdicts), "it leans on a sentence before it, which went")
         if any(e.id in refused for e in mine):
             _shorten(ch, slot, mine, refused, title)
             for e in mine:
                 if e.id in refused:
-                    tell(e, "gave way to another" if e.where == "title" else "lost a sentence", refused[e.id])
+                    became = "lost a sentence" if e.where != "title" else \
+                        "is left out" if getattr(ch, slot) is None else "gave way to another"
+                    tell(e, became, refused[e.id])
     for e in (e for e in b.entries if e.where == "" and e.id in refused):
         if isinstance(e.said, Dispute):                    # with what the creator would be asked about it
             asks = contradicted(e.said, b.facts)
@@ -577,6 +591,17 @@ def _taken_out(block: _Block, against: list[tuple[_Entry, list[str]]]) -> list[T
             rows.append(p.text)
         text = e.text if e.point is None else f"{e.point.title}. {e.point.what}"
         out.append(TakenOut(of=e.slot, text=text, why=laid_out(rows, [], False)[0]))
+    return out
+
+
+def _leaning(topic: list[_Entry], refused: Collection[str], verdicts: dict[str, list[_OnSentence]]) -> list[str]:
+    """The sentences of an issue or a solution that go because one before them is refused, or goes so itself."""
+    went: list[_Entry] = []
+    out: list[str] = []
+    for e in topic:
+        if went and e.id not in refused and _needs(e, went, verdicts.get(e.id, [])):
+            out.append(e.id)
+        went += [e] * (e.where != "title" and (e.id in refused or e.id in out))
     return out
 
 

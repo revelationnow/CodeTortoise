@@ -422,8 +422,8 @@ def _touched(x: _Ctx) -> dict[str, list[tuple[int, int]]]:
     return {path: list(spans) for path, spans in edits.items() if spans}
 
 
-CALLED = ("caller", "result", "target", "unanalysed")       # checks on a call in the new code. One from a finding may be on a line
-                                                           # of the old code, and nothing in it says so
+CALLED = ("caller", "result", "target")                    # checks on a call in the new code. One from a finding, or on callers
+                                                           # that weren't looked at, may be on a line of the old code
 
 
 def _on_new(k: Check, places: list[Place]) -> bool:

@@ -386,6 +386,13 @@ def test_without_a_word_on_it_its_opening_tells(uart, text, goes):  # noqa: F811
     assert (ch.solution is None) == goes
 
 
+def test_the_title_of_a_text_refused_whole_is_told_as_left_out(uart):  # noqa: F811
+    ch, f = _solution(uart, "Writes over 64 bytes fail.")
+    r = _look([(ch, f)], _saying(Writes_over_64=FALSE, Long_writes_are_refused=FALSE))
+    assert ch.solution is None and any(d.startswith("the solution's title: ") and " is left out: " in d for d in ch.dropped)
+    assert any("the solution's title is left out" in n for n in r.notes) and not any("gave way" in n for n in r.notes)
+
+
 def test_what_followed_an_authors_word_goes_with_it(uart):  # noqa: F811
     ch, f = _solution(uart, "The author says that long writes hang.", "Short writes pass.")
     _look([(ch, f)], _saying(The_author_says=FALSE, Short_writes_pass={"alone": None}))
@@ -728,7 +735,8 @@ def test_the_prompt_asks_what_can_be_answered_from_the_code(uart):  # noqa: F811
                  "whose job is to free",
                  "Keeping a pointer", "that isn't shown here, and no E, L, A, R or D bears that out",                         # N2
                  "a condition that the text under it states", '"every", "always", "never"',
-                 "The text under the title or the short name of a batch is its issue and its solution",
+                 "The text under the title or the short name of a batch is its issue and its solution, and where it has neither, "
+                 "the code below",
                  '"question"', "takes for granted", "the code doesn't contradict those words",
                  "already answer it", "name no id in it",
                  "that nothing written here cites", "hidden from the writer too", 'The exception is an issue\'s "nobody could'):
@@ -749,3 +757,29 @@ def test_a_title_that_is_asked_about_again_comes_with_the_text_under_it(uart):  
     assert [*_rows(again)] == [f.batch.title, *TITLES]
     assert again.count(f'"{ch.solution.what} {ch.solution.hit}"') == again.count(f'"{ch.issue.what} {ch.issue.hit}"') == 2
     assert "judged already" not in r.prompts[0]
+
+
+def _said_first(judge, said):
+    """The same look, but of the sentences in `said` it says that, where they are to be judged."""
+    def look(user):
+        out, rows = judge(user), _rows(user)
+        for text, verdict in said.items():
+            for v in out["sentences"]:
+                v.update(verdict if v["id"] == rows.get(text) else {})
+        return out
+    return look
+
+
+def test_what_was_refused_is_not_under_a_title_that_is_asked_about_again(uart):  # noqa: F811
+    ch, f = _solution(uart, "Writes over 64 bytes fail.", "They return an error.", "Short writes pass.")
+    f.batch.title, f.batch.short = "Long writes count as errors", ""
+    said = {"Writes over 64 bytes fail.": FALSE, "They return an error.": {"alone": False}}
+    again = _look([(ch, f)], _said_first(_without(TITLES[1], f.batch.title), said)).prompts[1]
+    assert again.count('judged already: "Short writes pass."') == 2              # under both titles
+    assert "Writes over 64" not in again.split("WRITTEN OF")[1] and "They return" not in again.split("WRITTEN OF")[1]
+
+
+def test_a_title_asked_about_again_has_nothing_under_it_when_all_was_refused(uart):  # noqa: F811
+    ch, f = _solution(uart, "Writes over 64 bytes fail.")
+    r = _look([(ch, f)], _said_first(_without(TITLES[1]), {"Writes over 64 bytes fail.": FALSE}))
+    assert len(r.prompts) == 2 and "judged already" not in r.prompts[1] and ch.solution is None

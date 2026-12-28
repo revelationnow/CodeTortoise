@@ -117,7 +117,7 @@ def test_a_call_that_a_check_is_about_counts_as_a_line():
 
 
 @pytest.mark.parametrize("other", [{"kind": "hazard", "finding": "f1"}, {"kind": "confirm", "finding": "f1"}, {"line": None},
-                                   {"kind": "reader"}])
+                                   {"kind": "reader"}, {"kind": "unanalysed"}])
 def test_nothing_is_said_of_a_check_whose_line_may_be_an_old_one(other):
     assert _of_check(CHECKED.model_copy(update=other), {}) == []
 
@@ -126,6 +126,20 @@ def test_a_reader_s_line_is_known_to_be_new_where_a_place_has_it(uart):  # noqa:
     place = uart.f.place(uart.at["main"])
     k = CHECKED.model_copy(update={"kind": "reader", "path": place.at.path, "line": place.at.line})
     assert _of_check(k, {}, [place]) == [UNTOUCHED] and _of_check(k.model_copy(update={"line": 1}), {}, [place]) == []
+
+
+def test_a_deleted_function_s_unchecked_callers_are_not_on_an_untouched_line(tmp_path):
+    """`gone` started at line 13 of the old code. A check on callers that were only counted stands there."""
+    gone = "int gone(int n)\n{\n    return n;\n}\n"
+    was = "".join(f"/* {k} */\n" for k in range(12)) + gone + "\nint kept(int n)\n{\n    return n + 1;\n}\n"
+    s = _change(tmp_path, {"s.c": was}, {"s.c": "/* a */\n/* b */\n/* c */\n" + was.replace(gone, "")})
+    s.x.im.capped["gone"] = 50
+    [k] = [k for k in build_checks(s.ss, [], [], s.x)[0] if k.kind == "unanalysed"]
+    assert (k.path, k.line, k.text) == ("s.c", 13, "50 callers of `gone` found by name were not checked")
+    batch = Batch(id="B1", title="t", parts=[p.id for p in s.parts])
+    facts = gather(s.x, Sources(s.x, _on_disk), batch, s.runs, [], [], ([k], []), set(), {})
+    assert not any(a <= 13 <= b for a, b in facts.touched["s.c"])
+    assert known_of(Point(key="", kind="check", title="x", what="y", checks=[k.key]), facts) == []
 
 
 def test_a_deleted_line_is_not_called_untouched(tmp_path):

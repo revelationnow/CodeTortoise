@@ -224,7 +224,7 @@ _ENDS = {"it has no explanation": "{} could not be explained.",
          "no explanation for ": "Nothing more could be asked, so there is no explanation for {}.",
          "the first answer's valid parts stand": "{} {} not written anew; what was right in the first answer stands.",
          "the first answer stands": "{} {} not made anew; the first answer stands.",
-         "the first answer's verdicts stand": "{} {} not finished; what its first answer says stands.",
+         "the first answer's verdicts stand": "{} was not finished; what it said first stands.",
          "nobody checked the issues, solutions and points": "Nobody checked the issues, solutions and points{2}."}
 _MISSING = tuple(_ENDS)[:5]
 _DONE = {"explained the batch": "explained", "wrote the opening": "written", "grouped the changes": "made",
@@ -279,6 +279,7 @@ def _note(text: str, number: dict[str, int]) -> str:
         return f"{about} {were} {_DONE[m[1]]} by another model than the first."
     for end, plain in _ENDS.items():
         if f"; {end}" in told and (told.endswith(end) or end.endswith(" ")):
+            about = "The check of the reasons" if about == "The reasons" and "verdicts" in end else about
             return plain.format(told.rpartition(end)[2] if end.endswith(" ") else about, were, of)
     for details, told in _DETAILS.items():
         if details in text:
