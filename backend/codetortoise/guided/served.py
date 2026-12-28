@@ -23,7 +23,7 @@ from codetortoise.guided.model import Also
 from codetortoise.guided.scenes import stored_scenes
 from codetortoise.guided.settling import files_at, files_of, list_unjudged, marks_on, unjudged
 from codetortoise.guided.shapes import OpenRow, ReadView
-from codetortoise.guided.slides import Added, Own, People, Role, added, halves, held_by, paths_added, paths_of
+from codetortoise.guided.slides import Added, Own, People, Role, SlidesView, added, halves, held_by, paths_added, paths_of
 from codetortoise.guided.view import view
 from codetortoise.llm.chapter_prompt import label_of
 from codetortoise.reading import Reading
@@ -124,13 +124,6 @@ def answer(store: Store, rid: int, root: str) -> Answer | None:
         return got
 
 
-def as_shown(store: Store, rid: int, root: str) -> ReadView | None:
-    """The view that the page shows, for whoever says something of it."""
-    with _lock:
-        made = _whole(store, rid, root, store.stamps(rid))
-    return ReadView.model_validate_json(_joined(store, rid, root, made)) if made is not None else None
-
-
 # ------------------------------------------------------------------ the slides
 def slides_answer(store: Store, rid: int, root: str, role: Role, notes: list[str]) -> Answer | None:
     """The slides as this role gets them; any but the creator's gets a reviewer's. `notes`: from `state_notes`. None: there is no
@@ -164,6 +157,14 @@ def slides_answer(store: Store, rid: int, root: str, role: Role, notes: list[str
                 _slides.popitem(last=False)
         _slides.move_to_end(key)
         return had.answer
+
+
+def as_shown(store: Store, rid: int, root: str, notes: list[str]) -> SlidesView | None:
+    """The slides as a reviewer has them, for whoever says something of the review to others."""
+    got = slides_answer(store, rid, root, "reviewer", notes)
+    return SlidesView.model_validate_json(got.body()) if got is not None else None
+
+
 def _whole_slides(store: Store, rid: int, role: Role, notes: list[str], made_of: tuple) -> _Slides | None:
     """The part that stays while people settle checks. Nothing of the findings or marks is read here."""
     found = store.get_blobs(rid, [BLOB, SCENES])

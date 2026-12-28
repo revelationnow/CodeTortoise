@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError, model_validator
 
 from codetortoise import boardstore, filestore
+from codetortoise.board import drift_lines
 from codetortoise.config import program_settings
 from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
@@ -38,6 +39,7 @@ from codetortoise.services import Services
 from codetortoise.sinks import marks, set_mark
 from codetortoise.swarm import SwarmError, SwarmNoAnswer
 from codetortoise.tidy import tidy
+from codetortoise.vcs.model import DriftItem
 from codetortoise.vcs.p4runner import P4Error, P4Runner
 from codetortoise.vcs.source import SourceBinary, SourceNotAllowed, SourceTooLarge
 from codetortoise.workspaces import Conflict, Gone, Invalid, Registry, Workspace, server_of
@@ -488,6 +490,13 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
                 "guided": making.state_in(store, rid, a.ws.cfg, a.ws.svc).told(a.is_owner),
                 "workspace": {**ws_ref(a.ws), "ai": a.ws.ai, "model": a.ws.model},
                 "viewer": {"user": a.user, "is_owner": a.is_owner}}
+
+    @app.get("/api/reviews/{rid}/drift")
+    def drift(rid: int, a: Access = Depends(in_review)):
+        """Where the workspace has other versions of the review's files than the change was made on. A page that loads no board
+        asks for it."""
+        found = (store.get_blob(rid, "changeset") or {}).get("drift", [])
+        return drift_lines([DriftItem.model_validate(d) for d in found])
 
     @app.post("/api/reviews/{rid}/rerun")
     def rerun(rid: int, request: Request, fresh: bool = False, a: Access = Depends(owner_in_review)):
@@ -1225,16 +1234,14 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return swarm
 
     def summary_text(rid: int, a: Access) -> str:
-        """What "Post summary link" sends."""
+        """What the owner posts to Swarm: their review, where it has an explanation, else what the review says, and a link to it."""
         link = f"{reg.base.server.public_url.rstrip('/')}/r/{rid}"
         if store.review_mode(rid) == "changes":      # no risk or summary to give
             cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
             return f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
-        if making.state_in(store, rid, a.ws.cfg, a.ws.svc).read and (
-                v := served.as_shown(store, rid, canon(str(a.ws.cfg.workspace.root)))) is not None:
-            marks = settling.marks_on(store, rid, Reading.model_validate(store.get_blob(rid, "reading") or {}))
-            settled = {key for key, m in marks.items() if not m["changed"]}
-            return f"{settling.summary(v, settled, store.list_comments(rid))}\n\n{link}"
+        state, root = making.state_in(store, rid, a.ws.cfg, a.ws.svc), canon(str(a.ws.cfg.workspace.root))
+        if state.read and (v := served.as_shown(store, rid, root, served.state_notes(state))) is not None:
+            return f"{settling.summary(v, a.user, store.list_comments(rid))}\n\n{link}"
         sb = store.get_blob(rid, "storyboard") or {}
         said = settling.quiet(sb.get("summary", ""))
         return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {said}\n\nFull storyboard: {link}"

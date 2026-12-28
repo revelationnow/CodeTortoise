@@ -10,13 +10,14 @@ from codetortoise.boardstore import PREFIX
 from codetortoise.cparse import is_source
 from codetortoise.guided.background import functions
 from codetortoise.guided.blobs import BLOB, SCENES
-from codetortoise.guided.drawing import _Lines, chapter_keys, own_keys, where
+from codetortoise.guided.drawing import _Lines, chapter_keys, own_keys
 from codetortoise.guided.making import shown
 from codetortoise.guided.parts import as_lines
 from codetortoise.guided.scenes import stored_scenes
-from codetortoise.guided.shapes import HIDDEN, ChapterView, FileAt, FnAt, OpenRow, PlaceRow, ReadView, UnjudgedRow
-from codetortoise.guided.slides import People, slides
+from codetortoise.guided.shapes import HIDDEN, FileAt, FnAt, OpenRow, ReadView, UnjudgedRow
+from codetortoise.guided.slides import People, SlidesView, slides
 from codetortoise.guided.view import view
+from codetortoise.llm.tortoise import mentions
 from codetortoise.reading import Reading, marks_seen
 from codetortoise.sequence import line_maps
 from codetortoise.store import Store
@@ -24,9 +25,7 @@ from codetortoise.tidy import tidy
 from codetortoise.vcs.model import FileChange
 
 KNOWN = 200                           # reads whose chapters are remembered
-KEPT = 4000                           # characters of the words it is about that a comment keeps
-LISTED = 10                           # open things named in the summary for Swarm
-VERDICT = {"copes": "Copes", "ignores": "Ignores it", "side_effect": "Side effect", "unclear": "Unclear"}       # as on the page
+LISTED, SAID = 20, 300                # comments in the review for Swarm, and characters of each
 _HIDDEN = re.compile(HIDDEN)
 
 Steps = dict[tuple[str, int], str]    # of a chapter's scene: ("before" or "now", the step from 0) -> its sentence
@@ -124,7 +123,7 @@ def functions_in(path: str, before: str, after: str) -> list[FnAt]:
             for side, text in (("before", before), ("after", after)) if is_source(path) for f in functions(path, text)]
 
 
-# ------------------------------------------------------------------ what is still open
+# ------------------------------------------------------------------ findings no model judged
 def _plain(title: str) -> str:
     """A finding's title for a reader who doesn't know what a TU is (T17). Explore keeps it as it is stored."""
     def files(m: re.Match) -> str:
@@ -156,16 +155,6 @@ def unjudged(store: Store, rid: int, root: str, held: Set[str]) -> list[Unjudged
     return out
 
 
-def _cut(text: str) -> str:
-    """The words of the page that a comment keeps, as its `cut` makes them (frontend/src/lib/anchors.ts): so long at most, in the
-    units a browser counts, and no half of a character."""
-    raw = text.encode("utf-16-le", "surrogatepass")
-    kept = raw[:KEPT * 2].decode("utf-16-le", "surrogatepass")
-    if len(raw) > KEPT * 2 and "\ud800" <= kept[-1] <= "\udbff":
-        kept = kept[:-1]
-    return re.sub("[\ud800-\udfff]", "\ufffd", kept)
-
-
 def _line_of(a: dict, files: dict[str, FileAt]) -> tuple[str, str, int] | None:
     """The line of the read that a comment is on: its path, side and number there. None: there is none (`lineOf` of anchors.ts)."""
     depot, cl, side, line = a.get("path") or a.get("depot"), a.get("cl"), a.get("side"), a.get("line")
@@ -183,48 +172,7 @@ def _line_of(a: dict, files: dict[str, FileAt]) -> tuple[str, str, int] | None:
     return None if line is None else (path, side, line)
 
 
-def left_open(v: ReadView, settled: Set[str], comments: list[dict]) -> tuple[list[OpenRow], list[dict]]:
-    """What is open: rows, and the comments awaiting an answer that ask about none of those. `leftOpen` of
-    frontend/src/guided/end.ts says the same on the page; both go through the cases of backend/tests/guided_open.json."""
-    roots = [c for c in comments if c["parent_id"] is None]
-    ch_of = {**{ch.n: ch for ch in v.chapters}, **{-1 - i: ch for i, ch in enumerate(v.unlisted)}}
-
-    def asked_on(ch: ChapterView, text: str) -> list[dict]:
-        """What came of a question, or of what is said of a place: under it, or at a line, which keeps the batch too."""
-        words = _cut(text)
-        return [c for c in roots if (a := c["anchor"]) is not None and (
-            c["anchor_kind"] == "batch" and (a.get("key"), a.get("text")) == (ch.key, words)
-            or c["anchor_kind"] == "line" and a.get("question") == words and (a.get("batch") or ch.key) == ch.key)]
-
-    def asked_at(ch: ChapterView, p: PlaceRow) -> list[dict]:
-        """Of those at a line only its own lines count: another place in the batch can say the same."""
-        rows = {(p.path, *(("old", r.old) if r.new is None or r.mark == "del" else ("new", r.new))): _cut(r.text) for r in p.rows}
-
-        def here(a: dict) -> bool:
-            at = _line_of(a, v.files)
-            return at in rows and (not isinstance(a.get("text"), str) or a["text"] == rows[at])
-        return [c for c in asked_on(ch, p.text) if c["anchor_kind"] != "line" or here(c["anchor"])]
-
-    rows, above = [], set()
-    for r in v.checklist:
-        asked = []
-        if r.kind == "question":
-            asked = asked_on(ch_of[r.n], r.text)
-        elif r.kind == "place":
-            ch = ch_of[r.n]
-            asked = next(asked_at(ch, p) for g in ch.groups for s in g.sets for p in s.places if p.at == r.at)
-        if r.checks:
-            is_open = not settled >= set(r.checks)
-        elif r.kind == "unjudged":
-            is_open = next(u for u in v.unjudged if u.at == r.at).state == "open"
-        else:                                              # talk is all that can settle one without checks
-            is_open = not asked or any(not c["resolved"] for c in asked)
-        if is_open:
-            rows.append(r)
-            above |= {c["id"] for c in asked}
-    return rows, [c for c in roots if not c["resolved"] and c["id"] not in above]
-
-
+# ------------------------------------------------------------------ the review for Swarm
 def quiet(text: str) -> str:
     """What a model, code or a changelist's author wrote, for a comment in Swarm: an `@name` in it notifies nobody, and no words
     in it hide where a link leads. Only spaces are added, so the owner reads beforehand what is posted. Names may count in code
@@ -236,22 +184,44 @@ def quiet(text: str) -> str:
     return "`".join(spans)
 
 
-def summary(v: ReadView, settled: Set[str], comments: list[dict]) -> str:
-    """The headline and what is still open, as the end of the page lists it; `settled`: the checks somebody marked. Of comments
-    only their number: what people wrote here stays here."""
-    def told(text: str) -> str:
-        return _HIDDEN.sub(lambda m: f"‹U+{ord(m[0]):04X}›", " ".join(text.split()))
+def _told(text: str) -> str:
+    """On one line, with every character to be seen."""
+    return quiet(_HIDDEN.sub(lambda m: f"‹U+{ord(m[0]):04X}›", " ".join(text.split())))
 
-    def line(r: OpenRow) -> str:
-        name = f"{VERDICT[r.verdict]}: " if r.verdict else "Not judged: " if r.kind == "unjudged" else r.asks and f"{r.asks} "
-        done = len(settled & set(r.checks)) if r.kind == "also" else 0
-        return quiet(name + told(r.text) + (f" ({told(where(r.path, r.line))})" if r.path else "")
-                     + (f" ({done} of {len(r.checks)} checked)" if done else ""))
-    left, comments_left = left_open(v, settled, comments)
-    rows = [line(r) for r in left]
-    more, waiting = len(rows) - LISTED, len(comments_left)
-    rows = rows[:LISTED] + ([f"and {more} more"] if more > 0 else [])
-    if waiting:
-        rows.append(f"{waiting} comment{'s' * (waiting != 1)} awaiting an answer")
-    left_text = "Still open:\n" + "\n".join(f"- {r}" for r in rows) if rows else "Nothing is left open."
-    return f"{quiet(told(v.headline))}\n\n{left_text}"
+
+def _said_on(c: dict, v: SlidesView) -> str | None:
+    """What a comment is on, in the words of the page; None: something the reviewers aren't shown there."""
+    a, kind = c["anchor"], c["anchor_kind"]
+    if kind == "review":
+        return "On the whole review"
+    if kind in ("batch", "scene"):
+        b = next((b for b in v.batches if b.key == a["key"]), None)
+        topic = a["text"].partition(":")[0] if kind == "batch" else "the animation"
+        if b is None:
+            return a.get("title") or "On an earlier batch"
+        return f"{b.short}, {topic[:1].lower()}{topic[1:]}" if topic else b.short
+    if kind == "file":
+        return str(a.get("path") or "a file").rpartition("/")[2]
+    if kind != "line" or a.get("question"):
+        return None
+    path, side, line = _line_of(a, v.files) or (str(a.get("path") or a.get("depot") or "a file").rpartition("/")[2], a.get("side"),
+                                                a.get("line"))
+    return f"{path}, {'old ' if side == 'old' else ''}line {line}" if line else path
+
+
+def summary(v: SlidesView, user: str, comments: list[dict]) -> str:
+    """The review that `user` posts to Swarm (spec 2026-12-27-issue-then-solution §4): the headline, which batches they marked, and
+    their own open comments. Nothing of a finding, a check or a verdict, nor what others wrote; a question to the AI isn't for
+    Swarm."""
+    mine, n = [b.short for b in v.batches if user in b.reviewed_by], len(v.batches)
+    batches = f"{n} batch{'es' * (n != 1)}"
+    marks = (f"{user} has marked none of the {batches} as reviewed." if not mine
+             else f"Reviewed by {user}: all {batches}." if len(mine) == n and n > 1
+             else f"Reviewed by {user}, {len(mine)} of {batches}: {'; '.join(mine)}.")
+    said = [f"{on}: {body if len(body) <= SAID else body[:SAID - 1] + '…'}" for c in comments
+            if c["author"] == user and c["parent_id"] is None and not c["resolved"] and not mentions(c["body"])
+            and (on := _said_on(c, v)) is not None and (body := " ".join(c["body"].split()))]
+    more = len(said) - LISTED
+    rows = [_told(r) for r in said[:LISTED]] + ([f"and {more} more"] if more > 0 else [])
+    listed = ["\n- ".join([f"Open comments by {_told(user)}:", *rows])] if rows else []
+    return "\n\n".join([_told(v.headline), _told(marks), *listed])

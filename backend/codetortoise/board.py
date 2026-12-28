@@ -27,7 +27,7 @@ from codetortoise.impact import Edge, ImpactModel, _name_resolver
 from codetortoise.layers import LayerModel
 from codetortoise.linediff import opcodes as _opcodes
 from codetortoise.sinks import why_text
-from codetortoise.vcs.model import ChangeSet
+from codetortoise.vcs.model import ChangeSet, DriftItem
 
 Channel = Literal["contract", "signature", "state"]
 Files = list[str] | None          # depot paths an item depends on (spec §14.3); None = unknown, owner-only in stage 2
@@ -954,6 +954,13 @@ def drift_kind(expected: str, actual: str) -> Literal["ahead", "behind", "missin
     return "ahead" if int(a.group(1)) > int(e.group(1)) else "behind"
 
 
+def drift_lines(drift: list[DriftItem]) -> list[AboutDrift]:
+    """Each in words. The workspace being newer than the change is expected once that is submitted."""
+    kinds = [(d, drift_kind(d.expected, d.actual)) for d in drift]
+    return [AboutDrift(text=f"{d.depot} (base {d.expected}, workspace {d.actual})", files=[d.depot], kind=kind,
+                       severity="info" if kind == "ahead" else "warn") for d, kind in kinds]
+
+
 def build_about(c: BoardContext) -> About:
     files = c.cs.files
     fn_count = len(c.impact.changed)
@@ -971,9 +978,4 @@ def build_about(c: BoardContext) -> About:
         dirs[d].append(AboutFile(path=f.depot, name=posixpath.basename(rel), action=f.action,
                                  cls=[p.cl for p in f.per_cl], add=add, rem=rem))
     tree = [AboutDir(dir=d, files=fs) for d, fs in sorted(dirs.items())]
-    drift = []
-    for d in c.cs.drift:
-        kind = drift_kind(d.expected, d.actual)
-        drift.append(AboutDrift(text=f"{d.depot} (base {d.expected}, workspace {d.actual})", files=[d.depot], kind=kind,
-                                severity="info" if kind == "ahead" else "warn"))
-    return About(intent=intent, why=why, cls=cls, tree=tree, drift=drift)
+    return About(intent=intent, why=why, cls=cls, tree=tree, drift=drift_lines(c.cs.drift))

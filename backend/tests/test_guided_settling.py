@@ -244,7 +244,10 @@ def test_a_chapters_key_changes_with_a_changed_line_that_no_snippet_shows():
     assert len({was, other, _of(read).chapters[0].key}) == 3
 
 
-# ------------------------------------------------------------------ the summary for Swarm
+# ------------------------------------------------------------------ the review for Swarm (spec 2026-12-27-issue-then-solution §4)
+LINK = "http://tortoise.local:8765/r/1"
+
+
 def _shown(server, cl=101):
     r = server.owner.get(f"/api/reviews/1/cls/{cl}/swarm/summary")
     assert r.status_code == 200, r.text
@@ -256,66 +259,66 @@ def _post(server, text, cl=101, who=None, **kw):
     return (who or server.owner).post(f"/api/reviews/1/cls/{cl}/swarm/post", json={"text": text, "swarm": row["swarm"]["id"], **kw})
 
 
-def _posted(server):
-    r = _post(server, _shown(server)["text"], confirm_repeat=True)
-    assert r.status_code == 200, r.text
-    return server.fake.posts[-1][1]
+def _slides(c):
+    return c.get("/api/reviews/1/slides").json()["batches"]
 
 
-def _open_checks(server):
-    """How many checks Explore says are open, every kind shown."""
-    r = server.owner.get("/api/reviews/1/reading").json()
-    return sum(any(k not in r["marks"] or r["marks"][k]["changed"] for k in c["places"]) for c in r["causes"])
+def _on(b, topic="solution"):
+    return {"key": b["key"], "title": b["title"], "text": f"{b[topic]['name']}: {b[topic]['title']}"}
 
 
-def _wide_headers_seen(server):
-    """The demo's changed headers that many files include: findings without a check, which people settle in Explore."""
-    fans = [f["id"] for f in server.owner.get("/api/reviews/1/findings").json() if f["kind"] == "header_fanout"]
-    for f in fans:
-        assert server.owner.patch(f"/api/reviews/1/findings/{f}", json={"state": "ack"}).status_code == 200
-    return len(fans)
+def test_the_review_for_swarm_has_the_headline_and_what_its_poster_marked(server):
+    head, slides = server.seen["headline"], _slides(server.bob)
+    assert _shown(server)["text"] == f"{head}\n\nowner has marked none of the 4 batches as reviewed.\n\n{LINK}"
+    _tick(server.bob, slides[1]["key"])                    # another's, which is theirs to tell
+    assert "marked none of the 4" in _shown(server)["text"]
+    for b in slides[:2]:
+        _tick(server.owner, b["key"])
+    assert _shown(server)["text"] == (f"{head}\n\nReviewed by owner, 2 of 4 batches: {slides[0]['short']}; {slides[1]['short']}."
+                                      f"\n\n{LINK}")
+    for b in slides[2:]:
+        _tick(server.owner, b["key"])
+    assert "\n\nReviewed by owner: all 4 batches.\n" in _shown(server)["text"]
 
 
-def test_nothing_is_said_to_be_settled_while_a_check_on_the_page_is_open(server):
-    """R24: every row with an open check is listed, side effects first; the text for Swarm, the page's list and Explore agree, but
-    for what Explore has no check for: some findings nobody judged, and some places (test_guided_real_change)."""
-    v = server.owner.get("/api/reviews/1/guided").json()
-    rows = v["checklist"]
-    assert [(r["n"], r["at"], r["kind"], r["verdict"]) for r in rows] == [
-        (1, "place-3", "place", "side_effect"),
-        *((0, f"unjudged-{i}", "unjudged", None) for i in (1, 2, 3)), (1, "question-1", "question", None),
-        (3, "also-1", "also", None), (3, "also-2", "also", None), (1, "place-2", "other", "ignores"),
-        (4, "unknown-1", "other", None)]
-    said = _posted(server)
-    assert "- Side effect: A refused write now makes the program exit with an error. (app/main.c, line 13)" in said
-    assert said.count("\n- ") == len(rows) == _open_checks(server) + 3 == 9
-    assert _wide_headers_seen(server) == 3
-    assert _posted(server).count("\n- ") == _open_checks(server) == 6
-    asked = [k for r in rows if r["kind"] in ("question", "also") for k in r["checks"]]
-    server.owner.post("/api/reviews/1/checks/marks", json={"keys": asked})
-    said = _posted(server)
-    assert "Nothing is left open" not in said and said.count("\n- ") == _open_checks(server) == 3
-    server.owner.post("/api/reviews/1/checks/marks", json={"keys": [k for r in rows for k in r["checks"]]})
-    assert _open_checks(server) == 0
-    assert _posted(server) == f"{v['headline']}\n\nNothing is left open.\n\nhttp://tortoise.local:8765/r/1"
+def test_the_review_for_swarm_has_its_posters_open_comments_and_nobody_elses(server):
+    [one, *_] = _slides(server.bob)
+    mine = [_comment(server.owner, kind, anchor, body=body).json()["id"] for kind, anchor, body in (
+        ("batch", _on(one), "Good."), ("line", {**LINE, "text": "    lg->level = 2;"}, "Why\n2? @bob"),
+        ("line", {"path": LOGGER, "side": "old", "line": 7}, "Was this used?"), ("review", {}, "Nice work."),
+        ("batch", BATCH, "It was about another batch."), ("line", {"path": "//gone/x.c", "side": "new", "line": 3}, "Lost."))]
+    _comment(server.bob, "review", {}, body="a private word")
+    _comment(server.owner, "review", {}, body="an answer", parent_id=mine[3])
+    _comment(server.owner, "review", {}, body="@tortoise is it?")
+    said = _shown(server)["text"]
+    assert ("\n\nOpen comments by owner:\n"
+            f"- {one['short']}, the solution: Good.\n- service/logger.c, line 7: Why 2? @ bob\n"
+            "- service/logger.c, old line 7: Was this used?\n"
+            "- On the whole review: Nice work.\n- Long writes: It was about another batch.\n- x.c, line 3: Lost.\n\n") in said
+    assert "private" not in said and "an answer" not in said and "tortoise is it" not in said
+    server.owner.patch(f"/api/comments/{mine[0]}", json={"resolved": True})
+    assert "Good." not in _shown(server)["text"]
 
 
-def test_a_comment_awaiting_an_answer_is_open_too_and_only_its_number_is_told(server):
-    v = server.seen
-    assert _posted(server).startswith(v["headline"] + "\n")
-    cid = _comment(server.bob, "batch", {**BATCH, "key": v["chapters"][0]["key"]}, body="a private word").json()["id"]
-    said = _posted(server)
-    assert "- 1 comment awaiting an answer" in said and "a private word" not in said
-    server.owner.patch(f"/api/comments/{cid}", json={"resolved": True})
-    assert "comment" not in _posted(server)
+def test_the_review_for_swarm_says_nothing_of_a_finding_a_check_or_a_verdict(server):
+    [f, *_] = server.owner.get("/api/reviews/1/findings").json()
+    check = server.owner.get("/api/reviews/1/reading").json()["checks"][0]
+    was = _shown(server)["text"]
+    _comment(server.owner, "finding", {"finding_id": f["id"]}, body="on a finding")
+    _comment(server.owner, "line", {**LINE, "question": check["text"], "batch": KEY}, body="on what a point asks")
+    server.owner.post("/api/reviews/1/checks/marks", json={"keys": [check["key"]]})
+    assert _shown(server)["text"] == was
 
 
-def test_the_no_test_line_is_a_row_while_one_of_its_checks_is_open(server):
+def test_long_and_many_comments_are_cut_and_hidden_characters_are_spelled_out(server):
     read = built(server)
-    read.chapters[3].untested = [read.chapters[2].also[0].model_copy(update={"check": k, "text": f"`{k}`"}) for k in ("t1", "t2")]
+    read.headline = "It\u202e turns\nround"
     server.store.put_blob(1, BLOB, read)
-    row = server.owner.get("/api/reviews/1/guided").json()["checklist"][-1]
-    assert (row["n"], row["at"], row["checks"]) == (4, "untested-1", ["t1", "t2"]) and row["text"] in _posted(server)
+    for i in range(23):
+        _comment(server.owner, "review", {}, body=f"{i} " + "x" * 600)
+    said = _shown(server)["text"]
+    assert said.startswith("It‹U+202E› turns round\n") and "\n- and 3 more\n" in said and said.count("\n- ") == 21
+    assert max(map(len, said.splitlines())) < 340
 
 
 def test_the_owner_sees_the_text_before_it_is_sent_and_what_is_sent_is_what_was_shown(server):
@@ -323,7 +326,7 @@ def test_the_owner_sees_the_text_before_it_is_sent_and_what_is_sent_is_what_was_
     assert shown["swarm"] == 42 and shown["posted"] is False and server.fake.posts == []
     assert server.bob.get("/api/reviews/1/cls/101/swarm/summary").status_code == 403
     assert _post(server, shown["text"], who=server.bob).status_code == 403
-    server.bob.post("/api/reviews/1/checks/marks", json={"keys": server.seen["chapters"][0]["questions"][0]["checks"]})
+    _tick(server.owner, _slides(server.owner)[0]["key"])
     late = _post(server, shown["text"])                    # it changed between showing and posting
     assert late.status_code == 409 and "changed" in late.json()["detail"] and server.fake.posts == []
     now = _shown(server)["text"]
@@ -357,17 +360,6 @@ def test_of_two_summaries_posted_at_once_the_second_is_asked_about(server):
         got = list(pool.map(lambda cl: _post(server, text, cl), (101, 102)))
     assert sorted(r.status_code for r in got) == [200, 409] and len(server.fake.posts) == 1
     assert next(r for r in got if r.status_code == 409).json()["posted"] is True
-
-
-def test_the_page_counts_what_explore_shows_and_the_findings_no_model_judged(server):
-    """Explore hides every check to confirm; the page has those of them that no model judged ("Not judged"), and no judged one."""
-    listed = {k for r in server.owner.get("/api/reviews/1/guided").json()["checklist"] for k in r["checks"]}
-    reading = server.owner.get("/api/reviews/1/reading").json()
-    explore = {k for c in reading["causes"] if c["kind"] != "confirm" for k in c["places"]}
-    more = [c for c in reading["checks"] if c["key"] in listed - explore]
-    verdicts = {f["id"]: f["verdict"] for f in server.owner.get("/api/reviews/1/findings").json()}
-    assert explore <= listed and len(explore) == 4
-    assert [(c["kind"], verdicts[c["finding"]]) for c in more] == [("confirm", None)] * 2
 
 
 def test_a_second_summary_is_asked_for_by_swarm_review_not_by_changelist(server):
@@ -419,36 +411,6 @@ def test_a_swarm_review_made_without_an_answer_may_be_there_too(server, error, w
     r = server.owner.post("/api/reviews/1/cls/105/swarm/create")
     assert r.status_code == 502 and str(error) in r.json()["detail"]
     assert ("may have been created all the same. Press Refresh before you create another" in r.json()["detail"]) == warns
-
-
-def test_a_long_list_of_what_is_open_is_cut_and_hidden_characters_are_spelled_out(server):
-    read = built(server)
-    read.headline = "It\u202e turns\nround"
-    ch = read.chapters[2]
-    ch.also = [ch.also[0].model_copy(update={"check": f"k{i}", "text": f"place {i}"}) for i in range(30)]    # in place of one
-    server.store.put_blob(1, BLOB, read)
-    _wide_headers_seen(server)
-    said = _posted(server)
-    assert said.startswith("It‹U+202E› turns round\n") and "\n- and 25 more\n" in said and said.count("\n- ") == 11
-
-
-def test_a_question_without_checks_is_open_until_what_was_asked_on_it_is_resolved(server):
-    read = built(server)
-    read.chapters[0].points = [_asks("Is 64 enough?")]
-    server.store.put_blob(1, BLOB, read)
-    key = server.owner.get("/api/reviews/1/guided").json()["chapters"][0]["key"]
-    assert "Is 64 enough?" in _posted(server)
-    one = _comment(server.bob, "batch", {"key": key, "title": "t", "text": "Is 64 enough?"}).json()["id"]
-    assert "- Is 64 enough?" in _posted(server)
-    server.owner.patch(f"/api/comments/{one}", json={"resolved": True})
-    assert "Is 64 enough?" not in _posted(server)
-    line = {"path": LOGGER, "side": "new", "line": 7, "question": "Is 64 enough?"}
-    _comment(server.bob, "line", {**line, "batch": KEY})   # another batch asks the same: no word on this one
-    assert "- Is 64 enough?" not in _posted(server)
-    two = _comment(server.bob, "line", {**line, "batch": key}).json()["id"]
-    assert "- Is 64 enough?" in _posted(server)
-    server.owner.patch(f"/api/comments/{two}", json={"resolved": True})
-    assert "Is 64 enough?" not in _posted(server)
 
 
 def test_what_is_kept_of_a_read_is_worked_out_once(server, monkeypatch):

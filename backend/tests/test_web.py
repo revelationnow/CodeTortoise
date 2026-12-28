@@ -1113,3 +1113,14 @@ def test_a_design_context_saved_on_a_changes_review_is_stored_and_says_nothing_w
     r = owner.put(f"/api/reviews/{rid}/design-context", json={"notes": "Never drop a byte."})
     assert r.status_code == 202 and r.json()["queued"] is False
     assert owner.get(f"/api/reviews/{rid}/design-context").json()["context"]["notes"] == "Never drop a byte."
+
+
+def test_where_the_workspace_differs_is_told_without_a_board(env):
+    svc, app, _ = env
+    c, rid = _review(app)
+    assert c.get(f"/api/reviews/{rid}/drift").json() == []
+    cs = svc.store.get_blob(rid, "changeset")
+    cs["drift"] = [{"depot": "//d/a.c", "local": "/w/a.c", "expected": "#4", "actual": "#3"}]
+    svc.store.put_blob(rid, "changeset", cs)
+    assert [(d["text"], d["severity"]) for d in c.get(f"/api/reviews/{rid}/drift").json()] == [
+        ("//d/a.c (base #4, workspace #3)", "warn")]
