@@ -2,31 +2,34 @@
 """Makes the guided read of a finished public review, and its scenes, with the real model under a money limit, and one page to
 judge them by (design 2026-12-27-issue-then-solution §7). See lab/README.md, "Issue, solution, points and scenes on a real review".
 
-  lab/story_trial.py DATA REVIEW OUT --config FILE --limit DOLLARS [--first B4|list]
-  lab/story_trial.py DATA REVIEW OUT --config FILE --dry-run
+  lab/story_trial.py DATA REVIEW OUT --config FILE --limit DOLLARS [--first B4|list] [--no-batches]
+  lab/story_trial.py DATA REVIEW OUT --config FILE --dry-run [--no-batches]
 
 DATA is the data folder of a server that finished the review. It is copied to OUT once and only read. Every text is written and
-judged by the product's own code; this script only orders the work, limits it, and tells what came of it. The key comes from the
-environment variable TORTOISE_STRONG_KEY, and is never written anywhere. OUT is no place for commits.
+judged by the product's own code; this script only orders the work, limits it, and tells what came of it. Each request goes as a
+message batch of its own, at half the price; a run that ends before a reply is there leaves it to the next one. The key comes from
+the environment variable TORTOISE_STRONG_KEY, and is never written anywhere. OUT can't be in the repository.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
 import copy
+import hashlib
 import json
 import math
 import re
 import shutil
 import signal
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal, get_args
 
 sys.path.append(str(Path(__file__).resolve().parent))
 
@@ -34,12 +37,15 @@ import httpx  # noqa: E402
 from scene_trial import (  # noqa: E402
     BY_HAND,
     IN,
+    LEFT,
     OUT,
     OVERHEAD,
+    ROOT,
     TIMEOUT,
     Budget,
     Metered,
     Sender,
+    _reported,
     alone,
     die,
     key_of,
@@ -53,11 +59,11 @@ from codetortoise.guided.facts import ChapterFacts  # noqa: E402
 from codetortoise.guided.model import Batch, Chapter, GuidedRead, Point, Snippet, Topic  # noqa: E402
 from codetortoise.guided.scenes import ChapterScene  # noqa: E402
 from codetortoise.guided.stacks import Stack  # noqa: E402
-from codetortoise.llm import chapter_prompt, scene_judge, scene_prompt  # noqa: E402
+from codetortoise.llm import chapter_prompt, points, scene_judge, scene_prompt  # noqa: E402
 from codetortoise.llm.chapter_prompt import check_ids  # noqa: E402
 from codetortoise.llm.chapter_words import sentences  # noqa: E402
 from codetortoise.llm.chapters import plain_chapter  # noqa: E402
-from codetortoise.llm.client import LlmClient  # noqa: E402
+from codetortoise.llm.client import ANTHROPIC_VERSION, LlmClient  # noqa: E402
 from codetortoise.llm.ledger import Refused  # noqa: E402
 from codetortoise.llm.replies import Asker  # noqa: E402
 from codetortoise.llm.scene_prompt import Subject  # noqa: E402
@@ -69,13 +75,26 @@ from codetortoise.workspaces import scope_of  # noqa: E402
 MODEL, KEY_ENV, SCENE_CALLS = "claude-opus-5-6", "TORTOISE_STRONG_KEY", 48
 READ_CALLS = 1000                     # none that counts: the money is the limit, and older reads of the review used some
 REPLY, LEAST = 32768, 12000           # tokens of a reply, and the fewest that a call is still sent with
+DRAWING, LOOKING = 24000, 8000        # tokens there have to be for a scene that is begun: a drawing may take 21,000, a look 6,500
 DENSE = 1.5                           # bytes to a token at the least, for the largest cost: the densest text counted had 2.06
+COUNTED = 1.05                        # tokens to one that the server counts beforehand, which it calls an estimate
+HALF, US = 0.5, 1.1                   # of the price: in a batch; when the model runs in the USA alone
+
+# seconds: the first look at a batch, the longest pause between two, and when it is given up: it ends within 24 hours
+SOON, LATER, OVER = 10, 60, 26 * 3600
+ANSWERS = {"invalid_request_error": 400, "authentication_error": 401, "billing_error": 402, "permission_error": 403,
+           "not_found_error": 404, "request_too_large": 413, "rate_limit_error": 429, "api_error": 500, "timeout_error": 504,
+           "overloaded_error": 529}   # the status that each error has outside a batch
 
 # guesses for an estimate, until calls of this folder tell better: from earlier runs on the same kind of code
 BYTES = 2.15                          # to a token
 GOT = {"read_reasons": 2300, "check_reasons": 1500, "read_batches": 900, "read_chapter": 2700, "check_points": 2500,
-       "read_opening": 1500, "draw_scenes": 15000, "check_scenes": 5000}         # tokens of a reply; of check_points, for a batch
+       "read_opening": 1500, "draw_scenes": 16800, "check_scenes": 5000,         # tokens of a reply; of check_points, for a batch
+       "again": 300}                  # of a text's second asking, which is only about what was wrong
+REDRAWN = 0.2                         # of the scenes
+FIXES = 2                             # points that get a scene, while nobody knows them
 CHECK_REASONS = 13_000                # bytes of the prompt that checks the reasons, which is known only when there are any
+POINT = 60_000                        # bytes of the prompt for the scene of a point
 SCENE = 8000                          # bytes that a scene adds to the prompt that judges it or has it drawn again
 
 TITLE, TEXT, TOLD, SHORT = 60, 220, 2, 22                  # the limits that the machine's checks hold the texts to
@@ -101,49 +120,218 @@ def _size(body: dict) -> int:
     return sum(len(t.encode("utf-8", "replace")) for t in texts)
 
 
+def _asks(body: dict) -> str:
+    """What a request asks for, however long its reply may be."""
+    return hashlib.sha256(json.dumps({k: v for k, v in body.items() if k != "max_tokens"}, sort_keys=True).encode()).hexdigest()
+
+
+class Batches(httpx.BaseTransport):
+    """Sends a request of the Messages API as a message batch of its own, waits for its end, and answers as the Messages API would.
+    The batch is written down with the request's number (its extension "number") as soon as it is known: its result stays for 29
+    days."""
+
+    def __init__(self, wire: httpx.BaseTransport, base: str, key: str, budget: Budget):
+        self.http = httpx.Client(base_url=base, transport=wire, timeout=120,
+                                 headers={"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION})
+        self.budget, self.hide, self.failed = budget, key, 0           # how many brought no reply since the last that did
+
+    def count(self, body: dict) -> int | None:
+        """The tokens of a request's input, which the server tells for free; None when it doesn't."""
+        try:
+            r = self.http.post("/messages/count_tokens", json={k: body[k] for k in ("model", "system", "messages")})
+            return int(r.json()["input_tokens"]) if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        n, body = request.extensions["number"], json.loads(request.content)
+        r = self.http.post("/messages/batches", json={"requests": [{"custom_id": self.name(n), "params": body}]})
+        if r.status_code >= 400:
+            return httpx.Response(r.status_code, content=r.content)
+        try:
+            batch = re.fullmatch(r"[\w-]+", r.json()["id"])[0]
+        except (ValueError, KeyError, TypeError):
+            return httpx.Response(500, text="the answer names no batch")
+        self.budget.write({"request": n, "batch": batch})
+        return self.answer(self.result(n, SOON))
+
+    def name(self, n: int) -> str:
+        """What the request is called in its batch."""
+        return f"{self.budget.rows[n]['asks'][:40]}-{n}"
+
+    def result(self, n: int, first: int = 0) -> dict | None:
+        """The result of a request once its batch has ended; None when it isn't there any more. Trouble on the way doesn't end the
+        waiting: another batch would be paid for as well. `first`: seconds until it is asked for."""
+        batch, waited, pause = self.budget.rows[n]["batch"], 0, first
+        while True:
+            for _ in range(pause):
+                self._go_on()
+                time.sleep(1)
+            self._go_on()
+            waited += pause
+            try:
+                r = self._get(f"/messages/batches/{batch}")
+                if r is not None and r.json()["processing_status"] == "ended":
+                    r = self._get(f"/messages/batches/{batch}/results")
+                    rows = [json.loads(line) for line in r.text.split("\n") if line.strip()] if r is not None else []
+                    if r is not None:
+                        return next((x["result"] for x in rows if x["custom_id"] == self.name(n)), None)
+            except FileNotFoundError:
+                return None
+            except (ValueError, KeyError, TypeError):
+                pass                                       # an answer that was cut off
+            if waited > OVER:
+                self._end(f"batch {batch} hasn't ended in {OVER // 3600} hours")
+            pause = min(LATER, max(SOON, waited // 6))
+
+    def _go_on(self) -> None:
+        if self.budget.refused == BY_HAND:
+            raise Refused(BY_HAND)
+
+    def _end(self, why: str) -> None:
+        self.budget.stop(why)
+        raise Refused(self.budget.refused)
+
+    def _get(self, path: str) -> httpx.Response | None:
+        """None: it may come if asked again. Raises FileNotFoundError when it never will."""
+        try:
+            r = self.http.get(path)
+        except httpx.HTTPError:
+            return None
+        if r.status_code in (404, 410):
+            raise FileNotFoundError(path)
+        if 400 <= r.status_code < 500 and r.status_code not in (408, 429):
+            self._end(f"a batch can't be asked for: HTTP {r.status_code}")
+        return r if r.status_code == 200 else None
+
+    def answer(self, result: dict | None) -> httpx.Response:
+        """The Messages API's answer. What isn't billed says so (its extension "unbilled"). The second in a row ends the run."""
+        kind = result["type"] if result else ""
+        if kind == "succeeded":
+            self.failed = 0
+            return httpx.Response(200, json=result["message"])
+        if kind not in ("errored", "canceled", "expired"):
+            return httpx.Response(500, text="the batch has no result")
+        error = {"type": kind, "message": f"the batch was {kind}"}
+        if kind == "errored":
+            error = (result.get("error") or {}).get("error") or {}
+        status = {"canceled": 409, "expired": 503}.get(kind) or ANSWERS.get(error.get("type"), 500)
+        self.failed += 1
+        if self.failed > 1:
+            why = f"{error.get('type')}: {error.get('message')}"[:300]
+            self.budget.stop("two batches in a row brought no reply, the last with " + (why.replace(self.hide, "<key>") if self.hide
+                                                                                     else why))
+        return httpx.Response(status, json={"type": "error", "error": error}, extensions={"unbilled": f"not billed: {kind}"})
+
+    def close(self) -> None:
+        self.http.close()
+
+
 class Capped(Metered):
     """Sends a request only when the most it may cost fits into what is left. When its whole reply doesn't, the reply gets a lower
-    limit, down to LEAST. `what`: what the request is for."""
+    limit, down to LEAST, or LOOKING for the look at a scene. `what`: what the request is for; `price`: the part of the full price
+    that it costs; `count`: tells the tokens of its input, or None."""
 
-    def __init__(self, inner: httpx.BaseTransport, budget: Budget, key: str, what: Callable[[], str]):
+    def __init__(self, inner: httpx.BaseTransport, budget: Budget, key: str, what: Callable[[], str], price: float = 1.0,
+                 count: Callable[[dict], int | None] = lambda body: None):
         super().__init__(inner, budget, "story", key)
-        self.purpose = what
+        self.purpose, self.price, self.count = what, price, count
+        self.here: dict[str, tuple[int, bytes]] = {}       # replies to requests of earlier runs, by what they ask for
+        self.fetching, self.since = False, {}
 
+    # ---- what an earlier run left
+    def fetch(self, api: Batches) -> None:
+        """Books the batches of runs that ended before their replies, and keeps the replies for the same requests."""
+        for n, row in list(self.budget.rows.items()):
+            left = row["how"] == LEFT
+            if "batch" not in row or row.get("used") or not left and row["how"] != "reported":
+                continue
+            if left:
+                say(f"  {row['what']}: an earlier run left its batch, which is waited for")
+            try:
+                result = api.result(n)
+            except Refused:
+                return                                     # it still waits for the next run
+            if result is None and not left:
+                continue
+            r = api.answer(result)
+            if left:
+                self.fetching = True
+                self.settle(n, r, r.content)
+                self.fetching = False
+            if r.status_code == 200:
+                self.here[row["asks"]] = n, r.content
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        found = self.here.pop(_asks(json.loads(request.content)), None)
+        if found is None:
+            return super().handle_request(request)
+        n, answer = found
+        self.budget.write({"request": n, "used": True})
+        say(f"  {self.budget.rows[n]['what']}: the reply to an earlier run")
+        self.booked(n, answer)
+        return httpx.Response(200, headers={"content-type": "application/json"}, content=self.hidden(answer, False),
+                              request=request)
+
+    # ---- money
     def reserve(self, request: httpx.Request) -> tuple[int, httpx.Request]:
-        body, b = json.loads(request.content), self.budget
+        body, b, what = json.loads(request.content), self.budget, self.purpose()
         size, most = _size(body), body["max_tokens"]
-        sent, reply = input_cost(size), most
+        counted = None if b.refused else self.count(body)
+        sent = self.price * (input_cost(size) if counted is None else (counted * COUNTED + OVERHEAD) * IN / 1e6)
+        token, least = self.price * OUT / 1e6, LOOKING if what.startswith("check_scenes") else LEAST
         with b.room:
             while not b.refused:
                 left = b.limit - b.spent - sum(b.largest.values()) - sent
-                reply = min(most, int(left * 1e6 / OUT) - 1)
+                reply = min(most, int(left / token) - 1)
                 if reply == most:
                     break
                 if b.largest:                              # those on their way may yet leave room
                     b.room.wait()
-                elif reply < min(LEAST, most):
-                    needs = sent + LEAST * OUT / 1e6
-                    b.stop(f"${b.spent:.2f} is spent, and the next request may cost ${needs:.2f} with a reply of only {LEAST} "
-                           f"tokens, which could pass the limit of ${b.limit:.2f}")
+                elif reply < min(least, most):
+                    b.stop(f"${b.spent:.2f} is spent, and the next request may cost ${sent + least * token:.2f} with a reply of "
+                           f"only {least} tokens, which could pass the limit of ${b.limit:.2f}")
                 else:
                     break
-            n = b.reserve(self.change, self.purpose(), sent + reply * OUT / 1e6)
+            if b.refused:
+                raise Refused(b.refused)
             batches = body["messages"][0]["content"].count("\nWRITTEN OF BATCH ") or 1
-            b._write({"request": n, "bytes": size, "reply_limit": reply, "lowered": reply < most, "batches": batches})
-        if reply == most:
-            return n, request
+            n = b.reserve(self.change, what, sent + reply * token, asks=_asks(body), bytes=size, reply_limit=reply,
+                          lowered=reply < most, batches=batches)
+        self.since[n] = time.monotonic()
+        say(f"  {what}: sent; ${b.spent:.2f} so far")
         headers = [(k, v) for k, v in request.headers.items() if k != "content-length"]
-        return n, httpx.Request(request.method, request.url, headers=headers, extensions=request.extensions,
-                                content=json.dumps(body | {"max_tokens": reply}).encode())
+        content = request.content if reply == most else json.dumps(body | {"max_tokens": reply}).encode()
+        return n, httpx.Request(request.method, request.url, headers=headers, content=content,
+                                extensions=request.extensions | {"number": n})
+
+    def cost(self, n: int, answer: bytes) -> tuple[float, dict] | None:
+        if (got := _reported(answer)) is None:
+            return None
+        (cost, more), row, us = got, self.budget.rows[n], json.loads(answer)["usage"].get("inference_geo") == "us"
+        return cost * (HALF if "batch" in row else 1) * (US if us else 1), \
+            more | ({"us": True} if us else {}) | ({"used": True} if "batch" in row and not self.fetching else {})
+
+    def lost(self, n: int, why: str) -> None:
+        if "batch" in self.budget.rows[n]:                 # its reply can still be had
+            self.budget.leave(n)
+        else:
+            super().lost(n, why)
 
     def booked(self, n: int, answer: bytes) -> None:
-        row = self.budget.rows[n]
+        row, b = self.budget.rows[n], self.budget
+        if n in self.since:
+            took = (time.monotonic() - self.since.pop(n)) / 60
+            say(f"  {row['what']}: " + ("answered" if row["how"] == "reported" else row["how"])
+                + f" after {took:.0f} min for ${row['cost']:.2f}, ${b.spent:.2f} so far")
+        if row.get("us"):
+            b.stop("the model ran in the USA alone, which costs a tenth more: the workspace of the key asks for it")
         if row["cost"] > row["largest"]:
-            self.budget.stop(f"a request cost ${row['cost']:.2f}, more than the ${row['largest']:.2f} set aside for it: the "
-                             "estimate of its input isn't safe")
+            b.stop(f"a request cost ${row['cost']:.2f}, more than the ${row['largest']:.2f} set aside for it: the estimate of its "
+                   "input isn't safe")
         with contextlib.suppress(ValueError, AttributeError):
             if row["lowered"] and json.loads(answer).get("stop_reason") == "max_tokens":
-                self.budget.stop(f"the money left allowed a reply of only {row['reply_limit']} tokens, and it was cut off there")
+                b.stop(f"the money left allowed a reply of only {row['reply_limit']} tokens, and it was cut off there")
 
 
 class NoQuick(httpx.BaseTransport):
@@ -157,15 +345,24 @@ class NoQuick(httpx.BaseTransport):
         raise Refused(self.budget.refused)
 
 
+@dataclass
+class Seen:
+    size: int                         # its bytes
+    judges: bool                      # a scene
+    redraws: bool
+    asks: str
+
+
 class Probe(httpx.BaseTransport):
     """Notes what would be sent, and sends nothing."""
 
     def __init__(self) -> None:
-        self.seen: list[tuple[int, bool]] = []             # its bytes, and whether it judges a scene
+        self.seen: list[Seen] = []
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
-        self.seen.append((_size(body), body["system"].startswith(scene_judge.SYSTEM)))
+        self.seen.append(Seen(_size(body), body["system"].startswith(scene_judge.SYSTEM),
+                              "THE SCENE TO DRAW AGAIN:" in body["messages"][0]["content"], _asks(body)))
         raise Refused("nothing is sent")
 
 
@@ -175,40 +372,40 @@ class Ahead:
     """A step of the work, and the calls it may take."""
     name: str
     size: int = 0                     # bytes of its prompt; 0: what is kept answers it, or nothing is asked
-    low: list[tuple[str, int, int]] = field(default_factory=list)      # when all is right at once: purpose, bytes, batches
-    high: list[tuple[str, int, int]] = field(default_factory=list)     # when each answer is asked for once more
+    calls: list[tuple[str, int, int]] = field(default_factory=list)    # when all is right at once: purpose, bytes, batches
+    again: list[tuple[str, int, int]] = field(default_factory=list)    # when a text has something wrong
+    redraw: list[tuple[str, int, int]] = field(default_factory=list)   # when a scene has
 
 
 class Rates:
-    """What a call takes: by the calls that this folder has seen, or else by a guess."""
+    """What a call takes: by the calls that this folder has seen, or else by a guess. `price`: the part of the full price."""
 
-    def __init__(self, rows: Iterable[dict] = ()):
+    def __init__(self, rows: Iterable[dict] = (), price: float = 1.0):
+        self.price = price
         seen = [r for r in rows if r.get("how") == "reported" and "bytes" in r]
         self.bytes = sum(r["bytes"] for r in seen) / sum(r["input"] for r in seen) if seen else BYTES
         took: dict[str, list[float]] = defaultdict(list)
         for r in seen:
             purpose = r["what"].split(" ")[0]
-            if "(again)" not in r["what"] or purpose in ("draw_scenes", "check_scenes"):
+            if "(again)" in r["what"] and purpose not in ("draw_scenes", "check_scenes"):
+                took["again"].append(r["output"])
+            else:
                 took[purpose].append(r["output"] / r["batches"])
         self.got = GOT | {k: sum(v) / len(v) for k, v in took.items()}
 
     def cost(self, calls: list[tuple[str, int, int]]) -> float:
-        return sum(size / self.bytes * IN + self.got[purpose] * batches * OUT for purpose, size, batches in calls) / 1e6
+        return self.price * sum(size / self.bytes * IN + self.got[purpose] * batches * OUT
+                                for purpose, size, batches in calls) / 1e6
 
 
 def _asked(name: str, purpose: str, size: int, batches: int = 1) -> Ahead:
-    call = (purpose, size, batches)
-    return Ahead(name, size, [call], [call, call]) if size else Ahead(name)
+    return Ahead(name, size, [(purpose, size, batches)], [("again", size, 1)]) if size else Ahead(name)
 
 
-def _scene(name: str, seen: list[tuple[int, bool]]) -> Ahead:
-    if not seen:
-        return Ahead(name)
-    [(size, judged), *_] = seen
-    draw, look = ("draw_scenes", size, 1), ("check_scenes", size + SCENE, 1)
-    more = [("draw_scenes", size + SCENE, 1), look]
-    return Ahead(name, size, [("check_scenes", size, 1)], [("check_scenes", size, 1), *more]) if judged else \
-        Ahead(name, size, [draw, look], [draw, look, *more])
+def _scene(name: str, size: int, judged: bool = False) -> Ahead:
+    look = ("check_scenes", size + SCENE, 1)
+    return Ahead(name, size, [("check_scenes", size, 1)] if judged else [("draw_scenes", size, 1), look],
+                 redraw=[("draw_scenes", size + SCENE, 1), look])
 
 
 def _stand_in(facts: ChapterFacts) -> Chapter:
@@ -219,6 +416,24 @@ def _stand_in(facts: ChapterFacts) -> Chapter:
     points = [Point(key=f"p{n}", kind="check", title=topic.title, what=text, hit=text, ask=text, cites=cites) for n in (1, 2)]
     return plain_chapter(facts).model_copy(update={"source": "model", "kind": "fix", "issue": topic, "solution": topic,
                                                    "points": points})
+
+
+LEVELS = get_args(points.Beside)
+
+
+def _level(chapters: list[Chapter], facts: dict[str, ChapterFacts], limit: int) -> str:
+    """How much of the uncited code the product's second look would show, were it asked about all of these in one call."""
+    return points._packed(points._entries(chapters, facts), limit)[1]
+
+
+@contextlib.contextmanager
+def _showing(most: str) -> Iterator[None]:
+    """The second look, with no more of the uncited code than `most`."""
+    was, points.Beside = points.Beside, Literal[LEVELS[LEVELS.index(most):]]
+    try:
+        yield
+    finally:
+        points.Beside = was
 
 
 # ------------------------------------------------------------------ the work
@@ -234,7 +449,8 @@ class Made:
 
 
 class Trial:
-    def __init__(self, cfg: Config, out: Path, rid: int, key: str = "", limit: float = 1.0, sender: Sender = send):
+    def __init__(self, cfg: Config, out: Path, rid: int, key: str = "", limit: float = 1.0, sender: Sender = send,
+                 batches: bool = True):
         self.out, self.rid, self.store = out, rid, Store(cfg.server.data_dir / "tortoise.db")
         self.budget, self.probe = Budget(out / "costs.jsonl", limit), Probe()
         review = self.store.get_review(rid) or die(f"there is no review {rid} in this data folder")
@@ -247,7 +463,10 @@ class Trial:
         wid = review["workspace_id"]
         home = cfg.server.data_dir / "workspaces" / str(wid)
         of = {"home": home, "scope": scope_of(wid)} if home.is_dir() else {}
-        self.svc = build_services(cfg, store=self.store, strong=client(Capped(sender("story"), self.budget, key, self._call)), **of)
+        wire = sender("story")
+        self.api = Batches(wire, s.base_url, key, self.budget)
+        self.sender = Capped(self.api if batches else wire, self.budget, key, self._call, HALF if batches else 1.0, self.api.count)
+        self.svc = build_services(cfg, store=self.store, strong=client(self.sender), **of)
         self.svc.llm = LlmClient("http://quick.invalid", "", "the quick model", transport=NoQuick(self.budget, self._last_failure))
         self.svc.ledger.fail_running()                     # those of a run that broke off
         self.state = json.loads((out / "state.json").read_text())
@@ -275,10 +494,15 @@ class Trial:
             if asker.refused > refused:
                 self.missed += [{"batch": b, "what": what, "why": asker.stopped} for b in batches]
 
-    def _groups(self, chapters: list[Chapter]) -> list[list[Chapter]]:
-        """The chapters that a second look was asked about alone keep that answer; the others are looked at together."""
+    def _groups(self, chapters: list[Chapter], facts: dict[str, ChapterFacts], limit: int) -> list[tuple[list[Chapter], str]]:
+        """The chapters that a second look was asked about alone keep that answer; the others are looked at together. With each
+        group how much of the uncited code it is shown at the most: as much as the product would show of all in one call."""
         alone_ = self.state["alone"]
-        return [g for g in (*([c] for c in chapters if c.batch in alone_), [c for c in chapters if c.batch not in alone_]) if g]
+        rest = [c for c in chapters if c.batch not in alone_]
+        out = [([c], alone_[c.batch]) for c in chapters if c.batch in alone_]
+        if rest:
+            out.append((rest, _level(chapters, facts, limit) if out else LEVELS[0]))
+        return out
 
     @contextlib.contextmanager
     def _product(self) -> Iterator[None]:
@@ -287,10 +511,14 @@ class Trial:
 
         def look(asker: Asker, chapters: list[Chapter], facts: dict[str, ChapterFacts], limit: int) -> list[str]:
             notes = []
-            for some in self._groups(chapters):
+            for some, most in self._groups(chapters, facts, limit):
                 self.own |= {c.batch: len(c.dropped) for c in some}
-                notes += self._watch(asker, [c.batch for c in some], "the second look at its text", real["check_points"], some,
-                                     facts, limit)
+                refused = asker.refused
+                with _showing(most):
+                    notes += self._watch(asker, [c.batch for c in some], "the second look at its text", real["check_points"], some,
+                                         facts, limit)
+                if len(some) > 1 and asker.refused == refused:
+                    self._keep(together=True)
             return notes
         build.find_reasons = lambda a, *more: self._watch(a, ["all"], "the reasons", real["find_reasons"], *more)
         build.make_batches = lambda a, *more: self._watch(a, ["all"], "the batches", real["make_batches"], *more)
@@ -303,17 +531,37 @@ class Trial:
             for name, step in real.items():
                 setattr(build, name, step)
 
+    def _keep(self, **what: Any) -> None:
+        self.state |= what
+        write_json(self.out / "state.json", self.state)
+
+    def _room(self, facts: ChapterFacts, chapter: Chapter, point: Point | None) -> None:
+        """Ends the run when a scene that isn't begun yet has no room for a drawing that can be used, and for the look at it."""
+        self.probe.seen = []
+        scenes.draw(self._offline(), facts, chapter, point)
+        for s in self.probe.seen[:1]:
+            if s.judges or s.redraws or s.asks in self.sender.here:
+                return
+            needs = self.sender.price * (input_cost(s.size) + input_cost(s.size + SCENE) + (DRAWING + LOOKING) * OUT / 1e6)
+            if self.budget.spent + needs > self.budget.limit:
+                self.budget.stop(f"${self.budget.spent:.2f} of ${self.budget.limit:.2f} is spent, and a scene may need "
+                                 f"${needs:.2f}: {DRAWING:,} tokens for a drawing that can be used, and "
+                                 f"{LOOKING:,} for the look at it")
+
     def _draw(self, made: Made, todo: list[tuple[Chapter, Point | None]]) -> None:
         asker = Asker(self.svc.strong, self.svc.ledger, self.rid, store=self.store)
         for chapter, point in todo:
             what = f"the scene of its point “{point.title}”" if point else "its scene"
             say(f"{chapter.batch}: {what} …")
+            self._room(made.facts[chapter.batch], chapter, point)
             made.scenes.append(self._watch(asker, [chapter.batch], what, scenes.draw, made.facts[chapter.batch], chapter, point))
         self.missed += [{"batch": m["batch"], "what": "its scene", "why": "it has no text to show"}
                         for m in self.missed if m["what"] == "its text" and all(c.batch != m["batch"] for c in made.scenes)]
 
     def first(self, name: str) -> Made | None:
         """One batch, up to its scene; for LIST only which batches there are."""
+        if name != LIST and self.state.get("together") and name not in self.state["alone"]:
+            die("the texts of this folder were already checked together: a batch alone would be paid for a second time")
         with self._product():
             r = build._Reader(self.svc, self.rid, False, say)
             reasons = r.told("reasons", r.reasons) if r.c.parts else []
@@ -326,8 +574,9 @@ class Trial:
             facts = r.c.facts(batch, reasons, paths=True)
             chapter = r.told(f"chapter {name}", lambda: r.chapter(facts))
             if name not in self.state["alone"]:
-                self.state["alone"].append(name)
-                write_json(self.out / "state.json", self.state)
+                every = {b.id: r.c.facts(b, reasons, paths=True) for b in batches}
+                self._keep(alone=self.state["alone"] | {name: _level(
+                    [chapter if b.id == name else _stand_in(every[b.id]) for b in batches], every, r.limit)})
             r.told("points", lambda: r.points([chapter], [facts]))
         made = Made([batch], [chapter], {name: facts}, r.notes + r.stop_note())
         self._draw(made, [w for w in scenes.wanted(made) if w[1] is None])
@@ -355,11 +604,11 @@ class Trial:
             """What a step gives with the kept replies alone, and the bytes that it would send first."""
             self.probe.seen, r.asker = [], self._offline()
             got = step()
-            return got, self.probe.seen[0][0] if self.probe.seen else 0
+            return got, self.probe.seen[0].size if self.probe.seen else 0
         reasons, size = tried(r.reasons)
         told = _asked("reasons", "read_reasons", size)
-        told.low += [("check_reasons", CHECK_REASONS, 1)] * bool(size)
-        told.high += [("check_reasons", CHECK_REASONS, 1)] * 2 * bool(size)
+        told.calls += [("check_reasons", CHECK_REASONS, 1)] * bool(size)
+        told.again += [("again", CHECK_REASONS, 1)] * bool(size)
         out.append(told)
 
         instead = ""
@@ -384,33 +633,41 @@ class Trial:
             chapter, size = tried(lambda b=b: r.chapter(facts[b.id]))
             out.append(_asked(f"{b.id} text", "read_chapter", size))
             chapters.append(chapter if chapter.source == "model" or not size else _stand_in(facts[b.id]))
-        for some in self._groups(chapters):
+        unknown = False                                    # whether a text or a look at it is still to come
+        for some, most in self._groups(chapters, facts, r.limit):
             looked = copy.deepcopy(some)
-            _, size = tried(lambda looked=looked: build.check_points(r.asker, looked, facts, r.limit))
+            with _showing(most):
+                _, size = tried(lambda looked=looked: build.check_points(r.asker, looked, facts, r.limit))
             out.append(_asked(f"{', '.join(c.batch for c in some)} second look", "check_points", size, len(some)))
+            unknown |= bool(size)
             if not size:
                 chapters = [next((n for n in looked if n.batch == c.batch), c) for c in chapters]
         _, size = tried(lambda: r.opening(build._opening_facts(r.c, batches, chapters, list(facts.values()))))
         out.append(_asked("opening", "read_opening", size))
-        for chapter, point in scenes.wanted(SimpleNamespace(batches=batches, chapters=chapters)):
-            tried(lambda c=chapter, p=point: scenes.draw(r.asker, facts[c.batch], c, p))
-            out.append(_scene(f"{chapter.batch} scene" + " of a point" * (point is not None), self.probe.seen))
-        return out
+        todo = scenes.wanted(SimpleNamespace(batches=batches, chapters=chapters))
+        for chapter, point in todo:
+            _, size = tried(lambda c=chapter, p=point: scenes.draw(r.asker, facts[c.batch], c, p))
+            name = f"{chapter.batch} scene" + " of a point" * (point is not None)
+            out.append(_scene(name, size, self.probe.seen[0].judges) if size else Ahead(name))
+        more = FIXES - sum(point is not None for _, point in todo) if unknown else 0
+        return out + [_scene("a scene of a point that isn't known yet", POINT)] * max(more, 0)
 
     def _offline(self) -> Asker:
         return Asker(self.quiet, None, self.rid, store=self.store)
 
     def told_ahead(self, name: str) -> None:
         """Prints what is ahead, step by step, and its cost."""
-        rates, low, high = Rates(self.budget.rows.values()), 0.0, 0.0
+        rates, low, likely, high = Rates(self.budget.rows.values(), self.sender.price), 0.0, 0.0, 0.0
         for a in self.ahead():
-            least, most = rates.cost(a.low), rates.cost(a.high)
-            low, high = low + least, high + most
-            say(f"  {a.name}: " + (f"{a.size:,} bytes, ${least:.2f} to ${most:.2f}" if a.size else "kept"))
-        point = [("draw_scenes", 60_000, 1), ("check_scenes", 60_000 + SCENE, 1)]
-        say(f"{name}: ${low:.2f} to ${high:.2f}, an estimate: the first if every answer is right at once, the second if each is "
-            f"asked for once more. Each point to fix that isn't known yet adds a scene of about ${rates.cost(point):.2f} to "
-            f"${2 * rates.cost(point):.2f}. By {rates.bytes:.2f} bytes to a token, and replies of "
+            once, again, redraw = map(rates.cost, (a.calls, a.again, a.redraw))
+            low, likely, high = low + once, likely + once + again + REDRAWN * redraw, high + once + again + redraw
+            say(f"  {a.name}: " + (f"{a.size:,} bytes, ${once:.2f} to ${once + again + redraw:.2f}" if a.size else "kept"))
+        say(f"{name}: ${low:.2f} to ${high:.2f}, most likely about ${likely:.2f}. An estimate: the first if every answer is right "
+            f"at once, the second if each text is asked for once more and each scene is drawn twice, the likely one if one "
+            f"scene of {1 / REDRAWN:.0f} is. While the texts aren't there it counts {FIXES} scenes of points; each other one adds "
+            f"about ${rates.cost(_scene('', POINT).calls):.2f}. "
+            + ("At half the price, in batches. " if rates.price == HALF else "")
+            + f"By {rates.bytes:.2f} bytes to a token, and replies of "
             + ", ".join(f"{rates.got[k]:,.0f} ({k})" for k in ("read_chapter", "check_points", "draw_scenes", "check_scenes")))
 
 
@@ -532,7 +789,8 @@ def facts_told(made: Made, trial: Trial) -> dict:
             "code": [_lines(s) for s in f.code],
             "scenes": [_scene_told(c, f, ch) for c in made.scenes if c.batch == batch.id]})
     read = made.read
-    out = {"model": MODEL, "batches": batches, "missed": trial.missed, "stopped": trial.budget.refused,
+    split = [b.id for b in made.batches if b.id in trial.state["alone"]]
+    out = {"model": MODEL, "batches": batches, "split": split, "missed": trial.missed, "stopped": trial.budget.refused,
            "opening": read and {"headline": read.headline, "systems": [s.model_dump() for s in read.systems],
                                 "passes": [p.model_dump() for p in read.passes]},
            "notes": [x for x in made.notes if not any(re.search(rf"\b{b.id}\b", x) for b in made.batches)],
@@ -705,6 +963,10 @@ def page(facts: dict) -> str:
            "<h3>The machine's checks</h3>", _list(
                f"{escape(c['check'])}: " + ("yes" if c["ok"] else "<span class=bad>no</span>" + _list(map(escape, c["faults"])))
                for c in facts["checks"])]
+    if facts["split"]:
+        apart = ", ".join(facts["split"])
+        out.append(_p(f"The second look at the texts was split: {apart} had a call of its own, with as much code as the product "
+                      "shows when it asks about all batches in one call. So the look could not compare it with the others."))
     if facts["missed"]:
         out.append("<h3>What the money didn't reach, wholly or in part</h3>" + _list(
             escape(f"{m['batch']}: {m['what']} ({m['why']})") for m in facts["missed"]))
@@ -762,7 +1024,7 @@ def copied(data: Path, rid: int, out: Path) -> Path:
     shutil.copytree(data, mine, ignore=shutil.ignore_patterns("*-shm", "*.lock"))
     if _stamps(data) != before:
         die("DATA changed while it was copied: is a server using it?")
-    write_json(state, {"data": str(data.resolve()), "review": rid, "alone": []})
+    write_json(state, {"data": str(data.resolve()), "review": rid, "alone": {}})
     return mine
 
 
@@ -775,8 +1037,11 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
     ap.add_argument("--limit", type=float, metavar="DOLLARS", help="for all runs in this folder together")
     ap.add_argument("--first", metavar="BATCH", help="this batch alone, such as B4: its text, the check of it, and its scene; "
                     f"“{LIST}” only groups the change and tells which batches there are")
+    ap.add_argument("--no-batches", action="store_true", help="send each request at once and at the full price")
     ap.add_argument("--dry-run", action="store_true", help="tell what would be sent and what it may cost, and send nothing")
     args = ap.parse_args(argv)
+    if args.out.resolve().is_relative_to(ROOT):
+        die("OUT can't be inside the repository: it is public")
     key = ""
     if not args.dry_run:
         if args.limit is None or not (math.isfinite(args.limit) and args.limit > 0):
@@ -784,7 +1049,7 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
         key = key_of(KEY_ENV)
     with alone(args.out):
         cfg = configured(args.config, copied(args.data, args.review, args.out).resolve())
-        trial = Trial(cfg, args.out, args.review, key, args.limit or 1.0, sender)
+        trial = Trial(cfg, args.out, args.review, key, args.limit or 1.0, sender, not args.no_batches)
         budget = trial.budget
         if args.dry_run:
             try:
@@ -794,18 +1059,29 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
         say(f"The limit is ${budget.limit:.2f} for all runs in this folder; ${budget.spent:.2f} of it is spent")
 
         def by_hand(*_: object) -> None:
-            """Ctrl-C: the reply on its way is paid for, so it is waited for. A second one ends the script."""
-            signal.signal(signal.SIGINT, was)
+            """Ctrl-C and its like. A batch is left to the next run; a reply that comes at once is paid for, so it is waited for. A
+            second one ends the script."""
+            back()
             budget.stop(BY_HAND)
-            say("Stopping once the reply on its way is here")
-        was = signal.signal(signal.SIGINT, by_hand)
+            with contextlib.suppress(RuntimeError):        # it came in the middle of another line
+                say("Stopping" + (" once the reply on its way is here" if args.no_batches else ""))
+
+        def back() -> None:
+            for sign, handler in was.items():
+                signal.signal(sign, handler)
+        # who had the script outlive its terminal (nohup) goes on having it
+        was = {n: signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+               if n != signal.SIGHUP or signal.getsignal(n) != signal.SIG_IGN}
+        for sign in was:
+            signal.signal(sign, by_hand)
         made, failed = None, ""
         try:
+            trial.sender.fetch(trial.api)
             made = trial.first(args.first) if args.first else trial.whole()
         except build.ReadFailed as e:
             failed = str(e)
         finally:
-            signal.signal(signal.SIGINT, was)
+            back()
         if made:
             facts = facts_told(made, trial)
             write_json(args.out / "story.json", facts)
@@ -814,13 +1090,16 @@ def main(argv: list[str] | None = None, sender: Sender = send) -> None:
                 say(f"{c['check']}: {'yes' if c['ok'] else 'NO: ' + '; '.join(c['faults'])}")
         for m in trial.missed:
             say(f"Not reached: {m['batch']}, {m['what']}")
-        unknown = sum(r.get("how", "").startswith("largest") for r in budget.rows.values())
+        left = sum(r["how"] == LEFT and "batch" in r for r in budget.rows.values())
+        unknown = sum(r["how"].startswith("largest") for r in budget.rows.values()) - left
         say(f"Spent ${budget.spent:.2f} of ${budget.limit:.2f} in {len(budget.rows)} requests"
-            + (f"; {unknown} reported no tokens and count with the most they could cost" if unknown else ""))
+            + (f"; {unknown} reported no tokens and count with the most they could cost" if unknown else "")
+            + (f"; {left} is still on its way, and the next run in this folder fetches it" if left else ""))
         if budget.refused:
             say(f"Stopped: {budget.refused}")
         if failed:
-            die(failed)
+            print(failed, file=sys.stderr)
+            sys.exit(130 if budget.refused == BY_HAND else 1)
         if made and args.first and not budget.refused:
             say("What is ahead:")
             trial.told_ahead("The rest")

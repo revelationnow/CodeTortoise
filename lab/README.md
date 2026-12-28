@@ -182,8 +182,15 @@ $T --limit 5 --first B4           # one batch up to its scene, then what the res
 $T --limit 5                      # the read, then the scenes from the smallest prompt to the largest, those of points last
 ```
 
+Each request goes as a message batch of its own, at half the price. Most batches end within an hour, but one may take 24, and the
+script waits. Ctrl-C, SIGTERM or a crash of the machine lose nothing: the batch is in `costs.jsonl`, and the next run in the folder
+fetches its reply before anything else, for up to 29 days. A batch that fails, is canceled or expires isn't billed; the second in a
+row ends the run. `--no-batches` sends each request at once and at the full price; Ctrl-C then waits for the reply on its way.
+
 The data folder is copied to the output folder once, and only read. The limit holds for all runs in one output folder:
-`costs.jsonl` has each request before and after it is sent, and one that a crash cut off counts with the most it could cost. When too
-little is left for a whole reply, the reply's limit goes down, but never below 12,000 tokens; then the script stops. The page and the
-output say what wasn't reached. Another run goes on from there and pays for nothing twice. For that, the check of a `--first` batch
-stays a call of its own, where the product would check all batches together. Keep the output folder out of the repository.
+`costs.jsonl` has each request before and after it is sent, and one whose reply can't be had counts with the most it could cost. When
+too little is left for a whole reply, the reply's limit goes down, but never below 12,000 tokens (8,000 for the look at a scene); then
+the script stops. It begins a scene only with room for a drawing of 24,000 tokens and the look at it. The page and the output say what
+wasn't reached. Another run goes on from there and pays for nothing twice. For that, the check of a `--first` batch stays a call of
+its own, where the product would check all batches together; it is shown as much code as it would be there, and the page says that the
+look was split. Once all were checked together, `--first` is refused. The output folder can't be in the repository.

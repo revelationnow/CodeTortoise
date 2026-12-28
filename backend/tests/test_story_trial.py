@@ -55,18 +55,74 @@ def scene(user, path=True):
             "before": act("OLD", 2), "now": act("NEW", 3), "confirm": ["One step is one call."]}
 
 
-class Model:
-    """The scripted model behind the wire. `asked`: (what, batch title) of each request; `change`: other answers, by what."""
+class Result(dict):
+    """The result of a request in a batch, as the server words it."""
 
-    def __init__(self, out_tokens=1000, **change):
+
+def ended(kind, error="api_error"):
+    return Result(type=kind, **({"error": {"type": "error", "error": {"type": error, "message": "It went wrong."}}}
+                                if kind == "errored" else {}))
+
+
+class Model:
+    """The scripted model behind the wire, and the server of its batches. `asked`: (what, batch title) of each request; `change`:
+    other answers, by what; `on`: what happens at "created" (it is, but nobody has heard), "poll" and "results" instead of an
+    answer; `polls`: how often a batch is in progress first."""
+
+    def __init__(self, out_tokens=1000, polls=1, **change):
         self.asked, self.limits, self.prompts, self.change, self.out_tokens = [], [], [], change, out_tokens
+        self.batches, self.wires, self.polls, self.on, self.geo = {}, [], polls, {}, None
 
     def __call__(self, _change):
-        return httpx.MockTransport(self.answer)
+        return httpx.MockTransport(self.wire)
 
-    def answer(self, request):
-        body = json.loads(request.content)
-        assert request.headers["x-api-key"] == KEY and body["model"] == "claude-opus-5-6"
+    def wire(self, request):
+        path = request.url.path.removeprefix("/v1/messages")
+        self.wires.append(f"{request.method} {re.sub('msgbatch_[0-9]+', 'ID', path)}".strip())
+        assert request.url.host == "api.anthropic.com" and request.headers["x-api-key"] == KEY
+        assert request.headers["anthropic-version"] == "2023-06-01"
+        assert KEY not in str(request.url) and KEY.encode() not in request.content
+        if path == "":
+            return self.answer(json.loads(request.content))
+        if path == "/count_tokens":
+            body = json.loads(request.content)
+            assert set(body) == {"model", "system", "messages"}
+            return httpx.Response(200, json={"input_tokens": len(body["system"] + body["messages"][0]["content"]) // 2})
+        if request.method == "POST":
+            [one] = json.loads(request.content)["requests"]
+            assert set(one) == {"custom_id", "params"} and re.fullmatch("[a-zA-Z0-9_-]{1,64}", one["custom_id"])
+            out, name = self.answer(one["params"]), f"msgbatch_{len(self.batches) + 1}"
+            if isinstance(out, httpx.Response):
+                got = out.json()
+                out = Result(type="succeeded", message=got) if out.status_code == 200 else \
+                    Result(type="errored", error={"type": "error", "error": {"type": "invalid_request_error"} | got["error"]})
+            self.batches[name] = {"id": one["custom_id"], "result": out, "polls": self.polls}
+            return self.happens("created") or self.told(name)
+        name = path.split("/")[2]
+        if path.endswith("/results"):
+            b = self.batches[name]
+            rows = [{"custom_id": "somebody-else", "result": {"type": "succeeded", "message": reply("not this").json()}},
+                    {"custom_id": b["id"], "result": b["result"]}]
+            return self.happens("results") or httpx.Response(200, text="".join(json.dumps(r) + "\n" for r in rows))
+        if out := self.happens("poll"):
+            return out
+        self.batches[name]["polls"] -= 1
+        return self.told(name)
+
+    def happens(self, stage):
+        out = self.on.get(stage)
+        out = out() if callable(out) and not isinstance(out, BaseException) else out
+        if isinstance(out, BaseException):
+            raise out
+        return out
+
+    def told(self, name):
+        over = self.batches[name]["polls"] < 0
+        return httpx.Response(200, json={"id": name, "type": "message_batch",
+                                         "processing_status": "ended" if over else "in_progress"})
+
+    def answer(self, body):
+        assert body["model"] == "claude-opus-5-6"
         system, user = body["system"], body["messages"][0]["content"]
         title = re.search(r"^THE BATCH: (.*)$", user, re.M)
         what = "look" if "THE SCENE TO CHECK:" in user else "again" if "THE SCENE TO DRAW AGAIN:" in user else \
@@ -82,18 +138,18 @@ class Model:
         out = out(user) if callable(out) else out
         if isinstance(out, BaseException):
             raise out
-        if isinstance(out, httpx.Response):
+        if isinstance(out, httpx.Response | Result):
             return out
-        return reply(out, len(user) // 2, self.out_tokens)
+        return reply(out, len(user) // 2, self.out_tokens, geo=self.geo)
 
     def of(self, what):
         return [title for w, title in self.asked if w == what]
 
 
-def reply(out, sent=1000, got=1000, stop="end_turn"):
+def reply(out, sent=1000, got=1000, stop="end_turn", geo=None):
     text = out if isinstance(out, str) else json.dumps(out)
-    return httpx.Response(200, json={"content": [{"type": "text", "text": text}], "stop_reason": stop,
-                                     "usage": {"input_tokens": sent, "output_tokens": got}})
+    usage = {"input_tokens": sent, "output_tokens": got} | ({"inference_geo": geo} if geo else {})
+    return httpx.Response(200, json={"content": [{"type": "text", "text": text}], "stop_reason": stop, "usage": usage})
 
 
 def tree(folder):
@@ -112,6 +168,7 @@ def lab(fx, reviewed, tmp_path, monkeypatch, capsys):  # noqa: F811
                 "strong": {"base_url": "https://other.test/v1", "model": "other", "context_tokens": 100_000}},
         "analysis": {"module_min_files": 1, "workers": 1, "without_ai": "full"}}))
     monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr(story, "ROOT", tmp_path / "repository")
 
     class Lab:
         folder, data = out, mine
@@ -269,15 +326,15 @@ def test_scenes_go_from_the_smallest_prompt_to_the_largest_and_those_of_points_l
 # ------------------------------------------------------------------ the money
 def test_it_stops_before_the_call_that_could_pass_the_limit_and_goes_on_with_more(lab):
     model = Model(out_tokens=9000)
-    said = lab(model, limit="1.5")
+    said = lab(model, limit="0.8")
     n = len(model.asked)
-    assert 3 < n < 13 and lab.spent() <= 1.5 and "Stopped: " in said and "$1.50" in said
+    assert 3 < n < 13 and lab.spent() <= 0.8 and "Stopped: " in said and "$0.80" in said
     missed = lab.facts()["missed"]
     assert missed and all(m["batch"] in said and m["what"] in said for m in missed)
     assert any(m["batch"] == "B4" and "scene" in m["what"] for m in missed) and "What the money didn't reach" in lab.page()
     same = Model(out_tokens=9000)
-    lab(same, limit="1.5")                                 # the limit holds for all runs together
-    assert same.asked == [] and lab.spent() <= 1.5
+    lab(same, limit="0.8")                                 # the limit holds for all runs together
+    assert same.asked == [] and lab.spent() <= 0.8
     more = Model()
     lab(more, limit="20")
     assert lab.facts()["missed"] == [] and not set(more.prompts) & set(model.prompts)
@@ -307,14 +364,14 @@ def test_a_call_that_a_crash_cut_off_counts_with_its_largest_cost(lab, monkeypat
             raise Crash
         m.setattr(story.Budget, "book", dies)
         with pytest.raises(Crash):
-            lab(Model())
+            lab(Model(), "--no-batches")
     [row] = lab.costs()
     assert "cost" not in row and row["largest"] > 0.6
     model = Model()
     with pytest.raises(SystemExit):                        # too little is left for a reply of 12,000 tokens, and nothing to show
-        lab(model, limit=str(row["largest"] + 0.1))
+        lab(model, "--no-batches", limit=str(row["largest"] + 0.1))
     assert model.asked == []
-    said = lab(model, limit=str(row["largest"] + 20))
+    said = lab(model, "--no-batches", limit=str(row["largest"] + 20))
     assert model.asked and lab.spent() > row["largest"] and f"Spent ${lab.spent():.2f} of" in said
 
 
@@ -399,9 +456,12 @@ def test_calls_side_by_side_never_pass_the_limit(tmp_path):
 def test_dry_run_sends_nothing_needs_no_key_and_tells_what_is_kept(lab, monkeypatch):
     model = Model()
     said = lab(model, "--dry-run", limit=None)
-    assert model.asked == [] and not (lab.folder / "costs.jsonl").exists()
+    assert model.asked == model.wires == [] and not (lab.folder / "costs.jsonl").exists()
     assert "those that the rules make" in said and "B1 scene: " in said
-    assert "bytes" in said and re.search(r"In all: \$\d+\.\d\d to \$\d+\.\d\d", said)
+    low, high, likely = map(float, re.search(r"In all: \$(.+?) to \$(.+?), most likely about \$(\d+\.\d\d)", said).groups())
+    assert "bytes" in said and low < likely < (low + high) / 2 and "2 scenes of points" in said
+    twice = lab(model, "--dry-run", "--no-batches", limit=None)
+    assert float(re.search(r"In all: \$([\d.]+)", twice)[1]) == pytest.approx(2 * low, abs=0.02)
     lab(Model(), "--first", "B4")
     real = Model()
     after = lab(real, "--dry-run", limit=None)
@@ -460,17 +520,308 @@ def test_a_folder_belongs_to_one_review_and_one_run(lab, tmp_path, capsys):
     assert "another" in capsys.readouterr().err
 
 
-def test_ctrl_c_waits_for_the_reply_that_is_paid_for(lab):
+@pytest.mark.parametrize("sign", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_a_sign_to_stop_waits_for_the_reply_that_is_paid_for(lab, sign):
     def text(user):
-        os.kill(os.getpid(), signal.SIGINT)
+        os.kill(os.getpid(), sign)
         return read_answer("", user)
-    model = Model(text=text)
+    model, was = Model(text=text), signal.getsignal(sign)
+    with pytest.raises(SystemExit) as e:
+        lab(model, "--no-batches")
+    assert e.value.code == 130 and len(model.of("text")) == 1 and lab.costs()[-1]["how"] == "reported"
+    assert signal.getsignal(sign) == was
+    after = Model()
+    lab(after, "--no-batches")
+    assert len(after.of("text")) == 3
+
+
+@pytest.mark.parametrize("sign", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_a_sign_to_stop_leaves_a_batch_that_the_next_run_fetches(lab, sign):
+    def stop():
+        if len(model.of("text")) == 1:
+            os.kill(os.getpid(), sign)
+    model = Model(polls=10**9)
+    model.on["poll"] = stop
+
+    def text(user):
+        return read_answer("", user)
+    model.change = {k: text for k in ("reasons", "check", "batches", "text")}
+    real = model.told
+
+    def told(name):                                        # only the first text takes for ever
+        if model.asked[-1][0] != "text":
+            model.batches[name]["polls"] = -1
+        return real(name)
+    model.told = told
     with pytest.raises(SystemExit) as e:
         lab(model)
-    assert e.value.code == 130 and len(model.of("text")) == 1 and lab.costs()[-1]["how"] == "reported"
-    after = Model()
-    lab(after)
-    assert len(after.of("text")) == 3
+    assert e.value.code == 130 and len(model.of("text")) == 1
+    row = lab.costs()[-1]
+    assert row["batch"] == "msgbatch_4" and "cost" not in row
+    model.on, model.told, model.polls = {}, real, 0
+    model.batches["msgbatch_4"]["polls"] = 0
+    lab(model)
+    assert len(model.of("text")) == 4 and len(set(model.of("text"))) == 4
+    assert all(r["how"] == "reported" for r in lab.costs())
+
+
+def test_a_run_that_was_started_to_outlive_its_terminal_does(lab):
+    was = signal.signal(signal.SIGHUP, signal.SIG_IGN)     # as nohup does
+    try:
+        model = Model(text=lambda user: os.kill(os.getpid(), signal.SIGHUP) or read_answer("", user))
+        assert "Stopped: " not in lab(model) and len(model.of("text")) == 4
+    finally:
+        signal.signal(signal.SIGHUP, was)
+
+
+# ------------------------------------------------------------------ batches
+def test_each_call_is_a_batch_of_its_own_at_half_the_price(lab):
+    model = Model(polls=3)
+    said = lab(model)
+    assert "POST" not in model.wires and len(model.batches) == len(model.asked) == len(lab.costs()) == 14
+    assert model.wires[:7] == ["POST /count_tokens", "POST /batches", *["GET /batches/ID"] * 4, "GET /batches/ID/results"]
+    for row in lab.costs():
+        assert row["cost"] == pytest.approx((row["input"] * 2 + row["output"] * 10) / 1e6, abs=1e-6) and row["used"]
+    assert [r["batch"] for r in lab.costs()] == list(model.batches)
+    assert len({b["id"] for b in model.batches.values()}) == 14
+    assert lab.facts()["missed"] == []
+    sent, got = re.findall(r"^ *(read_chapter .*): sent.*\$(\d+\.\d\d)", said, re.M), \
+        re.findall(r"^ *(read_chapter .*): answered.*\$\d+\.\d\d, .*\$(\d+\.\d\d)", said, re.M)
+    assert len(sent) == len(got) == 4 and [a for a, _ in sent] == [a for a, _ in got]
+
+
+def test_without_batches_it_sends_as_before_at_the_full_price(lab):
+    model = Model()
+    lab(model, "--no-batches")
+    assert set(model.wires) == {"POST /count_tokens", "POST"} and not model.batches and len(model.asked) == 14
+    for row in lab.costs():
+        assert row["cost"] == pytest.approx((row["input"] * 4 + row["output"] * 20) / 1e6, abs=1e-6) and "batch" not in row
+
+
+@pytest.mark.parametrize("result, status", [
+    (ended("errored"), 500), (ended("errored", "overloaded_error"), 529), (ended("errored", "rate_limit_error"), 429),
+    (ended("expired"), 503)])
+def test_a_batch_that_isnt_billed_costs_nothing_and_is_sent_again(lab, result, status):
+    bad = [result]
+    model = Model(batches=lambda user: bad.pop() if bad else read_answer("", user))
+    said = lab(model, "--first", "list")
+    failed, good_ = [r for r in lab.costs() if r["what"].startswith("read_batches")]
+    assert (failed["cost"], failed["status"]) == (0, status) and result["type"] in failed["how"]
+    assert good_["how"] == "reported" and "Stopped" not in said and model.of("batches") == ["", ""]
+
+
+@pytest.mark.parametrize("result", [
+    ended("errored"), ended("errored", "invalid_request_error"), ended("canceled"), ended("expired")])
+def test_two_batches_in_a_row_without_a_reply_end_the_run(lab, result):
+    model = Model(batches=result)
+    with pytest.raises(SystemExit):                        # no batches, nothing to show
+        lab(model)
+    assert model.of("batches") == ["", ""] and [r["cost"] for r in lab.costs()[-2:]] == [0, 0]
+    assert not model.of("text")
+
+
+def test_a_good_reply_between_two_failures_lets_the_run_go_on(lab):
+    bad = {}
+
+    def once(what):
+        def out(user):
+            bad[what] = bad.get(what, 0) + 1
+            return ended("expired") if bad[what] == 1 else read_answer("", user)
+        return out
+    said = lab(Model(batches=once("batches"), opening=once("opening")))
+    assert "Stopped" not in said and bad == {"batches": 2, "opening": 2}
+
+
+@pytest.mark.parametrize("stage", ["poll", "results"])
+def test_a_reply_that_a_crash_left_behind_is_fetched_and_paid_for_once(lab, stage):
+    model = Model()
+    model.on[stage] = lambda: Crash() if model.asked[-1][0] == "text" else None
+    with pytest.raises(Crash):
+        lab(model)
+    row = lab.costs()[-1]
+    assert row["batch"] == "msgbatch_4" and "cost" not in row
+    model.on, model.wires = {}, []
+    lab(model)
+    assert model.wires[0] == "GET /batches/ID"             # before anything else
+    assert len(model.asked) == 14 and len(lab.costs()) == 14 and all(r["how"] == "reported" for r in lab.costs())
+    last = Model()
+    lab(last)
+    assert last.wires == []
+
+
+def test_what_was_fetched_but_not_used_yet_is_still_there_for_the_next_run(lab):
+    model = Model()
+    model.on["poll"] = lambda: Crash() if model.asked[-1][0] == "points" else None
+    with pytest.raises(Crash):
+        lab(model)
+    model.on, n = {}, len(model.asked)
+    lab(model, "--first", "list")                          # it books the look, and has no use for it
+    row = lab.costs()[-1]
+    assert row["how"] == "reported" and "used" not in row and len(model.asked) == n
+    lab(model)
+    assert len(model.of("points")) == 1 and len(model.asked) == 14
+
+
+def test_a_batch_that_failed_while_nobody_looked_is_sent_again(lab):
+    model = Model()
+    model.on["poll"] = lambda: Crash() if model.asked[-1][0] == "text" else None
+    with pytest.raises(Crash):
+        lab(model)
+    model.on = {}
+    model.batches["msgbatch_4"]["result"] = ended("expired")
+    lab(model)
+    assert len(model.asked) == 15 and [r["cost"] for r in lab.costs() if r["batch"] == "msgbatch_4"] == [0]
+
+
+def test_a_batch_that_is_gone_counts_with_its_largest_cost(lab):
+    model = Model()
+    model.on["poll"] = lambda: Crash() if model.asked[-1][0] == "text" else None
+    with pytest.raises(Crash):
+        lab(model)
+    model.on["poll"] = lambda: httpx.Response(404, json={}) if len(model.asked) == 4 else None
+    lab(model)
+    row = next(r for r in lab.costs() if r["batch"] == "msgbatch_4")
+    assert row["cost"] == row["largest"] and row["how"].startswith("largest") and len(model.asked) == 15
+
+
+def test_a_batch_that_nobody_heard_of_counts_with_its_largest_cost(lab):
+    """The list of batches tells no custom_id, so it can't be found there."""
+    def lost():
+        if model.asked[-1][0] == "batches" and len(model.of("batches")) == 1:
+            return httpx.ReadTimeout("no answer")
+    model = Model()
+    model.on["created"] = lost
+    said = lab(model, "--first", "list")
+    first, second = [r for r in lab.costs() if r["what"].startswith("read_batches")]
+    assert first["cost"] == first["largest"] and "batch" not in first and second["how"] == "reported"
+    assert "1 reported no tokens" in said
+
+
+def test_trouble_on_the_line_while_it_waits_sends_nothing_twice(lab):
+    trouble = [httpx.ReadTimeout("x"), None, httpx.ConnectError("x"), None, httpx.Response(529), None, httpx.Response(500), None]
+    model = Model(polls=8)
+    model.on = {k: lambda: trouble.pop() if trouble else None for k in ("poll", "results")}
+    lab(model)
+    assert len(model.asked) == 14 and not trouble
+
+
+def test_a_key_that_is_refused_while_it_waits_ends_the_run_and_keeps_the_batch(lab):
+    model = Model()
+    model.on["poll"] = lambda: httpx.Response(401, json={}) if model.asked[-1][0] == "text" else None
+    said = lab(model)
+    assert "Stopped: " in said and "401" in said and "cost" not in lab.costs()[-1] and len(model.of("text")) == 1
+    model.on = {}
+    lab(model)
+    assert len(model.asked) == 14
+
+
+def test_it_asks_every_ten_seconds_at_first_and_then_every_minute(lab, monkeypatch):
+    model, slept, at = Model(polls=40), [0], []
+    monkeypatch.setattr("time.sleep", lambda s: slept.append(slept[-1] + s))
+    model.on["poll"] = lambda: at.append(slept[-1]) if len(model.asked) == 1 else None
+    lab(model, "--first", "list")
+    steps = [b - a for a, b in zip(at, at[1:], strict=False)]
+    assert at[0] == steps[0] == 10 and steps == sorted(steps) and steps[-1] == 60
+
+
+def test_waiting_has_an_end(lab, monkeypatch):
+    slept = [0]
+    monkeypatch.setattr("time.sleep", lambda s: slept.append(slept[-1] + s))
+    with pytest.raises(SystemExit):
+        lab(Model(polls=10**9))
+    assert 24 * 3600 < slept[-1] < 27 * 3600 and "cost" not in lab.costs()[0]
+
+
+# ------------------------------------------------------------------ what else may pass the limit or spoil the test
+def test_a_reply_from_the_dearer_region_ends_the_run_and_counts_in_full(lab, capsys):
+    model = Model()
+    model.geo = "us"
+    with pytest.raises(SystemExit):
+        lab(model)
+    assert "in the USA" in capsys.readouterr().out
+    [row] = lab.costs()
+    assert row["cost"] == pytest.approx((row["input"] * 2 + row["output"] * 10) * 1.1 / 1e6, abs=1e-6)
+    model.geo = "global"
+    assert "Stopped" not in lab(model)
+
+
+def test_out_cant_be_inside_the_repository(lab, monkeypatch, capsys):
+    monkeypatch.setattr(story, "ROOT", lab.folder.parent)
+    with pytest.raises(SystemExit):
+        lab(Model())
+    assert "repository" in capsys.readouterr().err and not lab.folder.exists()
+
+
+def test_a_first_batch_is_refused_once_all_were_looked_at_together(lab, capsys):
+    lab(Model())
+    model = Model()
+    with pytest.raises(SystemExit):
+        lab(model, "--first", "B4")
+    assert "together" in capsys.readouterr().err and model.wires == []
+    assert "B4" in lab(model, "--first", "list")
+
+
+def test_a_batch_that_is_checked_alone_is_shown_what_all_together_would_leave_it(lab, monkeypatch):
+    # so little room that all together get no code beside what is cited, and one alone would get it all
+    levels, real = [], story.points._packed
+
+    def tight(batches, limit):
+        size = max(len(story.points._block(b, "all", 10**6).text) for b in batches)
+        out = real(batches, size + len(story.points.ASK) + story.points.ENDS + 500)
+        levels.append(("".join(b.id for b in batches), out[1]))
+        return out
+    monkeypatch.setattr(story.points, "_packed", tight)
+    first = Model()
+    lab(first, "--first", "B4")
+    assert set(levels) == {("B1B2B3B4", "none"), ("B4", "none"), ("B1B2B3", "none")} and lab.facts()["split"] == ["B4"]
+    assert "a call of its own" in lab.page()
+    rest = Model()
+    lab(rest)
+    assert not any(read_step(p) == "points" and "WRITTEN OF BATCH B4" in p for p in rest.prompts)
+
+
+def test_the_page_says_nothing_of_a_split_when_there_was_none(lab):
+    lab(Model())
+    assert not lab.facts()["split"] and "a call of its own" not in lab.page()
+
+
+def test_a_scene_isnt_begun_without_room_for_a_usable_drawing_and_its_look(lab):
+    """A reply of 12,000 tokens would be allowed, but nearly every drawing is longer."""
+    lab(Model(), limit="20")
+    spent = lab.spent()
+    with contextlib.closing(sqlite3.connect(lab.folder / "data" / "tortoise.db")) as db, db:
+        assert db.execute("DELETE FROM blobs WHERE key LIKE 'guided_answer:%' AND json LIKE '%draw_scenes%'").rowcount == 4
+    model = Model()
+    said = lab(model, limit=str(spent + 0.30))
+    assert model.asked == [] and "24,000" in said and "Stopped: " in said
+    assert [m["what"] for m in lab.facts()["missed"]] == ["its scene"] * 4
+    enough = Model()
+    lab(enough, limit=str(spent + 0.50))
+    assert enough.of("scene")
+
+
+def test_a_look_at_a_scene_may_be_shorter_than_other_replies(tmp_path):
+    sent = []
+    budget = story.Budget(tmp_path / "costs.jsonl", 0.2)
+    for what, least in (("check_scenes B1", 8000), ("draw_scenes B1", 12000)):
+        sender = story.Capped(httpx.MockTransport(lambda r: sent.append(json.loads(r.content)["max_tokens"]) or reply({}, 1, 1)),
+                              budget, KEY, lambda what=what: what)
+        if least == 12000:
+            with pytest.raises(Refused, match="12000"):
+                post(sender)
+        else:
+            post(sender)
+    assert len(sent) == 1 and 8000 <= sent[0] < 12000
+
+
+def test_the_input_is_counted_by_the_server_when_it_can(tmp_path):
+    budget = story.Budget(tmp_path / "costs.jsonl", 5)
+    ask = {"count": lambda body: 1000}
+    post(story.Capped(httpx.MockTransport(lambda r: reply({}, 1000, 10)), budget, KEY, lambda: "x y", **ask), chars=30_000)
+    ask["count"] = lambda body: None
+    post(story.Capped(httpx.MockTransport(lambda r: reply({}, 1000, 10)), budget, KEY, lambda: "x y", **ask), chars=30_000)
+    counted, guessed = (budget.rows[n]["largest"] - 32768 * 20 / 1e6 for n in (1, 2))
+    assert counted == pytest.approx((1050 + 2000) * 4 / 1e6) and guessed == pytest.approx((20_000 + 2000) * 4 / 1e6)
 
 
 # ------------------------------------------------------------------ the machine's checks

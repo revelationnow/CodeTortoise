@@ -85,6 +85,7 @@ JOBS = 3
 OVERLOADED = (503, 529)               # answers that say that nothing was done; after another 5xx nobody knows
 
 BY_HAND = "it was stopped by hand"
+LEFT = "largest: the run ended before the reply"
 FAILING = "the server can't be reached or keeps failing"
 
 SCRIPT = ROOT / "frontend" / "dist-scenes" / "scenes.js"
@@ -663,15 +664,22 @@ class Budget:
         text = path.read_text() if path.exists() else ""
         self.torn = bool(text) and not text.endswith("\n")     # the next row starts on a new line
         for line in text.splitlines():
+            if not line:                                   # after a row that failed once and got there after all
+                continue
             try:
                 row = json.loads(line)
             except ValueError:
                 row = self._torn(line)
             if row:
                 self.rows.setdefault(row["request"], {}).update(row)
-        for row in self.rows.values():
+        for n, row in self.rows.items():
             if "cost" not in row:
-                row |= {"cost": row["largest"], "how": "largest: the run ended before the reply"}
+                self.leave(n)
+
+    def leave(self, n: int) -> None:
+        """A request whose run ends before its reply: it counts with its largest cost, and the file goes on without one."""
+        self.largest.pop(n, None)
+        self.rows[n] |= {"cost": self.rows[n]["largest"], "how": LEFT}
 
     def _torn(self, line: str) -> dict | None:
         """What a half-written row counts as. The end of a request is nothing: its start counts with its largest cost. A start
@@ -689,16 +697,22 @@ class Budget:
     def of(self, change: str) -> float:
         return sum(r.get("cost", 0) for r in self.rows.values() if r["change"] == change)
 
-    def _write(self, row: dict) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a") as f:
-            f.write("\n" * self.torn + json.dumps(row) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+    def write(self, row: dict) -> None:
+        """Adds a row. When that fails, nothing more is sent: what can't be written down can't be limited."""
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a") as f:
+                f.write("\n" * self.torn + json.dumps(row) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        except BaseException as e:
+            self.torn = True                               # part of it may be there
+            self.stop(f"{self.path.name} can't be written: {e or type(e).__name__}")
+            raise
         self.torn = False
         self.rows.setdefault(row["request"], {}).update(row)
 
-    def reserve(self, change: str, what: str, largest: float) -> int:
+    def reserve(self, change: str, what: str, largest: float, **more: object) -> int:
         """Counts a request before it is sent, or raises Refused. It waits when those on their way may yet leave room."""
         with self.room:
             while not self.refused and self.spent + sum(self.largest.values()) + largest > self.limit:
@@ -711,8 +725,8 @@ class Budget:
             if self.refused:
                 raise Refused(self.refused)
             n = max(self.rows, default=0) + 1
-            self._write({"request": n, "at": datetime.now(UTC).isoformat(timespec="seconds"), "change": change, "what": what,
-                         "largest": round(largest, 6)})
+            self.write({"request": n, "at": datetime.now(UTC).isoformat(timespec="seconds"), "change": change, "what": what,
+                        "largest": round(largest, 6), **more})
             self.largest[n] = largest
             return n
 
@@ -725,9 +739,11 @@ class Budget:
     def book(self, n: int, cost: float | None, how: str, **more: object) -> None:
         """`cost` None: nobody knows, so it is the largest."""
         with self.room:
-            largest = self.largest.pop(n)
-            self._write({"request": n, "cost": round(largest if cost is None else cost, 6), "how": how, **more})
+            row = {"request": n, "cost": round(self.rows[n]["largest"] if cost is None else cost, 6), "how": how, **more}
+            self.rows[n] |= row                            # it counts, whether or not it can be written
+            self.largest.pop(n, None)
             self.room.notify_all()
+            self.write(row)
 
 
 class Metered(httpx.BaseTransport):
@@ -741,6 +757,14 @@ class Metered(httpx.BaseTransport):
         """Its number in the budget, and the request to send."""
         return self.budget.reserve(self.change, self.what, _largest(json.loads(request.content))), request
 
+    def cost(self, n: int, answer: bytes) -> tuple[float, dict] | None:
+        """What a reply cost, and its tokens; None when it doesn't say."""
+        return _reported(answer)
+
+    def lost(self, n: int, why: str) -> None:
+        """No reply came, and nobody knows whether it is paid for."""
+        self.budget.book(n, None, why)
+
     def booked(self, n: int, answer: bytes) -> None:
         """Called once the cost of a reply is written down."""
 
@@ -753,21 +777,30 @@ class Metered(httpx.BaseTransport):
             self.budget.book(n, 0, f"never sent: {type(e).__name__}")
             raise
         except BaseException as e:
-            self.budget.book(n, None, f"largest: no reply came ({type(e).__name__})")
+            self.lost(n, f"largest: no reply came ({type(e).__name__})")
             raise
-        if got := _reported(answer):
+        self.settle(n, r, answer)
+        self.booked(n, answer)
+        answer = self.hidden(answer, r.status_code >= 400)
+        return httpx.Response(r.status_code, headers={"content-type": r.headers.get("content-type", "application/json")},
+                              content=answer, request=request)
+
+    def settle(self, n: int, r: httpx.Response, answer: bytes) -> None:
+        """Writes down what an answer cost."""
+        if got := self.cost(n, answer):
             self.budget.book(n, got[0], "reported", status=r.status_code, **got[1])
+        elif unbilled := r.extensions.get("unbilled"):
+            self.budget.book(n, 0, unbilled, status=r.status_code)
         elif 400 <= r.status_code < 500 or r.status_code in OVERLOADED:         # turned away before any model saw it
             self.budget.book(n, 0, "turned away", status=r.status_code)
         else:
             self.budget.book(n, None, "largest: the reply reports no tokens", status=r.status_code)
-        self.booked(n, answer)
+
+    def hidden(self, answer: bytes, refused: bool = True) -> bytes:
+        """An answer without the key. A server that refuses a request may repeat only the start and end of it."""
         if self.key:
             answer = answer.replace(self.key.encode(), b"<key>")
-        if r.status_code >= 400:
-            answer = re.sub(rb"\bsk-[\w*.\-]+", b"<key>", answer)               # a server may repeat the start and end of it
-        return httpx.Response(r.status_code, headers={"content-type": r.headers.get("content-type", "application/json")},
-                              content=answer, request=request)
+        return re.sub(rb"\bsk-[\w*.\-]+", b"<key>", answer) if refused else answer
 
     def close(self) -> None:
         self.inner.close()

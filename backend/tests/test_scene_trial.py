@@ -894,6 +894,69 @@ def test_a_half_written_last_row_stops_nothing(tmp_path, torn, spent):
     assert trial.Budget(path, 5.0).spent == pytest.approx(spent + 0.2)
 
 
+def full_disk(monkeypatch, part=0):
+    """From now on a row can't be written; `part`: so many letters of it get there."""
+    def fails(_):
+        raise OSError(28, "No space left on device")
+    real = Path.open
+
+    def opened(self, *a, **kw):
+        f = real(self, *a, **kw)
+        if self.name == "costs.jsonl" and part:
+            write = f.write
+            f.write = lambda text: write(text[:part])
+        return f
+    monkeypatch.setattr(Path, "open", opened)
+    monkeypatch.setattr(trial.os, "fsync", fails)
+
+
+def test_a_cost_that_cant_be_written_still_counts_and_ends_the_run(tmp_path, monkeypatch):
+    budget = trial.Budget(tmp_path / "costs.jsonl", 1.0)
+    n = budget.reserve("a", "x", 0.9)
+    with monkeypatch.context() as m:
+        full_disk(m)
+        with pytest.raises(OSError):
+            budget.book(n, 0.8, "reported")
+    assert budget.spent == 0.8 and not budget.largest
+    with pytest.raises(Refused, match="costs.jsonl"):      # though the disk has room again
+        budget.reserve("a", "x", 0.01)
+
+
+def test_a_request_that_cant_be_written_down_isnt_sent(tmp_path, monkeypatch):
+    sent, budget = [], trial.Budget(tmp_path / "costs.jsonl", 5)
+    sender = trial.Metered(httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, text="{}")), budget, "a", KEY)
+    with monkeypatch.context() as m:
+        full_disk(m)
+        with pytest.raises(OSError):
+            sender.handle_request(httpx.Request("POST", "https://model.test", json=body()))
+    with pytest.raises(Refused):
+        sender.handle_request(httpx.Request("POST", "https://model.test", json=body()))
+    assert sent == []
+
+
+@pytest.mark.parametrize("part", [9, 25])
+def test_a_half_written_row_doesnt_swallow_the_next(tmp_path, monkeypatch, part):
+    """Two are on their way; the row of the first is cut off, and the second still has its own."""
+    path = tmp_path / "costs.jsonl"
+    budget = trial.Budget(path, 5.0)
+    one, two = budget.reserve("a", "x", 0.5), budget.reserve("b", "x", 0.5)
+    with monkeypatch.context() as m:
+        full_disk(m, part)
+        with pytest.raises(OSError):
+            budget.book(one, 0.1, "reported")
+    budget.book(two, 0.2, "reported")
+    assert budget.spent == pytest.approx(0.3)
+    assert trial.Budget(path, 5.0).spent == pytest.approx(0.5 + 0.2)           # nobody can read what the first cost
+
+
+def test_an_empty_line_is_no_request(tmp_path):
+    path = tmp_path / "costs.jsonl"
+    budget = trial.Budget(path, 5.0)
+    budget.book(budget.reserve("a", "x", 0.5), 0.1, "reported")
+    path.write_text(path.read_text() + "\n\n")
+    assert len(trial.Budget(path, 5.0).rows) == 1
+
+
 def test_code_between_fences_stays_whole_and_loses_its_marks():
     assert trial.unwrapped("See\nthis:\n```c\nint a;\n\nint b;\n```\nAnd\nthat.\n\n~~~\nopen") == [
         "See this:", {"code": "int a;\n\nint b;"}, "And that.", {"code": "open"}]
