@@ -137,7 +137,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
         </nav>
         {!data.ready && <span className="muted">{data.detail!.review.status}</span>}
         <ReviewMenu under={under} explore={false} slides />
-        {ai?.usageOpen && ai.view?.llm && <Usage top={top} onClose={() => ai.setUsageOpen(false)} />}
+        {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       </header>
       {line}
       <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].name}: ${all[topic].title}` : ""}` : "Overview"}</p>

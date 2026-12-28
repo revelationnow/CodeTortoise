@@ -772,6 +772,59 @@ test("on a phone a slide has three tabs, with its controls below", async ({ page
   await expect(views.getByRole("button", { name: "Explanation" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("nothing the server sends to a reviewer's browser holds a finding, a check, a verdict or a point, wherever they go", async ({ page }) => {
+  const base = await review(page), id = base.split("/").at(-1), at = (what: string) => `/api/reviews/${id}/${what}`;
+  await forget(page);
+  const json = async (what: string) => (await page.request.get(at(what))).json();
+  const mine = await json("slides") as SlidesView, found = await json("findings") as { title: string }[], words = new Set<string>();
+  /** The sentences the creator alone is told. */
+  const sentences = (x: unknown): void => {
+    if (typeof x === "string") { if (/\s\S+\s/.test(x) && x.length > 24) words.add(x); } else if (x && typeof x === "object") Object.values(x).forEach(sentences);
+  };
+  mine.batches.forEach((b) => { sentences(b.points); sentences(b.more); });
+  found.forEach((f) => sentences(f.title));
+  const seen = JSON.stringify(mine, (k, x) => (k === "points" || k === "more" ? undefined : x));
+  const secret = [...words].filter((w) => !seen.includes(JSON.stringify(w).slice(1, -1)));                    // what a topic says too is no secret
+  expect(secret.length).toBeGreaterThan(8);
+  await page.request.post(at("comments"), { data: { body: "Is 64 enough?", anchor_kind: "review", anchor: {} } });
+
+  await page.goto("about:blank");
+  await review(page, "ana");
+  const asked: string[] = [], bodies: Promise<[string, string]>[] = [];
+  page.on("request", (r) => { const p = new URL(r.url()).pathname; if (p.startsWith("/api/")) asked.push(`${r.method()} ${p}`); });
+  page.on("response", (r) => { const p = new URL(r.url()).pathname; if (p.startsWith("/api/") && !p.endsWith("/events")) bodies.push(r.text().then((t) => [p, t], () => [p, ""])); });
+  await page.goto(base);
+  for (const _ of STOPS) await next(page).click();
+  await next(page).click();
+  await page.getByRole("link", { name: /^Comments/ }).click();
+  await expect(page.getByText("Is 64 enough?")).toBeVisible();
+  await tabs(page).getByRole("link", { name: SHORTS[0] }).click();
+  await page.getByRole("button", { name: "Comment", exact: true }).first().click();
+  await page.locator(".gd-box textarea").fill("From a reviewer");
+  await page.locator(".gd-box").getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(page.locator(".sl-topic.open .thread")).toContainText("From a reviewer");
+  for (const item of ["Swarm…", "Design context…"]) {
+    await (await reviewMenu(page)).getByRole("menuitem", { name: item }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.keyboard.press("Escape");
+  }
+  await (await reviewMenu(page)).getByRole("menuitem", { name: /^AI calls used/ }).click();
+  await expect(page.getByRole("dialog", { name: "AI usage" })).toContainText("You today:");
+  await expect(page.getByText("All calls")).toHaveCount(0);                                                   // what was sent holds findings
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForLoadState("networkidle");
+  expect(asked.filter((p) => /\/(findings|marks|unmarks|checks|guided|reading|stories|overview|board|names|locate|calls|requests\.zip)(\/|$)/.test(p))).toEqual([]);
+  const got = await Promise.all(bodies);
+  for (const what of ["slides", "callers", "comments", "drift", "ticks"]) expect(got.filter(([p, t]) => p.endsWith(`/${what}`) && t), what).not.toEqual([]);
+  for (const [path, text] of got) {
+    expect(secret.filter((w) => text.includes(JSON.stringify(w).slice(1, -1))), path).toEqual([]);
+    expect(text.match(/"(points|more|verdict|finding|finding_id|severity|unjudged|to_check|taken_out)":(?!null|\d)/g) ?? [], path).toEqual([]);
+  }
+  await forget(page);
+});
+
 test("a reviewer's browser gets and asks for nothing that is the creator's, and everything has a name", async ({ page }) => {
   const asked: string[] = [], base = await review(page, "ana");
   let got: SlidesView | null = null;

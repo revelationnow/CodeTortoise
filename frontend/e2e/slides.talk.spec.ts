@@ -127,6 +127,9 @@ test("a draft on a topic that a new explanation names otherwise is kept on the o
   const unsent = panel(page).getByRole("region", { name: "Not sent yet" });
   await expect(unsent).toContainText(`on the batch “${was.title}”: “${was.text}”`);
   await expect(unsent.locator("textarea")).toHaveValue("Is 64 enough?");
+  await unsent.locator("textarea").fill("");                                       // cleared and typed on, the box stays
+  await unsent.locator("textarea").pressSequentially("Is 64 enough? I mean it");
+  await expect(unsent.locator("textarea")).toHaveValue("Is 64 enough? I mean it");
   await expect(unsent).not.toContainText("Posted as a comment on this batch");
   expect(await fits(page)).toEqual([]);
   await unsent.getByRole("button", { name: "Comment", exact: true }).click();

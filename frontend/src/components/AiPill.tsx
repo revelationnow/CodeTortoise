@@ -21,8 +21,9 @@ export default function AiPill() {
  * under the header's right end at `top`, whoever opened it (spec 2026-10-25-review-ui-redesign §2.2), scrolling inside
  * itself rather than running past 16px above the window's bottom. Opening takes focus (so the page's J, K and F stay off
  * the page behind it); Escape or Close hands focus back to what had it then: ⋯ or the pill (or ⋯, if that has left). Escape
- * does so only while the panel holds focus: from elsewhere in the page it only closes the panel. */
-export function Usage({ onClose, top }: { onClose: () => void; top: number }) {
+ * does so only while the panel holds focus: from elsewhere in the page it only closes the panel. `log`: with the list of calls and what they
+ * sent, which holds findings. */
+export function Usage({ onClose, top, log = true }: { onClose: () => void; top: number; log?: boolean }) {
   const ai = useAi()!;
   const v = ai.view!;
   const box = useRef<HTMLDivElement>(null);
@@ -84,7 +85,7 @@ export function Usage({ onClose, top }: { onClose: () => void; top: number }) {
         </form>
       )}
       {error && <span className="ai-err" role="alert">{error}</span>}
-      <details onToggle={(e) => {
+      {log && <details onToggle={(e) => {
         if (!(e.currentTarget as HTMLDetailsElement).open) return;
         setCallsError(null);                                                 // opened again, it tries again
         api.aiCalls(ai.reviewId).then(setCalls).catch((x) => setCallsError(errorText(x, "The AI calls could not be loaded.")));
@@ -112,7 +113,7 @@ export function Usage({ onClose, top }: { onClose: () => void; top: number }) {
             </table>
           </>
         )}
-      </details>
+      </details>}
     </div>
   );
 }

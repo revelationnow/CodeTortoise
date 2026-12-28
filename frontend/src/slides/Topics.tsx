@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import AiText from "../components/AiText";
 import { useAi } from "../lib/ai";
 import { aboutBatch } from "../guided/anchors";
+import Again, { useAct } from "../guided/Again";
 import Prose from "../guided/Prose";
 import { Under, useAsk } from "../guided/talk";
 import { clName, spell } from "../guided/text";
@@ -16,7 +17,7 @@ const LOOK: Record<string, string> = { "The issue": "issue", "The need": "need",
 
 /** The left of a slide: the batch's name, and its topics, of which one is open. `read`: whether the reader has had a topic open. */
 export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void }) {
-  const all = topicsOf(s), { comments } = useWs().data;
+  const all = topicsOf(s), { comments, detail } = useWs().data, act = useAct(), again = detail!.guided.why ? null : act;    // else the line above offers it
   const words = useMemo(() => new Set(all.map((t) => wordsOf(t))), [s]);         // eslint-disable-line react-hooks/exhaustive-deps
   /** What was said on the batch in words that none of its topics has any more stands with the last of them. */
   const roots = (t: TopicView, i: number) => comments.filter((c: Comment) => c.parent_id === null && (aboutBatch(s, wordsOf(t))(c)
@@ -37,7 +38,7 @@ export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; 
         <div className="sl-bare">
           <p>{s.n === OTHER ? "These changed lines are in no batch, and nothing explains them. They are here to read." : "Nothing explains this batch yet. Its code is here to read."}</p>
           {s.changelists.filter((c) => c.author_text).map((c) => <blockquote key={c.cl}>{spell(c.author_text)}<small>From the description of {clName(c)}</small></blockquote>)}
-          {s.n !== OTHER && <Good slide={s} />}
+          {s.n !== OTHER && <div className="sl-acts"><Good slide={s} /><Again act={again} /></div>}
         </div>
       )}
     </div>
