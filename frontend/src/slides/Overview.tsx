@@ -18,7 +18,8 @@ const ofCls = (cls: number[]): string => {
   return all.length < 2 ? `changelist ${all[0] ?? ""}` : run ? `changelists ${all[0]} to ${all.at(-1)}` : `changelists ${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 };
 
-/** The review in one look: what it is about, where its batches land, and what was wrong or needed in each. `comments`: what was said stands in the place of the list, `comment` the one that was asked for. `lost`: what the address names and isn't here. */
+/** The review in one look: what it is about, where its batches land, and what was wrong or needed in each. `comments`: what was said stands in
+ * the place of the list, `comment` the one that was asked for. `lost`: what the address names and isn't here. */
 export default function Overview({ view: v, done, to, nav, lost, placed, comments, comment }:
   { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: string; placed: Placed; comments: boolean; comment: number | null }) {
   const ws = useWs(), { detail } = ws.data, unsent = placed.drafts.filter((d) => d.own && !d.at).length + Number(placed.review), box = useRef<HTMLDivElement>(null);
@@ -37,9 +38,9 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
       {v.systems.length > 0 && <Map view={v} done={done} to={to} />}
       <section className="sl-list" aria-labelledby="sl-list">
         <div className="sl-listhead">
-        <h2 id="sl-list">{comments ? "Comments" : reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
+          <h2 id="sl-list">{comments ? "Comments" : reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
           <Link className="sl-btn" aria-current={comments || undefined} title={comments ? "Back to the batches" : "All that was said in this review"} to={ws.link(place({ kind: "guided", ...(comments ? {} : { spot: "comments" }) }))}>
-            Comments{placed.roots.length > 0 && ` ${placed.roots.length}`}{unsent > 0 && <b>, {unsent} not sent</b>}</Link>
+            Comments{placed.roots.length > 0 && ` ${placed.roots.length}`}{unsent > 0 && <>, <b>{unsent} not sent</b></>}</Link>
         </div>
         {comments ? <CommentsPanel view={v} placed={placed} /> : <><ol>
           {v.batches.map((b) => {

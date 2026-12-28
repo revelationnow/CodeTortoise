@@ -267,3 +267,24 @@ test("with much said nothing but the panels scrolls, in both themes, at three si
     }
   }
 });
+
+test("on a phone what one talks with is large enough to hit, and a comment stays in view of its line", async ({ page }) => {
+  await page.setViewportSize(SIZES[2]);
+  const small = () => page.locator(".sl-page").evaluate((el) => [...el.querySelectorAll<HTMLElement>("button, a[href]")].filter((b) => b.checkVisibility() && !b.closest(".gd-line, .sl-head, .sl-gap, .sl-stack"))
+    .map((b) => [b.textContent!.slice(0, 40), Math.round(b.getBoundingClientRect().height)] as const).filter(([, h]) => h < 44));
+  const base = await review(page);
+  await page.goto(base);
+  await expect(next(page)).toBeVisible();
+  expect(await small()).toEqual([]);
+  await page.goto(`${base}/b/1#solution`);
+  await card(page).getByRole("button", { name: "Comment", exact: true }).click();
+  expect(await small()).toEqual([]);
+  await page.getByRole("button", { name: "Code", exact: true }).click();
+  await line(page, 18).click();
+  await page.locator(".gd-thread textarea").fill("Why two?");
+  expect(await small()).toEqual([]);
+  const b = (await page.locator(".gd-thread").first().boundingBox())!;
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(390);
+  expect(await fits(page)).toEqual([]);
+});

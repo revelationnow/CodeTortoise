@@ -25,9 +25,10 @@ const FAR = 1500;
 /** Words that only name the code they stand at, which its header does. */
 const ONLY_NAMES = /^\s*`[^`]*`(\s*,\s*`[^`]*`)*\s*$/;
 
+/** The comment an address leads to, and the line it stands on. */
+export interface Target { id: number; line: At | null }
 /** What runs at this moment, and how it was reached. `key`: which moment it is, whatever becomes known of it since. `paths`: whether any
  * line of the topic has a known call path. */
-export interface Target { id: number; line: At | null }
 export interface Now { key: string; lines: At[]; reach: Reach | null; paths: boolean; ran: boolean; values: { name: string; was: string; value: string }[] }
 
 /** The code of a batch, every file in one scroll. It follows the animation: the line that runs is lit and in sight, with what is said of it and
