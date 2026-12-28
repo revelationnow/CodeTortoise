@@ -21,16 +21,18 @@ class Gap:
 
 
 def with_given(found: list[ClReasons], parts: Sequence[Part], given: Sequence[dict]) -> list[ClReasons]:
-    """What was found on each changelist, with why its creator says it was made (`Store.reasons_given`): word for word, of all its
-    parts, before anything else, and nothing is left to ask of that. What was answered about its message isn't among it. A new
-    list; `found` stays as it is."""
+    """What was found on each changelist, with what its creator says of why it was made (`Store.reasons_given`): word for word, of
+    all its parts, and before anything else. What they answered isn't asked again, and the rest still is. What was answered about
+    its message isn't among it. A new list; `found` stays as it is."""
     out = {c.cl: c for c in found}
     for g in given:
         cl = g["cl"]
         if not g["about"] and (mine := [p.id for p in parts if cl in p.cls]):
-            said = Reason(cl=cl, kind="trigger", text="", quote=g["text"], source="creator", parts=mine, by=g["user"])
+            said = Reason(cl=cl, kind=g["kind"], text="", quote=g["text"], source="creator", parts=mine, by=g["user"])
             c = out.get(cl) or ClReasons(cl=cl, parts=mine)
-            out[cl] = c.model_copy(update={"reasons": [said, *c.reasons], "questions": [], "unsure": False})
+            out[cl] = c.model_copy(update={"reasons": [said, *c.reasons],
+                                           "questions": [q for q in c.questions if q.about != said.kind],
+                                           "unsure": c.unsure and said.kind != "trigger"})
     return [out[cl] for cl in sorted(out)]
 
 
@@ -85,15 +87,15 @@ def nobody_says(b: Batch, reasons: Sequence[ClReasons]) -> bool:
     description, or in the text of the review's owner, may be one, nor did its creator give one, which may stand elsewhere."""
     found = {c.cl: c for c in reasons}
     return bool(b.cls) and all(c.cl in found and not found[c.cl].unsure and not found[c.cl].told_by_owner
-                               and all(r.source != "creator" for r in found[c.cl].reasons) for c in b.cls)
+                               and all(r.source != "creator" or r.kind == "noticed" for r in found[c.cl].reasons) for c in b.cls)
 
 
 def _unsaid(c: ClReasons, parts: set[str], named: bool) -> str:
     """What its description doesn't say about those of its parts, in a sentence; "" when that is nothing, or can't be told, or
-    when its creator was asked and has answered."""
-    if any(r.source == "creator" for r in c.reasons):
+    when its creator was asked what triggered it and has answered."""
+    if any((r.source, r.kind) == ("creator", "trigger") for r in c.reasons):
         return ""
-    mine = [r for r in c.reasons if r.source == "description" and parts & set(r.parts)]
+    mine = [r for r in c.reasons if r.source != "code" and parts & set(r.parts)]
     if not any(r.kind != "noticed" for r in mine):
         if c.unsure:                                       # what couldn't be confirmed may be about these parts
             whose = f"CL {c.cl}'s" if named else "The"

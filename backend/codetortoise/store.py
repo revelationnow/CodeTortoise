@@ -57,8 +57,9 @@ CREATE TABLE IF NOT EXISTS check_marks(review_id INTEGER, key TEXT, user TEXT, a
     PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS point_marks(review_id INTEGER, key TEXT, state TEXT, user TEXT, at TEXT, text TEXT,
     again INTEGER NOT NULL DEFAULT 0, checks TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, key));
-CREATE TABLE IF NOT EXISTS reasons_given(review_id INTEGER, cl INTEGER, about TEXT NOT NULL DEFAULT '', user TEXT, at TEXT,
-    text TEXT, points TEXT NOT NULL DEFAULT '[]', places TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, cl, about));
+CREATE TABLE IF NOT EXISTS reasons_given(review_id INTEGER, cl INTEGER, kind TEXT NOT NULL DEFAULT 'trigger',
+    about TEXT NOT NULL DEFAULT '', user TEXT, at TEXT, text TEXT, points TEXT NOT NULL DEFAULT '[]',
+    places TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, cl, kind, about));
 CREATE TABLE IF NOT EXISTS read_ticks(review_id INTEGER, user TEXT, kind TEXT, key TEXT, at TEXT,
     PRIMARY KEY(review_id, user, kind, key));
 """
@@ -130,13 +131,17 @@ class Store:
             marks = {r[1] for r in self._db.execute("PRAGMA table_info(check_marks)")}
             if "point" not in marks:                 # databases made before points were settled: whose "Fine as it is" made a mark
                 self._db.execute("ALTER TABLE check_marks ADD COLUMN point TEXT NOT NULL DEFAULT ''")
-            if "about" not in {r[1] for r in self._db.execute("PRAGMA table_info(reasons_given)")}:
-                with self._db:                       # databases made while a changelist had one answer: its reason
+            reasons = {r[1] for r in self._db.execute("PRAGMA table_info(reasons_given)")}
+            if "kind" not in reasons:
+                with self._db:                       # databases made while a changelist had one answer on why it was made
                     self._db.execute("BEGIN IMMEDIATE")
                     self._db.execute("ALTER TABLE reasons_given RENAME TO reasons_given_before")
                     self._db.execute(next(s for s in _SCHEMA.split(";") if "EXISTS reasons_given(" in s))
-                    self._db.execute("INSERT INTO reasons_given(review_id, cl, user, at, text) "
-                                     "SELECT review_id, cl, user, at, text FROM reasons_given_before")
+                    # an answer may hold the points of other questions, which were taken for the same then
+                    self._db.execute("INSERT INTO reasons_given(review_id, cl, user, at, text" + (
+                        ", kind, about, points, places) SELECT review_id, cl, user, at, text, iif(about='', 'trigger', ''), about, "
+                        "iif(about<>'' AND json_array_length(points)=1, points, '[]'), places" if "about" in reasons else
+                        ") SELECT review_id, cl, user, at, text") + " FROM reasons_given_before")
                     self._db.execute("DROP TABLE reasons_given_before")
             calls = {r[1] for r in self._db.execute("PRAGMA table_info(llm_calls)")}
             if "model" not in calls:                 # databases made before the request log
@@ -576,23 +581,20 @@ class Store:
                                      [(other, rid, check, point) for check in m["checks"]])
         self._db.execute("DELETE FROM check_marks WHERE review_id=? AND point=?", (rid, point))
 
-    def give_reason(self, rid: int, user: str, text: str, cl: int, about: str = "", points: Collection[str] = (),
-                    places: Collection[list[str]] = (), instead: str | None = None) -> dict:
-        """What a creator answers to a question on a changelist (`guided/answers.py` `Question`), in their own words. `instead`:
-        the `about` of the answer that this one replaces, when that isn't this one's."""
+    def give_reason(self, rid: int, user: str, text: str, cl: int, kind: str = "trigger", about: str = "",
+                    points: Collection[str] = (), places: Collection[list[str]] = ()) -> dict:
+        """What a creator answers to a question on a changelist (`guided/answers.py` `Question`), in their own words; in place of
+        what they answered to it before."""
         at = _now()
-        with self._lock, self._db:
-            self._db.execute("BEGIN IMMEDIATE")
-            if instead is not None:
-                self._db.execute("DELETE FROM reasons_given WHERE review_id=? AND cl=? AND about=?", (rid, cl, instead))
-            self._db.execute("INSERT OR REPLACE INTO reasons_given(review_id, cl, about, user, at, text, points, places) "
-                             "VALUES(?,?,?,?,?,?,?,?)",
-                             (rid, cl, about, user, at, text, json.dumps(list(points)), json.dumps(list(places))))
-        return {"cl": cl, "about": about, "text": text, "by": user, "at": at}
+        self._exec("INSERT OR REPLACE INTO reasons_given(review_id, cl, kind, about, user, at, text, points, places) "
+                   "VALUES(?,?,?,?,?,?,?,?,?)",
+                   (rid, cl, kind, about, user, at, text, json.dumps(list(points)), json.dumps(list(places))))
+        return {"cl": cl, "kind": kind, "about": about, "text": text, "by": user, "at": at}
 
     def reasons_given(self, rid: int) -> list[dict]:
         return [r | {k: json.loads(r[k]) for k in ("points", "places")} for r in self._all(
-            "SELECT cl, about, user, at, text, points, places FROM reasons_given WHERE review_id=? ORDER BY cl, about", (rid,))]
+            "SELECT cl, kind, about, user, at, text, points, places FROM reasons_given WHERE review_id=? "
+            "ORDER BY cl, kind, about", (rid,))]
 
     # ---- read ticks (spec 2026-10-07-review-reading-phase2 §6) -----------
     def set_tick(self, rid: int, user: str, kind: str, key: str) -> None:

@@ -327,7 +327,7 @@ def _mark(svc):
     stamp = svc.store.stamps(1)["read"]
     for key, state in (("fix", "fixing"), ("check", "fine"), ("note", "asked")):
         assert svc.store.mark_point(1, f"{MARKER}-{key}", state, MARKER, MARKER, {f"{MARKER}|1": ""}, stamp)[0]
-    svc.store.give_reason(1, MARKER, MARKER, 101, MARKER)
+    svc.store.give_reason(1, MARKER, MARKER, 101, "", MARKER)
 
 
 def test_nothing_of_the_creators_is_in_a_reviewers_bytes(server):

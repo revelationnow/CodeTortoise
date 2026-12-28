@@ -162,7 +162,7 @@ class PointIn(BaseModel):
 
 
 class ReasonIn(BaseModel):
-    point: str | None = None          # the key of the point that it answers; none: why the changelist was made
+    point: str | None = None          # the key of the point that it answers; none: what triggered the changelist
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
@@ -600,9 +600,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.put("/api/reviews/{rid}/reasons/{cl}", status_code=202)
     def give_reason(rid: int, cl: int, body: ReasonIn, request: Request, a: Access = Depends(owner_in_review)):
-        """What its creator answers on a changelist: why it was made, or, to a `point` on words of its message that the code
-        contradicts, what is right of these. It is kept, and its batches get new texts in the background. `queued`: whether they
-        do; not where no model explains the review, and not after a run that failed."""
+        """What its creator answers on a changelist: what triggered it, or whatever else a `point` asks: of why it was made, or
+        of words of its message that the code contradicts. It is kept, and its batches get new texts in the
+        background. `queued`: whether they do; not where no model explains the review, and not after a run that failed."""
         cl_row(rid, cl)
         reg.settle(a.ws)                             # waited for without its guard, as a re-run is
         with reg.guard(a.ws.id):

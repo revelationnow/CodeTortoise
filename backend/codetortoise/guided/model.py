@@ -238,8 +238,10 @@ class Chapter(BaseModel):
         return next(iter(mine or _by_kind(self.why, "description")), None)
 
     def answers(self, main: int | None = None) -> list[Reason]:
-        """All that creators answered, that on the changelist `main` first, and of each why it was made first."""
-        return sorted((r for r in self.why if r.source == "creator"), key=lambda r: (r.cl != main, r.cl, r.about))
+        """All that creators answered, that on the changelist `main` first, and of each why it was made first, in the order
+        of `KIND_TOLD`."""
+        return sorted((r for r in self.why if r.source == "creator"), key=lambda r: (
+            r.cl != main, r.cl, r.about, [*KIND_TOLD].index(r.kind)))
 
 
 def _by_kind(reasons: list[Reason], source: str) -> list[Reason]:

@@ -12,7 +12,6 @@ from test_guided_making import Held, Inline, _idle, _login, _run, answered
 
 from codetortoise import filestore
 from codetortoise.guided import gaps, making
-from codetortoise.guided.answers import same_words
 from codetortoise.guided.blobs import ASKED, BLOB
 from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, Reason
 from codetortoise.guided.parts import Part
@@ -433,7 +432,7 @@ def test_a_reason_given_is_the_issues_quote_and_asks_only_for_its_batches(server
     r = _give(server, cl, f"  {ANSWER}\n")
     assert r.status_code == 202
     said = {k: v for k, v in r.json().items() if k != "at"}
-    assert said == {"cl": cl, "about": "", "text": ANSWER, "by": "owner", "queued": True}
+    assert said == {"cl": cl, "kind": "trigger", "about": "", "text": ANSWER, "by": "owner", "queued": True}
     now = _slides(server)[title]["issue"]
     assert (_quotes(now), now["inferred"]) == ([(ANSWER, "owner", cl, "")], False)
     assert _steps(server.big, n) == [*_batches_of(server.read, cl), "points", "opening"]              # none of them twice
@@ -672,6 +671,152 @@ def test_an_answer_is_text_in_the_report_too(open_):  # noqa: F811
     assert "owner, on CL 103" in page and f"“{FIRST['quote']}”" in page
 
 
+# ------------------------------------------------------------------ each question has its own answer (ruling R28)
+WHO = "Who saw it first?"
+WIDE, NARROW = FIRST, {**FIRST, "quote": "start at log level"}                   # both of 103's message, one in the other
+
+
+def _asking(edit=None, **kinds):
+    """The demo's read, where the creators of these changelists, "cl103", are asked more: the kinds of these questions."""
+    write = _demo(edit or {})
+
+    def answer(system, user):
+        out = write(system, user)
+        if read_step(user) == "reasons" and isinstance(out, dict):
+            for e in out["changelists"]:
+                e["questions"] += [{"text": WHO if k == "noticed" else f"And the {k}?", "about": k}
+                                   for k in kinds.get(f"cl{e['cl']}", ())]
+        return out
+    return answer
+
+
+def _open(svc, cl, title=LOGGER):
+    """What the creator of a changelist is still asked in a batch: the keys, by what code words the question as."""
+    return {p["ask"] if p["title"].startswith("The code doesn't") else p["title"].partition("missing: ")[2]: p["key"]
+            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason" and (
+                f"CL {cl}," in p["title"] or p["title"].startswith("The code doesn't"))}
+
+
+def _kept(svc):
+    return {(g["cl"], g["kind"], g["about"]): g["text"] for g in svc.store.reasons_given(1)}
+
+
+def _told(svc, title=LOGGER):
+    """What the model was last told of why a batch was made: the kind of each reason, and its words."""
+    prompt = [p for p in svc.big.prompts if read_step(p) == title][-1]
+    return re.findall(r"^R\d+ \| ([^|]*) \| [^|]* \| (.*)$", prompt, re.M)
+
+
+TRIGGER, NOTICED = "what triggered it", "who noticed"
+SAID = {TRIGGER: ("The log was empty.", "trigger"), NOTICED: ("Ann from support.", "noticed")}
+
+
+@pytest.mark.parametrize("order", [(TRIGGER, NOTICED), (NOTICED, TRIGGER)])
+def test_two_questions_on_why_are_answered_apart_in_any_order(open_, order):  # noqa: F811
+    svc = _served(open_(_asking(cl103=["noticed"])))
+    asks = _open(svc, 103)
+    assert set(asks) == {TRIGGER, NOTICED}
+    first, last = order
+    n = len(svc.big.prompts)
+    r = _answer(svc, 103, SAID[first][0], asks[first])
+    assert (r.status_code, r.json()["kind"], r.json()["about"]) == (202, SAID[first][1], "")
+    assert _steps(svc.big, n) == [LOGGER, "points"]        # nothing else is asked anew, as nothing else is told of it
+    assert _open(svc, 103) == {last: asks[last]}
+    issue = _slides(svc)[LOGGER]["issue"]
+    assert [(q["text"], q["kind"]) for q in issue["quotes"]] == [SAID[first]]
+    assert issue["inferred"] is (first == NOTICED)         # who noticed it is no reason
+    label = {TRIGGER: "What triggered it", NOTICED: "Who noticed"}
+    assert _told(svc) == [(label[first], SAID[first][0])]
+    n = len(svc.big.prompts)
+    _again(svc)                                            # after a re-run too, and that asks nobody
+    assert _open(svc, 103) == {last: asks[last]} and len(svc.big.prompts) == n
+    _anew(svc, _asking(cl103=["noticed"]))
+    assert _open(svc, 103) == {last: asks[last]}
+
+    _answer(svc, 103, SAID[last][0], asks[last])
+    assert _kept(svc) == {(103, kind, ""): text for text, kind in SAID.values()}
+    assert _told(svc) == [(label[k], SAID[k][0]) for k in (TRIGGER, NOTICED)] and _open(svc, 103) == {}
+    assert [(q["text"], q["kind"]) for q in _slides(svc)[LOGGER]["issue"]["quotes"]] == [SAID[TRIGGER], SAID[NOTICED]]
+    _answer(svc, 103, "Bob.", asks[NOTICED])               # each is said again alone
+    _give(svc, 103, "It was full.")
+    assert _kept(svc) == {(103, "trigger", ""): "It was full.", (103, "noticed", ""): "Bob."}
+
+
+def test_the_reason_without_a_point_is_what_triggered_it(open_):  # noqa: F811
+    svc = _served(open_(_asking(cl103=["origin"])))
+    asks = _open(svc, 103)
+    assert _give(svc, 103, ANSWER).json()["kind"] == "trigger"
+    assert _open(svc, 103) == {"how it came about": asks["how it came about"]}
+    _answer(svc, 103, "It was copied.", asks["how it came about"])
+    assert _told(svc) == [("What triggered it", " ".join(ANSWER.split())), ("How it came about", "It was copied.")]
+    page = render(making.shown(svc.store.get_blob(1, BLOB)), "T")
+    assert "<b>How it came about</b>" in page and "“It was copied.”" in page
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_two_quotations_one_in_the_other_are_answered_apart(open_, order):  # noqa: F811
+    svc = _served(open_(_demo({LOGGER: {"disputes": [WIDE, NARROW]}})))
+    quotes = [WIDE["quote"], NARROW["quote"]]
+    asks = _open(svc, 103)
+    keys = [asks[f"Is “{q}” still right?"] for q in quotes]
+    first, last = order
+    _answer(svc, 103, f"Of {first}.", keys[first])
+    left = _open(svc, 103)
+    assert keys[last] in left.values() and keys[first] not in left.values()
+    _again(svc)
+    assert _open(svc, 103) == left
+    _answer(svc, 103, f"Of {last}.", keys[last])
+    assert _kept(svc) == {(103, "", quotes[i]): f"Of {i}." for i in (0, 1)}
+    assert set(_quotes(_slides(svc)[LOGGER]["issue"])) == {(f"Of {i}.", "owner", 103, quotes[i]) for i in (0, 1)}
+    assert set(_open(svc, 103)) == {TRIGGER}
+
+
+@pytest.mark.parametrize("was, now, asked", [(NARROW, [WIDE], 0), (WIDE, [NARROW], 0),
+                                             ({**FIRST, "quote": "log level 1"}, [WIDE, NARROW], 1),
+                                             (WIDE, [NARROW, {**FIRST, "quote": "logger: start at log"}], 2)])
+def test_a_stored_answer_meets_a_question_that_quotes_more_or_less(open_, was, now, asked):  # noqa: F811
+    """`asked`: how many of the later questions stay open. An answer that would fit two of them settles neither."""
+    svc = _served(open_(_demo({LOGGER: {"disputes": [was]}})))
+    [key] = [k for ask, k in _open(svc, 103).items() if ask.startswith("Is ")]
+    _answer(svc, 103, "Yes.", key)
+    _anew(svc, _demo({LOGGER: {"disputes": now}}))
+    assert len([ask for ask in _open(svc, 103) if ask.startswith("Is ")]) == asked
+    assert _kept(svc) == {(103, "", was["quote"]): "Yes."}
+    assert _quotes(_slides(svc)[LOGGER]["issue"]) == [("Yes.", "owner", 103, was["quote"])]
+
+
+def test_databases_of_the_versions_before_give_a_changelists_trigger(tmp_path):
+    """As 4e4459e made it; that of 8e62d7d is tested above."""
+    path = tmp_path / "old.db"
+    Store(path)._db.close()
+    db = sqlite3.connect(path)
+    with db:
+        db.execute("DROP TABLE reasons_given")
+        db.execute("CREATE TABLE reasons_given(review_id INTEGER, cl INTEGER, about TEXT NOT NULL DEFAULT '', user TEXT, at TEXT, "
+                   "text TEXT, points TEXT NOT NULL DEFAULT '[]', places TEXT NOT NULL DEFAULT '[]', "
+                   "PRIMARY KEY(review_id, cl, about))")
+        db.executemany("INSERT INTO reasons_given VALUES(1, 7, ?, 'ann', 'T', ?, ?, '[[\"file:a.c\"]]')",
+                       [("", "Because.", '["k1", "k2"]'), ("a b c", "Yes.", '["k3"]'), ("d e f", "No.", '["k4", "k5"]')])
+    db.close()
+    for _ in range(2):
+        s = Store(path)
+        assert [(g["kind"], g["about"], g["user"], g["at"], g["text"], g["points"], g["places"]) for g in s.reasons_given(1)] == [
+            ("", "a b c", "ann", "T", "Yes.", ["k3"], [["file:a.c"]]),
+            ("", "d e f", "ann", "T", "No.", [], [["file:a.c"]]),               # one row may hold the keys of two questions
+            ("trigger", "", "ann", "T", "Because.", [], [["file:a.c"]])]
+        s._db.close()
+
+
+def test_what_the_version_before_kept_of_its_questions_is_not_trusted(open_):  # noqa: F811
+    """It held all on why a changelist was made as one, so nobody can tell which of them a point asks."""
+    svc = _served(open_(_asking(cl103=["noticed"])))
+    asks = _open(svc, 103)
+    old = [{"cl": 103, "about": "", "points": [*asks.values()], "places": []}]
+    svc.store.replace_blobs(1, [BLOB], [], {ASKED: old})
+    svc.store.set_review_status(1, "running")
+    assert _answer(svc, 103, "Ann.", asks[NOTICED]).status_code == 404 and _give(svc, 103, "Yes.").status_code == 202
+
+
 # ------------------------------------------------------------------ at the same time
 def test_two_undos_at_once_leave_somebody_elses_marks(server, monkeypatch):
     from codetortoise import points
@@ -732,7 +877,8 @@ def test_an_answer_joins_what_was_found_and_leaves_nothing_to_ask():
     parts = [Part(id=i, kind="functions", names=[], files=["a.c"], cls=cls) for i, cls in (("P1", [1]), ("P2", [1, 2]))]
     found = [ClReasons(cl=1, reasons=[_reason(1, "description", "It failed.")], parts=["P1", "P2"], unsure=True,
                        questions=[Ask(text="Why?", about="trigger")])]
-    given = [{"cl": n, "about": about, "text": f"Of {n}.", "user": "ann"} for n, about in ((1, ""), (2, ""), (2, "x y z"), (9, ""))]
+    given = [{"cl": n, "kind": "" if about else "trigger", "about": about, "text": f"Of {n}.", "user": "ann"}
+             for n, about in ((1, ""), (2, ""), (2, "x y z"), (9, ""))]
     one, two = gaps.with_given(found, parts, given)                             # 9 has no part: nothing to say it of
     assert [(r.source, r.quote, r.by, r.parts) for r in one.reasons] == [
         ("creator", "Of 1.", "ann", ["P1", "P2"]), ("description", "It failed.", "", ["P1"])]
@@ -753,8 +899,3 @@ def test_the_answers_of_a_batch_stand_in_order_and_an_answer_on_a_message_is_no_
     assert ch.told(2).quote == "Desc 3" and ch.reason(2) == "Why: “Said 2”"
     ch.why = [said]
     assert ch.told(2) is None and ch.reason(2) == ""
-
-
-def test_words_of_a_message_are_the_same_though_a_model_quotes_more_of_them():
-    assert same_words("engine:  step by `three`", "read it back; engine: step by three") and same_words("", "")
-    assert not same_words("", "engine: step") and not same_words("engine: step by two", "engine: step by three")

@@ -47,8 +47,10 @@ export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent
   );
 }
 
+/** What a creator was asked, where their answer alone doesn't tell. */
+const ASKED: Record<Quote["kind"], string> = { "": "", trigger: "", noticed: " when asked who noticed it", origin: " when asked how it came about", problem: " when asked what went wrong before" };
 const whose = (q: Quote) => !q.by ? `From the description of CL ${q.cl}`
-  : `Written by ${spell(q.by)}, on ${q.about ? `“${spell(q.about)}” in the description of ` : ""}CL ${q.cl}`;
+  : `Written by ${spell(q.by)}${ASKED[q.kind]}, on ${q.about ? `“${spell(q.about)}” in the description of ` : ""}CL ${q.cl}`;
 
 function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
   const talk = useAsk(s, wordsOf(t)), ai = useAi()?.view?.llm;

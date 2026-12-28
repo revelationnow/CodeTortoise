@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from codetortoise.guided.answers import Question, questions, same_words
+from codetortoise.guided.answers import Question, bare, questions
 from codetortoise.guided.blobs import ASKED, BLOB
 from codetortoise.guided.drawing import _Lines
 from codetortoise.guided.making import shown
@@ -115,25 +115,27 @@ def reopen(store: Store, rid: int, key: str) -> Became:
 
 
 def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: str, coming: bool) -> dict:
-    """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: why it was made. `coming`: as for
+    """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: what triggered it. `coming`: as for
     `settle`; what the read before asked is still known then. An answer to the same question goes. Raises NotOfIt, or NoPoint when
     there is no read; nothing is changed then."""
     read = shown(store.get_blob(rid, BLOB))
-    kept = store.get_blob(rid, ASKED) if read is None else None                # None too after a read of an older version
+    kept = store.get_blob(rid, ASKED) if read is None else None                # None too after a read of an older version,
+    if kept is not None and not all("kind" in q for q in kept):                 # or one that didn't tell its questions apart
+        kept = None
     if read is None and key is not None and (kept is None or not coming):
         raise NoPoint
     asked = [q for q in (questions(read) if read is not None else [Question.model_validate(q) for q in kept or []]) if q.cl == cl]
     before = [g for g in store.reasons_given(rid) if g["cl"] == cl]             # these aren't asked any more
     if key is None:
-        q = next((q for q in asked if not q.about), Question(cl=cl))
+        q = next((q for q in asked if q.kind == "trigger"), Question(cl=cl, kind="trigger"))
     else:
         q = next((q for q in asked if key in q.points), None) or next(
-            (Question(cl=cl, about=g["about"], points=g["points"], places=g["places"]) for g in before if key in g["points"]), None)
+            (Question.model_validate(g) for g in before if key in g["points"]), None)
         if q is None:
             raise NotOfIt
-    if (had := next((g for g in before if same_words(g["about"], q.about)), None)) is not None and not q.places:
-        q = q.model_copy(update={"points": had["points"], "places": had["places"]})
-    return store.give_reason(rid, user, text, q.cl, q.about, q.points, q.places, had["about"] if had is not None else None)
+    if (had := next((g for g in before if (g["kind"], bare(g["about"])) == (q.kind, bare(q.about))), None)) is not None:
+        q = q.model_copy(update={"about": had["about"], **({} if q.places else {k: had[k] for k in ("points", "places")})})
+    return store.give_reason(rid, user, text, q.cl, q.kind, q.about, q.points, q.places)
 
 
 def _marked(store: Store, rid: int) -> set[str]:

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Scene } from "../src/scenes/scene";
-import type { SceneView, SlidesView } from "../src/slides/types";
+import type { Quote, SceneView, SlidesView } from "../src/slides/types";
 import { expectNamed, GUIDED, reviewMenu } from "./helpers";
 import { animated, back, bare, change, code, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
 import { densest, longest, LONG_WRITE } from "./slides.scenes";
@@ -49,7 +49,7 @@ test("the arrow keys go on and back, and every slide has an address and a step i
 
 test("a topic tells what was wrong and whose words say so; one that wasn't opened yet says it is unread", async ({ page }) => {
   await slides(page, (v) => {
-    Object.assign(v.batches[0].issue!, { quotes: [{ text: "Writes longer than the FIFO were dropped in silence.", by: "", cl: 101, about: "" }], inferred: false });
+    Object.assign(v.batches[0].issue!, { quotes: [{ text: "Writes longer than the FIFO were dropped in silence.", by: "", cl: 101, kind: "problem", about: "" }], inferred: false });
   });
   await page.goto(`${await review(page)}/b/1`);
   const cards = page.locator(".sl-topic");
@@ -121,7 +121,7 @@ test("the longest texts, names and call paths fit too", async ({ page }) => {
         t.title = long(60, "Every write that was too long ");
         t.what = `${long(108, "The driver sends more than fits ")}. ${long(108, "It says nothing ")}.`;
         t.hit = `${long(108, "Messages arrive cut short ")}. ${long(108, "Nobody hears of it ")}.`;
-        Object.assign(t, { quotes: [{ text: long(300, "This is what the author wrote about it "), by: "", cl: 101, about: "" }], inferred: false });
+        Object.assign(t, { quotes: [{ text: long(300, "This is what the author wrote about it "), by: "", cl: 101, kind: "problem", about: "" }], inferred: false });
       }
       b.scene = longest();
     }
@@ -144,12 +144,21 @@ test("the longest texts, names and call paths fit too", async ({ page }) => {
   }
 });
 
-const answer = (cl: number, text: string, about = "") => ({ text, by: "owner", cl, about });
+const answer = (cl: number, text: string, about = "", kind: Quote["kind"] = about ? "" : "trigger"): Quote => ({ text, by: "owner", cl, kind, about });
+
+test("an answer to another question than what triggered the change says in plain words what it answers", async ({ page }) => {
+  await slides(page, (v) => Object.assign(v.batches[0].issue!, { inferred: false, quotes: [
+    answer(101, "The log was empty."), answer(101, "Ann from support.", "", "noticed"), answer(101, "It was copied.", "", "origin"), answer(101, "Lines were lost.", "", "problem")] }));
+  await page.goto(`${await review(page)}/b/1`);
+  await expect(page.locator(".sl-topic.open blockquote")).toHaveText(["The log was empty.Written by owner, on CL 101",
+    "Ann from support.Written by owner when asked who noticed it, on CL 101", "It was copied.Written by owner when asked how it came about, on CL 101",
+    "Lines were lost.Written by owner when asked what went wrong before, on CL 101"]);
+});
 
 test("every answer of a batch's creators stands in its issue as text, with its name, its changelist and what it is about", async ({ page }) => {
   await slides(page, (v) => {
     const [first, second] = v.batches;
-    first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, about: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
+    first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, kind: "trigger", about: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
       answer(102, "It counts from 1.", "uart: `add` flags\u202e")];
     first.issue!.inferred = false;
     second.issue = { name: "The issue", title: "What the change's creator says", what: "", hit: "", quotes: [answer(103, "Users asked."), answer(105, "Users asked.")], inferred: false, lines: [] };

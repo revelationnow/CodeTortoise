@@ -44,6 +44,7 @@ from codetortoise.guided.model import (
     ChapterKind,
     Connection,
     GuidedRead,
+    Kind,
     Passes,
     Point,
     PointKind,
@@ -120,7 +121,8 @@ class Quote(BaseModel):
     text: str
     by: str                           # the creator who was asked; "": the description of the changelist says it
     cl: int
-    about: str                        # the words of the changelist's message that they were asked about; "": why it was made
+    kind: Kind | Literal[""]          # what of why it was made this says
+    about: str                        # `kind` "": the words of the changelist's message that the creator was asked about
 
 
 class TopicView(BaseModel):
@@ -324,7 +326,8 @@ class _Slide:
             if not any(q.by for q in quotes):
                 return None
             t = Topic(title=ANSWERED, what="")             # no model tells of it, so that is what a reader hears
-        unsaid = first and t.what != "" and all(q.about for q in quotes) and nobody_says(self.b, self.read.reasons)
+        unsaid = first and t.what != "" and all(q.kind in ("", "noticed") for q in quotes) \
+            and nobody_says(self.b, self.read.reasons)
         return TopicView(name=name, title=t.title, what=t.what, hit=t.hit, quotes=quotes, inferred=unsaid,
                          lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first))
 
@@ -333,14 +336,15 @@ class _Slide:
         main = self.read.mostly(self.b)
         why = self.ch.told(main)
         texts = [words(c.author_text) for c in self.b.cls if why and c.cl == why.cl]
-        return [*([Quote(text=_quoted(why.quote, texts), by="", cl=why.cl, about="")] if why else []),
-                *(Quote(text=r.quote, by=r.by, cl=r.cl, about=r.about) for r in self.ch.answers(main))]
+        return [*([Quote(text=_quoted(why.quote, texts), by="", cl=why.cl, kind=why.kind, about="")] if why else []),
+                *(Quote(text=r.quote, by=r.by, cl=r.cl, kind="" if r.about else r.kind, about=r.about)
+                  for r in self.ch.answers(main))]
 
     def key(self, issue: TopicView | None, solution: TopicView | None, paths: list[str], seen: set[str]) -> str:
         """Made from the kind, the texts, the quotes and the changed code: a mark lasts while these stay, and nothing that a
         reviewer can't see ends it. Slides that say the same get one each."""
         def told(t: TopicView) -> tuple:                   # as it was while there was one quote at most, where nobody was asked
-            theirs = [(q.text, q.by, q.cl, q.about) for q in t.quotes if q.by]
+            theirs = [(q.text, q.by, q.cl, q.about, *[q.kind] * (q.kind not in ("", "trigger"))) for q in t.quotes if q.by]
             return t.title, t.what, t.hit, next((q.text for q in t.quotes if not q.by), ""), *([theirs] if theirs else [])
         said = repr((self.ch.kind, [t and told(t) for t in (issue, solution)],
                      [(p, [(r.side, r.rows) for r in self.lines.of(p, self.n)]) for p in sorted(paths)]))

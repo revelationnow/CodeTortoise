@@ -912,7 +912,8 @@ def _missing(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
     changes explain themselves."""
     yield from (contradicted(d, facts) for d in disputes)
     for g in facts.gaps:
-        given = any(r.source != "code" and r.kind != "noticed" and not r.about and g.cl in (None, r.cl) for r in facts.why)
+        given = any(g.cl in (None, r.cl) and not r.about and (r.kind == "trigger" if r.source == "creator" else
+                                                              r.source == "description" and r.kind != "noticed") for r in facts.why)
         asks = list(zip(g.questions, g.cls, strict=True))
         if not given and not g.plain:
             asks += [(Ask(text=ASKED, about="trigger"), cl) for cl in g.of or [g.cl][:not asks] if cl not in g.cls]
