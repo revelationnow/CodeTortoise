@@ -1,11 +1,11 @@
 import { Fragment, type KeyboardEvent, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, type AnchorKind, type Comment, errorText } from "../api";
+import { api, type AnchorKind, ApiError, type Comment, errorText } from "../api";
 import { useViewer } from "../viewer";
 import { useAi } from "../lib/ai";
 import { aiAvailability } from "../lib/aiState";
 import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
 import { reveal } from "../lib/reveal";
-import { undoable } from "../lib/undo";
+import { focusComment, leaving, undoable } from "../lib/undo";
 import { count, spell } from "../guided/text";
 import { insertMention, mentionOptions, mentionQuery, mentionsAi, TORTOISE } from "../lib/mention";
 import Logo from "./Logo";
@@ -34,21 +34,26 @@ interface Props {
   about?: (root: Comment) => string | null;
 }
 
+const none = () => () => { /* nothing to hear of */ };
+
 /** What a refused action says, under the thread or composer it came from: the server's own words, else the action's sentence.
  * The next action clears it, so a success after a failure leaves nothing behind. An action the server took whose list then will not
- * reload is not a refused one: it says it is done and the list is not, in the same place. */
-function useFailure(reload: Reload) {
-  const [said, setSaid] = useState<string | null>(null);
+ * reload is not a refused one: it says it is done and the list is not, in the same place. `draft`: whose words are sent; why they were
+ * refused is kept with them, for the box may be away by then. */
+function useFailure(reload: Reload, draft?: string) {
+  const drafts = useContext(DraftsContext), kept = draft === undefined ? null : drafts;
+  const [own, setSaid] = useState<string | null>(null), why = useSyncExternalStore(kept?.subscribe ?? none, () => (kept ? kept.refused(draft!) : null));
+  const clear = () => { setSaid(null); if (kept?.refused(draft!)) kept.refuse(draft!, null); };
   /** Runs `act`, the server call alone; settles to whether it landed (never rejects). When it did, the list reloads in the background:
    * the draft does not wait for that, and that failing says nothing against `act`. */
   const run = (act: () => Promise<unknown>, failed: string): Promise<boolean> => {
-    setSaid(null);
+    clear();
     return act().then(() => {
       Promise.resolve().then(reload).catch(() => setSaid("Done, but the comments could not be reloaded."));
       return true;
-    }, (e) => { setSaid(errorText(e, failed)); return false; });
+    }, (e) => { const said = errorText(e, failed); if (kept) kept.refuse(draft!, said); else setSaid(said); return false; });
   };
-  return { said, run, clear: () => setSaid(null) };
+  return { said: own ?? why, run, clear };
 }
 
 /** A refusal's words; a role of alert, so a screen reader hears them where focus did not go. */
@@ -63,11 +68,11 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
   const roots = comments.filter((c) => c.parent_id === null && (match ? match(c) : anchorMatches(c, kind, anchor)));
   const drafts = useContext(DraftsContext), draft = drafts ? hereKey(kind, anchor) : undefined;       // kept, on a page that keeps them
   const [open, setOpen] = useState(!compact || drafts?.text(draft!) !== undefined);
-  const post = useFailure(onChange);
+  const post = useFailure(onChange, draft);
   if (!open && roots.length === 0)                  // a thread that arrives later (an Ask…) shows without a click
     return <button className="link small" onClick={() => setOpen(true)}>{add}</button>;
   return (
-    <div className="comments">
+    <div className="comments" onFocus={() => setOpen(true)}>
       {roots.map((root) => (
         <Fragment key={root.id}>
           {about?.(root) && <p className="cm-about">{about(root)}</p>}
@@ -87,7 +92,7 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
  * a comment, and takes that back. `onSent`: what the server made of it, before the list has it. */
 export function NewComment({ reviewId, box: b, onChange, onClose, own, autoFocus, about, onTurn, onSent }:
   { reviewId: number; box: Box; onChange: Reload; onClose: () => void; own: () => boolean; autoFocus?: boolean; about?: string; onTurn?: (asks: boolean) => void; onSent?: (c: Comment) => void }) {
-  const post = useFailure(() => Promise.resolve(onChange()).then(onClose));
+  const post = useFailure(() => Promise.resolve(onChange()).then(onClose), b.key);
   return (
     <div className="comments">
       <Composer draft={b.key} start={b.start} autoFocus={autoFocus} placeholder={b.asks ? `Ask about ${about ?? "this"}` : "Leave a comment…"} onCancel={onClose} own={own} send={b.asks ? "Ask" : undefined}
@@ -107,47 +112,52 @@ export const startOf = (body: string) => { const t = spell(body.replace(/\s+/g, 
  * opened, unless it was `asked` for; the one the reader resolves stays as it is, with Reopen. */
 export function Thread({ root, replies, reviewId, onChange, asked = false, onSent }:
   { root: Comment; replies: Comment[]; reviewId: number; onChange: Reload; asked?: boolean; onSent?: (c: Comment) => void }) {
-  const act = useFailure(onChange);                  // a reply, Resolve or Reopen that was refused
   const drafts = useContext(DraftsContext), draft = `reply:${root.id}`, link = useRef<HTMLButtonElement>(null), back = useRef(false), box = useRef<HTMLDivElement>(null);
+  const act = useFailure(onChange), post = useFailure(onChange, draft);          // Resolve or Reopen that was refused, and a reply
   const [writes, setWrites] = useState(() => drafts?.text(draft) !== undefined), [pressed, setPressed] = useState(false);
   const [folds] = useState(() => root.resolved), [open, setOpen] = useState(() => !folds || asked || writes);
   useEffect(() => { if (asked) setOpen(true); }, [asked]);
   useEffect(() => { if (!writes && back.current) { back.current = false; link.current?.focus({ preventScroll: true }); } }, [writes]);
   const shut = () => { const at = document.activeElement; back.current = !at || at === document.body || !!box.current?.contains(at); setWrites(false); setPressed(false); };
+  const reply = (body: string) => {
+    act.clear();
+    return post.run(() => api.addComment(reviewId, body, root.anchor_kind, root.anchor, root.id).then(onSent), "The reply could not be posted.")
+      .then((sent) => { if (sent) shut(); return sent; });
+  };
+  const settle = () => { post.clear(); act.run(() => api.patchComment(root.id, { resolved: !root.resolved }), `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`); };
   const line = root.resolved && folds;
   return (
-    <div ref={box} className={`thread ${root.resolved ? "resolved" : ""}${line && !open ? " folded" : ""}`}>
+    <div ref={box} className={`thread ${root.resolved ? "resolved" : ""}${line && !open ? " folded" : ""}`} data-root={root.id}>
       {line && <button type="button" className="cm-fold" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Resolved: {root.author}, {startOf(root.body)}</button>}
       {(!line || open) && <>
-        {[root, ...replies].map((c) => <CommentView key={c.id} c={c} reviewId={reviewId} answers={c === root ? replies.length : 0} onChange={onChange} />)}
+        {[root, ...replies].map((c) => <CommentView key={c.id} c={c} reviewId={reviewId} answers={c === root ? replies.map((r) => r.id) : NO_ANSWERS} onChange={onChange} />)}
         <div className="thread-actions">
-          {writes ? <Composer small placeholder="Reply…" draft={draft} autoFocus={pressed} onCancel={() => { drafts?.drop(draft); shut(); }} own={() => !!drafts?.text(draft)?.trim()}
-                              onSubmit={(body) => act.run(() => api.addComment(reviewId, body, root.anchor_kind, root.anchor, root.id).then(onSent), "The reply could not be posted.")
-                                .then((sent) => { if (sent) shut(); return sent; })} />
+          {writes ? <Composer small placeholder="Reply…" draft={draft} autoFocus={pressed} onCancel={() => { post.clear(); drafts?.drop(draft); shut(); }} own={() => !!drafts?.text(draft)?.trim()}
+                              onSubmit={reply} />
             : <button type="button" ref={link} className="link small" onClick={() => { setPressed(true); setWrites(true); }}>Reply</button>}
-          <button className="link small" onClick={() => act.run(() => api.patchComment(root.id, { resolved: !root.resolved }),
-                                                                 `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`)}>
+          <button className="link small" onClick={settle}>
             {root.resolved ? "Reopen" : "Resolve"}
           </button>
         </div>
       </>}
-      <Failure said={act.said} />
+      <Failure said={act.said ?? post.said} />
     </div>
   );
 }
 
+const NO_ANSWERS: number[] = [];
 /** Ctrl or Cmd with Enter, which sends. */
 const sends = (e: KeyboardEvent) => e.key === "Enter" && (e.ctrlKey || e.metaKey);
 
-/** `answers`: how many go with it when it is deleted. */
-function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId: number; answers: number; onChange: Reload }) {
+/** `answers`: those that go with it when it is deleted. */
+function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId: number; answers: number[]; onChange: Reload }) {
   const me = useViewer();
   const usage = useAi();
-  const act = useFailure(onChange);                  // a delete or an edit that was refused
   const drafts = useContext(DraftsContext), draft = `edit:${c.id}`;
+  const act = useFailure(onChange), kept = useFailure(onChange, draft);          // a delete that was refused, and an edit
   const [editing, setEditing] = useState(() => drafts?.text(draft) !== undefined), [asks, setAsks] = useState(false);
   const [body, setBody] = useDraft(draft, c.body);
-  const box = useRef<HTMLDivElement>(null), edit = useRef<HTMLButtonElement>(null), del = useRef<HTMLButtonElement>(null), pressed = useRef(false);
+  const view = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null), edit = useRef<HTMLButtonElement>(null), del = useRef<HTMLButtonElement>(null), pressed = useRef(false);
   const shut = () => { pressed.current = true; setEditing(false); drafts?.drop(draft); };
   useLayoutEffect(() => {                            // the reader pressed it: the box is in sight, to be written on; shut again, they are where they were
     if (!pressed.current) return;
@@ -161,22 +171,35 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
   const ai = c.author === TORTOISE;
   const mine = me?.user === c.author && !ai;
   const meta = c.ai_meta;
-  const save = () => { if (body.trim()) act.run(() => api.patchComment(c.id, { body }).then(shut), "The edit could not be saved."); };
-  const remove = () => { setAsks(false); return act.run(() => api.deleteComment(c.id), "The comment could not be deleted."); };
+  const save = () => {
+    if (!body.trim()) return;
+    act.clear();
+    kept.run(() => api.patchComment(c.id, { body }).then(shut), "The edit could not be saved.");
+  };
+  /** Settles to whether it is gone. An answer that came since keeps it: that is shown, and the question asked again. */
+  const remove = async (): Promise<boolean> => {
+    setAsks(false);
+    kept.clear();
+    let late = false;
+    const gone = await act.run(() => api.deleteComment(c.id, answers).catch((e) => { late = e instanceof ApiError && e.status === 409; throw e; }), "The comment could not be deleted.");
+    if (late) await Promise.resolve().then(onChange).then(() => setAsks(true), () => { /* it says why nothing was deleted */ });
+    return gone;
+  };
   // what others wrote, or the AI answers, can't be brought back: it asks
-  const question = answers || !mine ? `Delete ${mine ? "this" : `${c.author}'s comment`}${answers ? ` and ${count(answers, "answer")}` : ""}?`
+  const question = answers.length || !mine ? `Delete ${mine ? "this" : `${c.author}'s comment`}${answers.length ? ` and ${count(answers.length, "answer")}` : ""}?`
     : mentionsAi(c.body) ? "Delete this question to the AI?" : "";
   const onDelete = () => {
     if (question) { setAsks(true); return; }
+    const leave = leaving(view.current!);
     remove().then((gone) => {
-      if (gone) undoable.offer({ text: "Comment deleted.", failed: "The comment could not be brought back.",
-        undo: () => api.addComment(reviewId, c.body, c.anchor_kind, c.anchor, c.parent_id ?? undefined)
-          .then((again) => (c.resolved ? api.patchComment(again.id, { resolved: true }) : again)).then(() => onChange()) });
+      if (gone) undoable.offer({ text: "Comment deleted.", failed: "The comment could not be brought back.", focus: leave() !== null, ...bringBack(c, reviewId, onChange) });
     });
   };
-  const keep = () => { setAsks(false); del.current?.focus({ preventScroll: true }); };
+  /** Asked for, it goes with no way back, and the focus goes on from where it was. */
+  const removeAsked = () => { const leave = leaving(view.current!); remove().then((gone) => { if (gone) leave()?.(); }); };
+  const keep = () => { setAsks(false); act.clear(); del.current?.focus({ preventScroll: true }); };
   return (
-    <div className={`comment${ai ? " ai" : ""}${meta?.pending ? " pending" : ""}`} data-c={c.id}>
+    <div ref={view} tabIndex={-1} className={`comment${ai ? " ai" : ""}${meta?.pending ? " pending" : ""}`} data-c={c.id}>
       <div className="comment-head">
         {ai && <Logo size={16} />}
         <strong>{c.author}</strong>
@@ -184,13 +207,13 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
         {mine && !editing && <button className="link small" ref={edit} onClick={() => { pressed.current = true; setEditing(true); }}>edit</button>}
         {(mine || me?.is_owner) && <button className="link small" ref={del} aria-expanded={question ? asks : undefined} onClick={onDelete}>delete</button>}
       </div>
-      {asks && <Asks question={question} onDelete={remove} onKeep={keep} />}
+      {asks && question && <Asks question={question} onDelete={removeAsked} onKeep={keep} />}
       {editing ? (
         <div className="stack" ref={box}>
           <textarea value={body} data-draft={draft} onChange={(e) => setBody(e.target.value)} rows={3} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); save(); } }} />
           <div>
             <button disabled={!body.trim()} onClick={save}>Save</button>
-            <button className="link" onClick={() => { act.clear(); shut(); }}>Cancel</button>
+            <button className="link" onClick={() => { kept.clear(); shut(); }}>Cancel</button>
           </div>
         </div>
       ) : meta?.pending ? (
@@ -203,9 +226,23 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
       {ai && me?.is_owner && usage && /review has used its/.test(meta?.error ?? "") && (
         <button className="link small" onClick={() => usage.setUsageOpen(true)}>Raise budget</button>
       )}
-      <Failure said={act.said} />
+      <Failure said={act.said ?? kept.said} />
     </div>
   );
+}
+
+/** Makes a deleted comment anew. Each step that landed is behind it: pressed again after one that failed, Undo goes on with the next. */
+function bringBack(c: Comment, reviewId: number, reload: Reload): { undo: () => Promise<unknown>; back: () => void } {
+  let id: number | null = null, settled = !c.resolved;
+  const but = (what: string) => () => { throw new Error(`The comment is back, but ${what}.`); };
+  return {
+    undo: async () => {
+      id ??= (await api.addComment(reviewId, c.body, c.anchor_kind, c.anchor, c.parent_id ?? undefined)).id;
+      if (!settled) { await api.patchComment(id, { resolved: true }).catch(but("it could not be resolved")); settled = true; }
+      await Promise.resolve().then(reload).catch(but("the comments could not be reloaded"));
+    },
+    back: () => focusComment(id!),
+  };
 }
 
 /** Asks before what can't be brought back is deleted, where delete was pressed. */
@@ -218,8 +255,6 @@ function Asks({ question, onDelete, onKeep }: { question: string; onDelete: () =
     </div>
   );
 }
-
-const none = () => () => { /* nothing to hear of */ };
 
 /** `onSubmit` settles to whether the text went: the draft stays in its box when it did not. Until then the box is locked, also where the page
  * draws it anew meanwhile. `turn`: makes something else of what is written. */

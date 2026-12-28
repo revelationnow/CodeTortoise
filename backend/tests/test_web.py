@@ -115,8 +115,28 @@ def test_owner_creates_review_others_view_and_comment(env):
     assert owner.patch(f"/api/comments/{cid}", json={"body": "hijack"}).status_code == 403
     assert owner.patch(f"/api/comments/{cid}", json={"resolved": True}).json()["resolved"] is True
     assert bob.delete(f"/api/comments/{reply.json()['id']}").status_code == 403
-    assert owner.delete(f"/api/comments/{cid}").status_code == 200
+    assert owner.delete(f"/api/comments/{cid}?answers={reply.json()['id']}").status_code == 200
     assert bob.get(f"/api/reviews/{rid}/comments").json() == []
+
+
+def test_a_comment_is_not_deleted_with_an_answer_that_whoever_deletes_it_has_not_seen(env):
+    svc, app, _ = env
+    owner, bob = login(app, "owner"), login(app, "bob")
+    rid = owner.post("/api/reviews", json={"cls": [101]}).json()["id"]
+    url = f"/api/reviews/{rid}/comments"
+
+    def say(who, body, to=None):
+        return who.post(url, json={"body": body, "anchor_kind": "review", "anchor": {}, "parent_id": to}).json()["id"]
+    root = say(bob, "Ship it?")
+    seen, late = say(owner, "Yes.", root), say(owner, "No, wait.", root)
+    for named in ("", f"?answers={seen}"):
+        r = bob.delete(f"/api/comments/{root}{named}")
+        assert (r.status_code, r.json()["detail"]) == (409, "An answer has come that you had not seen.")
+    assert [c["id"] for c in bob.get(url).json()] == [root, seen, late]          # nothing went
+    assert bob.delete(f"/api/comments/{root}?answers=x").status_code == 422
+    assert owner.delete(f"/api/comments/{seen}").status_code == 200               # an answer has none of its own
+    assert bob.delete(f"/api/comments/{root}?answers={seen},{late}").status_code == 200     # one that is gone may be named
+    assert bob.get(url).json() == []
 
 
 def test_a_run_that_ends_while_the_stream_reads_it_still_sends_its_end(env, monkeypatch):

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError, model_validator
@@ -1167,11 +1167,14 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return store.update_comment(cid, body=body.body, resolved=body.resolved)
 
     @app.delete("/api/comments/{cid}")
-    def delete_comment(cid: int, got: tuple[dict, Access] = Depends(comment_access)):
+    def delete_comment(cid: int, answers: str = Query("", pattern=r"^(\d{1,18}(,\d{1,18})*)?$"),
+                       got: tuple[dict, Access] = Depends(comment_access)):
+        """`answers`: the ones that whoever deletes it has seen go with it. One they haven't is nobody's to lose."""
         c, a = got
         if c["author"] != a.user and not a.is_owner:
             raise HTTPException(403, "only the author or owner can delete")
-        store.delete_comment(cid)
+        if not store.delete_comment(cid, [int(n) for n in answers.split(",") if n]):
+            raise HTTPException(409, "An answer has come that you had not seen.")
         return {"ok": True}
 
     # ---- swarm ---------------------------------------------------------------

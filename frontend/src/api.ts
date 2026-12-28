@@ -268,7 +268,8 @@ export const api = {
   addComment: (id: number, body: string, anchor_kind: AnchorKind, anchor: Record<string, unknown>, parent_id?: number) =>
     call<Comment>("POST", `/api/reviews/${id}/comments`, { body, anchor_kind, anchor, parent_id }),
   patchComment: (cid: number, patch: { body?: string; resolved?: boolean }) => call<Comment>("PATCH", `/api/comments/${cid}`, patch),
-  deleteComment: (cid: number) => call("DELETE", `/api/comments/${cid}`),
+  /** `answers`: those the reader has seen, which go with it; one that came since keeps it, and the server says so with a 409. */
+  deleteComment: (cid: number, answers: number[]) => call("DELETE", `/api/comments/${cid}${answers.length ? `?answers=${answers.join(",")}` : ""}`),
   swarmRefresh: (id: number, cl: number) => call<SwarmInfo | null>("POST", `/api/reviews/${id}/cls/${cl}/swarm/refresh`),
   swarmCreate: (id: number, cl: number) => call<SwarmInfo>("POST", `/api/reviews/${id}/cls/${cl}/swarm/create`),
   /** What `swarmPost` would send now, and where to. */

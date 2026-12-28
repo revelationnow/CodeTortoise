@@ -125,5 +125,5 @@ export async function forget(page: Page) {
   await login(page, "demo");
   const id = (await made).split("/").at(-1);
   const all: { id: number; parent_id: number | null }[] = await (await page.request.get(`/api/reviews/${id}/comments`)).json();
-  for (const c of all) if (c.parent_id === null) await page.request.delete(`/api/comments/${c.id}`);
+  for (const c of all) if (c.parent_id === null) await page.request.delete(`/api/comments/${c.id}?answers=${all.filter((x) => x.parent_id === c.id).map((x) => x.id).join(",")}`);
 }

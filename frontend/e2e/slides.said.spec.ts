@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { GUIDED, login } from "./helpers";
-import { animated, back, change, code, fits, forget, next, review, SHORTS, SIZES, slides, tabs, test, topic } from "./slides.helpers";
+import { contrast, GUIDED, login } from "./helpers";
+import { animated, back, change, code, fits, forget, next, review, SHORTS, SIZES, slides, stack, tabs, test, theme, topic } from "./slides.helpers";
 
 /** Talking in the code and under a topic: what one has just done is in sight, asking the AI is at hand, and nothing is lost by a slip. */
 
@@ -52,7 +52,8 @@ test("a line's box has Ask AI, which makes a question of what was written, as un
   await expect(box.locator("textarea")).toHaveValue("Who reads this?");
   await expect(box.locator("textarea")).toBeFocused();
   await expect(box).toContainText("Everyone in this review sees the question and the answer.");
-  await expect(button(box, "Who calls it?")).toBeVisible();
+  await expect(button(stack(page), "Who calls it?")).toBeVisible();
+  await expect(button(box, "Who calls it?")).toHaveCount(0);                       // it is offered under the code
   await expect.poll(() => wholly(box.locator("form"))).toBe(true);
   await button(box, "Comment instead").click();                                    // the same button takes it back
   await expect(button(box, "Comment")).toBeVisible();
@@ -129,6 +130,13 @@ test("an answer moves nothing for whoever scrolled on, is writing, or didn't ask
   await slides(page, animated);
   const base = await review(page), scroll = () => code(page).evaluate((el) => Math.round(el.scrollTop));
   const now = await slowly(page);
+  let long = "";
+  await page.route("**/api/reviews/*/comments", async (r) => {
+    if (r.request().method() !== "GET" || !long) return r.fallback();
+    const res = await r.fetch(), all = await res.json();
+    for (const c of all) if (c.author === "tortoise") c.body = long;
+    await r.fulfill({ response: res, json: all });
+  });
   await page.goto(`${base}/b/1#solution`);
   const ask = async (n: number) => {
     await line(page, n).click();
@@ -158,6 +166,21 @@ test("an answer moves nothing for whoever scrolled on, is writing, or didn't ask
   await comes();
   await page.waitForTimeout(200);
   expect(Math.abs((await lineBox(page).boundingBox())!.y - was)).toBeLessThan(2);    // what is written stays where it is, though the answer above it is longer
+
+  await button(lineBox(page), "Discard").click();
+  await forget(page);
+  now.ready = false;
+  await page.goto(`${base}/b/1#solution`);
+  await ask(20);
+  const stood = await scroll();
+  await button(page.locator(".sl-topic.open"), "Comment").click();                 // written elsewhere: the panel is as the question left it
+  await page.locator(".sl-topic.open .gd-box textarea").fill("Meanwhile");
+  long = "It is read by the logger. ".repeat(60);
+  await comes();
+  await page.waitForTimeout(200);
+  expect(await wholly(page.locator(".comment.ai")), "the answer is longer than what can be seen of it").toBe(false);
+  expect(await scroll()).toBe(stood);
+  long = "";
 
   await forget(page);
   now.ready = true;
@@ -284,3 +307,142 @@ test("delete asks when answers or another person's words would go, and offers Un
   await expect(thread(page, "Mine, with an answer.")).toHaveCount(0);
 });
 
+
+const every = async (page: Page, base: string): Promise<{ id: number; body: string; resolved: boolean; parent_id: number | null }[]> => (await page.request.get(api(base, "/comments"))).json();
+const note = (page: Page) => page.getByRole("status").filter({ hasText: /Comment deleted|back/ });
+
+test("Undo brings a resolved comment back resolved, and one that fails half way goes on where it was", async ({ page }) => {
+  const base = await review(page), id = await say(page, base, "line", on(18), "Settled.");
+  await page.request.patch(`/api/comments/${id}`, { data: { resolved: true } });
+  await page.goto(`${base}/b/1#solution`);
+  const folded = page.getByRole("button", { name: /^Resolved: demo, Settled\./ });
+  const fail = { patch: false, list: false };
+  await page.route("**/api/comments/*", (r) => (r.request().method() === "PATCH" && fail.patch ? r.fulfill({ status: 503, json: { detail: "Not now" } }) : r.fallback()));
+  await page.route("**/api/reviews/*/comments", (r) => (r.request().method() === "GET" && fail.list ? r.fulfill({ status: 503, json: { detail: "Not now" } }) : r.fallback()));
+  const drop = async () => {
+    await folded.click();
+    await button(thread(page, "Settled."), "delete").click();
+    await expect(folded).toHaveCount(0);
+  };
+  await drop();
+  await button(note(page), "Undo").click();
+  await expect(folded).toBeVisible();
+  expect((await every(page, base)).map((c) => [c.body, c.resolved])).toEqual([["Settled.", true]]);
+
+  await drop();
+  fail.patch = true;
+  await button(note(page), "Undo").click();
+  await expect(note(page)).toContainText("The comment is back, but it could not be resolved.");
+  fail.patch = false;
+  fail.list = true;
+  await button(note(page), "Undo").click();
+  await expect(note(page)).toContainText("The comment is back, but the comments could not be reloaded.");
+  fail.list = false;
+  await button(note(page), "Undo").click();
+  await expect(folded).toHaveCount(1);
+  await expect(note(page)).toHaveCount(0);
+  expect((await every(page, base)).map((c) => [c.body, c.resolved])).toEqual([["Settled.", true]]);       // posted once
+});
+
+test("after a delete the focus is on Undo, else on the next comment or the line, and never on the page", async ({ page }) => {
+  const base = await review(page, "ana");
+  await say(page, base, "line", on(18), "Theirs.");
+  await say(page, base, "batch", { key: (await (await page.request.get(api(base, "/slides"))).json()).batches[0].key, title: "", text: "" }, "Of the batch.");
+  await login(page, "demo");
+  await say(page, base, "line", on(18), "Mine.");
+  await page.goto(`${base}/b/1#solution`);
+  const has = (what: Locator) => expect(what).toBeFocused();
+  const key = async (at: Locator) => { await at.focus(); await page.keyboard.press("Enter"); };
+  await key(button(thread(page, "Mine."), "delete"));
+  await has(button(note(page), "Undo"));
+  await page.keyboard.press("Enter");
+  await expect(thread(page, "Mine.")).toBeVisible();
+  await has(thread(page, "Mine.").locator(".comment"));
+
+  await key(button(thread(page, "Theirs."), "delete"));                            // no Undo: to the comment after it
+  await key(button(page.getByRole("group", { name: /^Delete/ }), "Delete"));
+  await expect(thread(page, "Theirs.")).toHaveCount(0);
+  await has(thread(page, "Mine.").locator(".comment"));
+  const mine = (await every(page, base)).find((c) => c.body === "Mine.")!.id;
+  await say(page, base, "line", on(18), "An answer.", mine);
+  await refocus(page);
+  await expect(thread(page, "An answer.")).toBeVisible();
+  await key(button(thread(page, "Mine.").locator(".comment").first(), "delete"));
+  await key(button(page.getByRole("group", { name: /^Delete/ }), "Delete"));
+  await expect(page.locator(".gd-thread")).toHaveCount(0);
+  await has(page.locator('.gd-line[data-new="18"] [data-line]').first());         // the last one there: the line
+
+  await page.goto(`${base}#comments`);
+  await say(page, base, "review", {}, "On all.");
+  const all = (await every(page, base)).find((c) => c.body === "On all.")!.id;
+  await say(page, base, "review", {}, "Its answer.", all);
+  await refocus(page);
+  await key(button(thread(page, "On all.").locator(".comment").first(), "delete"));
+  await key(button(page.getByRole("group", { name: /^Delete/ }), "Delete"));
+  await expect(thread(page, "On all.")).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement !== document.body && !!document.activeElement?.closest(".sl-comments"))).toBe(true);
+});
+
+test("an answer that came since is not deleted unasked: it is shown, and the question asked anew", async ({ page }) => {
+  const base = await review(page), id = await say(page, base, "line", on(18), "Mine.");
+  await page.goto(`${base}/b/1#solution`);
+  await expect(thread(page, "Mine.")).toBeVisible();
+  await say(page, base, "line", on(18), "Look here first.", id);
+  await button(thread(page, "Mine."), "delete").click();
+  const asks = page.getByRole("group", { name: /^Delete/ });
+  await expect(asks).toContainText("Delete this and 1 answer?");
+  await expect(thread(page, "Look here first.")).toContainText("An answer has come that you had not seen.");
+  expect(await every(page, base)).toHaveLength(2);
+  await say(page, base, "line", on(18), "And here.", id);                          // while it asks
+  await button(asks, "Delete").click();
+  await expect(asks).toContainText("Delete this and 2 answers?");
+  expect(await every(page, base)).toHaveLength(3);
+  await button(asks, "Delete").click();
+  await expect(thread(page, "Mine.")).toHaveCount(0);
+  expect(await every(page, base)).toEqual([]);
+});
+
+test("a comment that was refused while its box was away says why when the box is back", async ({ page }) => {
+  const base = await review(page), root = await say(page, base, "line", on(20), "Good.");
+  let go = () => { /* set below */ };
+  const held = new Promise<void>((done) => { go = done; });
+  await page.route("**/api/reviews/*/comments", async (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    await held;
+    await r.fulfill({ status: 503, json: { detail: "The server is being updated" } });
+  });
+  await page.goto(`${base}/b/1#solution`);
+  await line(page, 18).click();
+  await lineBox(page).locator("textarea").fill("Why two?");
+  await button(lineBox(page), "Comment").click();
+  const good = page.locator(`[data-comment="${root}"]`);
+  await button(good, "Reply").click();
+  await good.getByPlaceholder("Reply…").fill("Is it?");
+  await page.keyboard.press("Control+Enter");
+  await next(page).click();
+  await expect(lineBox(page)).toHaveCount(0);
+  go();
+  await page.waitForTimeout(300);
+  await back(page).click();
+  await expect(lineBox(page).getByRole("alert")).toHaveText("The server is being updated");
+  await expect(lineBox(page).locator("textarea")).toHaveValue("Why two?");
+  await expect(good.getByRole("alert")).toHaveText("The server is being updated");
+  await button(good, "Discard").click();
+  await expect(good.getByRole("alert")).toHaveCount(0);
+  await button(lineBox(page), "Discard").click();
+  await line(page, 18).click();
+  await expect(lineBox(page).getByRole("alert")).toHaveCount(0);                   // it went with the draft
+});
+
+for (const name of ["light", "dark"] as const)
+  test(`the AI's name is easy to read wherever it answers: ${name}`, async ({ page }) => {
+    const base = await review(page);
+    await say(page, base, "line", on(18), "@tortoise who reads this?");
+    await answered(page, base);
+    for (const where of ["/b/1#solution", "/changes"]) {
+      await page.goto(`${base}${where}`);
+      await expect(page.locator(".comment.ai").first()).toBeVisible();
+      await theme(page, name);
+      expect(await contrast(page, ".comment.ai .comment-head strong"), where).toBeGreaterThanOrEqual(4.5);
+    }
+  });

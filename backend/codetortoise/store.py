@@ -6,7 +6,7 @@ import json
 import secrets
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -439,8 +439,15 @@ class Store:
             self._exec("UPDATE comments SET resolved=? WHERE id=?", (int(resolved), cid))
         return self.get_comment(cid)
 
-    def delete_comment(self, cid: int) -> None:
-        self._exec("DELETE FROM comments WHERE id=? OR parent_id=?", (cid, cid))
+    def delete_comment(self, cid: int, seen: Collection[int] | None = None) -> bool:
+        """Delete a comment with its answers; with `seen` only if it has no others. Returns whether it is gone."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            answers = {r["id"] for r in self._db.execute("SELECT id FROM comments WHERE parent_id=?", (cid,))}
+            if seen is not None and answers - set(seen):
+                return False
+            self._db.execute("DELETE FROM comments WHERE id=? OR parent_id=?", (cid, cid))
+        return True
 
     # ---- To check marks (spec 2026-10-07-review-reading §7.4) -------------
     def set_mark(self, rid: int, key: str, user: str, source_line: str) -> dict:

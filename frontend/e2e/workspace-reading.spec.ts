@@ -201,6 +201,22 @@ test.describe("desktop", () => {
     await expect(thread).toHaveCount(0);
   });
 
+  test("a comment with an answer that came since is deleted only when that was asked", async ({ page }) => {
+    const panel = await openCheckTalk(page), rid = page.url().match(/\/r\/(\d+)/)![1];
+    await panel.getByPlaceholder("Leave a comment…").fill("Mine.");
+    await panel.locator(".comments").getByRole("button", { name: "Comment" }).click();
+    await expect(panel.locator(".comment-body")).toHaveText(["Mine."]);
+    const { id, anchor_kind, anchor } = (await (await page.request.get(`/api/reviews/${rid}/comments`)).json()).find((c: { body: string }) => c.body === "Mine.");
+    await page.request.post(`/api/reviews/${rid}/comments`, { data: { body: "Look here first.", anchor_kind, anchor, parent_id: id } });
+    await panel.getByRole("button", { name: "delete", exact: true }).click();
+    const asks = panel.getByRole("group", { name: "Delete this and 1 answer?" });
+    await expect(asks).toBeVisible();                                                // nothing went: it is asked with the answer in sight
+    await expect(panel.locator(".comment-body")).toHaveText(["Mine.", "Look here first."]);
+    await asks.getByRole("button", { name: "Delete" }).click();
+    await expect(panel.locator(".comment-body")).toHaveCount(0);
+    await expect(panel.getByPlaceholder("Leave a comment…")).toBeFocused();             // the last one: its box
+  });
+
   test("a comment that posted but whose list will not reload says so: the box empties and the post is not called a failure", async ({ page }) => {
     const panel = await openCheckTalk(page);
     const composer = panel.locator(".comments > .composer");

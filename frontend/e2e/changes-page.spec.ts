@@ -88,6 +88,24 @@ test("a line comment, its reply and Resolve work and survive a reload", async ({
   await expect(thread.getByRole("button", { name: "Reopen" })).toBeVisible();
 });
 
+test("a comment with an answer that came since is deleted only when that was asked", async ({ page }) => {
+  const base = await startChanges(page, ALL), uart = diff(page, "driver/uart.c in CL 101");
+  await uart.locator(".bd-ln.a", { hasText: "return -2;" }).click();
+  const thread = uart.locator(".bd-thread");
+  await thread.getByPlaceholder("Leave a comment…").fill("Mine.");
+  await thread.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(thread.locator(".comment-body")).toHaveText(["Mine."]);
+  const { id, anchor_kind, anchor } = (await (await page.request.get(`/api/reviews/${rid(base)}/comments`)).json()).find((c: { body: string }) => c.body === "Mine.");
+  await page.request.post(`/api/reviews/${rid(base)}/comments`, { data: { body: "Look here first.", anchor_kind, anchor, parent_id: id } });
+  await thread.getByRole("button", { name: "delete", exact: true }).click();
+  const asks = thread.getByRole("group", { name: "Delete this and 1 answer?" });
+  await expect(asks).toBeVisible();                                                // nothing went: it is asked with the answer in sight
+  await expect(thread.locator(".comment-body")).toHaveText(["Mine.", "Look here first."]);
+  await asks.getByRole("button", { name: "Delete" }).click();
+  await expect(thread.locator(".comment-body")).toHaveCount(0);
+  await expect(thread.getByPlaceholder("Leave a comment…")).toBeFocused();             // the last one: its box
+});
+
 test("a comment on a file is made on the CL it was written on", async ({ page }) => {
   const base = await startChanges(page, ALL);
   await link(page, 105, "service/logger.c").click();

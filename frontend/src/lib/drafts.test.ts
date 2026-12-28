@@ -51,6 +51,22 @@ describe("drafts", () => {
     again.write(hereKey("line", at), "");
     expect(again.here("line")).toEqual([]);
   });
+  it("keep why they were refused, until they are sent again, given up or gone", () => {
+    const d = new Drafts("1.ana", shelf()), box = d.open("line", at, "");
+    let heard = 0;
+    d.subscribe(() => { heard++; });
+    d.write(box.key, "Mine");
+    d.refuse(box.key, "Not now");
+    heard = 0;
+    expect(d.refused(box.key)).toBe("Not now");
+    d.write(box.key, "Mine, longer");
+    expect(d.refused(box.key)).toBe("Not now");
+    d.refuse(box.key, null);
+    expect([d.refused(box.key), heard]).toEqual([null, 2]);
+    d.refuse(box.key, "Not now");
+    d.drop(box.key);
+    expect(d.refused(box.key)).toBeNull();
+  });
   it("work without a storage, or with one that holds nonsense", () => {
     const broken: Shelf = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("no"); } };
     const d = new Drafts("1.ana", broken), box = d.open("line", at, "");

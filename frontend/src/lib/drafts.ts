@@ -25,6 +25,7 @@ export class Drafts {
   private seen = new Set<() => void>();
   private last = 0;
   private away = new Set<string>();                        // on their way to the server
+  private why = new Map<string, string>();                 // the server's words on those that it refused
 
   /** `who`: the review and the reader, "7.ana": nobody finds another's words. */
   constructor(private who: string, private shelf: Shelf | null) {
@@ -96,6 +97,13 @@ export class Drafts {
     this.tell();
   }
 
+  /** Why these words were refused when they were last sent, wherever their box is shown by then; null: they weren't. */
+  refused(key: string): string | null { return this.why.get(key) ?? null; }
+  refuse(key: string, why: string | null) {
+    if (why === null) this.why.delete(key); else this.why.set(key, why);
+    this.tell();
+  }
+
   /** The replies and edits that are being written, by the comment they are of. */
   answers(): { key: string; to: number }[] {
     return [...this.texts].filter(([, t]) => t.trim()).flatMap(([key]) => { const m = /^(?:reply|edit):(\d+)$/.exec(key); return m ? [{ key, to: Number(m[1]) }] : []; });
@@ -113,6 +121,7 @@ export class Drafts {
   drop(key: string) {
     this.open_ = this.open_.filter((b) => b.key !== key);
     this.texts.delete(key);
+    this.why.delete(key);
     this.changed();
   }
 
