@@ -307,11 +307,11 @@ def laid_out(what: list[str], hit: list[str], theirs: bool) -> tuple[str, str]:
     """The two texts under a title, each within its limits. That it rests on a person's words (`theirs`) stands at the end of the
     one with room for that, else in place of the last sentence."""
     both = [what, hit]
-    at = next((k for k in (1, 0) if both[k] and _fits([*both[k], RESTS])), int(bool(both[1]))) if theirs else None
+    at = next((k for k in (1, 0) if both[k] and fits([*both[k], RESTS])), int(bool(both[1]))) if theirs else None
     return _fitted(what, RESTS if at == 0 else ""), _fitted(hit, RESTS if at == 1 else "")
 
 
-def _fits(rows: list[str]) -> bool:
+def fits(rows: list[str]) -> bool:
     return len(rows) <= TOLD and len(" ".join(rows)) <= TEXT
 
 
@@ -319,7 +319,7 @@ def _fitted(rows: list[str], end: str = "") -> str:
     """The first sentences that fit, and `end`. One alone that is too long is cut at a word, unless code has limited what it
     claims: without the limit it would claim too much, so it goes."""
     tail = [end] if end else []
-    while rows and not _fits([*rows, *tail]):
+    while rows and not fits([*rows, *tail]):
         if len(rows) == 1:
             limited = READ in rows[0] or READ_NOT_TESTS in rows[0]
             rows = [] if limited else [first_words(rows[0], TEXT - len(" ".join(["", *tail])))]

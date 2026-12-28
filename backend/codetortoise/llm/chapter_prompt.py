@@ -25,6 +25,7 @@ FEW = 8                               # ids named on one line
 BEHIND = 4                            # code behind the change has at most one part in so many of the room
 NEARER = (None, 10, 3, 0)             # lines of context kept round a change, None: all; each tried when the last won't fit
 NOT_JUDGED = "Not judged"
+CODE_ROW = re.compile(r"^ *(\d+) [ +~-](?: CL \d+)? \|", re.M)              # a line of code as the prompt shows it: its number
 _CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\x85\u2028\u2029]")
 
 SYSTEM = ("You are a senior C/C++ reviewer who explains a change to a colleague before they review it. You explain; you "
@@ -484,7 +485,7 @@ def prompt(facts: ChapterFacts, limit: int = LIMIT, ask: str = ASK, whys: bool =
                       *(s.id for s in apart if beside), *(i for i, *_ in behind[:back]), *checks, *(a.id for a in covered),
                       *(f"R{i}" for i in range(1, len(reasons) + 1) if whys)}
         body = "\n".join(out[1:])
-        lines = {int(n) for n in re.findall(r"^ *(\d+) [ +~-](?: CL \d+)? \|", body, re.M)}
+        lines = {int(n) for n in CODE_ROW.findall(body)}
         return Asked("\n".join(out), left, listed_ids, "\n".join(own), "\n".join(shown), covered,
                      facts.whole if near is None else [], lines, people)
 

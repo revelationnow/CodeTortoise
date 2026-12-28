@@ -99,14 +99,29 @@ def test_each_entry_stands_beside_the_code_it_cites(uart):  # noqa: F811
         assert f"\n{s.id} | {'OLD' if s.side == 'before' else 'NEW'} | {s.path}" in text
     assert "   18 + |         return -2;" in text and "every caller of `uart_send` outside tests is listed" in text
     main, other = (next(s for s in f.around if s.id == uart.at[name]) for name in ("main", "logger_flush"))
-    body = [row.strip() for row in main.rows if row.strip() and row.strip() not in "{}"]
-    assert all(row in text for row in body)                # a point has it among its places
-    alone = [row.strip() for row in other.rows if "logger_flush" in row]
-    assert alone and not any(re.search(rf"^ *\d+ . \| .*{re.escape(row)}", text, re.M) for row in alone)
-    assert f"\n{other.id} | `logger_flush` calls `uart_send`" in text                # what is known of it is still told
-    assert "\nLEFT OUT: the code round 2 places that nothing written here cites\n" in text
+    for s in (main, other):                                # the writer saw the one that nothing cites too (I3)
+        assert all(row.strip() in text for row in s.rows if row.strip())
+    assert "nothing written here cites" not in text
     k = uart.k["confirm"]
     assert re.search(rf"^P1 \| .*\n(?:.*\n)*?.*rests on .*{k}", text, re.M) and f"\n{k} | Not judged | " in text
+
+
+def test_what_the_writer_saw_is_dropped_only_for_want_of_room(uart):  # noqa: F811
+    """I3: a true sentence that rests on a helper it doesn't cite was refused."""
+    helper = Snippet(id="H1", path="driver/help.c", side="after", first=3, rows=["int spare(void)", "{", "    return 7;", "}"],
+                     cls=[None] * 4, label="spare")
+    ch, f = _chapter(uart)
+    f = f.model_copy(update={"behind": [helper]})
+    [whole] = _look([(ch, f)]).prompts
+    assert "\nH1 | NEW | driver/help.c" in whole and "    5   |     return 7;" in whole
+    call = 'uart_send(lg->uart, "\\n", 1);'
+    assert re.search(rf"^ *\d+ . \| .*{re.escape(call)}", whole, re.M)
+    made = [(c, f.model_copy(update={"batch": g.batch})) for c, g in (_chapter(uart), _chapter(uart, bid="B2"))]
+    room = len(_look(made).prompts[0]) + 900               # less than is kept for the ids asked for
+    [less] = _look(made, limit=room).prompts
+    left = less.split("LEFT OUT: ")[1].split("\n")[0]
+    assert "return 7;" not in less and "1 more function that nothing written here cites" in left
+    assert f"\n{uart.at['logger_flush']} | `logger_flush` calls" in less and "the code round 2 places" in left
 
 
 def test_the_look_is_not_told_what_the_writer_thought(uart):  # noqa: F811
@@ -171,12 +186,25 @@ def test_a_point_that_lost_its_twin_is_known_as_if_alone(uart):  # noqa: F811
 @pytest.mark.parametrize("said, kind", [
     ({}, "fix"), (UNPROVEN, "check"), ({"proven": False}, "check"),
     ({"lines": []}, "check"), ({"lines": [9999]}, "check"), ({"lines": [18, 9999]}, "check"),       # it has to say where
-    ({"lines": ["18", "line 20"]}, "fix"), ({"lines": "18 to 20"}, "fix"), ({"lines": None}, "check")])
+    ({"lines": ["18", "line 20"]}, "fix"), ({"lines": "18 to 20"}, "fix"), ({"lines": None}, "check"),
+    ({"lines": [18.0]}, "fix"), ({"lines": ["C2:18"]}, "fix"), ({"lines": ["driver/uart2.c:18", "18.0"]}, "fix"),            # M3
+    ({"lines": ["C18"]}, "check"), ({"lines": ["uart18.c"]}, "check"), ({"lines": [18.5]}, "check")])
 def test_only_what_the_code_shown_proves_is_to_fix(uart, said, kind):  # noqa: F811
     ch, f = _chapter(uart, points=[_point(uart, kind="fix")])
     r = _look([(ch, f)], _saying(One_long_line=said))
     assert _kinds(ch) == [kind] and len(r.prompts) == 1
     assert len(r.notes) == (kind == "check") and all("One long line" in n for n in r.notes)
+
+
+def test_a_proof_needs_a_line_of_the_new_code(uart):  # noqa: F811
+    """M4: these numbers stand before old lines alone."""
+    ch, f = _chapter(uart, points=[_point(uart, kind="fix", places=[], cites=["C1"])])
+    old = next(s for s in f.code if s.id == "C1")
+    f = f.model_copy(update={"code": [old.model_copy(update={"first": 911, "changed": [914]}), *f.code[1:]]})
+    for lines, kind in (([914], "check"), ([914, 915], "check"), ([914, 18], "fix")):
+        ch, _ = _chapter(uart, points=[_point(uart, kind="fix", places=[], cites=["C1"])])
+        r = _look([(ch, f)], _saying(One_long_line={"lines": lines}))
+        assert "  914 - |" in r.prompts[0] and _kinds(ch) == [kind], lines
 
 
 def test_a_look_never_makes_a_point_worse_than_it_was(uart):  # noqa: F811
@@ -279,13 +307,52 @@ def test_what_is_left_moves_up_under_the_title(uart):  # noqa: F811
     assert (ch.issue.what, ch.issue.hit, ch.lost) == (hit, "", ["issue"])
 
 
-def test_a_sentence_that_leans_on_one_that_went_goes_with_it(uart):  # noqa: F811
-    """"It adds 1 to `errors`" would tell of every write."""
+@pytest.mark.parametrize("alone", [False, None])
+def test_a_sentence_that_leans_on_one_that_went_goes_with_it(uart, alone):  # noqa: F811
+    """"It adds 1 to `errors`" would tell of every write. The look says so, else its first word does."""
     ch, f = _chapter(uart)
     assert ch.solution.what.startswith("A write longer than 64 bytes sends nothing at all. It adds 1")
-    r = _look([(ch, f)], _saying(A_write_longer=FALSE))
-    assert ch.solution.what == "Shorter writes go out as before, and each byte is tallied." and ch.solution.hit == ""
+    r = _look([(ch, f)], _saying(A_write_longer=FALSE, It_adds_1={"alone": alone}))
+    assert len(r.prompts) == 1 and (ch.solution.what, ch.solution.hit) == (
+        "Shorter writes go out as before, and each byte is tallied.", "")
     assert ch.lost == ["solution"] and any("It adds 1" in n for n in r.notes)
+
+
+def _solution(uart, *rows, cites=("C2",)):  # noqa: F811
+    """A chapter whose solution says just this."""
+    ch, f = _chapter(uart, points=[])
+    ch.solution = ch.solution.model_copy(update={"what": " ".join(rows[:2]), "hit": " ".join(rows[2:]), "cites": list(cites)})
+    return ch, f
+
+
+def test_a_sentence_that_lost_its_condition_goes_too(uart):  # noqa: F811
+    """I2: no word of it shows that it is about long writes alone."""
+    rows = ("Writes over 64 bytes fail.", "Nothing is counted.", "The caller gets an error.")
+    for alone, left in ((False, "Nothing is counted."), (True, "Nothing is counted. The caller gets an error.")):
+        ch, f = _solution(uart, *rows)
+        r = _look([(ch, f)], _saying(Writes_over_64=FALSE, The_caller_gets={"alone": alone}))
+        assert words(ch.solution) == left and ch.lost == ["solution"] and len(r.notes) == 2 - alone
+    ch, f = _solution(uart, *rows)                         # it leans on what is still there
+    _look([(ch, f)], _saying(The_caller_gets={"alone": False}))
+    assert words(ch.solution) == " ".join(rows) and ch.lost == []
+
+
+@pytest.mark.parametrize("text, goes", [
+    ("In that case nothing is sent.", True), ("When this happens, nothing is sent.", True), ("If so, nothing is sent.", True),
+    ("As a result, nothing is sent.", True), ("After that, nothing is sent.", True), ("Because of this, nothing is sent.", True),
+    ("Only then is it sent.", True), ("Each of them is counted.", True), ("Here nothing is sent.", True),
+    ("So nothing is sent.", True), ("Short writes go out.", False), ("In short writes, nothing changes.", False),
+    ("When `len` is 0, nothing is sent.", False), ("Each byte is counted.", False), ("After a reset, nothing is sent.", False)])
+def test_without_a_word_on_it_its_opening_tells(uart, text, goes):  # noqa: F811
+    ch, f = _solution(uart, "Writes over 64 bytes fail.", text)
+    _look([(ch, f)], _saying(Writes_over_64=FALSE, **{text[:-1].replace("`", "").replace(" ", "_"): {"alone": None}}))
+    assert (ch.solution is None) == goes
+
+
+def test_what_followed_an_authors_word_goes_with_it(uart):  # noqa: F811
+    ch, f = _solution(uart, "The author says that long writes hang.", "Short writes pass.")
+    _look([(ch, f)], _saying(The_author_says=FALSE, Short_writes_pass={"alone": None}))
+    assert ch.solution is None
 
 
 def test_a_topic_of_which_nothing_true_is_left_goes(uart):  # noqa: F811
@@ -312,6 +379,25 @@ def test_a_refused_title_gives_way_to_the_batchs(uart):  # noqa: F811
     assert words(ch.issue) == text and ch.lost == [] and "Every write looked like a success" in r.notes[0]
 
 
+READ_ONLY = "Nobody checks `len`, in the code this review has read."
+
+
+@pytest.mark.parametrize("first, cites, title", [
+    ("Long writes send nothing.", ["C2"], "Long writes send nothing"), (READ_ONLY, ["C2"], READ_ONLY[:-1]),
+    ("A write that is longer than 64 bytes sends nothing at all, and is counted.", ["C2"], "The batch"),      # it isn't cut
+    (f"Long writes send nothing. {RESTS}", ["D1"], "The batch")])                       # as a title it would lose whose claim it is
+def test_a_refused_title_gives_way_to_the_first_sentence_that_fits(uart, first, cites, title):  # noqa: F811
+    ch, f = _solution(uart, first, cites=cites)
+    f.batch.title = "The batch"
+    ch.solution.title = "Bad title"
+    _look([(ch, f)], _saying(Bad_title=FALSE))
+    assert ch.solution.title == title and words(ch.solution) == first
+    ch, f = _solution(uart, "One is wrong.", "Two is right.")
+    ch.solution.title = "Bad title"
+    _look([(ch, f)], _saying(Bad_title=FALSE, One_is_wrong=FALSE))
+    assert ch.solution.title == "Two is right"
+
+
 def test_what_code_added_is_not_judged_and_outlasts_a_sentence(uart):  # noqa: F811
     ch, f = _chapter(uart, points=[], solution={"title": "Long writes", "what": "Long writes send nothing.",
                                                 "hit": "Shorter writes go out. They are counted.", "cites": ["C2", "D1"]})
@@ -324,6 +410,20 @@ def test_what_code_added_is_not_judged_and_outlasts_a_sentence(uart):  # noqa: F
     assert ch.solution.what.endswith(RESTS)
     _look([(ch, f)], _saying(Long_writes_send=FALSE))
     assert ch.solution is None
+
+
+def test_moving_up_costs_no_sentence_that_stands(uart):  # noqa: F811
+    """I4: with whose claim it is there were 3 under one title, and the last went without a word."""
+    ch, f = _solution(uart)
+    ch.solution.what, ch.solution.hit = f"Long writes send nothing. {RESTS}", "Shorter writes go out. They are counted."
+    _look([(ch, f)], _saying(Long_writes_send=FALSE))
+    assert (ch.solution.what, ch.solution.hit) == ("Shorter writes go out.", f"They are counted. {RESTS}")
+    long = "Shorter writes go out " + "and so on " * 18 + "to the end."
+    assert len(long) < 220 < len(f"{long} {RESTS}")
+    ch, f = _solution(uart)
+    ch.solution.what, ch.solution.hit = f"Long writes send nothing. {RESTS}", long
+    _look([(ch, f)], _saying(Long_writes_send=FALSE))
+    assert (ch.solution.what, ch.solution.hit) == (long, RESTS)
 
 
 def test_whose_claim_it_is_costs_no_sentence_that_stands(uart):  # noqa: F811
@@ -412,22 +512,45 @@ def test_what_nobody_cites_gives_way_to_what_is_cited(uart):  # noqa: F811
     assert cut
 
 
-def test_whatever_is_said_nothing_is_added_and_no_check_is_lost(uart):  # noqa: F811
-    rng = random.Random(7)
-    for _ in range(150):
+def test_whatever_is_said_nothing_is_added_and_nothing_right_is_lost(uart):  # noqa: F811
+    rng, some = random.Random(7), ["Writes fail.", "Short ones pass " + "and pass " * 15 + "too.", "Each byte is counted.",
+                                   "Nothing waits " + "and waits " * 14 + "here."]
+    for _ in range(400):
         ch, f = _chapter(uart, points=[_point(uart, kind=rng.choice(["fix", "check", "note"])), _point(
             uart, title="Lost bytes", what="The bytes are lost.", checks=[uart.k["result"]], cites=[uart.refused], places=[])])
-        was, before = _open(ch), words(ch.issue) + words(ch.solution)
+        rows = rng.sample(some, 4)
+        ends = rng.choice([0, 1, 2])                       # whose claim it is stands under the title, or beside what follows
+        both = [[rows[0]] if ends == 1 else rows[:2], [rows[2]] if ends == 2 else rows[2:]]
+        texts = [" ".join([*b, *[RESTS] * (ends == k)]) for k, b in enumerate(both, 1)]
+        if max(map(len, texts)) > 220:
+            continue
+        ch.solution.what, ch.solution.hit = texts
+        was, before, said = _open(ch), {"issue": words(ch.issue), "solution": words(ch.solution)}, {}
 
-        def judge(user, rng=rng):
+        def judge(user, rng=rng, said=said):
             out = agreed(user)
+            ids = {i: text for text, i in _rows(user).items()}
             for v in (*out["sentences"], *out["points"]):
-                v.update({k: rng.choice([True, True, False, None, "false", 7]) for k in v if k not in ("id", "why", "lines")})
+                v.update(said.setdefault(ids[v["id"]], {k: rng.choice([True, True, True, False, None, "false", 7]) for k in v
+                                                        if k not in ("id", "why", "lines")}))
             return out
         _look([(ch, f)], judge)
         assert set(_open(ch)) == set(was) and {k.key for k in f.offered} <= set(_open(ch))
-        for t in (ch.issue, ch.solution):
-            assert t is None or t.what and t.title and all(s in before for s in sentences(words(t)))
+        for slot, old in before.items():
+            t, now = getattr(ch, slot), sentences(words(getattr(ch, slot)) or "")
+            assert t is None or t.what and t.title and max(len(t.what), len(t.hit)) <= 220 and all(x in old for x in now)
+            assert bool(t is None or old != words(t)) >= (slot in ch.lost)
+            gone = False
+            for x in sentences(old):
+                if x == RESTS:
+                    assert t is None or x in now
+                    continue
+                v = said[x]
+                if v["right"] in (False, "false") or v["invented"] is True:
+                    gone = True
+                    assert x not in now
+                elif not gone or v["alone"] is True:
+                    assert x in now, (x, old, now)
         assert all(p.what for p in ch.points)
 
 
@@ -436,6 +559,7 @@ def test_the_prompt_asks_what_can_be_answered_from_the_code(uart):  # noqa: F811
     text = " ".join(_look([_chapter(uart)]).prompts[0].split())
     for said in ('"right"', '"invented"', '"lines"', '"proven"', "says otherwise", "complained, reported, noticed",
                  "Only under conditions not listed", "it may have returned this value before", "rule out", "is unknown",
-                 "outside tests", "an open check", "The author says"):
+                 "outside tests", "an open check", "The author says", '"alone"', "couldn't do", "the project's own", "ownership",
+                 "at the check", '"why" names the detail'):
         assert said.lower() in text.lower(), said
-    assert "null" not in text.split("BATCH B1")[0]
+    assert "null" not in text.split("BATCH B1")[0] and "git" not in text.split("BATCH B1")[0].lower().replace("digit", "")

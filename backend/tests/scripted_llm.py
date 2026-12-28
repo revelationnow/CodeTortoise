@@ -107,8 +107,8 @@ def confirmed(user: str) -> dict:
 def agreed(user: str) -> dict:
     """A second look at what was written that finds nothing wrong, and calls each point proven by the first line shown."""
     import re
-    line = re.search(r"^ *(\d+) [ +~-](?: CL \d+)? \|", user, re.M)
-    return {"sentences": [{"id": i, "why": "The code shows it.", "right": True, "invented": False}
+    line = re.search(r"^C\d+ \| NEW .*\n(?: +…\n)? *(\d+) [ +~](?: CL \d+)? \|", user, re.M)
+    return {"sentences": [{"id": i, "why": "The code shows it.", "right": True, "invented": False, "alone": True}
                           for i in re.findall(r"^(S\d+) \| ", user, re.M)],
             "points": [{"id": i, "why": "The code shows it.", "right": True, "lines": [int(line[1])] if line else [],
                         "proven": True} for i in re.findall(r"^(P\d+) \| ", user, re.M)]}

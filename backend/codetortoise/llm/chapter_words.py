@@ -107,8 +107,13 @@ _TIES = re.compile(
     r"|even|when(?:ever)?|while|if|until|once|where|provided|as long as|in (?:that|this|which) case|apart from|besides|other than"
     r"|without|unlike|also|too|again|anymore|no longer|not|n't|never|here|there|which|both|neither|either|another|others?"
     r"|the (?:first|second|third|last|former|latter|rest|one))\b|n't\b", re.I)
+_BACK = r"(?:it|this|that|these|those|them|so|then|such|not)"
 _LEANS = re.compile(r"\W*(?:it|its|this|that|they|their|theirs|these|those|such|so|then|thus|therefore|hence|otherwise|but|yet"
-                    r"|however|instead|also|both|neither|either|the (?:same|latter|former|rest|others?))\b", re.I)
+                    r"|however|instead|also|both|neither|either|here|there|again|still|the (?:same|latter|former|rest|others?)"
+                    r"|(?:as|in) (?:a )?(?:result|consequence|addition|turn)"
+                    rf"|(?:only|even|just) {_BACK}|(?:in|if|when|while|after|before|until|since|from|by|for|with|without"
+                    rf"|because|because of|due to|of|at|on|each of|all of|none of|some of|one of|most of|any of"
+                    rf"|apart from) {_BACK})\b", re.I)
 # ", so only tests can notice" follows from the sentence itself, unless it has a condition of its own
 _SO = re.compile(r", so only tests (?:(?!\b(?:unless|except|if|when|while|until|but)\b)[^,;:])*$", re.I)
 _NOT_THERE = re.compile(r"\b(?:nothing|nobody|no \w+)\b[^.;]{0,40}?\b(?:here|shows?|shown|visible)\b"
