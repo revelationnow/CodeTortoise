@@ -9,8 +9,11 @@ from scripted_llm import ScriptedLlm, agreed, read_step
 from test_guided_chapters import _good, _point, _with, split, told, uart, words  # noqa: F401
 
 from codetortoise.config import LlmBudget
-from codetortoise.guided.model import Reason, Snippet
+from codetortoise.guided.model import Chapter, GuidedRead, Reason, Said, Snippet, TakenOut
+from codetortoise.guided.report import render
+from codetortoise.guided.view import view
 from codetortoise.llm.chapter_answer import RESTS
+from codetortoise.llm.chapter_prompt import ASK
 from codetortoise.llm.chapter_words import sentences
 from codetortoise.llm.chapters import Answer, check_answer, plain_chapter, prompt
 from codetortoise.llm.client import LlmError
@@ -142,11 +145,15 @@ def test_reasons_and_descriptions_stand_beside_the_texts(uart):  # noqa: F811
 
 
 def test_nothing_is_asked_when_no_model_wrote_anything(uart):  # noqa: F811
-    ch = plain_chapter(uart.f)
-    assert _look([(ch, uart.f)]).prompts == []
-    made = _chapter(uart, issue=None, solution=None, points=[])
+    """What no batch holds has its name from code. Any other batch has a model's title, also when it has no explanation."""
+    other = uart.f.model_copy(update={"batch": uart.f.batch.model_copy(update={"title": "Other changes", "other": True})})
+    assert _look([(plain_chapter(other), other)]).prompts == [] and _look([]).prompts == []
+    u = SimpleNamespace(**{**vars(uart), "f": other})
+    made = _chapter(u, issue=None, solution=None, points=[], unknown=[])
     assert [p.kind for p in made[0].points] == ["reason"] * len(made[0].points)
-    assert _look([made]).prompts == [] and _look([]).prompts == []
+    assert _look([made]).prompts == []
+    [text] = _look([(plain_chapter(uart.f), uart.f)]).prompts
+    assert _rows(text) == {uart.f.batch.title: "S1"}
     assert len(_look([_chapter(uart, issue=None, points=[])]).prompts) == 1
 
 
@@ -436,6 +443,126 @@ def test_whose_claim_it_is_costs_no_sentence_that_stands(uart):  # noqa: F811
     assert ch.solution.what.endswith(RESTS) and ch.solution.hit == "Shorter writes go out. They are counted."
 
 
+# ------------------------------------------------------------------ the other texts that a page shows
+def _named(uart, title="Alarms ring on time", short="Alarms on time", bid="B1", **kw):  # noqa: F811
+    ch, f = _chapter(uart, bid=bid, **kw)
+    f.batch.title, f.batch.short = title, short
+    return ch, f
+
+
+def test_every_text_that_a_page_shows_is_judged(uart):  # noqa: F811
+    wrong = {"quote": "count tx stats", "text": "`uart_send` counts `errors` too.", "cites": ["C2"]}
+    ch, f = _named(uart, disputes=[wrong], to_check=[{"text": "Check whether anything relies on the old values.", "cites": ["C2"]}])
+    ch.unknown.append(Said(text="By code.", checks=["k"]))
+    [text] = _look([(ch, f)]).prompts
+    for row in (r"S1 \| title \| Alarms ring on time", r"S2 \| short name \| Alarms on time",
+                r"S\d+ \| `uart_send` counts `errors` too\.", r"S\d+ \| Check whether anything relies on the old values\.",
+                r"S\d+ \| The changelist description doesn't say why the limit is 64\."):
+        assert re.search(f"^{row}$", text, re.M), row
+    assert 'The author\'s words: "count tx stats"' in text and "By code." not in text
+    assert not any(c.text in text for c in ch.connections)                    # no slide shows them
+
+
+def test_a_name_that_code_made_is_not_judged(uart):  # noqa: F811
+    ch, f = _named(uart, "Alarms ring on time after a clock change", "Alarms ring on time")
+    [text] = _look([(ch, f)]).prompts
+    assert "short name |" not in text and "| title | Alarms ring on time after" in text
+
+
+def test_a_batch_whose_title_is_refused_gets_one_by_code(uart):  # noqa: F811
+    made = [_named(uart), _named(uart, "Writes", "`uart_send`", bid="B2"), _named(uart, "Logs", "Logs", bid="B3")]
+    made[1][1].batch.short = "Changes to uart_send"
+    was = [ch.model_copy(deep=True) for ch, _ in made]
+    r = _look(made, _saying(Alarms_ring_on=FALSE))
+    a, b, c = (f.batch for _, f in made)
+    assert a.title == "Changes to `uart_send`" and (b.title, c.title) == ("Writes", "Logs")
+    assert (b.short, c.short) == ("Changes to uart_send", "Logs")
+    assert a.short == "Alarms on time"                     # it was judged by itself
+    assert [ch.issue for ch, _ in made] == [ch.issue for ch in was] and "the batch's title gave way to another" in r.notes[0]
+
+
+def test_a_short_name_cut_from_a_refused_title_goes_too(uart):  # noqa: F811
+    made = [_named(uart, "Alarms ring on time after a clock change", "Alarms ring on time"),
+            _named(uart, "Writes", "Changes to uart_send", bid="B2")]
+    _look(made, _saying(Alarms_ring_on=FALSE))
+    a, b = (f.batch for _, f in made)
+    assert a.title == "Changes to `uart_send`" and b.short == "Changes to uart_send"
+    assert 0 < len(a.short) <= 22 and a.short.casefold() != b.short.casefold() and "larm" not in a.short
+
+
+def test_a_refused_short_name_goes_alone(uart):  # noqa: F811
+    ch, f = _named(uart, "Writes have a limit", "All alarms ring")
+    _look([(ch, f)], _saying(All_alarms_ring=FALSE))
+    assert (f.batch.title, f.batch.short) == ("Writes have a limit", "Writes have a limit")
+
+
+def test_a_refused_title_of_a_batch_stands_nowhere_else(uart):  # noqa: F811
+    ch, f = _named(uart, points=[])
+    ch.issue.title = "Bad title"
+    ch.issue.what = "`uart_send` pushed out every byte it was given, and it always returned 0 to its caller."
+    _look([(ch, f)], _saying(Bad_title=FALSE, Alarms_ring_on=FALSE))
+    assert ch.issue.title == "Changes to `uart_send`"
+
+
+def test_other_texts_that_are_refused_go(uart):  # noqa: F811
+    wrong = {"quote": "count tx stats", "text": "`uart_send` counts `errors` too.", "cites": ["C2"]}
+    check = {"text": "Check whether anything relies on the old values.", "cites": ["C2"]}
+    ch, f = _chapter(uart, disputes=[wrong], to_check=[check])
+    ch.unknown.append(Said(text="By code.", checks=["k"]))
+    was = _open(ch)
+    assert any(p.cites == ["C2"] and p.kind == "reason" for p in ch.points)
+    r = _look([(ch, f)], _saying(uart_send_counts=FALSE, Check_whether=FALSE, The_changelist_description=FALSE))
+    assert (ch.disputes, ch.to_check, [u.text for u in ch.unknown]) == ([], [], ["By code."]) and len(r.notes) == 3
+    assert not any("still right" in p.ask for p in ch.points) and _open(ch) == was and ch.issue and ch.solution
+    assert [t.of for t in ch.taken_out] == ["dispute", "to_check", "unknown"]
+
+
+# ------------------------------------------------------------------ what the look found is kept for the creator
+def test_what_was_wrong_is_kept_with_what_the_code_does(uart):  # noqa: F811
+    ch, f = _chapter(uart)
+    title, what = ch.points[0].title, ch.points[0].what
+    _look([(ch, f)], _saying(Callers_could_check={"right": False, "why": "Callers got 0 each time."}, One_long_line=FALSE))
+    assert [(t.of, t.text, t.why) for t in ch.taken_out] == [
+        ("issue", "Callers could check the result, but it told them nothing.", "Callers got 0 each time."),
+        ("point", f"{title}. {what}", "Line 18 says otherwise.")]
+    assert Chapter.model_validate_json(ch.model_dump_json()) == ch
+
+
+def test_only_what_is_not_so_is_kept(uart):  # noqa: F811
+    """That nobody said something corrects nothing, nor does a sentence that only leaned on another, or a doubt about a proof."""
+    ch, f = _chapter(uart, points=[_point(uart, kind="fix")])
+    _look([(ch, f)], _saying(Callers_could_check=INVENTED, One_long_line=UNPROVEN, A_write_longer=FALSE,
+                             It_adds_1={"alone": False}))
+    assert [t.text for t in ch.taken_out] == ["A write longer than 64 bytes sends nothing at all."]
+
+
+@pytest.mark.parametrize("why, kept", [
+    ("It returns `-2` (C2, E1).", "It returns `-2`."), ("E1 says otherwise.", ""), ("S2 is wrong.", ""),
+    ("It returns `-2`. C2 shows it.", "It returns `-2`."), ("It calls `zebra_run`.", ""), ("", ""), (7, ""),
+    ("Nobody reads `errors_x`.", ""), ("One. Two. Three.", "One. Two."),
+    ('The text says "it told them nothing", but it returns `-2`.', 'The text says "it told them nothing", but it returns `-2`.'),
+    ("<b>It</b> returns `-2`.", "<b>It</b> returns `-2`.")])                    # a page shows it as text
+def test_what_the_look_says_is_held_to_what_other_texts_are(uart, why, kept):  # noqa: F811
+    ch, f = _chapter(uart)
+    _look([(ch, f)], _saying(Callers_could_check={"right": False, "why": why}))
+    assert [t.why for t in ch.taken_out] == [kept]
+
+
+def test_what_the_look_says_is_as_short_as_other_texts(uart):  # noqa: F811
+    ch, f = _chapter(uart)
+    _look([(ch, f)], _saying(Callers_could_check={"right": False, "why": "It fails " + "and it fails " * 40 + "again."}))
+    assert 100 < len(ch.taken_out[0].why) <= 220
+
+
+def test_no_page_of_today_shows_what_was_taken_out_or_known(uart):  # noqa: F811
+    """The page that both roles get, and the report."""
+    ch, f = _chapter(uart)
+    ch.taken_out = [TakenOut(of="issue", text="MARKER one", why="MARKER two")]
+    ch.points[0].known = ["MARKER three"]
+    read = GuidedRead(version=2, model="big", headline="x", batches=[f.batch], chapters=[ch], runs=[])
+    assert "MARKER" not in view(read, []).model_dump_json() and "MARKER" not in render(read, "Review")
+
+
 # ------------------------------------------------------------------ odd answers
 def test_an_answer_of_another_shape_costs_only_what_is_wrong_in_it(uart):  # noqa: F811
     def judge(user):
@@ -447,10 +574,12 @@ def test_an_answer_of_another_shape_costs_only_what_is_wrong_in_it(uart):  # noq
 
 
 def test_an_entry_said_twice_counts_by_what_goes_against_it(uart):  # noqa: F811
+    last = "Shorter writes go out as before, and each byte is tallied."
+
     def judge(user):
         out = agreed(user)
         return {**out, "points": [*out["points"], {**out["points"][0], **UNPROVEN}],
-                "sentences": [*out["sentences"], {**out["sentences"][-1], **FALSE}]}
+                "sentences": [*out["sentences"], {**next(v for v in out["sentences"] if v["id"] == _rows(user)[last]), **FALSE}]}
     r = _look([_chapter(uart, points=[_point(uart, kind="fix")])], judge)
     assert _kinds(r.ch) == ["check"] and r.ch.lost == ["solution"]
 
@@ -530,7 +659,7 @@ def test_whatever_is_said_nothing_is_added_and_nothing_right_is_lost(uart):  # n
 
         def judge(user, rng=rng, said=said):
             out = agreed(user)
-            ids = {i: text for text, i in _rows(user).items()}
+            ids = dict(re.findall(r"^([SP]\d+) \| (?:title \| )?(.*)$", user, re.M))
             for v in (*out["sentences"], *out["points"]):
                 v.update(said.setdefault(ids[v["id"]], {k: rng.choice([True, True, True, False, None, "false", 7]) for k in v
                                                         if k not in ("id", "why", "lines")}))
@@ -568,6 +697,13 @@ def test_the_prompt_asks_what_can_be_answered_from_the_code(uart):  # noqa: F811
     for said in ("a pointer to const", "uses or frees it after that line has freed it", "Without such a sign",         # N1
                  "whose job is to free",
                  "Keeping a pointer", "that isn't shown here, and no E, L, A, R or D bears that out",                         # N2
+                 "may not claim more than that text", "Its question claims only", "the code doesn't contradict those words",
+                 "already answer it", "name no id in it",
                  "that nothing written here cites", "hidden from the writer too", 'The exception is an issue\'s "nobody could'):
         assert said in rules, said
     assert "The writer saw some code that isn't here" not in rules and "though the writer saw some of it" not in rules
+
+
+def test_the_writer_is_told_that_a_title_claims_no_more_than_its_text():
+    text = " ".join(ASK.split())
+    assert "It may leave out what the text under it tells, but never claims more than that text" in text

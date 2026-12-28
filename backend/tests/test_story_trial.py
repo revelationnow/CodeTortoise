@@ -283,7 +283,8 @@ def test_the_first_batch_alone_and_then_the_rest_pays_nothing_twice(lab):
     assert not set(rest.prompts) & set(first.prompts)
     assert sorted(w for w, _ in rest.asked) == sorted([*["text"] * 3, "points", "opening", *["scene"] * 3])
     assert "WRITTEN OF BATCH B4" not in next(p for p in rest.prompts if read_step(p) == "points")
-    assert lab.batch("B4") == facts["batches"][0]
+    was = facts["batches"][0]
+    assert was["points"] and lab.batch("B4") == {**was, "points": []}        # why it was made is asked where most of its change is
 
 
 def test_a_batch_that_isnt_there_costs_no_text(lab, capsys):

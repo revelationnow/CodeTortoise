@@ -235,8 +235,11 @@ def place_in_list(i: str) -> tuple[str, int]:
 # ------------------------------------------------------------------ the checks
 def _rule_title(ids: list[str], by_id: dict[str, Part]) -> str:
     """A batch's title by the rules: the names it changes, or its files."""
-    names = list(dict.fromkeys(n for i in ids for n in by_id[i].names)) or \
-        list(dict.fromkeys(posixpath.basename(f) for i in ids for f in by_id[i].files))
+    return plain_title([n for i in ids for n in by_id[i].names], [f for i in ids for f in by_id[i].files])
+
+
+def plain_title(names: list[str], files: list[str]) -> str:
+    names = list(dict.fromkeys(names)) or list(dict.fromkeys(posixpath.basename(f) for f in files))
     shown = [f"`{n}`" for n in names[:2]] + ([f"{len(names) - 2} more"] if len(names) > 2 else [])
     return "Changes to " + (", ".join(shown[:-1]) + " and " + shown[-1] if len(shown) > 1 else "".join(shown))
 
@@ -444,6 +447,22 @@ def _short_names(groups: list[Group]) -> list[str]:
             name, n = f"{first_words(own, SHORT - len(str(n)) - 1, '')} {n}", n + 1
         out.append(name)
     return out
+
+
+def rename(batches: list[Batch], titles: dict[str, str], shorts: set[str]) -> None:
+    """Gives batches other names, by their ids: the `titles`, and to those in `shorts` a short name from their title that no other
+    batch has."""
+    for b in batches:
+        b.title = titles.get(b.id, b.title)
+    named = sorted(batches, key=lambda b: b.id in shorts)                   # the others keep the names they have
+    for b, short in zip(named, _short_names([Group(b.title, [], "" if b.id in shorts else b.short) for b in named]), strict=True):
+        if b.id in shorts:
+            b.short = short
+
+
+def cut_short(b: Batch) -> bool:
+    """Whether a batch's short name is only the start of its title."""
+    return b.short == first_words(b.title.replace("`", ""), SHORT, "")
 
 
 def _batches(groups: list[Group], parts: list[Part], runs: list[Run], reach: dict[str, set[str]],

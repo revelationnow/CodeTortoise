@@ -117,6 +117,15 @@ class Point(BaseModel):
     checks: list[str] = Field(default_factory=list)        # keys of the open checks it rests on
     places: list[str] = Field(default_factory=list)        # L ids: the places where it does harm
     cl: int | None = None             # of a reason: whose description it is about
+    known: list[str] = Field(default_factory=list)         # what code knows of the lines it rests on, in sentences: `known_of`
+
+
+class TakenOut(BaseModel):
+    """A text that a second look found wrong, and what it says the code does instead: for the review's creator alone, and
+    unconfirmed, since a model says so. A reviewer never sees one."""
+    of: Literal["batch", "issue", "solution", "point", "dispute", "to_check", "unknown"]       # where it stood; "batch": its name
+    text: str                         # as it stood there
+    why: str = ""                     # at most 2 sentences and 220 characters; "": it said nothing that can be shown
 
 
 class Said(BaseModel):
@@ -203,6 +212,7 @@ class Chapter(BaseModel):
     behind: list[Snippet] = Field(default_factory=list)    # code the batch leaves alone (H), as far as a text cites it
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
     lost: list[Literal["issue", "solution"]] = Field(default_factory=list)   # those not told whole: some of it isn't confirmed
+    taken_out: list[TakenOut] = Field(default_factory=list)          # what a second look found wrong; only for the creator
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
 
     def reason(self, main: int | None = None, quoted: Callable[[Reason], str] = lambda r: r.quote) -> str:

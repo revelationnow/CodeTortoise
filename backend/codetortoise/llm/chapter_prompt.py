@@ -82,6 +82,8 @@ nothing else; it may be empty for a "note". "cites" holds the code (C, H, E or L
 does harm, and "checks" the open checks (K) that the answer would settle, and no others. A missing reason, or a message that the \
 code contradicts, is no point: the page asks about those itself.
 - In "issue", "solution" and "points", a title is a short sentence or phrase of 60 characters or fewer, without a final period. \
+It may leave out what the text under it tells, but never claims more than that text: not "Every alarm survives a restart" when 2 \
+of 5 kinds do. \
 "what" and "hit" have at most 2 sentences and 220 characters each. What is longer gets cut off.
 - "connections": where other code meets the change. Each joins 1 effect (E) to 1 place (L) that lists that effect. Pick at \
 most 4, and no 2 that behave alike. Choose by what they do to someone who uses this code: first new failures, security checks \

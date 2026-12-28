@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
-from codetortoise.guided.facts import ChapterFacts, function_of
+from codetortoise.guided.facts import ChapterFacts, function_of, known_of
 from codetortoise.guided.model import (
     ASKED,
     KIND_TOLD,
@@ -898,19 +898,23 @@ def _under(p: Piece, ch: Chapter, batch: str) -> tuple[str, str, str]:
     return first_words(p.title or fit, TITLE), what, hit
 
 
+def contradicted(d: Dispute, facts: ChapterFacts) -> Point:
+    """What the creator is asked about a message that the code contradicts."""
+    bare = _spaced(d.quote.replace("`", ""))
+    cl = next((c.cl for c in facts.batch.cls if bare in _spaced(c.author_text.replace("`", ""))), None)
+    return Point(key="", kind="reason", title="The code doesn't do what the message says", what=_fitted(sentences(d.text)),
+                 ask=f"Is “{first_words(d.quote, QUOTED)}” still right?", cites=d.cites, cl=cl)
+
+
 def _missing(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
     """What the creator is asked for the reason's sake: about each message that the code contradicts, and what the descriptions
     leave unsaid. Where nobody worded a question and no reason is given, code asks, unless the changes explain themselves."""
-    for d in disputes:
-        bare = _spaced(d.quote.replace("`", ""))
-        cl = next((c.cl for c in facts.batch.cls if bare in _spaced(c.author_text.replace("`", ""))), None)
-        yield Point(key="", kind="reason", title="The code doesn't do what the message says", what=_fitted(sentences(d.text)),
-                    ask=f"Is “{first_words(d.quote, QUOTED)}” still right?", cites=d.cites, cl=cl)
+    yield from (contradicted(d, facts) for d in disputes)
     for g in facts.gaps:
         given = any(r.source == "description" and r.kind != "noticed" and g.cl in (None, r.cl) for r in facts.why)
         asks = list(zip(g.questions, g.cls, strict=True))
         if not asks and not given and not g.plain:
-            asks = [(Ask(text=ASKED, about="trigger"), g.cl)]
+            asks = [(Ask(text=ASKED, about="trigger"), cl) for cl in g.of or [g.cl]]
         for q, cl in asks:
             whose, about = f"CL {cl}, missing" if len(facts.batch.cls) > 1 and cl else "Missing", KIND_TOLD[q.about]
             yield Point(key="", kind="reason", title=f"{whose}: {about[0].lower()}{about[1:]}", ask=q.text, cl=cl,
@@ -978,14 +982,15 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
 
 def settle(ch: Chapter, facts: ChapterFacts) -> None:
     """What follows from the texts and points that a chapter has, so also once some are taken out: whether it explains anything,
-    the code behind the change that is cited, the points' keys, and the open checks that nothing names."""
+    the code behind the change that is cited, the points' keys and what code knows of them, and the open checks that nothing
+    names."""
     parts = [p for p in (ch.issue, ch.solution, *ch.points, *ch.connections, *ch.disputes, *ch.to_check, *ch.unknown) if p]
     ch.source = "model" if any(not (isinstance(p, Point) and p.kind == "reason" or isinstance(p, Said) and p.checks)
                                for p in parts) else "none"  # the others are code's
     cited = {i for p in parts for i in p.cites}
     ch.behind = [s for s in facts.behind if s.id in cited]
     for p in ch.points:
-        p.key = point_key(ch, p)
+        p.key, p.known = point_key(ch, p), known_of(p, facts)
     named = {k for part in (*ch.connections, *ch.points) for k in part.checks}
     ch.also = [Also(check=k.key, kind=k.kind, text=k.text, path=k.path, line=k.line, label=label_of(k))
                for k in facts.offered if k.key not in named]

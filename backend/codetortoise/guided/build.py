@@ -23,7 +23,7 @@ from codetortoise.gates import Sources
 from codetortoise.guided.background import Analysed, with_background
 from codetortoise.guided.blobs import BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
-from codetortoise.guided.gaps import gaps, nobody_says
+from codetortoise.guided.gaps import ask_once, gaps, nobody_says
 from codetortoise.guided.lookup import Look
 from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Part, Run, split_change
@@ -114,7 +114,7 @@ class Change:
         checks = chapter_checks(batch, self.reading, self.x.c.findings, self.parts, self.ps.node_piece)
         nodes, causes, places = self.found(batch.parts, checks[0])
         known = {n for n in nodes if complete(self.x, n, self.src, self.files, self.look)}
-        facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context)
+        facts = gather(self.x, self.src, batch, self.runs, causes, places, checks, known, self.lines, self.context, self.files)
         facts = facts.model_copy(update={"why": why(batch, reasons), "gaps": gaps(batch, list(reasons)),
                                          "silent": nobody_says(batch, reasons)})
         changed: dict[tuple[str, str], set[int]] = defaultdict(set)
@@ -336,6 +336,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     done = {f.batch.id: r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
             for f in sorted(facts, key=lambda f: -f.batch.reach)}
     chapters = [done[b.id] for b in batches]
+    ask_once(batches, chapters, r.c.runs)
     r.told("points", lambda: r.points(chapters, facts))    # before the opening, which rests on them
     first = r.told("opening", lambda: r.opening(_opening_facts(r.c, batches, chapters, facts)))
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))

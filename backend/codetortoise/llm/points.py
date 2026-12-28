@@ -2,22 +2,38 @@
 it and isn't told what the writer thought, holds each sentence of an issue and a solution, and each point, against the code it
 cites. Word rules can't tell whether a sentence is true, or whether code proves a harm.
 
-A sentence that isn't so goes, and so does a point. Only a point whose harm the code shown proves stays one to fix. Nothing is
-written anew: what is left was there before."""
+The other texts on a batch that a page shows are held against it too: its title and short name, what contradicts an author's
+message, the places worth checking and what isn't known. Those of the connections aren't, since no page of slides shows them.
+
+A sentence that isn't so goes, and so does any other text. Only a point whose harm the code shown proves stays one to fix. Nothing
+is written anew: what is left was there before. What was wrong is kept for the creator, in `Chapter.taken_out`."""
 from __future__ import annotations
 
 import re
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Chapter, Point, Topic
-from codetortoise.llm.batches import LIMIT
-from codetortoise.llm.chapter_answer import RESTS, TITLE, Text, as_theirs, by_id, fits, laid_out, settle, yes_or_no
-from codetortoise.llm.chapter_prompt import CODE_ROW, NOT_JUDGED, check_ids, flat
+from codetortoise.guided.model import Chapter, Dispute, Point, Said, TakenOut, Topic
+from codetortoise.llm.batches import LIMIT, cut_short, plain_title, rename
+from codetortoise.llm.chapter_answer import (
+    RESTS,
+    TITLE,
+    TOLD,
+    Checker,
+    Text,
+    as_theirs,
+    by_id,
+    contradicted,
+    fits,
+    laid_out,
+    settle,
+    yes_or_no,
+)
+from codetortoise.llm.chapter_prompt import CODE_ROW, NOT_JUDGED, Asked, check_ids, flat
 from codetortoise.llm.chapter_prompt import prompt as chapter_prompt
 from codetortoise.llm.chapter_words import leans, sentences
 from codetortoise.llm.ledger import Refused
@@ -40,13 +56,22 @@ SYSTEM = ("You check, for a careful editor, what somebody wrote about changes in
           'true or false.')
 
 ASK = f"""Check what somebody wrote about the batches of changes below. Judge each batch by what stands under its own \
-heading: its code, its facts, and what people say of it. Ids such as C1 or E2 count anew in each batch.
+heading: its code, its facts, and what people say of it. Ids such as C1 or E2 count anew in each batch. When you refuse an entry, \
+somebody reads your "why" without this page: say what the code does instead, and name no id in it.
 
 "sentences": 1 entry for each S, with its id. These stand in the issue, which tells what the old code did and whom that hurt, \
 and in the solution, which tells what the new code does. Everyone who reviews the change believes them. Hold an issue against \
 the old code, and a solution against the new. Read a sentence with those before it under the same heading, but judge each by \
-itself: when 1 of them is wrong, only that one is. A title is judged as a sentence is; it may be short, and leave out what \
-the text under it tells.
+itself: when 1 of them is wrong, only that one is. A title is judged as a sentence is. It may be short, and leave out what \
+the text under it tells, but it may not claim more than that text and the code bear out. "Every alarm survives a restart" is false \
+when 2 of 5 kinds of alarm do, and when they do only under a condition that the title leaves out as if there were none.
+  Some of the entries stand by themselves, and a line above each says what it is. "alone" is true for them, and "right" is false \
+in these cases too:
+  the title or the short name of a batch, which says what the change does: it claims more than the change does;
+  what the code shows instead of an author's quoted words: the code doesn't contradict those words;
+  a place worth checking, which sends the reader to code that may not be shown here, and that is no fault: something it takes for \
+granted isn't so, or the code and facts below already answer it;
+  what the descriptions leave unsaid: a D, an R or a comment in the code below says it.
 - "right": true when the code and the facts bear out all that it says: what happens, under which condition, with which \
 values, in which order, and what follows. What an R or a D tells bears it out too, if the sentence, or the page under it, \
 says whose word it is. Simpler words than the code's are right when they mislead nobody. An issue may also say what the old \
@@ -74,7 +99,8 @@ longer than 64 bytes fails", the sentence "The caller gets an error" isn't "alon
 write. For a title, and for the first sentence after it, "alone" is true.
 
 "points": 1 entry for each P, with its id. A point tells the change's creator of a harm: something that goes wrong, or may go \
-wrong, in the new code. Judge its title, what happens and whom it hurts together. Its question claims nothing.
+wrong, in the new code. Judge its title, what happens and whom it hurts together. Its question claims only \
+what it takes for granted.
 - "right": false only when the harm itself doesn't happen, because the code below rules it out: an earlier check or return, \
 the arguments of the call it speaks of, or a later line keeps it from happening. In every other case "right" is true, also \
 when the code below doesn't settle it. When the harm can happen but the point tells a detail wrong, such as a line, a value, \
@@ -193,12 +219,20 @@ class Answer(BaseModel):
 # ------------------------------------------------------------------ what is judged
 @dataclass
 class _Entry:
-    """A title or a sentence of an issue or a solution, or a point."""
+    """A title or a sentence of an issue or a solution, a name of the batch, a point, or another text that stands by itself."""
     id: str
-    slot: Literal["issue", "solution", "point"]
-    where: Literal["title", "what", "hit", ""]             # "": a point
+    slot: Literal["batch", "issue", "solution", "point", "dispute", "to_check", "unknown"]
+    where: Literal["title", "short name", "what", "hit", ""]         # "": the whole of it
     text: str                         # a point's title
     point: Point | None = None
+    said: Dispute | Said | None = None
+
+    @property
+    def of(self) -> str:
+        """What it is, in a note."""
+        return f"the {self.slot}'s {self.where}" if self.where in ("title", "short name") else {
+            "point": "a point", "dispute": "what contradicts the message", "to_check": "a place worth checking",
+            "unknown": "what isn't known"}.get(self.slot, f"the {self.slot}")
 
 
 @dataclass
@@ -214,11 +248,17 @@ class _Batch:
 
 
 def _entries(chapters: list[Chapter], facts: dict[str, ChapterFacts]) -> list[_Batch]:
-    """All that a model wrote, numbered through the whole read. What code added stays out: the points on missing reasons, and
-    whose claim a text rests on."""
+    """All that a model wrote and a page shows, numbered through the whole read. What code added stays out: the points on missing
+    reasons, whose claim a text rests on, the name of what no batch holds, a short name cut from a title, and the checks that
+    aren't known."""
     out, s, p = [], 0, 0
     for ch in chapters:
         b = _Batch(ch, facts[ch.batch])
+        of = b.facts.batch
+        names = [] if of.other else [("title", of.title), *([("short name", of.short)] if of.short and not cut_short(of) else [])]
+        for where, text in names:
+            s += 1
+            b.entries.append(_Entry(f"S{s}", "batch", where, text))
         for slot in ("issue", "solution"):
             if (t := getattr(ch, slot)) is None:
                 continue
@@ -227,6 +267,11 @@ def _entries(chapters: list[Chapter], facts: dict[str, ChapterFacts]) -> list[_B
                     if text != RESTS:
                         s += 1
                         b.entries.append(_Entry(f"S{s}", slot, where, text))
+        for slot, some in (("dispute", ch.disputes), ("to_check", ch.to_check),
+                           ("unknown", [u for u in ch.unknown if not u.checks])):
+            for said in some:
+                s += 1
+                b.entries.append(_Entry(f"S{s}", slot, "", said.text, said=said))
         for point in ch.points:
             if point.kind != "reason":
                 p += 1
@@ -243,14 +288,17 @@ def _rests(topic: Topic) -> bool:
 
 # ------------------------------------------------------------------ the prompt
 def _cited(b: _Batch, only: Collection[str] | None) -> dict[str, list[str]]:
-    """The ids that each part of a batch with an entry in `only` (None: any) rests on: by slot, or by a point's id."""
+    """The ids that each part of a batch with an entry in `only` (None: any) rests on: by slot for an issue and a solution, else by
+    the entry's id."""
     keys, out = {k.key: i for i, k in check_ids(b.facts).items()}, {}
     for e in b.entries:
         if only is not None and e.id not in only:
             continue
-        if e.point is None:
+        if e.slot in ("issue", "solution"):
             out[e.slot] = getattr(b.chapter, e.slot).cites
-        else:
+        elif e.said is not None:
+            out[e.id] = e.said.cites
+        elif e.point is not None:
             out[e.id] = list(dict.fromkeys([*e.point.cites, *e.point.places, *(keys[k] for k in e.point.checks if k in keys)]))
     return out
 
@@ -287,6 +335,7 @@ class _Block:
     lines: set[int]                   # the numbers of the lines shown
     new: set[int]                     # those of the new code
     cut: bool                         # something that an entry rests on had no room
+    asked: Asked                      # the facts as they are shown
 
 
 def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = None) -> _Block:
@@ -300,6 +349,8 @@ def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = No
             gone = [i for i in on if i not in known]
             return ", ".join(on) + (f", of which {', '.join(gone)} can't be shown here" if gone else "")
         out = ["", "", f"WRITTEN OF BATCH {b.id}, to be judged:"]
+        if names := [e for e in asked if e.slot == "batch"]:
+            out += ["What the batch is called, for what the change does:", *(f"{e.id} | {e.where} | {flat(e.text)}" for e in names)]
         for slot, what in (("issue", "The issue, on the old code"), ("solution", "The solution, on the new code")):
             if slot in cited:
                 topic: Topic = getattr(b.chapter, slot)
@@ -307,6 +358,11 @@ def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = No
                 out += [f"{e.id} | {'title | ' * (e.where == 'title')}{flat(e.text)}" for e in asked if e.slot == slot]
                 if _rests(topic):
                     out.append(f'  The page says under it: "{RESTS}"')
+        for e in (e for e in asked if e.said is not None):
+            head = {"dispute": "What the code shows instead of an author's words", "to_check": "A place worth checking",
+                    "unknown": "What the descriptions leave unsaid"}[e.slot]
+            words = [f'  The author\'s words: "{flat(e.said.quote)}"'] if isinstance(e.said, Dispute) else []
+            out += [f"{head}. It rests on {rests(cited[e.id])}:", *words, f"{e.id} | {flat(e.text)}"]
         for e in asked:
             if (p := e.point) is not None:
                 out += ["A point for the creator:", f"{e.id} | title | {flat(p.title)}", f"  what happens: {flat(p.what)}",
@@ -317,7 +373,7 @@ def _block(b: _Batch, much: Beside, room: int, only: Collection[str] | None = No
     shown = chapter_prompt(_beside(b.facts, ids, much), room - len(written(set())), f"BATCH {b.id}", whys=True)
     at = {x.at.line for x in (*b.facts.causes, *b.facts.places) if x.id in shown.ids and getattr(x, "kind", "") != "removed"}
     return _Block(b, [e.id for e in asked], shown.text + written(shown.ids), shown.lines | at, _new_lines(shown.text) | at,
-                  not ids <= shown.ids)
+                  not ids <= shown.ids, shown)
 
 
 def _new_lines(text: str) -> set[int]:
@@ -363,14 +419,17 @@ def _packed(batches: list[_Batch], limit: int) -> tuple[list[list[_Block]], Besi
 
 # ------------------------------------------------------------------ the step
 def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, ChapterFacts], limit: int = LIMIT) -> list[str]:
-    """Holds the issue, the solution and the points of each chapter against the facts of its batch, by its id, and takes out of
-    the chapters what isn't so. Returns notes. One call for the whole read, or as few as it fits in; none when nothing was
-    written. Never raises for a call that fails: the texts stand then, and no point is called proven."""
+    """Holds what was written of each chapter against the facts of its batch, by its id, and takes out of the chapters what isn't
+    so. A batch whose title or short name isn't so gets another: the very `Batch` of its facts, which is the read's own. Returns
+    notes. One call for the whole read, or as few as it fits in; none when nothing was written. Never raises for a call that
+    fails: the texts stand then, and no point is called proven."""
     notes: list[str] = []
     batches = _entries(chapters, facts)
     if not batches:
         return notes
     packed, much, room = _packed(batches, limit)
+    titles: dict[str, str] = {}
+    shorts: set[str] = set()
     for blocks in packed:
         mine = [b.batch for b in blocks]
         name = NAME if len(packed) == 1 else f"{NAME} at {', '.join(b.id for b in mine)}"
@@ -395,7 +454,8 @@ def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, Chapter
                 if v.whole and v.id in of:
                     verdicts.setdefault(v.id, []).append(v)
         for b in blocks:
-            notes += _applied(b, verdicts)
+            notes += _applied(b, verdicts, titles, shorts)
+    rename([f.batch for f in facts.values()], titles, shorts)
     return notes
 
 
@@ -412,15 +472,16 @@ def _unproven(b: _Batch) -> list[str]:
             ] if points else []
 
 
-def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]]) -> list[str]:
-    """Does to a chapter what was said of it, and tells that."""
+def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], titles: dict[str, str],
+             shorts: set[str]) -> list[str]:
+    """Does to a chapter what was said of it, and tells that. The names that its batch needs instead go into `titles` and
+    `shorts`, for `rename`."""
     b, ch, notes = block.batch, block.batch.chapter, []
 
     def tell(e: _Entry, became: str, why: str, gone: bool = True) -> None:
-        what = "a point" if e.point is not None else f"the {e.slot}'s title" if e.where == "title" else f"the {e.slot}"
-        notes.append(f'chapter {b.id}: {what} {became}: "{flat(e.text, SAID)}": {flat(why, SAID)}')
+        notes.append(f'chapter {b.id}: {e.of} {became}: "{flat(e.text, SAID)}": {flat(why, SAID)}')
         if gone:
-            ch.dropped.append(f'{what}: "{flat(e.text, SAID)}" {became}: {flat(why, SAID)}')
+            ch.dropped.append(f'{e.of}: "{flat(e.text, SAID)}" {became}: {flat(why, SAID)}')
     refused: dict[str, str] = {}
     for e in b.entries:
         said = verdicts.get(e.id, [])
@@ -436,6 +497,15 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]]) -
                 tell(e, "is to check, not to fix", why or "it isn't proven", gone=False)
         elif not said:
             tell(e, "stays as it was", UNSAID, gone=False)
+    ch.taken_out += _taken_out(block, {e.id: [v.why for v in verdicts.get(e.id, []) if v.right is False] for e in b.entries})
+    of = b.facts.batch
+    title = of.title
+    for e in (e for e in b.entries if e.slot == "batch" and e.id in refused):
+        if e.where == "title":
+            title = titles[b.id] = plain_title([n for s in b.facts.code for n in s.label.split(", ") if n], of.files)
+        if e.where == "short name" or cut_short(of):       # a cut title says no more than the whole one
+            shorts.add(b.id)
+        tell(e, "gave way to another", refused[e.id])
     for slot in ("issue", "solution"):
         mine = [e for e in b.entries if e.slot == slot]
         went: list[_Entry] = []
@@ -444,16 +514,45 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]]) -
                 refused[e.id] = "it leans on a sentence before it, which went"
             went += [e] * (e.where != "title" and e.id in refused)
         if any(e.id in refused for e in mine):
-            _shorten(ch, slot, mine, refused, b.facts.batch.title)
+            _shorten(ch, slot, mine, refused, title)
             for e in mine:
                 if e.id in refused:
                     tell(e, "gave way to another" if e.where == "title" else "lost a sentence", refused[e.id])
-    gone = [e for e in b.entries if e.point is not None and e.id in refused]
-    for e in gone:
+    for e in (e for e in b.entries if e.where == "" and e.id in refused):
+        if isinstance(e.said, Dispute):                    # with what the creator would be asked about it
+            asks = contradicted(e.said, b.facts)
+            ch.points = [p for p in ch.points if (p.kind, p.ask, p.what) != ("reason", asks.ask, asks.what)]
         ch.points = [p for p in ch.points if p is not e.point]
+        for slot in ("disputes", "to_check", "unknown"):
+            setattr(ch, slot, [t for t in getattr(ch, slot) if t is not e.said])
         tell(e, "is left out", refused[e.id])
     settle(ch, b.facts)
     return notes
+
+
+def _taken_out(block: _Block, against: dict[str, list[str]]) -> list[TakenOut]:
+    """What a batch's texts got wrong, by what was said against each entry, "" where that is all. What the look says is a model's
+    text as the others are: a sentence that names what wasn't shown, or an id, goes with those after it, and a claim about all
+    code gets its limit."""
+    b, out = block.batch, []
+    if not any(against.values()):
+        return out
+    written = "\n".join([*(e.text for e in b.entries), *(t for e in b.entries if e.point for t in (e.point.what, e.point.hit))])
+    asked = replace(block.asked, own=f"{block.asked.own}\n{written}", shown=f"{block.asked.shown}\n{written}",
+                    ids=block.asked.ids | {*block.ids})
+    checker = Checker(b.facts, asked)
+    for e in b.entries:
+        if not (whys := against[e.id]):
+            continue
+        rows = []
+        for s in sentences(checker.shown.plain(next((w for w in whys if w), "")))[:TOLD]:
+            p = checker.alone(e.slot if e.slot in ("issue", "solution") else "title", s, [])
+            if p.rank == 3:
+                break
+            rows.append(p.text)
+        text = e.text if e.point is None else f"{e.point.title}. {e.point.what}"
+        out.append(TakenOut(of=e.slot, text=text, why=laid_out(rows, [], False)[0]))
+    return out
 
 
 def _needs(e: _Entry, went: list[_Entry], said: list[_OnSentence]) -> bool:

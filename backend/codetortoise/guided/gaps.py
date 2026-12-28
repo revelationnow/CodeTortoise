@@ -1,10 +1,12 @@
 """What the descriptions of a batch's changelists leave unsaid about why it exists (spec 2026-12-24-guided-read §5.6)."""
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from codetortoise.guided.model import Ask, Batch, ClReasons
+from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, Point, point_key
+from codetortoise.guided.parts import Run
 
 
 @dataclass
@@ -15,6 +17,7 @@ class Gap:
     cls: list[int]                    # whose creator each of the questions is for
     cl: int | None = field(default=None, compare=False)    # whose description it is about; None: that of several
     plain: bool = field(default=False, compare=False)      # the changes explain themselves: nobody has to be asked
+    of: list[int] = field(default_factory=list, compare=False)       # the changelists that it is about and don't explain themselves
 
 
 def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
@@ -25,10 +28,31 @@ def gaps(b: Batch, reasons: list[ClReasons]) -> list[Gap]:
     mine = [found[c.cl] for c in b.cls if c.cl in found]
     if nobody_says(b, reasons) and not any(c.given() for c in mine):
         return [Gap("No reason given.", [q for c in mine for q in c.questions], [c.cl for c in mine for _ in c.questions],
-                    mine[0].cl if len(mine) == 1 else None, all(c.plain for c in mine))]
-    rows = [Gap(_unsaid(c, set(b.parts), len(b.cls) > 1), c.questions, [c.cl] * len(c.questions), c.cl)
+                    mine[0].cl if len(mine) == 1 else None, all(c.plain for c in mine), [c.cl for c in mine if not c.plain])]
+    rows = [Gap(_unsaid(c, set(b.parts), len(b.cls) > 1), c.questions, [c.cl] * len(c.questions), c.cl, of=[c.cl])
             for c in mine if not c.plain]
     return [g for g in rows if g.text or g.questions]
+
+
+def ask_once(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence[Run]) -> None:
+    """Leaves each question on a changelist's reason in one chapter alone, of those that ask it: where most of the changelist's
+    changed lines are, of equals the first in reading order. A clean-up asks only when no other batch would. What `gaps` says
+    of a batch stays with each."""
+    lines: Counter[tuple[int | None, str]] = Counter()
+    for r in runs:
+        lines[(r.cl, r.part)] += r.last - r.first + 1
+
+    def asks(p: Point) -> bool:
+        return p.kind == "reason" and not p.cites and p.cl is not None         # one with cites is about a contradicted message
+    best: dict[tuple[int | None, str], tuple] = {}
+    for n, (b, ch) in enumerate(zip(batches, chapters, strict=True)):
+        for p in filter(asks, ch.points):
+            rank = ch.kind == "cleanup", -sum(lines[(p.cl, i)] for i in b.parts), n
+            best[(p.cl, p.ask)] = min(rank, best.get((p.cl, p.ask), rank))
+    for n, ch in enumerate(chapters):
+        ch.points = [p for p in ch.points if not asks(p) or best[(p.cl, p.ask)][2] == n]
+        for p in ch.points:
+            p.key = point_key(ch, p)                       # one that lost its like is known as if alone
 
 
 def nobody_says(b: Batch, reasons: Sequence[ClReasons]) -> bool:

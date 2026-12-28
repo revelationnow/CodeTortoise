@@ -101,7 +101,7 @@ def test_the_demo_read_is_whole_and_stored(open_):
     assert [c.kind for c in read.chapters] == ["changed", "new", "changed", "fix"]
     assert all(c.issue and c.solution for c in read.chapters)
     assert [p.kind for p in read.chapters[0].points] == ["check", *["reason"] * (len(read.chapters[0].points) - 1)]
-    assert all(p.kind == "reason" for c in read.chapters[1:] for p in c.points) and read.chapters[3].points
+    assert all(p.kind == "reason" for c in read.chapters[1:] for p in c.points)
     assert [(s.name, s.batches) for s in read.systems] == [
         ("app", []), ("service", ["B2"]), ("driver", ["B1", "B3"]), ("hal", ["B3"])]
     assert [(p.src, p.dst, p.text) for p in read.passes] == [
@@ -232,6 +232,32 @@ def test_a_reach_of_200_is_told_as_200_or_more():
         told = [Chapter(batch=b.id, solution=Topic(title="It writes", what="It writes.", cites=["C1"]))]
         batch = b.model_copy(update={"reach": n})
         assert f"reaches {said}" in prompt(OpeningFacts([batch], told, [], [], ChapterFacts(batch=batch)), 40000).text
+
+
+# ------------------------------------------------------------------ after the chapters
+def test_a_reason_is_asked_for_once_a_read(open_):
+    """Every batch still says that no reason is given."""
+    svc = open_()
+    read = _read(svc)
+    asked = [(p.cl, p.ask) for c in read.chapters for p in c.points if p.kind == "reason"]
+    parts = Counter(c.cl for b in read.batches for c in b.cls)
+    assert len(asked) == len(set(asked)) == len(parts) and max(parts.values()) > 1
+    assert all(any(g.text for g in build.gaps(b, read.reasons)) for b in read.batches)
+
+
+def test_a_refused_title_of_a_batch_is_nowhere_in_the_read(open_):
+    def answer(system, user):
+        out = read_answer(system, user)
+        if read_step(user) == "points":
+            bad = [i for i, text in re.findall(r"^(S\d+) \| title \| (.*)$", user, re.M) if text == ENGINE]
+            for v in out["sentences"]:
+                v["right"] = v["id"] not in bad
+        return out
+    svc = open_(answer)
+    read = _read(svc)
+    assert ENGINE not in GuidedRead.model_validate(svc.store.get_blob(1, "guided_read")).batches[3].title
+    assert read.batches[3].title.startswith("Changes to ") and len({b.short for b in read.batches}) == 4
+    assert read.chapters[3].taken_out and ENGINE not in next(p for p in svc.big.prompts if read_step(p) == "opening")
 
 
 # ------------------------------------------------------------------ reuse
@@ -635,7 +661,8 @@ def test_one_failing_chapter_leaves_the_others(open_):
     assert [c.source for c in read.chapters] == ["model", "model", "none", "model"]
     assert read.chapters[2].snippets and [n for n in read.notes if n.startswith("chapter B3: ") and "no answer" in n]
     assert (read.calls, read.tokens) == (10, (1000, 100))   # its fresh try is spent too
-    assert "BATCH B3" not in svc.big.prompts[-2] and "BATCH B4" in svc.big.prompts[-2]       # nothing of it to look at
+    looked = svc.big.prompts[-2].split("\n\nWRITTEN OF BATCH B3, to be judged:")[1].split("\nBATCH B4")[0]
+    assert re.findall(r"^[SP]\d+ \| (.*?) \|", looked, re.M) == ["title", "short name"]    # a page shows no more of it
     opening = svc.big.prompts[-1]
     [row] = [r for r in opening.splitlines() if READ_TITLES[2] in r]
     assert "driver/uart.h" in row and "flags" not in opening and "hal_write takes" not in opening      # title and files only
