@@ -16,6 +16,7 @@ from test_guided_view import _of, _read, _scene
 from test_web import FakeSwarm
 
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
+from codetortoise.guided.drawing import _Lines, chapter_keys
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.slides import KEY as SLIDE
 from codetortoise.pipeline import run_review
@@ -234,15 +235,16 @@ def test_a_batch_that_says_the_same_after_a_re_run_stays_read(server):
 def test_a_chapters_key_changes_with_a_changed_line_that_no_snippet_shows():
     """Else a reader would have read code that they never saw."""
     read = _read()
-    was = _of(read).chapters[0].key
+    key = lambda: chapter_keys(read, _Lines(read))[0][1]  # noqa: E731
+    was = key()
     shown = {(s.path, s.side, n) for s in read.chapters[0].snippets for n in s.changed}
     run = next(r for r in read.runs if r.part in read.batches[0].parts)
     more = run.model_copy(update={"path": "far.c", "first": 900, "last": 900, "rows": ["int far;"]})
     assert ("far.c", "after", 900) not in shown
     read.runs.append(more)
-    other = _of(read).chapters[0].key
+    other = key()
     more.rows = ["int near;"]
-    assert len({was, other, _of(read).chapters[0].key}) == 3
+    assert len({was, other, key()}) == 3
 
 
 # ------------------------------------------------------------------ the review for Swarm (spec 2026-12-27-issue-then-solution §4)
