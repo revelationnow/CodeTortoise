@@ -8,7 +8,7 @@ import { clName, spell } from "../guided/text";
 import type { Comment } from "../api";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
-import { topicsOf } from "./order";
+import { OTHER, topicsOf } from "./order";
 import { wordsOf } from "./talked";
 import type { Slide, TopicView } from "./types";
 
@@ -35,9 +35,9 @@ export default function Topics({ slide: s, at, read, onTopic }: { slide: Slide; 
       ))}
       {!all.length && (
         <div className="sl-bare">
-          <p>Nothing explains this batch yet. Its code is here to read.</p>
+          <p>{s.n === OTHER ? "These changed lines are in no batch, and nothing explains them. They are here to read." : "Nothing explains this batch yet. Its code is here to read."}</p>
           {s.changelists.filter((c) => c.author_text).map((c) => <blockquote key={c.cl}>{spell(c.author_text)}<small>From the description of {clName(c)}</small></blockquote>)}
-          <Good slide={s} />
+          {s.n !== OTHER && <Good slide={s} />}
         </div>
       )}
     </div>

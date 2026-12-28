@@ -70,7 +70,7 @@ export default function Player({ view, side, play, none, nav }: { view: SceneVie
             <>
               <b className={`sl-era ${side}`}>{side === "now" ? "New code" : "Old code"}</b>
               <div className="sl-bars">
-                {steps.map((s, i) => <button key={i} type="button" className={`sl-bar${i <= at ? " on" : ""}`} aria-label={`Moment ${i + 1} of ${steps.length}`} title={s.text}
+                {steps.map((s, i) => <button key={i} type="button" className={`sl-bar${i <= at ? " on" : ""}`} aria-label={`Moment ${i + 1} of ${steps.length}`} title={keys ? `${s.text} (J, K)` : s.text}
                   aria-current={i === at ? "step" : undefined} onClick={(e) => { send({ do: "go", step: i }); if (e.detail) toSlide(e.currentTarget); }} />)}
               </div>
               <button type="button" className="sl-btn sl-play" title={`${play.playing ? "Pause" : "Play"} the animation${keys ? " (Space)" : ""}`} onClick={toggle}>{play.playing ? "Pause" : at === last && play.still ? "Replay" : "Play"}</button>

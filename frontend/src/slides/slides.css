@@ -27,6 +27,7 @@
 .sl-tabs nav a:hover { color: var(--ink); }
 .sl-tabs nav a[aria-current] { color: var(--ink); font-weight: 650; border-bottom-color: var(--accent); }
 .sl-page .sl-tabs nav a:focus-visible { outline-offset: -4px; }
+.sl-tabs .many a { min-width: 24px; gap: 5px; padding: 0 7px; } .sl-tabs .many i:empty { display: none; }
 .sl-tabs i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); font-style: normal; }
 .sl-tabs i.ok { width: auto; height: auto; background: none; font-weight: 700; font-size: 13px; }
 
@@ -102,7 +103,8 @@
 .sl-page .sl-scroll:focus-visible { outline-offset: -2px; }
 .sl-head { position: sticky; top: 0; z-index: 3; display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; background: var(--gap-bg); border-bottom: 1px solid var(--line); white-space: nowrap;
   font-size: 13px; }
-.sl-head h3 { flex: 0 1 auto; min-width: 60px; margin: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; unicode-bidi: plaintext; font: 600 13px/1.5 var(--mono); }
+.sl-head h3 { flex: 0 1 auto; min-width: 60px; margin: 0; overflow: hidden; text-overflow: ellipsis; font: 600 13px/1.5 var(--mono); }
+.sl-file .sl-head h3 { direction: rtl; text-align: left; } .sl-head bdi { direction: ltr; }          /* a long path loses its start, not its name */
 .sl-shut { width: 16px; padding: 0; border: 0; background: none; color: var(--muted); }
 .sl-counts { flex: none; font: 600 12.5px var(--mono); color: var(--muted); }
 .sl-head .link { flex: none; font-weight: 600; padding: 0; }

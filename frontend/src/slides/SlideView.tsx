@@ -3,7 +3,7 @@ import type { Side } from "../scenes/Picture";
 import Change, { type Now, type Target } from "./Change";
 import { useCallers } from "./callers";
 import { linesAt, linesOf, valuesAt } from "./moment";
-import { topicsOf } from "./order";
+import { OTHER, topicsOf } from "./order";
 import Player from "./Player";
 import { anyPath, reachAt } from "./reach";
 import Topics from "./Topics";
@@ -23,7 +23,7 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, t
   const all = topicsOf(s), t = all[topic] ?? null, lines = t?.lines ?? NO_LINES;
   const side: Side = t && t !== s.solution ? "before" : "now", view = s.scene?.scene[side] ? s.scene : null, act = view?.scene[side] ?? null;
   const play = usePlay(act, `${s.key} ${side}`), { shown, toggle, send } = play, callers = useCallers();
-  const [full, setFull] = useState(false), opens: Part = to?.line ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to });
+  const [full, setFull] = useState(false), opens: Part = to?.line || s.n === OTHER ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to });
   if (of.topic !== topic || (to && of.to !== to)) { setOf({ topic, to }); setFull(false); setPart(opens); }                  // another topic opens as every slide does
 
   const runs = useMemo(() => (view ? linesOf(view, side) : []), [view, side]);
@@ -34,7 +34,7 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, t
     const t = setTimeout(() => setLate(topicKey), SOON);
     return () => clearTimeout(t);
   }, [waits, topicKey]);
-  const soon = !!act && waits && late !== topicKey, box = useRef<HTMLDivElement>(null), went = useRef<Target | null>(null);
+  const soon = !!act && waits && late !== topicKey, box = useRef<HTMLDivElement>(null), comment = useRef<(() => boolean) | null>(null), went = useRef<Target | null>(null);
   useLayoutEffect(() => {                                  // to the comment that the address leads to, once it can be seen
     const el = to && !soon && went.current !== to && box.current!.querySelector<HTMLElement>(`[data-comment="${to.id}"]`);
     if (!el) return;
@@ -54,6 +54,8 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, t
     keys.current = (k) => {
       if (k === " " && act && !full) { toggle(); return true; }
       if (k === "Escape" && full) { setFull(false); return true; }
+      if (act && shown && (k === "j" || k === "k")) { send({ do: "go", step: shown.step + (k === "j" ? 1 : -1) }); return true; }
+      if (k === "c") return comment.current?.() ?? false;
       return false;
     };
     return () => { keys.current = null; };
@@ -68,7 +70,7 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys, t
       <Topics slide={s} at={topic} read={read} onTopic={onTopic} />
       <div className="sl-right">
         <Player view={view} side={side} play={play} nav={nav} none={s.scene ? "The animation is with the solution" : "No animation"} />
-        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull} to={to}
+        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull} to={to} comment={comment}
           title={t ? `${s.short}. ${t.name}: ${t.title}` : s.short} />
       </div>
     </div>

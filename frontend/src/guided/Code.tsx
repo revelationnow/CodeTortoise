@@ -12,7 +12,7 @@ import { Threads, useBoxes, useLineBox, useTalk, useWanted } from "./talk";
 import { colorOf, lead, lineSegments, spell } from "./text";
 import type { CodeFold, CodeRow, FnAt, Side } from "./types";
 
-const SIGN = { add: ["+", " a", "added"], del: ["−", " d", "removed"], other: ["~", " o", "changed in another batch"], "": ["", "", ""] } as const;
+const SIGN = { add: ["+", " a", "added"], del: ["−", " d", "removed"], other: ["~", " o", "changed, but not in this batch"], "": ["", "", ""] } as const;
 /** Rows drawn at once: a file of many thousand changed lines opens as quickly as a small one. */
 const STEP = 400, MANY = 4000;
 const NO_FOLDS: CodeFold[] = [], NONE: Comment[] = [], NO_HEADS = (_upTo: number): ReadonlyMap<number, Head> => EMPTY, EMPTY = new Map<number, Head>();

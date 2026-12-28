@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Scene } from "../src/scenes/scene";
 import type { SceneView, SlidesView } from "../src/slides/types";
-import { expectNamed, GUIDED, test } from "./helpers";
-import { animated, back, bare, change, code, DESKTOP, file, fits, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, slides, stack, STOPS, tabs, theme, topic, when } from "./slides.helpers";
+import { expectNamed, GUIDED, reviewMenu, test } from "./helpers";
+import { animated, back, bare, change, code, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, slides, stack, STOPS, tabs, theme, topic, when } from "./slides.helpers";
 import { densest, longest, LONG_WRITE } from "./slides.scenes";
 
 /** A review with AI opens on one screen: each batch tells its issue, then its solution, beside its animation, its code and its call stack
@@ -1108,4 +1108,174 @@ test("a way that was followed no further doesn't say that it forks", async ({ pa
   await next(page).click();
   await moment(page, 2).click();
   await expect(dots).toHaveAttribute("title", "No single way is known from here up");
+});
+
+/** Makes the last batch's code changed lines that no batch holds, as they are when an explanation leaves some out. */
+const strays = (v: SlidesView) => { v.stray = v.batches.pop()!.files; };
+test("changed code that is in no batch has a stop of its own, which Next and the overview lead to", async ({ page }) => {
+  await slides(page, strays);
+  const base = await review(page);
+  await forget(page);
+  await page.goto(`${base}/b/3#solution`);
+  await expect(next(page)).toHaveAccessibleName("Next Other changes");
+  await next(page).click();
+  await expect(page).toHaveURL(/\/b\/0$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Other changes" })).toBeVisible();
+  await expect(page.locator(".sl-left")).toContainText("These changed lines are in no batch, and nothing explains them.");
+  await expect(page.getByRole("button", { name: "Looks good" })).toHaveCount(0);
+  await expect(tabs(page).getByRole("link")).toHaveText(["Overview", ...SHORTS.slice(0, 3), "Other changes"]);
+  await expect(page.locator(".gd-line.a").first()).toBeVisible();
+  await page.locator(".gd-line.a").first().click();                                // it is talked about like any other
+  await page.locator(".gd-thread textarea").fill("Why three?");
+  await page.locator(".gd-thread .gd-box").getByRole("button", { name: "Comment" }).click();
+  await expect(page.locator(".gd-thread .thread")).toContainText("Why three?");
+  await expect(tabs(page).getByRole("link", { name: "Other changes" })).toHaveAccessibleName("Other changes 1 open comment");
+  await expect(next(page)).toHaveAccessibleName("Back to the overview 0 of 3 reviewed");
+  await next(page).click();
+  await expect(page.locator(".sl-list li").last()).toContainText("Changed code that is in no batch");
+  await page.locator(".sl-list li").last().getByRole("link").click();
+  await expect(page).toHaveURL(/\/b\/0$/);
+  await back(page).click();
+  await expect(page).toHaveURL(/\/b\/3#solution$/);
+  await page.setViewportSize(SIZES[2]);
+  await next(page).click();                                                        // on a phone its code is what it opens on
+  await expect(page.locator(".gd-line.a").first()).toBeInViewport();
+  await page.goto(`${base}#comments`);
+  await page.getByRole("region", { name: "Other changes" }).getByRole("link", { name: /Why three/ }).click();
+  await expect(page.locator("[data-comment]")).toBeFocused();
+  await forget(page);
+});
+test("without stray code there is no stop for it", async ({ page }) => {
+  await page.goto(`${await review(page)}/b/0`);
+  await expect(page.getByText("There is no batch 0 here.")).toBeVisible();
+});
+
+/** Twelve batches, each named as long as a short name may be. */
+const twelve = (v: SlidesView) => {
+  const all = v.batches;
+  v.batches = Array.from({ length: 12 }, (_, i) => ({ ...structuredClone(all[i % 4]), n: i + 1, key: `slide-${i}`, short: `Refused long writes ${String(i + 1).padStart(2, "0")}` }));
+};
+for (const size of SIZES)
+  test(`twelve batches fit: their tabs are numbers but for the open one, at ${size.width} by ${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await slides(page, twelve);
+    const base = await review(page);
+    await forget(page);
+    await page.goto(base);
+    await expect(tabs(page).getByRole("link").nth(1)).toHaveAccessibleName("1 Refused long writes 01");
+    await expect(tabs(page).getByRole("link").nth(1)).toHaveAttribute("title", /./);
+    expect(await fits(page)).toEqual([]);
+    await tabs(page).getByRole("link", { name: "Refused long writes 07" }).click();
+    await expect(tabs(page).locator("[aria-current]")).toHaveText("Refused long writes 07");
+    await expect(tabs(page).locator("[aria-current]")).toBeInViewport({ ratio: 0.95 });
+    if (size.width > 1000) expect(await tabs(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);      // all in sight
+    const wide = await tabs(page).getByRole("link", { name: "Refused long writes 09" }).evaluate((e) => e.clientWidth);
+    expect(wide).toBeLessThan(60);
+    expect(wide).toBeGreaterThanOrEqual(24);
+    expect(await fits(page)).toEqual([]);
+  });
+
+test("a function with a name of 80 characters, and a batch of 30 files, fit and can be read", async ({ page }) => {
+  const NAME = "uart_send_everything_that_is_waiting_in_the_ring_buffer_of_the_first_channel_now".padEnd(80, "x");
+  await slides(page, (v) => {
+    animated(v);
+    v.files["driver/uart.c"].functions.forEach((f) => { if (f.name === "uart_send") f.name = NAME; });
+    const b = v.batches[0], one = b.files[0];
+    b.files = [one, ...Array.from({ length: 29 }, (_, i) => ({ ...structuredClone(one), path: `driver/a_rather_long_folder_name/channel_${i + 2}.c` }))];
+  });
+  await page.route("**/api/reviews/*/file?*uart.c*", async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    j.functions.forEach((f: { name: string }) => { if (f.name === "uart_send") f.name = NAME; });
+    await route.fulfill({ response: res, json: j });
+  });
+  await known(page, (f) => { f.name = NAME; });
+  const base = await review(page);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.goto("about:blank");
+    await page.goto(`${base}/b/1#solution`);
+    if (size.width < 821) await page.getByRole("button", { name: "Code", exact: true }).click();
+    await expect(change(page)).toContainText("30 files");
+    const uart = file(page, "driver/uart.c");
+    await expect(uart.locator(".sl-fn")).toHaveAttribute("title", NAME);
+    await uart.getByRole("button", { name: "Ask AI" }).click();
+    await expect(page.locator(".gd-box textarea")).toHaveAttribute("placeholder", `Ask about ${NAME}()`);
+    await page.locator(".gd-box").getByRole("button", { name: "Who calls it?" }).click();
+    expect(await fits(page), `${size.width}`).toEqual([]);
+    expect(await code(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    await page.locator(".gd-box").getByRole("button", { name: "Cancel" }).click();
+    await file(page, "driver/a_rather_long_folder_name/channel_30.c").locator(".gd-line.a").first().scrollIntoViewIfNeeded();
+    await expect(file(page, "driver/a_rather_long_folder_name/channel_30.c").locator("h3")).toHaveAttribute("title", /channel_30\.c/);
+    await expect(file(page, "driver/a_rather_long_folder_name/channel_30.c").locator("h3")).toBeInViewport();
+    expect(await file(page, "driver/a_rather_long_folder_name/channel_30.c").locator("h3").evaluate((e) => {       // where a path is cut its end can be read
+      const [a, b] = [e.getBoundingClientRect(), e.firstElementChild?.getBoundingClientRect()];
+      return !!b && Math.abs(a.right - b.right) < 2;
+    })).toBe(true);
+  }
+});
+
+test("a batch that only deletes files shows what went, and takes a comment on it", async ({ page }) => {
+  await slides(page, (v) => {
+    const b = v.batches[0], f = b.files[0];
+    f.hunks = [{ cl: 101, rows: ["#include \"uart.h\"", "int uart_old(void) {", "    return 0;", "}"].map((text, i) => ({ old: i + 1, new: null, text, mark: "del" as const, cl: 101, marks: [] })) }];
+    Object.assign(b, { files: [f], reached: [], scene: null });
+    for (const t of [b.issue!, b.solution!]) t.lines = [];
+  });
+  await page.route("**/api/reviews/*/file?*uart.c*", async (route) => route.fulfill({ json: { before: "#include \"uart.h\"\nint uart_old(void) {\n    return 0;\n}\n", after: "", functions: [] } }));
+  const base = await review(page);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.goto(`${base}/b/1#solution`);
+    if (size.width < 821) await page.getByRole("button", { name: "Code", exact: true }).click();
+    await expect(file(page, "driver/uart.c")).toContainText("+0 −4");
+    await expect(page.locator(".gd-line.d")).toHaveCount(4);
+    await page.locator(".gd-line.d").nth(2).click();
+    await expect(page.locator(".gd-thread textarea")).toBeFocused();
+    expect(await fits(page)).toEqual([]);
+    await page.locator(".gd-thread").getByRole("button", { name: "Cancel" }).click();
+  }
+});
+
+test("J and K go from moment to moment, also in Full size, and C comments on the line that stands out, or is read", async ({ page }) => {
+  await slides(page, animated);
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await expect(moment(page, 1)).toHaveAttribute("aria-current", "step");
+  await expect(moment(page, 1)).toHaveAttribute("title", /\(J, K\)/);
+  await page.keyboard.press("j");
+  await expect(moment(page, 2)).toHaveAttribute("aria-current", "step");
+  await page.keyboard.press("j");
+  await page.keyboard.press("k");
+  await expect(moment(page, 2)).toHaveAttribute("aria-current", "step");
+  await page.keyboard.press("k");
+  await page.keyboard.press("k");
+  await expect(moment(page, 1)).toHaveAttribute("aria-current", "step");         // there is none before it
+  await page.getByRole("button", { name: "Full size" }).click();
+  await page.keyboard.press("j");
+  await expect.poll(() => inView(page)).toBe(true);
+  const at = await lit(page).first().getAttribute("data-key");
+  await page.waitForTimeout(400);
+  await page.keyboard.press("c");
+  const box = page.locator(".gd-thread").filter({ has: page.locator(".gd-box") });
+  await expect(box).toHaveAttribute("data-thread", at!);
+  await expect(box.locator("textarea")).toBeFocused();
+  await expect(box.locator("textarea")).toHaveValue("");
+  await page.keyboard.type("jck");                                                 // in a box they are letters
+  await expect(box.locator("textarea")).toHaveValue("jck");
+  await box.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("button", { name: "Full size" }).click();
+  await reviewMenu(page).then((m) => m.getByRole("menuitemcheckbox", { name: "Single-key shortcuts" }).click());
+  await page.locator(".sl-slide").focus();
+  const was = await page.locator('.sl-bar[aria-current="step"]').getAttribute("aria-label");
+  for (const k of ["j", "k", "k", "c"]) await page.keyboard.press(k);
+  await expect(page.locator(".gd-box")).toHaveCount(0);
+  await expect(page.locator('.sl-bar[aria-current="step"]')).toHaveAttribute("aria-label", was!);
+  await expect(moment(page, 1)).not.toHaveAttribute("title", /\(J, K\)/);
+});
+
+test("C comments on the line that is read where nothing runs", async ({ page }) => {
+  await page.goto(`${await review(page)}/b/3#solution`);
+  await expect(page.locator(".gd-line").first()).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(page.locator(".gd-thread .gd-box textarea")).toBeFocused();
+  await expect(page.locator(".gd-thread .gd-box")).toBeInViewport();
 });

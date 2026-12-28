@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backOf, nextOf, type Spot } from "./order";
+import { backOf, nextOf, type Spot, stopsOf } from "./order";
 import type { Slide, SlidesView, TopicView } from "./types";
 
 const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quote: "", by: "", inferred: false, lines: [] });
@@ -49,4 +49,15 @@ describe("the one way through the review", () => {
     expect(from(2, 3)).toEqual({ to: { batch: 1, topic: 0 }, first: "Continue with", second: "Long writes refused" });
     expect(from(1, 2, 3)).toEqual({ to: { batch: 1, topic: 0 }, first: "All 3 reviewed", second: "Look again", quiet: true });
   });
+});
+
+it("ends with the changed code that is in no batch, which nobody has to review", () => {
+  const v = { ...three, stray: [{ path: "a.c", also: [], hunks: [{ cl: 7, rows: [] }, { cl: 3, rows: [] }, { cl: 7, rows: [] }] }] };
+  expect(stopsOf(three)).toBe(three.batches);
+  expect(stopsOf(v).at(-1)).toMatchObject({ n: 0, short: "Other changes", files: v.stray, changelists: [{ cl: 3 }, { cl: 7 }] });
+  expect(nextOf(v, { batch: 3, topic: 0 })).toEqual({ to: { batch: 0, topic: 0 }, first: "Next", second: "Other changes" });
+  expect(nextOf(v, { batch: 0, topic: 0 })).toEqual({ to: OVERVIEW, first: "Back to the overview", second: "0 of 3 reviewed" });
+  expect(backOf(v, { batch: 0, topic: 0 })).toEqual({ batch: 3, topic: 0 });
+  expect(nextOf(v, OVERVIEW, () => true)).toMatchObject({ first: "All 3 reviewed", to: { batch: 1 } });
+  expect(nextOf({ ...v, batches: [] }, OVERVIEW)).toMatchObject({ to: { batch: 0 }, first: "Start with" });
 });

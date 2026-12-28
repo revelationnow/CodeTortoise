@@ -2,7 +2,7 @@
 import { cut, rowKey } from "../guided/anchors";
 import type { Talked } from "../guided/talk";
 import type { CodeRow, FileRow } from "../guided/types";
-import { topicsOf } from "./order";
+import { OTHER, topicsOf } from "./order";
 import type { Slide, SlidesView, TopicView } from "./types";
 
 /** The words of a topic that a comment on it is known by. */
@@ -34,7 +34,7 @@ export function talkOf(v: SlidesView): Talked {
     }
   };
   for (const s of v.batches) files(s.n, s.files);
-  files(null, v.stray);
+  files(OTHER, v.stray);
   for (const s of v.batches) {
     for (const r of s.reached) add(s.n, r.path, r.rows);
     for (const p of guestsOf(s)) for (const rows of sceneRows(s, p)) add(s.n, p, rows);

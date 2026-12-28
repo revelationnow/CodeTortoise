@@ -7,6 +7,7 @@ import { AskContext, useTalk, useWanted } from "../guided/talk";
 import { count, spell } from "../guided/text";
 import type { CodeRow } from "../guided/types";
 import type { Box } from "../lib/drafts";
+import { useShortcutsOn } from "../workspace/shortcuts";
 import CallStack from "./CallStack";
 import { calledAt, useCallers } from "./callers";
 import { FileDiff, Guest, type Shelf } from "./FileDiff";
@@ -32,10 +33,10 @@ export interface Now { key: string; lines: At[]; reach: Reach | null; paths: boo
 /** The code of a batch, every file in one scroll. It follows the animation: the line that runs is lit and in sight, with what is said of it and
  * what it changes, and under the code stands how it was reached. `now` null: nothing plays here. Until something runs, the first line
  * the topic speaks of is marked. `title`: the batch and the topic, for the panel alone in the window. `to`: the comment an address leads to, whose
- * line it goes to first. */
-export default memo(function Change({ slide: s, lines, runs, before, now, full, onFull, title, to }:
-  { slide: Slide; title: string; to: Target | null; lines: LineAt[]; runs: At[]; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
-  const [mode, setMode] = useDiffMode(), phone = useMedia(PHONE), wide = useMedia(WIDE), split = mode === "split" && !phone && (wide || full);
+ * line it goes to first. `comment`: opens a box on the line that stands out, where it is in sight, else on the one that is being read. */
+export default memo(function Change({ slide: s, lines, runs, before, now, full, onFull, title, to, comment }:
+  { slide: Slide; title: string; to: Target | null; comment: React.MutableRefObject<(() => boolean) | null>; lines: LineAt[]; runs: At[]; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
+  const [mode, setMode] = useDiffMode(), named = useShortcutsOn(), phone = useMedia(PHONE), wide = useMedia(WIDE), split = mode === "split" && !phone && (wide || full);
   const byMode = useRef(false);                            // Side by side opened Full size, which goes with it
   if (!full) byMode.current = false;
   const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set()), [names, setNames] = useState<Record<string, string>>({});
@@ -103,12 +104,22 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   const letGo = () => { pinned.current = false; };
   const canShow = useCallback((a: At) => s.files.some((f) => f.path === a.path) || shelves.current.get(a.path)?.keyOf(a) != null, [s]);
   const onPick = useCallback((at: At) => setPicked(now?.lines[0] && sameLine(at, now.lines[0]) ? null : { at, when }), [now, when]);
-  /** The line that stands out in a file, where it is in sight, else the one that is being read. */
-  const askAt = useCallback((path: string): string | null => {
+  /** The line that stands out in a file, where it is in sight. */
+  const outAt = useCallback((path: string): string | null => {
     const el = box.current!, { top, bottom } = el.getBoundingClientRect(), key = goes.filter((a) => a.path === path).map((a) => shelves.current.get(path)?.keyOf(a)).find((k) => k != null);
     const at = key && el.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
-    return at && at.top >= top && at.bottom <= bottom ? key : readAt(path);
-  }, [goes, readAt]);
+    return at && at.top >= top && at.bottom <= bottom ? key : null;
+  }, [goes]);
+  useEffect(() => {
+    comment.current = () => {
+      const el = box.current!, y = el.getBoundingClientRect().top + el.clientHeight * READ;
+      const here = goes.map((a) => a.path).find(outAt) ?? [...el.querySelectorAll<HTMLElement>("[data-path]")].filter((s) => s.getBoundingClientRect().top <= y).at(-1)?.dataset.path;
+      const key = el.clientHeight && here ? outAt(here) ?? readAt(here) : null;
+      if (key) shelves.current.get(here!)!.comment(key);
+      return !!key;
+    };
+    return () => { comment.current = null; };
+  }, [comment, goes, outAt, readAt]);
   const shutWho = useCallback(() => { setWho(null); box.current!.parentElement!.querySelector<HTMLElement>(".sl-stack .sl-whob")?.focus({ preventScroll: true }); }, []);
   const above = useContext(AskContext);
   const asks = useCallback((b: Box) => {
@@ -130,7 +141,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   }, [lit, marked, lines, now, full, told, callers, canShow, onPick, shutWho]);
 
   const files = (path: string) => ({ path, lit, marked, keep, split, shut: shut.has(path), tip, name: names[path] ?? "", register,
-    asking: () => askAt(path), onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
+    asking: () => outAt(path) ?? readAt(path), onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
   const side = () => {
     const on = !split;
     setMode(on ? "split" : "unified");
@@ -140,7 +151,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
     <AskContext.Provider value={asks}>
     <section className="sl-change" aria-label="The change">
       <div className="sl-bar2">
-        <b aria-hidden={!full || undefined}>{full ? <Prose text={title} /> : "The change"}</b><span>{count(s.files.length, "file")}. Click a line to comment.</span>
+        <b aria-hidden={!full || undefined}>{full ? <Prose text={title} /> : "The change"}</b><span title={named ? "C comments on the line that stands out, or on the one you are reading" : undefined}>{count(s.files.length, "file")}. Click a line to comment.</span>
         <button type="button" className="sl-btn sl-sbs" aria-pressed={split} title={wide ? undefined : "In the whole window"} onClick={side}>Side by side</button>
         <button type="button" className="sl-btn sl-fullb" aria-pressed={full} title={!full && !wide && !phone && mode === "split" ? "Side by side, as you chose" : undefined} onClick={() => onFull(!full)}>Full size</button>
       </div>

@@ -9,6 +9,7 @@ import { count, spell } from "../guided/text";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { type Placed, spotOf, thingOf } from "./places";
+import { stopsOf } from "./order";
 import type { SlidesView } from "./types";
 
 /** Every comment and draft of the reader's, with the batch and topic that show it. */
@@ -38,9 +39,9 @@ export default function CommentsPanel({ view: v, placed }: { view: SlidesView; p
         <Threads roots={placed.roots.filter(({ root }) => root.anchor_kind === "review").map(({ root }) => root)} boxes={[]} />
         <Comments reviewId={data.id} comments={NONE} kind="review" anchor={WHOLE} onChange={data.loadComments} />
       </Part>
-      {v.batches.map((b) => {
+      {stopsOf(v).map((b) => {
         const here = placed.roots.filter(({ at }) => at?.batch === b.n);
-        return here.length > 0 && <Part key={b.key} title={b.short}><ul>{here.map(({ root }) => <Entry key={root.id} root={root} view={v} batch={b.n} />)}</ul></Part>;
+        return here.length > 0 && <Part key={b.n} title={b.short}><ul>{here.map(({ root }) => <Entry key={root.id} root={root} view={v} batch={b.n} />)}</ul></Part>;
       })}
       {others.length > 0 && (
         <Part title="Not shown in a batch">

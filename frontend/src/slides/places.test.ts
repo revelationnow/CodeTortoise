@@ -5,13 +5,17 @@ import type { Slide, SlidesView, TopicView } from "./types";
 
 const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quote: "", by: "", inferred: false, lines: [] });
 const slide = (n: number, issue: TopicView | null, solution: TopicView | null) => ({ n, key: `slide-${n}`, short: `S${n}`, issue, solution }) as Slide;
-const view = { batches: [slide(1, topic("The issue", "Lost"), topic("The solution", "Kept")), slide(2, null, null)],
+const view = { stray: [], batches: [slide(1, topic("The issue", "Lost"), topic("The solution", "Kept")), slide(2, null, null)],
   files: { "src/a.c": { depot: "//d/src/a.c", cls: [], maps: {}, functions: [] } } } as unknown as SlidesView;
 const index = new Map([["src/a.c|new|3", { text: "x = 1;", n: 1 }], ["src/a.c|old|3", { text: "x = 0;", n: 1 }], ["src/a.c|new|9", { text: "", n: 2 }], ["src/a.c|new|11", { text: "", n: null }]]);
 const at = (kind: string, anchor: Record<string, unknown>, own?: boolean) => { const s = spotOf(kind, anchor, view, index, own); return s && [s.batch, s.topic]; };
 const line = (n: number, side = "new", text?: string) => ({ path: "//d/src/a.c", side, line: n, ...(text === undefined ? {} : { text }) });
 
 describe("where a comment stands", () => {
+  it("with the other changes when it is on one that no batch has", () => {
+    const v = { ...view, stray: [{ path: "src/a.c", also: [], hunks: [] }] };
+    expect(spotOf("line", line(11), v, new Map([["src/a.c|new|11", { text: "", n: 0 }]]))).toEqual({ batch: 0, topic: 0 });
+  });
   it("a line of the code before with the issue, any other with the solution", () => {
     expect([at("line", line(3)), at("line", line(3, "old")), at("line", line(9))]).toEqual([[1, 1], [1, 0], [2, 0]]);
   });

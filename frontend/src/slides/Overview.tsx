@@ -3,12 +3,12 @@ import { Link } from "react-router-dom";
 import { AiName } from "../components/AiText";
 import { Post } from "../guided/End";
 import Prose from "../guided/Prose";
-import { spell } from "../guided/text";
+import { count, spell } from "../guided/text";
 import { useWs } from "../workspace/context";
 import { at as place } from "../workspace/address";
 import CommentsPanel from "./CommentsPanel";
 import { COLS, placed as inCells } from "./map";
-import { allReviewed, topicsOf } from "./order";
+import { allReviewed, OTHER, topicsOf } from "./order";
 import type { Placed } from "./places";
 import type { SlidesView } from "./types";
 
@@ -51,6 +51,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
               </li>
             );
           })}
+          {v.stray.length > 0 && <li><Link to={to(OTHER)}><span className="sl-n" aria-hidden>+</span><span className="sl-what">Changed code that is in no batch</span><small>{count(v.stray.length, "file")}</small></Link></li>}
         </ol>
         <Post /></>}
       </section>

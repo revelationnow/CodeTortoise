@@ -15,6 +15,8 @@ export interface Shelf {
   nameAt: (key: string) => string;
   /** The key of a line that the file shows; null: it has no such line. */
   keyOf: (at: At) => string | null;
+  /** Opens a box for a comment on a line, by its key. */
+  comment: (key: string) => void;
 }
 export interface FileProps {
   path: string; lit: At[]; marked: At[]; keep: At[]; split: boolean; shut: boolean; onShut: () => void;
@@ -87,9 +89,11 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
   // the header names the function; a stretch says which changelist it is of, where the batch has several, and where it is in the file isn't known
   const heads = useCallback((upTo: number) => headsOf(rows, runs, whole ? () => "" : nameAt, !whole && several, upTo), [rows, runs, nameAt, whole, several]);
   useLayoutEffect(() => {
-    register(path, { nameAt: (key) => (at.has(key) ? nameAt(at.get(key)!) : ""), keyOf: (a) => { const i = find(a); return i < 0 ? null : keys[i]; } });
+    register(path, { comment: (key) => toggle.current(key), nameAt: (key) => (at.has(key) ? nameAt(at.get(key)!) : ""), keyOf: (a) => { const i = find(a); return i < 0 ? null : keys[i]; } });
     return () => register(path, null);
   }, [register, path, at, nameAt, find, keys]);
+  const toggle = useRef((_key: string) => { /* set below */ });
+  toggle.current = (key) => { if (at.has(key)) ask.toggle(rows[at.get(key)!], document.activeElement as HTMLElement | null, true); };
   const look: Look = useMemo(() => {
     const of = (all: At[]) => new Set(all.map(find).filter((i) => i >= 0).map((i) => keys[i]));
     return { lit: of(lit), marked: of(marked), tip: (key) => tip({ path, row: rows[at.get(key)!] }) };
@@ -98,7 +102,7 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
     <>
       <header className="sl-head">
         <button type="button" className="sl-shut" aria-expanded={!shut} aria-label={`${shut ? "Show" : "Hide"} ${path}`} onClick={onShut}>{shut ? "▸" : "▾"}</button>
-        <h3 title={hover}>{spell(path)}</h3>
+        <h3 title={hover}><bdi>{spell(path)}</bdi></h3>
         <span className="sl-counts">{note}</span>
         {shown.length > 0 && <button type="button" className="link" onClick={() => setShown([])}>Collapse lines</button>}
         <span className="sl-fn" title={name || undefined}>{name && <>in <b>{spell(name)}()</b></>}</span>

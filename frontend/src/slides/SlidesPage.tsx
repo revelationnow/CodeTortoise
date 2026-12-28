@@ -5,7 +5,7 @@ import { Usage } from "../components/AiPill";
 import Prose from "../guided/Prose";
 import { shownLine } from "../guided/anchors";
 import { AskContext, TalkProvider, useFresh, useTalk } from "../guided/talk";
-import { count } from "../guided/text";
+import { count, spell } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import { useAi } from "../lib/ai";
 import { at as place } from "../workspace/address";
@@ -15,7 +15,7 @@ import { shortcutsOn, useShortcutsOn } from "../workspace/shortcuts";
 import { CallersContext, useLoadCallers } from "./callers";
 import type { Target } from "./Change";
 import { usePlaced } from "./CommentsPanel";
-import { backOf, nextOf, type Spot, topicsOf } from "./order";
+import { backOf, nextOf, OTHER, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
 import { commentOf, lineAt, openIn, spotOf, unsentIn } from "./places";
 import SlideView from "./SlideView";
@@ -38,6 +38,8 @@ export default function SlidesPage(props: { view: SlidesView; line: ReactNode; a
 const aboutTopic = (b: Box) => ({ about: String(b.anchor.text ?? "").split(":")[0].toLowerCase() || "this batch",
   more: <p className="muted small">Everyone in this review sees the question and the answer.</p> });
 
+/** With more tabs than this only the open one has its name; the others are their numbers. */
+const MANY = 8;
 /** Where a key belongs to what has the focus. */
 const typing = (el: Element | null) => !!el?.closest("input, textarea, select, [contenteditable=true], [role=menu], [role=dialog]");
 
@@ -45,7 +47,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const ws = useWs(), navigate = useNavigate(), ai = useAi(), { data, addr } = ws, ticks = data.ticks?.batches;
   const spot = addr.place.kind === "guided" ? addr.place.spot : undefined, asksFor = useAsked(v, commentOf(spot)), shows = asksFor?.at;
   const batch = shows ? shows.batch : asksFor || addr.place.kind !== "guided" ? null : addr.place.batch ?? null, placed = usePlaced(v);
-  const slide = v.batches.find((b) => b.n === batch) ?? null, all = slide ? topicsOf(slide) : [];
+  const stops = useMemo(() => stopsOf(v), [v]), many = stops.length > MANY, slide = stops.find((b) => b.n === batch) ?? null, all = slide ? topicsOf(slide) : [];
   const topic = shows ? shows.topic : spot === "solution" ? Math.max(0, all.length - 1) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
@@ -116,7 +118,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const nav = (
     <div className="sl-nav">
       {slide && <button type="button" className="sl-btn sl-back" aria-label="Back" title={named ? "Back (←)" : "Back"} onClick={(e) => { by(e, "back"); go(back); }}><span aria-hidden>‹</span> Back</button>}
-      {v.batches.length > 0 && (
+      {stops.length > 0 && (
         <button type="button" className={`sl-next${next.quiet ? " quiet" : ""}`} title={named ? `${says} (→)` : says} onClick={(e) => { by(e, "next"); go(next.to); }}>
           <span><small>{next.first}</small> <b><Prose text={next.second} /></b></span><span aria-hidden>›</span>
         </button>)}
@@ -125,11 +127,11 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   return (
     <main className="sl-page" ref={main}>
       <header className="sl-tabs" ref={bar}>
-        <nav aria-label="Batches" ref={tabs} onScroll={edges}>
+        <nav aria-label="Batches" className={many ? "many" : undefined} ref={tabs} onScroll={edges}>
           <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
-          {v.batches.map((b) => (
-            <Link key={b.key} to={link({ batch: b.n, topic: 0 })} title={b.title} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
-              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i><Prose text={b.short} />{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
+          {stops.map((b) => (
+            <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={many ? spell(`${b.short}. ${b.title}`) : spell(b.title)} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
+              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i>{many && b !== slide ? <>{b.n || "+"}<span className="vh"><Prose text={b.short} /></span></> : <Prose text={b.short} />}{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
             </Link>
           ))}
         </nav>
@@ -138,8 +140,8 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} onClose={() => ai.setUsageOpen(false)} />}
       </header>
       {line}
-      <p className="vh" role="status">{slide ? `Batch ${slide.n} of ${v.batches.length}, ${slide.short}${all[topic] ? `. ${all[topic].name}: ${all[topic].title}` : ""}` : "Overview"}</p>
-      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key} slide={slide} topic={topic} read={(i) => read.has(`${slide.key}|${i}`)} onTopic={(i, byMouse) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide.n, topic: i }); }} nav={nav} keys={keys} to={asksFor} />
+      <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].name}: ${all[topic].title}` : ""}` : "Overview"}</p>
+      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} read={(i) => read.has(`${slide.key}|${i}`)} onTopic={(i, byMouse) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide.n, topic: i }); }} nav={nav} keys={keys} to={asksFor} />
         : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null}
             lost={asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : ""} />}
     </main>
@@ -149,7 +151,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
 /** How much is open in a batch, and that something of the reader's own wasn't sent. */
 function Mark({ open, unsent }: { open: number; unsent: number }) {
   const says = [open && count(open, "open comment"), unsent && `${count(unsent, "comment")} not sent`].filter(Boolean).join(", ");
-  return says ? <span className={`sl-mark${unsent ? " unsent" : ""}`} title={says}><span aria-hidden>{open || "✎"}</span><span className="vh">, {says}</span></span> : null;
+  return says ? <span className={`sl-mark${unsent ? " unsent" : ""}`} title={says}><span aria-hidden>{open || "✎"}</span><span className="vh">{says}</span></span> : null;
 }
 
 /** The comment that an address names, and where it stands. null: it names none; undefined: that isn't known yet; `id` 0: the review

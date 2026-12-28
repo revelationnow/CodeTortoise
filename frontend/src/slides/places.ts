@@ -4,7 +4,7 @@ import type { Comment } from "../api";
 import { cut, type Index, lineOf, shownLine } from "../guided/anchors";
 import type { Box } from "../lib/drafts";
 import type { At } from "./moment";
-import { type Spot, topicsOf } from "./order";
+import { type Spot, stopsOf, topicsOf } from "./order";
 import { wordsOf } from "./talked";
 import type { Slide, SlidesView } from "./types";
 
@@ -13,7 +13,7 @@ const last = (s: Slide) => Math.max(0, topicsOf(s).length - 1);
 /** The batch and topic that show a comment; null: none does. `own`: a draft, whose topic has to say what it said when it was begun. */
 export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesView, index: Index, own = false): Spot | null {
   if (kind === "line") {
-    const key = shownLine(anchor, v.files, index), n = key === null ? null : index.get(key)!.n, s = v.batches.find((b) => b.n === n);
+    const key = shownLine(anchor, v.files, index), n = key === null ? null : index.get(key)!.n, s = stopsOf(v).find((b) => b.n === n);
     return s ? { batch: s.n, topic: /\|old\|\d+$/.test(key!) ? 0 : last(s) } : null;
   }
   const s = kind === "batch" ? v.batches.find((b) => b.key === anchor.key) : undefined;
