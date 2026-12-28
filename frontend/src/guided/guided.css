@@ -12,6 +12,7 @@
   overflow-wrap: anywhere; }
 .gd-state.none { padding: 0; }
 .gd-state.offer { position: sticky; top: 0; z-index: 20; border-bottom: 1px solid var(--line); font-weight: 600; }
+.gd-state small { display: none; }                          /* in the button where its line has no room */
 .gd-state.offer button { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
 .ch-page:has(> .gd-state.offer) .ch-files { top: 62px; max-height: calc(100cqh - 78px); }
 

@@ -226,7 +226,8 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   #root:has(> .sl-page) > .topbar { padding-inline: 12px; }
   .sl-tabs { height: 45px; padding: 0 8px; }
   .sl-tabs > .gd-state { max-width: 150px; font-size: 12px; } .sl-tabs > .gd-state.offer > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .sl-page .composer .mention-box { flex-basis: 120px; } .sl-page .sl-listhead a { line-height: 32px; } .sl-page .sl-sys a { min-height: 40px; line-height: 1.3; }
+  .sl-tabs > .gd-state.offer button { padding: 4px 8px; line-height: 1.2; } .sl-tabs > .gd-state.offer small { display: block; font-weight: 400; font-size: 11.5px; }
+  .sl-page .composer .mention-box { flex-basis: 120px; } .sl-page .composer:has(> button:not(.link) + button:not(.link)) .mention-box { flex-basis: 100%; } .sl-page .sl-listhead a { line-height: 32px; } .sl-page .sl-sys a { min-height: 40px; line-height: 1.3; }
   .sl-slide, .sl-slide.full { display: flex; flex-direction: column; gap: 9px; padding: 10px 12px 8px; }
   .sl-parts { flex: none; display: flex; padding: 3px; border-radius: 9px; background: var(--gap-bg); }
   .sl-parts button { flex: 1; padding: 6px 4px; border: 0; border-radius: 7px; background: none; color: var(--muted); }

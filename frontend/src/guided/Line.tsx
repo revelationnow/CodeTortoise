@@ -13,7 +13,7 @@ export default function Line({ guided, onShow }: { guided: Guided; onShow: () =>
   return (
     <div className={`gd-state${offered ? " offer" : ""}${text ? "" : " none"}`}>
       <span role="status" title={text || undefined}>{text}</span>
-      {offered ? <button type="button" onClick={onShow}>Show it</button>
+      {offered ? <button type="button" onClick={onShow}>{shown && <small>{guided.offer === "scenes" ? "Animations" : "New explanation"}</small>} Show it</button>
         : guided.error ? <button type="button" onClick={guided.load}>Retry</button> : <Again act={line?.act ?? null} />}
     </div>
   );

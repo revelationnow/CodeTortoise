@@ -170,7 +170,8 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
     if (question) { setAsks(true); return; }
     remove().then((gone) => {
       if (gone) undoable.offer({ text: "Comment deleted.", failed: "The comment could not be brought back.",
-        undo: () => api.addComment(reviewId, c.body, c.anchor_kind, c.anchor, c.parent_id ?? undefined).then(() => onChange()) });
+        undo: () => api.addComment(reviewId, c.body, c.anchor_kind, c.anchor, c.parent_id ?? undefined)
+          .then((again) => (c.resolved ? api.patchComment(again.id, { resolved: true }) : again)).then(() => onChange()) });
     });
   };
   const keep = () => { setAsks(false); del.current?.focus({ preventScroll: true }); };
