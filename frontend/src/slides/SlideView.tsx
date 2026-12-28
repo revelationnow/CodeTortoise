@@ -25,7 +25,14 @@ export default function SlideView({ slide: s, topic, read, onTopic, nav, keys }:
   if (of !== topic) { setOf(topic); setFull(false); setPart("left"); }                  // another topic opens as every slide does
 
   const runs = useMemo(() => (view ? linesOf(view, side) : []), [view, side]);
-  const paths = useMemo(() => !!view && anyPath(view, side, callers), [view, side, callers]), run = view && act && shown && linesAt(view, side, shown.told, shown.t);
+  const known = useMemo(() => !!view && anyPath(view, side, callers), [view, side, callers]), waits = callers === undefined, topicKey = `${s.key} ${side}`;
+  const [late, setLate] = useState("");                    // the topic that was read while its callers were on their way: what stands there keeps its height
+  useEffect(() => {
+    if (!waits) return;
+    const t = setTimeout(() => setLate(topicKey), 500);
+    return () => clearTimeout(t);
+  }, [waits, topicKey]);
+  const paths = known || waits || late === topicKey, run = view && act && shown && linesAt(view, side, shown.told, shown.t);
   const next: Now | null = view && act && shown && run ? {
     lines: run.lines, ran: run.ran, reach: reachAt(view, side, shown.told, shown.t, callers), paths,
     values: valuesAt(act, shown.step, shown.told, shown.t).filter((v) => v.was !== null).map((v) => ({ name: v.name, was: v.was!, value: v.value })) } : null;

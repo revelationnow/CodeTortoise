@@ -2,18 +2,22 @@
 with, and what it shows of how a line is reached where the scene names no call path.
 
 These are the calls that `stacks.py` finds, without a model, so they are facts of the code, the same for whoever may read the
-review. A list of them is never said to be whole: a call through a pointer, or in a file that nobody looked at, isn't in it. Where
-something says that there are others, `others` does. The `way` to a function goes up only as long as one call alone is known.
+review. A list of them is never said to be whole: a call from a test, through a pointer, or in a file that nobody looked at,
+isn't in it. Where something says that there are others, `others` does. The `way` to a function goes up only as long as one call
+alone is known.
 
 Finding them takes seconds, since the review's analysis has to be put in order for it. So they are found once for a read, after it
-was made or when somebody first asks, and kept with the review."""
+was made or when somebody first asks, and kept with the review for as long as the symbol index is the same."""
 from __future__ import annotations
 
 import logging
 import re
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Iterable
+from typing import Literal
+from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, Field
 
@@ -24,17 +28,24 @@ from codetortoise.guided.parts import Side
 from codetortoise.guided.scenes import stored_scenes
 from codetortoise.guided.slides import People, SlidesView, halves
 from codetortoise.guided.stacks import At, FactSet, Frame, _Calls
+from codetortoise.index.symbols import BUILDING, SymbolIndex
 from codetortoise.pipeline import stored_analysis
 from codetortoise.reading import rel_path
 from codetortoise.services import Services
+from codetortoise.store import Store
 
 log = logging.getLogger(__name__)
 NAMED = 12                            # callers of one function that are named
 UP = 6                                # functions of a way
 FUNCTIONS = 3000                      # of one version that are looked up, those with a line shown first
 TEXTS = 400                           # files looked through for a function whose address is taken
+AGAIN = 60.0                          # seconds until what failed is tried again
 
 Shown = dict[str, tuple[set[int], set[int]]]              # by path, the lines shown of the old version and of the new
+
+
+class Caller(Frame):
+    lines: int = 1                    # that call it, as far as is known; `line` is the first of them
 
 
 class Called(BaseModel):
@@ -44,11 +55,13 @@ class Called(BaseModel):
     side: Side
     first: int
     last: int
-    entry: bool                       # it is known to be an entry point: a program starts there
-    callers: list[Frame]              # the functions known to call it, each with its line
+    entry: Literal["", "main", "name"]
+    # "main": the program starts there; "name": its name is one of what is called from outside the code (`entrypoint_patterns`), as
+    # a callback or an interrupt handler is
+    callers: list[Caller]             # the functions outside tests known to call it
     more: int                         # known callers beyond these
     others: bool                      # something says that there may be others
-    way: list[Frame]                  # how it is reached, the outermost first, as long as one call alone is known; without itself
+    way: list[Caller]                 # how it is reached, the outermost first, as long as one call alone is known; without itself
     goes_on: bool                     # of the way: its first function may be called by others, or by more than one
 
 
@@ -58,7 +71,7 @@ class Callers(BaseModel):
 
 
 class _Kept(Callers):
-    of: str = ""                      # the stamp of the read they were found for
+    of: str = ""                      # the read and the index they were found for
 
 
 # ------------------------------------------------------------------ what the slides show
@@ -86,9 +99,9 @@ def shown_in(v: SlidesView) -> Shown:
 
 
 # ------------------------------------------------------------------ the calls
-def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str] = ()) -> Callers:
+def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str] = (), whole: bool = True) -> Callers:
     """The known calls of every function that has one of the lines `shown`, and of the other functions of the files `changed`, whose
-    lines a reader can open."""
+    lines a reader can open. `whole`: whether the index is; without, every function may have callers that nobody knows of."""
     root, out = facts.x.c.root.rstrip("/"), Callers()
     changed = set(changed)
     for n, side in ((1, "after"), (0, "before")):
@@ -102,7 +115,7 @@ def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str
         try:
             calls.near(some)
             taken = _taken(calls, src)
-            out.functions += [_called(calls, at, taken) for at in some]
+            out.functions += [_called(calls, at, taken, whole) for at in some]
         finally:
             calls.forget_code()
         for p, f in files.items():
@@ -111,26 +124,29 @@ def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str
     return out
 
 
-def _called(calls: _Calls, at: At, taken: set[str]) -> Called:
+def _called(calls: _Calls, at: At, taken: set[str], whole: bool) -> Called:
     f, known = calls.fns[at], calls.callers(at)
 
     def others(of: At) -> bool:
-        return calls.goes_on(of) or calls.fns[of].name in taken
+        return not whole or calls.unsettled(of) or calls.fns[of].name in taken
 
-    def frame(of: At, line: int) -> Frame:
-        return Frame(name=calls.fns[of].qualname, path=rel_path(calls.x, of[0]), line=line)
-    way: list[Frame] = []
+    def entry(of: At) -> Literal["", "main", "name"]:
+        return "main" if calls.fns[of].qualname == "main" else "name" if calls.is_entry(of) else ""
+
+    def caller(of: At, by: At, line: int) -> Caller:
+        return Caller(name=calls.fns[by].qualname, path=rel_path(calls.x, by[0]), line=line, lines=calls.lines(of, by))
+    way: list[Caller] = []
     top, seen = at, {at}
-    while not calls.is_entry(top) and len(way) < UP and not others(top):
+    while entry(top) != "main" and len(way) < UP and not others(top):
         if len(by := calls.callers(top)) != 1 or by[0][0] in seen:
             break
-        way.insert(0, frame(*by[0]))
+        way.insert(0, caller(top, *by[0]))
         top = by[0][0]
         seen.add(top)
-    entry = calls.is_entry(at)
-    return Called(name=f.qualname, path=rel_path(calls.x, at[0]), side=calls.side, first=at[1], last=f.end_line, entry=entry,
-                  callers=[frame(*c) for c in known[:NAMED]], more=max(0, len(known) - NAMED), others=not entry and others(at),
-                  way=way, goes_on=not calls.is_entry(top) and (others(top) or bool(calls.callers(top))))
+    return Called(name=f.qualname, path=rel_path(calls.x, at[0]), side=calls.side, first=at[1], last=f.end_line, entry=entry(at),
+                  callers=[caller(at, *c) for c in known[:NAMED]], more=max(0, len(known) - NAMED),
+                  others=entry(at) != "main" and (entry(at) == "name" or others(at)), way=way,
+                  goes_on=entry(top) != "main" and (entry(top) == "name" or others(top) or bool(calls.callers(top))))
 
 
 _ASIDE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)
@@ -147,23 +163,43 @@ def _taken(calls: _Calls, src: Sources) -> set[str]:
 
 # ------------------------------------------------------------------ kept with the review
 _finding = threading.Lock()                      # one review at a time: finding them takes much room
+_failed: WeakKeyDictionary[Store, dict[int, tuple[str, float]]] = WeakKeyDictionary()      # by review, for what it failed and when
 
 
 def callers(svc: Services, rid: int) -> Callers:
-    """Those of the review's read, found now if nobody did before. What can't be found is none: a slide is whole without."""
-    store = svc.store
+    """Those of the review's read, found now if nobody did before. What can't be found is none, for a while: a slide is whole
+    without."""
+    if (kept := _kept(svc, rid)) is not None:              # one that is there waits for no other review's
+        return kept
     with _finding:
-        of = store.stamps(rid).get("read") or ""
-        kept = store.get_blob(rid, CALLERS)
-        if kept and kept.get("of") == of:
-            return Callers.model_validate(kept)
+        if (kept := _kept(svc, rid)) is not None:
+            return kept
+        of = _of(svc, rid)
         try:
             found = _found(svc, rid)
         except Exception:
             log.exception("who calls the functions of review %s", rid)
-            found = Callers()                    # asked again after the next run or restart, not at every look
-        store.put_blob(rid, CALLERS, _Kept(of=of, functions=found.functions, included=found.included))
+            _failed.setdefault(svc.store, {})[rid] = of, time.monotonic()
+            return Callers()
+        svc.store.put_blob(rid, CALLERS, _Kept(of=of, functions=found.functions, included=found.included))
         return found
+
+
+def _of(svc: Services, rid: int) -> str:
+    """What the answer hangs on: the read and the index. While that is being built it is another one than what it ends as."""
+    return f"{svc.store.stamps(rid).get('read') or ''} {svc.index.generation()} {'whole' if _whole(svc.index) else 'building'}"
+
+
+def _whole(index: SymbolIndex) -> bool:
+    return index.generation() > 0 and not (index.stamp() or "").startswith(BUILDING)
+
+
+def _kept(svc: Services, rid: int) -> Callers | None:
+    of, kept = _of(svc, rid), svc.store.get_blob(rid, CALLERS)
+    if kept and kept.get("of") == of:
+        return Callers.model_validate(kept)
+    what, when = _failed.get(svc.store, {}).get(rid, ("", 0.0))
+    return Callers() if what == of and time.monotonic() - when < AGAIN else None
 
 
 def _found(svc: Services, rid: int) -> Callers:
@@ -173,4 +209,5 @@ def _found(svc: Services, rid: int) -> Callers:
         return Callers()
     v, _ = halves(read, stored_scenes(found.get(SCENES) or [], rid), "reviewer", People())
     x, *_, read_text = stored_analysis(svc.store, svc, rid)
-    return callers_of(FactSet(x, svc.index), Sources(x, read_text), shown_in(v), {f.path for b in v.batches for f in b.files})
+    changed = {f.path for b in v.batches for f in b.files}
+    return callers_of(FactSet(x, svc.index), Sources(x, read_text), shown_in(v), changed, _whole(svc.index))

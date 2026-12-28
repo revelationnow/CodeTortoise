@@ -125,6 +125,7 @@ class _Calls:
         self.left = READ
         self._codes: dict[str, _Code] = {}
         self._callers: dict[At, list[tuple[At, int]]] = {}
+        self._lines: dict[tuple[At, At], int] = {}   # of those in `_callers`, by the one called and its caller: lines that call it
         self._unsure: set[At] = set()                # of those in `_callers`: a call may mean it, or another function
         self._alike: dict[At, tuple[list[At], bool]] = {}
         mine, other = (self.x.c.after, self.x.c.before) if side == "after" else (self.x.c.before, self.x.c.after)
@@ -184,19 +185,25 @@ class _Calls:
         """The functions outside tests known to call one, each with the first line that does. A function's calls of itself don't
         count."""
         if at not in self._callers:
-            found: dict[At, int] = {}
+            found: dict[At, set[int]] = defaultdict(set)
             unsure = False
             for e in list(self.sites.get(_last(self.fns[at].qualname), ())):
                 if self.is_test(e.file) or (by := self._caller(e)) in (None, at):
                     continue
                 some, sure = self._called(e)
                 if at in some and sure:
-                    found[by] = min(found.get(by, e.line), e.line)
+                    found[by].add(e.line)
                 unsure |= at in some and not sure
             if unsure:
                 self._unsure.add(at)
-            self._callers[at] = sorted(found.items(), key=lambda c: (c[0][0], c[1]))
+            self._callers[at] = sorted(((by, min(lines)) for by, lines in found.items()), key=lambda c: (c[0][0], c[1]))
+            self._lines |= {(at, by): len(lines) for by, lines in found.items()}
         return self._callers[at]
+
+    def lines(self, at: At, by: At) -> int:
+        """On how many lines one of a function's `callers` is known to call it."""
+        self.callers(at)
+        return self._lines[at, by]
 
     def _caller(self, e: CallEdge) -> At | None:
         mine = [at for at in self.of_key.get(e.caller, ()) if at[0] == e.file]
@@ -266,8 +273,10 @@ class _Calls:
         return {r.path for r in self.index.callers_of(_last(f.qualname)) if r.caller and not self.is_test(r.path)} - self.known
 
     def goes_on(self, at: At) -> bool:
-        if self.is_entry(at):
-            return False
+        return not self.is_entry(at) and self.unsettled(at)
+
+    def unsettled(self, at: At) -> bool:
+        """Whether there are signs of a call that isn't among its callers, whatever its name says."""
         self.callers(at)
         return at in self._unsure or bool(self._elsewhere(at))
 

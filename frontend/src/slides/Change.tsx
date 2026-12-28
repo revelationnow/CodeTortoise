@@ -100,6 +100,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
     const at = key && el.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
     return at && at.top >= top && at.bottom <= bottom ? key : readAt(path);
   }, [goes, readAt]);
+  const shutWho = useCallback(() => { setWho(null); box.current!.parentElement!.querySelector<HTMLElement>(".sl-stack .sl-whob")?.focus({ preventScroll: true }); }, []);
   const above = useContext(AskContext);
   const asks = useCallback((b: Box) => {
     const at = b.kind === "line" ? lineAt(placeOf(b)) : null;
@@ -111,13 +112,13 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   const tip = useCallback(({ path, row }: { path: string; row: CodeRow }): ReactNode => {
     const on = (a: At) => a.path === path && (a.side === "after" ? row.new : row.old) === a.line;
     const shining = lit.some(on), says = lines.filter((l) => l.says && !ONLY_NAMES.test(l.says) && on(l));
-    const asked = who && who.now === now && on(who.at) ? <WhoCalls called={calledAt(callers, who.at)} canShow={canShow} onPick={onPick} /> : null;
+    const asked = who && who.now === now && on(who.at) ? <WhoCalls called={calledAt(callers, who.at)} canShow={canShow} onPick={onPick} onClose={shutWho} /> : null;
     if (!shining && !full && !marked.some(on)) return asked;
     const values = shining && now?.lines[0] && on(now.lines[0]) ? now.values : [];
     if (!says.length && !values.length) return asked;
     return <><span className={shining ? "lit" : undefined}>{says.map((l, i) => <Fragmented key={i} text={l.says} />)}
       {values.slice(0, 2).map((v) => <b key={v.name}><Prose text={v.name} />: {v.was && `${v.was} to `}{v.value}</b>)}</span>{asked}</>;
-  }, [lit, marked, lines, now, full, who, callers, canShow, onPick]);
+  }, [lit, marked, lines, now, full, who, callers, canShow, onPick, shutWho]);
 
   const files = (path: string) => ({ path, lit, marked, keep, split, shut: shut.has(path), tip, name: names[path] ?? "", register,
     asking: () => askAt(path), onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
@@ -132,7 +133,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
       <div className="sl-bar2">
         <b aria-hidden={!full || undefined}>{full ? <Prose text={title} /> : "The change"}</b><span>{count(s.files.length, "file")}. Click a line to comment.</span>
         <button type="button" className="sl-btn sl-sbs" aria-pressed={split} title={wide ? undefined : "In the whole window"} onClick={side}>Side by side</button>
-        <button type="button" className="sl-btn sl-fullb" aria-pressed={full} onClick={() => onFull(!full)}>Full size</button>
+        <button type="button" className="sl-btn sl-fullb" aria-pressed={full} title={!full && !wide && !phone && mode === "split" ? "Side by side, as you chose" : undefined} onClick={() => onFull(!full)}>Full size</button>
       </div>
       <div className="sl-scroll" ref={box} onScroll={where} onWheel={letGo} onPointerDown={letGo} onKeyDown={letGo} tabIndex={0} role="group" aria-label="The code">
         <div>
@@ -155,9 +156,9 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
 const Fragmented = ({ text }: { text: string }) => <span><Prose text={text} /></span>;
 
 /** "Who calls it?" under a question to the AI, which costs no call. */
-function Who(p: React.ComponentProps<typeof WhoCalls>) {
-  const [open, setOpen] = useState(false);
-  return <><button type="button" className="sl-btn sl-whob" aria-expanded={open} title="From the code, without the AI" onClick={() => setOpen(!open)}>Who calls it?</button>{open && <WhoCalls {...p} />}</>;
+function Who(p: Omit<React.ComponentProps<typeof WhoCalls>, "onClose">) {
+  const [open, setOpen] = useState(false), button = useRef<HTMLButtonElement>(null);
+  return <><button ref={button} type="button" className="sl-btn sl-whob" aria-expanded={open} title="From the code, without the AI" onClick={() => setOpen(!open)}>Who calls it?</button>{open && <WhoCalls {...p} onClose={() => { setOpen(false); button.current!.focus({ preventScroll: true }); }} />}</>;
 }
 /** Whether somebody writes in the code: then it stays where it is. */
 const writes = (el: HTMLElement) => document.activeElement instanceof HTMLTextAreaElement && el.contains(document.activeElement);

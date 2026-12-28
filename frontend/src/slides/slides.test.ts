@@ -78,7 +78,7 @@ describe("the map", () => {
 });
 
 describe("how a line is reached", () => {
-  const fn = (over: Partial<Called>): Called => ({ name: "send", path: "a.c", side: "after", first: 10, last: 23, entry: false, callers: [], more: 0, others: false, way: [], goes_on: false, ...over });
+  const fn = (over: Partial<Called>): Called => ({ name: "send", path: "a.c", side: "after", first: 10, last: 23, entry: "", callers: [], more: 0, others: false, way: [], goes_on: false, ...over });
   const all = (...functions: Called[]) => ({ functions, included: {} });
   const bare: SceneView = { ...view, scene: { ...scene, now: { ...now, steps: now.steps.map((s) => ({ ...s, runs: s.runs?.map(({ stack: _, ...r }) => r) })) } } };
   const reach = (v: SceneView, m: typeof FIRST, known: Callers | null) => { const s = shownAt(v.scene.now, m); return reachAt(v, "now", s.told, s.t, known); };
@@ -89,7 +89,7 @@ describe("how a line is reached", () => {
     expect(reach(view, step(2), null)).toMatchObject({ when: "last", stack: S1, at: { line: 18 } });
   });
   it("shows what was found where the scene names none, as found, and claims nothing where several call it", () => {
-    const way = [{ name: "main", path: "m.c", line: 4 }], one = all(fn({ callers: way, way }));
+    const way = [{ name: "main", path: "m.c", line: 4, lines: 1 }], one = all(fn({ callers: way, way }));
     expect(reach(bare, step(1), one)).toMatchObject({ found: true, stack: { frames: [...way, { name: "send", path: "a.c", line: null }] } });
     expect(anyPath(bare, "now", one)).toBe(true);
     const two = all(fn({ callers: [...way, ...way] }));

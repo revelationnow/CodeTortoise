@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
+import { type CSSProperties, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AiName } from "../components/AiText";
 import { Post } from "../guided/End";
@@ -51,8 +51,21 @@ export default function Overview({ view: v, done, to, nav, lost }:
 function Map({ view: v, done, to }: { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string }) {
   const { cells, joins, rest } = useMemo(() => placed(v.systems, v.passes), [v]);
   const cell = (i: number): CSSProperties => ({ gridColumn: (i % COLS) * 2 + 1, gridRow: Math.floor(i / COLS) * 2 + 1 });
+  const box = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {                                  // what a system does has as many lines as the map has room for, all of them the same
+    const el = box.current!, fit = () => {
+      for (let lines = 4; lines > 0; lines--) {
+        el.style.setProperty("--does", String(lines));
+        if (el.scrollHeight <= el.clientHeight) break;
+      }
+    };
+    fit();
+    const seen = new ResizeObserver(fit);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [v]);
   return (
-    <section className={`sl-map${v.systems.length > 4 ? " many" : ""}`} aria-label="Where the batches land">
+    <section ref={box} className={`sl-map${v.systems.length > 4 ? " many" : ""}`} aria-label="Where the batches land">
       <div className="sl-grid" style={{ gridTemplateRows: Array.from({ length: Math.ceil(cells.length / COLS) }, () => "auto").join(" minmax(12px, auto) ") }}>
         {cells.map((c, i) => (
           <div key={c.name} className="sl-sys" style={cell(i)}>
