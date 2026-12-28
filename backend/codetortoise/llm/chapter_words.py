@@ -124,22 +124,23 @@ _OPEN_POINT = re.compile(r" ?(?:why\b|(?:(?:the|a|any|no) )?reasons?\b|what (?:p
 # "when the file is missing" says it of no file
 _SUPPOSED = re.compile(r"\b(?:when|if|whether|where|while)\b[^,:;]*", re.I)
 # somebody complained, reported, needed something or met it in use: that takes a reason which says so. What the code did to
-# people is no such thing ("Users who asked for 65 lines got 64"), nor is what it reported, or a field of a struct
-_SOMEBODY = r"(?:users?|customers?|people|clients?|testers?|reporters?|developers?|maintainers?|admins?|somebody|someone|the team)"
+# people is no such thing ("Users who asked for 65 lines got 64"), nor is what it reported, or a field of a struct. A client is
+# mostly the other end of a connection
+_SOMEBODY = r"(?:users?|customers?|people|testers?|reporters?|developers?|maintainers?|admins?|somebody|someone|the team)"
 _ACTED = r"(?:complained|complains?|reported|noticed|requested|demanded|wanted|asked|filed)"
 _BROKE = r"(?:hit|broke|failed|crashed|hung|happened|occurred|reported|seen|noticed|observed)"
-_COMPLAINT = re.compile(rf"\b{_SOMEBODY}(?: (?!who\b|that\b)\w+){{0,2}}? (?<!who )(?<!that ){_ACTED}\b"
+_COMPLAINT = re.compile(rf"\b{_SOMEBODY}(?: (?!who\b|that\b)\w+){{0,2}}? (?<!who )(?<!that )"
+                        rf"(?!(?:requested|demanded|wanted|asked) (?:for )?(?:\d|xx)){_ACTED}\b"
                         rf"|\b{_SOMEBODY} (?:hit|ran into|met) (?:this|it|the (?:bug|problem|issue))\b"
-                        r"|\b(?:the team|we|customers|support|management|an? (?:\w+ )?audit(?:or)?)"
-                        r" (?:needed|wanted|required|asked)\b"
+                        r"|\b(?:the team|we|customers) (?:needed|wanted|required)\b(?! (?:\d|xx))"
+                        r"|\b(?:support|management|an? (?:\w+ )?audit(?:or)?) (?:needed|wanted|required|asked)\b"
                         rf"|\b(?:reported|noticed|requested|asked for|found) by (?!who\b)(?:\w+ )?{_SOMEBODY}\b"
                         r"|\bcomplain(?:ts?|ed)\b|\bbug reports?\b|\bsupport\b[^.;,]{0,20} tickets?\b"
                         r"|\b(?:customer|user|bug) tickets?\b"
-                        rf"|\b{_BROKE}\b[^.;,]{{0,25}}\b(?:in|from) the field\b"
-                        r"(?! (?:of|that|which|for|named|called|was|were|is|are)\b| ?x)"
+                        rf"|\b{_BROKE}\b[^.;,]{{0,25}}\b(?:in|from) the field(?=[.,;:!?)]|$| (?:and|when|after)\b)"
                         rf"|\b{_BROKE}\b[^.;,]{{0,25}}\bin production\b(?! (?:builds?|mode|code|files?)\b)"
                         rf"|\b{_BROKE}\b[^.;,]{{0,15}}\bproduction (?:devices?|systems?|servers?|machines?|units?)\b"
-                        rf"|\b{_BROKE}\b[^.;,]{{0,25}}\blast (?:night|week|month|year)\b(?! of\b)"
+                        rf"|\b{_BROKE}\b[^.;,]{{0,25}}\b(?<!the )last (?:night|week|month|year)\b"
                         r"|\bhit (?:an? |our |some )?customers?\b"
                         rf"|\bbroke the (?:nightly|CI)\b|\bnightly (?:build|run|job|tests?) {_BROKE}\b", re.I)
 # a verb in the past; words that look the same in the present count too, so a sentence is sooner let through than refused

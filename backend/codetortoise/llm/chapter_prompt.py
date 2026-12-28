@@ -47,14 +47,16 @@ WHAT TO WRITE
 - "issue": what the old code did and whom that hurt, if anybody, so that the reader sees what the change starts from. Never \
 tell it as what the change does: not "The change adds a limit" but "`send` took any length". Write it in the past tense, and \
 everything else in the present.
-  "title" is the issue in a few words. For "fix" it says what went wrong: "Rebase used options the caller had freed". For "new" \
-it says what couldn't be done, and for "changed", neutrally, what the old code did: "Writes had no limit".
+  "title" is the issue in a few words. For "fix" it says what went wrong: "Rebase used options the caller had freed". For \
+"new" it says what couldn't be done, and for "changed", neutrally, what the old code did: "Writes had no limit". For a \
+"cleanup" that has an issue, it says what was wrong: "The comment named the wrong unit".
   "what" is what the old code did or couldn't do, step by step and with the values.
   "hit" is who met that, and what happened to them: "If the caller freed its options early, the next step read freed memory." \
 Leave "hit" empty when nothing shown tells. Always leave "hit" empty for "changed": nobody need have been hurt, so don't look \
 for harm.
   In "cites", give old code: an OLD snippet, a function's lines without a "+" when it has no OLD one, or what a function \
-returned before (A). A reason (R) will do as well. A description (D) alone won't.
+returned before (A). A reason (R) will do as well. A description (D) alone won't: when only new code is shown, what it says \
+goes in the solution.
   When no reason is given, that is no gap for you to fill: tell only what the old code did. Never supply a reason yourself. \
 Never write that somebody noticed, reported, needed or asked for something, or where it went wrong in use, unless an R says \
 so, or a D does and you tell it as the author's.
@@ -159,7 +161,8 @@ FRAME = 1200                          # characters kept for headings, and for wh
 BACKGROUND = """BACKGROUND CODE (H), which this batch leaves alone: what the people's words name, and what uses the same fields as \
 the changed lines. "By name" means that only the name was compared, so it may be a field of another type:"""
 NOBODY_SAYS = "Nobody says why. Tell what the old code did, and give no reason."
-NOT_CONFIRMED = "No reason was confirmed. If D gives one, tell it as the author's and cite D."
+NOT_CONFIRMED = ("No reason was confirmed. If D gives one, tell it as the author's and cite D: in the issue beside old code, "
+                 "else in the solution.")
 CUT = 'Not everything fits. Text and lines that end with "…" are cut short, and what was left out is counted below.'
 
 

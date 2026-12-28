@@ -1459,6 +1459,10 @@ def test_two_harms_that_rest_on_one_check_are_two_points(uart):
     assert [p.title for p in ch.points] == [one["title"]]                        # the right one again is no second one
     ch, _, _ = _write(uart, _with(uart, points=[one, {**two, "ask": ""}]), {"points": [{**one, "cites": ["C2"]}]})
     assert ch.points[1].title == two["title"]                                    # nor does it take the place of a mere slip
+    ch, _, _ = _write(uart, _with(uart, points=[one, wrong]), {"points": [{**one, "cites": [*one["cites"], "C2"]}]})
+    assert [p.title for p in ch.points] == [one["title"]]                        # nor with one more cite
+    ch, _, _ = _write(uart, _with(uart, points=[one, wrong]), {"points": [{**one, "cites": [*one["cites"], "C2"]}, two]})
+    assert [p.title for p in ch.points] == [one["title"], two["title"]]          # and the repaired one still gets its place
     slip = {**one, "ask": ""}
     ch, _, _ = _write(uart, _with(uart, points=[wrong, slip]), {"points": [one]})
     assert [p.title for p in ch.points] == [one["title"]] and ch.points[0].ask   # the wording of itself goes before another's
@@ -1566,7 +1570,9 @@ def _because(uart, **kw):
     "This broke a production device last week.", "The team needed a limit for a security audit.", "It was reported in the field.",
     "Slow writes broke the nightly build.", "Lost lines were reported from the field.", "We wanted a count of lost lines.",
     "Two customer tickets asked for it.", "The driver failed in production.", "This bug hit customers.", "It failed last week.",
-    "An auditor asked for a limit."])
+    "An auditor asked for a limit.", "Users asked for a limit.", "A client complained about lost lines.",
+    "It crashed in the field, and the count was lost.", "The loss was seen in the field after an update.", "It failed last month.",
+    "A customer reported 3 lost lines.", "Users noticed `errors` stayed 0."])
 def test_a_cause_that_nobody_gave_is_refused(uart, text):
     for part in ("issue", "solution"):
         _refused(uart, _with(uart, **{part: told(text, ["C1", uart.counted])}), part, "no reason")
@@ -1588,7 +1594,13 @@ def test_a_cause_that_nobody_gave_is_refused(uart, text):
     "The ticket was freed twice.", "Support for long lines got lost.", "Asserts failed in production builds.",
     "The problem was reported to the caller.", "Users hit the limit after 64 bytes.", "The team id needed a prefix.",
     "The nightly flag was ignored.", "It was reported as 0.", "The count reported in the field was stale.",
-    "The write failed in production mode.", "It stopped before the last week of the year."])
+    "The write failed in production mode.", "It stopped before the last week of the year.",
+    "The client asked for 65 bytes and got 64.", "The client requested a range past the end and got an empty reply.",
+    "A client reported its window size, and the server ignored it.", "Customers asked for 65 lines and got 64.",
+    "The client wanted a keep-alive, but the server closed the socket.", "The user requested 10 rows and got 9.",
+    "Users asked for `TX_MAX` bytes and got 64.", "The overflow happened in the field parser.",
+    "The error occurred in the field list.", "The read failed in the field table.", "The lookup failed for the last month.",
+    "We asked the server for the pack twice."])
 def test_what_the_code_did_to_people_is_no_complaint(uart, text):
     assert not any("no reason" in p.reason for p in _check(uart, _with(uart, issue=told(text, ["C1"])))[1])
 
@@ -1662,13 +1674,16 @@ def test_the_prompt_asks_for_an_issue_then_its_solution_and_for_points(uart):
     assert [int(n) for n in re.findall(r"^(\d+)\. ", ASK, re.M)] == list(range(1, 16))
     assert "names the trouble" not in said and "had to change" not in said and "whom that hurt, if anybody" in said
     assert "unless a reason (R) says so" not in said
+    assert 'For a "cleanup" that has an issue, it says what was wrong: "The comment named the wrong unit"' in said
+    assert "A description (D) alone won't: when only new code is shown, what it says goes in the solution." in said
     assert "WHY THE CHANGE WAS MADE (R)" in uart.asked.text and "R1" not in uart.asked.ids
     u = _because(uart)
     assert "R1 | What went wrong before | CL 101's description | Overflows went unseen." in u.asked.text and "R1" in u.asked.ids
 
 
 NOBODY = "Nobody says why. Tell what the old code did, and give no reason."
-UNSURE = "No reason was confirmed. If D gives one, tell it as the author's and cite D."
+UNSURE = ("No reason was confirmed. If D gives one, tell it as the author's and cite D: in the issue beside old code, "
+          "else in the solution.")
 
 
 @pytest.mark.parametrize("found, silent", [

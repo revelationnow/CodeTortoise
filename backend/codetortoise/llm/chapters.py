@@ -123,7 +123,8 @@ def _mend(first: list[Piece], second: list[Piece]) -> list[Piece]:
     second that repeats one already right is passed over: only what was asked for again may change. A true part with a mere
     slip gives way only to another wording of itself."""
     right = {p.same for p in first if not p.problems}
-    pool = [p for p in second if p.said is not None and p.same not in right]
+    told = {p.said.text for p in first if p.slot == "point" and not p.problems}     # it may come with other cites
+    pool = [p for p in second if p.said is not None and p.same not in right and not (p.slot == "point" and p.said.text in told)]
     better: dict[int, Piece] = {}
     todo = [p for p in first if p.problems]
     fits: list[Callable[[Piece, Piece], bool]] = [lambda q, p: q.same == p.same, Piece.answers, lambda q, p: q.slot == p.slot]
