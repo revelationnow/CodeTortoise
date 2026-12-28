@@ -43,5 +43,6 @@ def test_every_word_of_the_summary_that_is_not_ours_is_quiet():
     v.batches[0].reviewed_by = ["@carol"]
     said = summary(v, "@carol", [{"author": "@carol", "parent_id": None, "resolved": False, "body": "![i](http://e) @dan",
                                   "anchor_kind": "review", "anchor": {}}])
-    assert said.startswith("[Pay] (http://e) @ alice\n") and "@ bob [x] (http://e)" in said and "![i] (http://e) @ dan" in said
+    assert said.startswith("Written by AI: [Pay] (http://e) @ alice\n")
+    assert "@ bob [x] (http://e)" in said and "![i] (http://e) @ dan" in said
     assert not re.search(r"@\S|\]\(", said)

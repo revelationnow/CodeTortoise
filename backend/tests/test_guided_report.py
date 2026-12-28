@@ -934,7 +934,7 @@ def test_without_an_open_connection_the_changed_code_and_its_first_places_are_op
 
 
 def test_open_checks_that_are_not_alike_are_not_said_to_be():
-    ch = view(_read(), []).chapters[0]
+    ch = view(_read()).chapters[0]
     row = {"check": "k", "path": "z.c", "line": 1}
     rows = [CheckRow(**row, text=f"`f{i}` does its own thing") for i in range(12)]
     for text, told in (("", "4 more places"), ("They all do the same", "4 more like this")):

@@ -30,7 +30,6 @@ from codetortoise.guided.scenes import ChapterScene
 from codetortoise.guided.shapes import NO_PLACE, UnjudgedRow
 from codetortoise.guided.slides import People, PointMark, SceneMark, SlidesView, slides
 from codetortoise.guided.stacks import Frame, Stack
-from codetortoise.guided.view import view
 from codetortoise.llm.client import LlmError
 from codetortoise.scenes.model import Scene
 
@@ -361,14 +360,12 @@ def test_every_verdict_of_harm_is_in_a_point_has_a_check_or_stands_by_itself():
                       Connection(cause="E2", place="L5", verdict="copes", text="No harm."),
                       Connection(cause="E2", place="L99", verdict="unclear", text="Nobody knows where.")]
     ch.points = [Point(key="p", kind="check", title="T", what="W", places=["L2"], cites=["L4"])]
-    places = [p for g in view(read, []).chapters[0].groups for s in g.sets for p in s.places]
-    marks = [k for p in places for k in p.checks if k.startswith(OWN_MARK)]
+    marks = [k for of, said in chapter_keys(read, _Lines(read)) for k in own_keys(of, said) if k]
     [first, _] = _of(read, role="creator").batches
     assert [(e.label, e.path, e.line, e.verdict, e.text) for e in first.more.effects] == [
         ("main", "b.c", 31, "side_effect", "The program fails."), (NO_PLACE, "", None, "unclear", "Nobody knows where.")]
     keys = [e.key for e in first.more.effects]
-    assert "own" in _checks(first) and len(marks) == 4 and set(keys) < set(marks)             # those of the page before
-    assert set(marks) == {k for of, said in chapter_keys(read, _Lines(read)) for k in own_keys(of, said) if k}
+    assert "own" in _checks(first) and len(marks) == 4 and set(keys) < set(marks) and all(k.startswith(OWN_MARK) for k in marks)
     assert first.more.marked == [] and _of(read, role="creator", marked=set(keys[:1])).batches[0].more.marked == keys[:1]
     assert "The program fails." not in _of(read).model_dump_json()
 

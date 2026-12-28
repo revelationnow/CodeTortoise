@@ -22,6 +22,7 @@ from codetortoise.guided import build
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.build import ReadFailed
 from codetortoise.guided.build import summary as told_by_build
+from codetortoise.guided.drawing import _Lines, also_rows, chapter_keys, own_keys
 from codetortoise.guided.model import Also, Ask, Batch, BatchCl, Chapter, ClReasons, Dispute, GuidedRead
 from codetortoise.guided.parts import Run
 from codetortoise.guided.report import render
@@ -41,23 +42,27 @@ def _unjudged(server):  # noqa: F811
 
 
 # ------------------------------------------------------------------ a side effect without a check (R34)
+def _marks(read):
+    """For each connection of the first chapter the key of its own mark, or ""."""
+    ch, key = chapter_keys(read, _Lines(read))[0]
+    return own_keys(ch, key)
+
+
 def test_a_side_effect_without_a_check_has_a_mark_of_its_own():
     read = _read()
-    wrong = next(p for p in _places(_of(read).chapters[0]) if p.verdict == "side_effect")
-    [key] = wrong.checks
-    assert key.startswith("guided-place-")
-    assert [p.checks for p in _places(_of(read).chapters[0]) if p.verdict != "side_effect"] == [[]] * 5
+    verdicts = [c.verdict for c in read.chapters[0].connections]
+    [key] = [k for k in _marks(read) if k]
+    assert key.startswith("guided-place-") and verdicts[_marks(read).index(key)] == "side_effect"
     read.chapters[0].connections[2].verdict = "unclear"
-    [other] = next(p for p in _places(_of(read).chapters[0]) if p.verdict == "unclear").checks
+    [other] = [k for k in _marks(read) if k]
     assert other != key
     read = _read()
     read.chapters[0].connections.append(read.chapters[0].connections[2].model_copy())
-    two = [p.checks[0] for p in _places(_of(read).chapters[0]) if p.checks]
-    assert len(set(two)) == 2                              # two that say the same are two rows
-    assert _of(_read()).chapters[0].model_dump() == _of(_read()).chapters[0].model_dump()
+    assert len({k for k in _marks(read) if k}) == 2         # two that say the same are two rows
+    assert _marks(_read()) == _marks(_read())
     read = _read()
     read.chapters[0].connections[2].text = "The program goes on."
-    assert key not in str(_of(read).model_dump())
+    assert key not in _marks(read)
 
 
 def _bare(server):  # noqa: F811
@@ -163,11 +168,11 @@ def _told(group):
 def test_rows_that_say_the_same_of_one_function_are_one_line():
     read = _read()
     read.chapters[0].also[1:1] = _readers(29)
-    v = _of(read)
-    [_, group, _] = v.chapters[0].also
+    rows = also_rows(read.chapters[0].also)
+    [_, group, _] = rows
     said = "29 places read fields of `copy_options` that `opts_copy` now writes; some may read another object's."
     assert (group.label, group.at, group.text, len(group.rows)) == ("Unchanged reader", "also-group-2", said, 29)
-    assert [_told(g) for g in v.chapters[0].also] == [["`far` still passes an int."], [said], ["The counter may wrap."]]
+    assert [_told(g) for g in rows] == [["`far` still passes an int."], [said], ["The counter may wrap."]]
 
 
 @pytest.mark.parametrize(("kind", "text", "said"), [
@@ -182,17 +187,16 @@ def test_rows_that_say_the_same_of_one_function_are_one_line():
 def test_rows_alike_are_told_by_what_they_have_in_common_or_one_by_one(kind, text, said):
     read = _read()
     read.chapters[0].also = [Also(check=f"k{i}", kind=kind, text=text.format(i=i), path="z.c", line=i) for i in range(5)]
-    v = _of(read)
-    [group] = v.chapters[0].also
+    [group] = also_rows(read.chapters[0].also)
     assert group.text == said and len(_told(group)) == (1 if said else 5)
 
 
 def test_a_few_rows_stay_rows_and_writers_are_all_named():
     read = _read()
     read.chapters[0].also = _readers(4)
-    assert _of(read).chapters[0].also[0].text == "" and len(_told(_of(read).chapters[0].also[0])) == 4
+    assert also_rows(read.chapters[0].also)[0].text == "" and len(_told(also_rows(read.chapters[0].also)[0])) == 4
     read.chapters[0].also = _readers(3) + _readers(3, "opts_init", "clone_options::label")
-    assert _of(read).chapters[0].also[0].text == \
+    assert also_rows(read.chapters[0].also)[0].text == \
         "6 places read fields that `opts_copy` and `opts_init` now write; some may read another object's."
 
 
@@ -272,21 +276,9 @@ def _thrice():
                  reasons=[ClReasons(cl=7, parts=hang.parts, reasons=[hang], questions=ASKED_11)])
 
 
-def test_the_same_question_to_an_author_is_asked_once():
-    v = _of(_thrice())
-    [one], [two], [three] = (ch.why.open for ch in v.chapters)
-    assert ([a.text for a in one.asked], one.asked_in) == (["Who saw it first?", "Why now?"], [])
-    assert (two.asked, two.asked_in, three.asked, three.asked_in) == ([], [1], [], [1])
-    assert _flat(render(_thrice(), "t")).count("The creator would be asked: Who saw it first?") == 3      # the report as it was
-
-
-def test_the_same_words_to_another_author_are_asked_again():
-    read = _thrice()
-    read.batches[1].cls = [BatchCl(cl=8, author_text="u")]
-    read.reasons.append(ClReasons(cl=8, parts=["P2"], questions=ASKED_11))
-    v = _of(read)
-    assert [a.text for a in v.chapters[1].why.open[0].asked] == [a.text for a in ASKED_11]
-    assert v.chapters[2].why.open[0].asked_in == [1]
+def test_every_chapter_of_the_report_asks_its_own_author():
+    assert [[a.text for a in ch.why.open[0].asked] for ch in _of(_thrice()).chapters] == [["Who saw it first?", "Why now?"]] * 3
+    assert _flat(render(_thrice(), "t")).count("The creator would be asked: Who saw it first?") == 3
 
 
 # ------------------------------------------------------------------ quotes

@@ -6,11 +6,12 @@ import pytest
 from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_real_change import _fan_out, _readers, _seen, _told, _unjudged
 from test_guided_reasons import HANG, _answer, _find
-from test_guided_report import _asks, _place, _read, _snip, _why
+from test_guided_report import _asks, _read, _snip, _why
 from test_guided_settling import server  # noqa: F401  (a fixture)
 from test_guided_view import _of
 
-from codetortoise.guided.model import ASKED, Also, Ask, Batch, BatchCl, Chapter, ClReasons, Connection, Dispute, More
+from codetortoise.guided.drawing import also_rows
+from codetortoise.guided.model import Also, Connection, Dispute
 
 # ------------------------------------------------------------------ the line a question is about (R39)
 FREE = ["void job_free(job *j)", "{", "    if (!j)", "        return;", "    tree_free(j->tree);",
@@ -54,24 +55,11 @@ def test_the_read_says_which_lines_the_known_functions_of_a_changed_file_have(se
     assert _seen(server)["files"]["app/main.c"]["functions"] == []                        # no changelist touches it
 
 
-# ------------------------------------------------------------------ a question to a second author
-def test_a_second_author_is_asked_what_the_first_was_asked_above():
-    cls = [BatchCl(cl=11, part=True, author_text="t"), BatchCl(cl=12, author_text="u")]
-    read = _read(batches=[Batch(id="B1", title="a", parts=["P1"], files=["a.c"], cls=cls[:1]),
-                          Batch(id="B2", title="b", parts=["P2", "P3"], files=["a.c"], cls=cls)],
-                 chapters=[Chapter(batch="B1"), Chapter(batch="B2")],
-                 reasons=[ClReasons(cl=11, parts=["P1", "P2"], questions=[Ask(text=ASKED, about="trigger")]),
-                          ClReasons(cl=12, parts=["P3"], questions=[Ask(text=ASKED, about="trigger")])])
-    one, two = (ch.why.open for ch in _of(read).chapters)
-    assert [a.text for g in one for a in g.asked] == [ASKED]
-    assert [a.text for g in two for a in g.asked] == [ASKED] and [n for g in two for n in g.asked_in] == [1]
-
-
 # ------------------------------------------------------------------ rows that aren't alike
 def _also(*texts, kind="result"):
     read = _read()
     read.chapters[0].also = [Also(check=f"k{i}", kind=kind, text=t, path="z.c", line=i) for i, t in enumerate(texts)]
-    groups = _of(read).chapters[0].also
+    groups = also_rows(read.chapters[0].also)
     return groups, [t for g in groups for t in _told(g)]
 
 
@@ -110,7 +98,7 @@ def test_a_line_for_many_functions_names_two_and_counts_the_rest():
 def test_readers_that_may_read_another_object_are_one_line_with_a_fold():
     read = _read()
     read.chapters[0].also = _readers(5)
-    [group] = _of(read).chapters[0].also
+    [group] = also_rows(read.chapters[0].also)
     assert group.text.endswith("some may read another object's.") and group.shown == 0
 
 
@@ -152,22 +140,6 @@ def test_an_odd_description_holds_nothing_up(some):
     start = time.monotonic()
     said, *_ = _claimed("the limit applies", "x: y\n\n" + "so " + some * 6400 + "and the limit applies")
     assert said.endswith("the limit applies") and time.monotonic() - start < 1            # was 2 to 17 s
-
-
-def test_the_places_left_say_how_they_are_unlike_those_above():
-    def title(*others):
-        read = _read()
-        ch = read.chapters[0]
-        ch.more = [m for m in ch.more if not m.differs]
-        ch.places += [_place(f"L{i}", 70 + i, 0, "x()").model_copy(update={"about": about}) for i, about in enumerate(others, 10)]
-        ch.more.insert(0, More(differs=True, places=[f"L{i}" for i in range(10, 10 + len(others))]))
-        return _of(read).chapters[0].groups[1].title
-    assert title("N1") == "1 more place, which uses the same changed code in another way"
-    assert title("N1", "N1") == "2 more places, which use the same changed code in another way"
-    assert title("N7") == "1 more place, reached by another change in this batch"
-    assert title("N7", "N8", "N8") == "3 more places, reached by other changes in this batch"
-    assert title("N7", "N1", "N1") == ("3 more places: 1 reached by another change in this batch, "
-                                       "2 that use the same changed code in another way")
 
 
 @pytest.mark.parametrize(("title", "said"), [

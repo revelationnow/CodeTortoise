@@ -104,7 +104,6 @@ class PlaceSet(BaseModel):
     ruled_out_more: int = 0
     places: list[PlaceRow]
     shown: int                        # how many are seen at once; the rest fold
-    folded: str = ""                  # what that fold says; "": "3 more like this"
 
 
 class Group(BaseModel):
@@ -132,7 +131,6 @@ class ReasonRow(BaseModel):
 class GapRow(BaseModel):
     text: str                         # what isn't said; "": only the questions
     asked: list[Ask]                  # what the creator would be asked
-    asked_in: list[int] = Field(default_factory=list)      # the batches above that ask the rest; none in the report
 
 
 class DisputeRow(BaseModel):
@@ -247,7 +245,7 @@ class BatchRow(BaseModel):
     changelists: list[ClRow]
     files: list[str]
     reach: str
-    why: str                          # "": nobody looked, the review's owner told it, or ReadView.why says it for all
+    why: str                          # "": nobody looked, the review's owner told it
     risk: Risk | None = None
     disputed: str = ""                # where its first contradicted message stands ("dispute-1"), whatever `risk` says; "": none
 
@@ -290,8 +288,6 @@ class ChapterView(BaseModel):
     removed: int
     loose: list[PlaceSet]             # places the chapter has and lists nowhere
     gone: int                         # places it lists and doesn't have
-    scene: SceneView | None = None
-    none_because: str = ""            # why a model drew none; "" without a scene: the page shows nothing about scenes there
 
 
 class UnjudgedRow(BaseModel):
@@ -324,7 +320,6 @@ class FileAt(BaseModel):
 class ReadView(BaseModel):
     headline: str
     count: str                        # "Five changelists, in four batches"
-    why: str = ""                     # under it: that no batch has a reason; "" when one has, or that isn't known
     systems: list[SystemRow]
     passes: list[Passes]
     batches: list[BatchRow]

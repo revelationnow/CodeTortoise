@@ -16,7 +16,7 @@ from codetortoise import linediff
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.drawing import troubles
 from codetortoise.guided.making import after_restart, state_of
-from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, GuidedRead, More
+from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Run
 from codetortoise.guided.scenes import ChapterScene
 from codetortoise.guided.shapes import ReadView
@@ -28,8 +28,8 @@ from codetortoise.scenes.model import Scene
 HELD = {"check", "checks", "key"}      # fields of keys, which are for the program and not for the reader
 
 
-def _of(read, scenes=()):
-    return view(read, list(scenes))
+def _of(read):
+    return view(read)
 
 
 def _marked(rows):
@@ -96,7 +96,7 @@ def test_the_first_batch_marks_an_effect_and_where_it_arrives_with_one_number(de
         ("main", "side_effect", 2, [("uart_errors(&g_uart)", 2)])]
     assert open_places.places[0].effect.text == "`return -2` when `len > 64`" and open_places.places[2].via == "uart_errors"
     assert open_places.places[1].others == [2] and {r.mark for r in open_places.places[1].rows} == {"", "other"}
-    assert (unlike.title, unlike.code) == ("1 more place, which uses the same changed code in another way", [])
+    assert (unlike.title, unlike.code) == ("1 more, used differently", [])
     assert [(p.label, p.how, p.verdict) for p in unlike.sets[0].places] == [("uart_errors", "reads it", None)]
 
 
@@ -178,7 +178,7 @@ def test_one_batch_with_nothing_around_it_has_nothing_empty():
         [b], [ch] = v.batches, v.chapters
         assert v.count == "One changelist, in one batch" and b.changelists[0].elsewhere == []
         assert (ch.source, ch.groups, ch.also, ch.questions, ch.unknown, ch.untested) == ("none", [], [], [], [], None)
-        assert (ch.issue, ch.solution, ch.scene) == (None, None, None) and (v.systems, v.passes, v.stray) == ([], [], [])
+        assert (ch.issue, ch.solution) == (None, None) and (v.systems, v.passes, v.stray) == ([], [], [])
         [f] = ch.changes
         assert [h.cl for h in f.hunks] == [7] and {r.mark for r in f.hunks[0].rows} == {mark}
         assert (ch.added, ch.removed) == ((8, 0) if side == "after" else (0, 8))
@@ -197,7 +197,7 @@ def test_a_deleted_file_is_shown_as_it_was():
 def test_a_batch_whose_reason_nobody_gives_says_so():
     none = [ClReasons(cl=7, questions=[ASK_7]), ClReasons(cl=8, reasons=[LOST_IT])]
     v = _of(_explained([], none))
-    assert v.batches[0].why == "" and v.why == "No changelist says why it was made."       # said once, for all
+    assert v.batches[0].why == NO_REASON
     assert [g.text for g in v.chapters[0].why.open] == [NO_REASON]
     assert _of(_explained([HANG], none)).batches[0].why == "Why (CL 7): A customer reported a hang."
 
@@ -252,31 +252,14 @@ def test_a_long_function_says_what_can_be_folded():
 def test_places_without_a_connection_stand_beside_the_effects_they_meet():
     first, other = _of(_unconnected_read(5)).chapters[0].groups
     [five] = first.sets
-    assert (first.title, five.shown, len(five.places)) == ("", 0, 5)      # nobody said a word about them: none is open
-    assert five.folded == "5 places use it; nothing was said about them" and _marked(first.code[0].rows) == [("return -2;", 1)]
+    assert (first.title, five.shown, len(five.places)) == ("", 3, 5)      # the first few are shown
+    assert _marked(first.code[0].rows) == [("return -2;", 1)]
     assert [(e.n, e.text) for e in five.meets] == [(1, "`return -2;`")]
-    assert other.title == "1 place that uses `errors += 1`" and _marked(other.code[0].rows) == [("errors += 1", 2)]
-
-
-def test_places_nothing_was_said_about_fold_by_what_they_use_with_an_unlike_one_first():
-    read = _unconnected_read(5)
-    ch = read.chapters[0]
-    ch.more = [More(differs=False, places=["L1", "L2", "L4", "L5"]), More(differs=True, places=["L3"])]
-    first, *rest = _of(read).chapters[0].groups
-    assert [p.label for p in first.sets[0].places] == ["user3", "user1", "user2", "user4", "user5"] and len(first.sets) == 1
-    assert all(p.verdict is None for g in (first, *rest) for s in g.sets for p in s.places)
-    ch.more = [More(differs=False, places=["L1"])]
-    assert _of(read).chapters[0].groups[0].sets[0].folded == "1 place uses it; nothing was said about it"
-    ch.causes = []                                         # what they use isn't known: the changed code is shown all the same
-    [only] = _of(read).chapters[0].groups
-    assert only.sets[0].folded == "1 place may use the change; nothing was said about it"
-    assert [c.label for c in only.code] == ["send"] and _marked(only.code[0].rows) == []
+    assert other.title == "1 place that meets `errors += 1`" and _marked(other.code[0].rows) == [("errors += 1", 2)]
 
 
 def test_places_left_by_a_model_are_told_in_plain_words():
     titles = [g.title for g in _of(_read()).chapters[0].groups]
-    assert titles == ["", "1 more place, which uses the same changed code in another way", "2 more like this"]
-    titles = [g.title for g in view(_read(), [], report=True).chapters[0].groups]
     assert titles == ["", "1 more, used differently", "2 more like this"]
 
 
@@ -314,10 +297,9 @@ def test_only_a_batch_without_a_reason_says_so_where_another_has_one():
     read = _explained([HANG], list(none))
     read.chapters[1].why = []
     v = _of(read)
-    assert (v.why, [b.why for b in v.batches]) == ("", ["Why (CL 7): A customer reported a hang.", NO_REASON])
+    assert [b.why for b in v.batches] == ["Why (CL 7): A customer reported a hang.", NO_REASON]
     v = _of(_unsure())                                     # it may give one: nobody can say that none does
-    assert v.why == "" and "couldn't be confirmed" in v.batches[0].why
-    assert _of(_explained([], [])).why == ""               # nobody looked
+    assert "couldn't be confirmed" in v.batches[0].why
 
 
 def test_nothing_of_the_read_goes_missing():
@@ -408,8 +390,8 @@ def test_text_stays_text():
 
 
 # ------------------------------------------------------------------ the key
-def _keys(read, scenes=()):
-    return [c.key for c in _of(read, scenes).chapters]
+def _keys(read):
+    return [c.key for c in _of(read).chapters]
 
 
 def _scene(batch, name="One", **more):
@@ -431,28 +413,9 @@ def test_a_chapter_is_found_again_in_a_read_made_anew():
         e.node, e.at.line, e.at.end_line = "N77", e.at.line + 5, e.at.end_line + 5
     for s in ch.snippets:
         s.first, s.changed, s.others = s.first + 5, [n + 5 for n in s.changed], [n + 5 for n in s.others]
-    assert _keys(read, [_scene("B7")]) == was[::-1] and len(set(was)) == 2
+    assert _keys(read) == was[::-1] and len(set(was)) == 2
     read.chapters[0].solution.what = "Something else."
     assert _keys(read)[1] != was[0]
-
-
-# ------------------------------------------------------------------ scenes
-def test_a_chapter_has_its_scene():
-    v = _of(_read(), [ChapterScene(batch="B2", key="k", none_because="It changes a name."), _scene("B1", "Two")])
-    one, two = v.chapters
-    assert one.scene.scene.name == "Two" and [r.text for r in one.scene.rows] == ["x"] and one.none_because == ""
-    assert two.scene is None and two.none_because == "It changes a name."
-    assert all(c.scene is None and c.none_because == "" for c in _of(_read()).chapters)
-
-
-def test_a_scene_for_a_point_is_served_to_nobody():
-    """It tells what its creator has to repair."""
-    point = _scene("B1", "What still goes wrong", point="point-1")
-    none = ChapterScene(batch="B2", point="point-2", key="k", none_because="It never happens.")
-    for scenes in ([point, none], [_scene("B1"), point, none], [point, none, _scene("B1")]):
-        v = _of(_read(), scenes)
-        assert "still goes wrong" not in v.model_dump_json() and "never happens" not in v.model_dump_json()
-        assert bool(v.chapters[0].scene) == (len(scenes) == 3)
 
 
 # ------------------------------------------------------------------ the route

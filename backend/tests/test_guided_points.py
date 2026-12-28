@@ -597,7 +597,7 @@ def test_no_page_of_today_shows_what_was_taken_out_or_known(uart):  # noqa: F811
     ch.taken_out = [TakenOut(of="issue", text="MARKER one", why="MARKER two")]
     ch.points[0].known = ["MARKER three"]
     read = GuidedRead(version=2, model="big", headline="x", batches=[f.batch], chapters=[ch], runs=[])
-    assert "MARKER" not in view(read, []).model_dump_json() and "MARKER" not in render(read, "Review")
+    assert "MARKER" not in view(read).model_dump_json() and "MARKER" not in render(read, "Review")
 
 
 # ------------------------------------------------------------------ odd answers
