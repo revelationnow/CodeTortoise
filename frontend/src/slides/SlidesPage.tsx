@@ -17,7 +17,7 @@ import type { Target } from "./Change";
 import { usePlaced } from "./CommentsPanel";
 import { backOf, nextOf, OTHER, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
-import { commentOf, lineAt, openIn, spotOf, unsentIn } from "./places";
+import { commentOf, lineAt, mayShow, openIn, spotOf, unsentIn } from "./places";
 import SlideView from "./SlideView";
 import { talkOf } from "./talked";
 import type { SlidesView } from "./types";
@@ -162,7 +162,7 @@ function useAsked(v: SlidesView, id: number | null): (Target & { at: Spot | null
   if (id === null) { if (found) setFound(null); return null; }
   if (found?.of === id) return found.target;
   if (!commentsLoaded || pending) return undefined;
-  const c = comments.find((x) => x.id === id), root = c && comments.find((x) => x.id === (c.parent_id ?? c.id));
+  const c = comments.find((x) => x.id === id), top = c && comments.find((x) => x.id === (c.parent_id ?? c.id)), root = top && mayShow(top, v.role) ? top : undefined;
   const at = root ? spotOf(root.anchor_kind, root.anchor, v, index) : null;
   const target = { id: root?.id ?? 0, at, line: at && root!.anchor_kind === "line" ? lineAt(shownLine(root!.anchor, v.files, index)) : null };
   setFound({ of: id, target });

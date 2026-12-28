@@ -115,6 +115,28 @@ test("what another batch removed stands in a batch's code as not of this batch, 
   await expect(uart.locator(".thread")).toContainText("Why did this go?");
 });
 
+test("folded lines that another batch changed aren't called unchanged", async ({ page }) => {
+  await slides(page, (v) => {                                                      // the last line that uart.c gains is batch 4's, the others stay batch 1's
+    const f = v.batches[0].files.find((x) => x.path === UART)!, [first] = f.hunks, last = first.rows.filter((r) => r.mark === "add").at(-1)!;
+    f.hunks[0] = { ...first, rows: first.rows.filter((r) => r !== last) };
+    v.batches[3].files.push({ path: UART, hunks: [{ ...first, rows: [last] }], also: [1] });
+  });
+  const base = await review(page);
+  for (const how of ["one column", "Side by side"]) {
+    await page.goto("about:blank");
+    await page.goto(`${base}/b/4`);
+    const uart = file(page, UART), gap = uart.locator(".sl-gap").first(), others = uart.locator(".gd-line.o:not([aria-hidden])");
+    if (how === "Side by side") await page.getByRole("button", { name: how }).click();
+    await expect(gap).toContainText("changed in another batch");
+    const [, all, theirs] = /^(\d+) lines, (\d+) changed in another batch, then uart_send\(\)/.exec(await gap.innerText())!.map(Number), before = await others.count();
+    expect(theirs).toBeGreaterThan(2);
+    expect(all).toBeGreaterThan(theirs);
+    await expect(uart.locator(".sl-gap").last()).toContainText(/^\d+ unchanged lines?/);
+    await gap.getByRole("button", { name: `Show all ${all} lines` }).click();
+    await expect(others).toHaveCount(before + theirs);
+  }
+});
+
 test("more of a file of many thousand changed lines goes on at its next line", async ({ page }) => {
   const after = Array.from({ length: 4600 }, (_, i) => `int v${i + 1};`), text = (lines: string[]) => `${lines.join("\n")}\n`;
   await slides(page, (v) => {

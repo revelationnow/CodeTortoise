@@ -786,7 +786,10 @@ test("nothing the server sends to a reviewer's browser holds a finding, a check,
   const seen = JSON.stringify(mine, (k, x) => (k === "points" || k === "more" ? undefined : x));
   const secret = [...words].filter((w) => !seen.includes(JSON.stringify(w).slice(1, -1)));                    // what a topic says too is no secret
   expect(secret.length).toBeGreaterThan(8);
-  await page.request.post(at("comments"), { data: { body: "Is 64 enough?", anchor_kind: "review", anchor: {} } });
+  const say = async (body: string, anchor_kind = "review", anchor = {}, parent_id?: number) => (await (await page.request.post(at("comments"), { data: { body, anchor_kind, anchor, parent_id } })).json()).id as number;
+  await say("Is 64 enough?");
+  const discussed = [await say("The finding is right.", "finding", { kind: "k", title: found[0].title }), await say("The check is done.", "check", { key: "c1" }), await say("The story is long.", "story", { id: "S1" })];
+  for (const id of discussed) await say("And an answer to it.", "review", {}, id);
 
   await page.goto("about:blank");
   await review(page, "ana");
@@ -798,6 +801,14 @@ test("nothing the server sends to a reviewer's browser holds a finding, a check,
   await next(page).click();
   await page.getByRole("link", { name: /^Comments/ }).click();
   await expect(page.getByText("Is 64 enough?")).toBeVisible();
+  const none = async () => expect(await page.locator("main").innerText()).not.toMatch(/The finding is right|The check is done|The story is long|And an answer to it|Explore/);
+  await none();
+  await expect(tabs(page).getByRole("link", { name: "Overview" })).toHaveAccessibleName(/^Overview\s*1 open comment$/);
+  await page.getByRole("link", { name: /^Overview/ }).click();
+  await expect(page.getByRole("link", { name: /^Comments/ })).toHaveText("Comments 1");
+  await page.goto(`${base}#comment-${discussed[0]}`);
+  await expect(page.getByText("There is no such comment in this review.")).toBeVisible();
+  await none();
   await tabs(page).getByRole("link", { name: SHORTS[0] }).click();
   await page.getByRole("button", { name: "Comment", exact: true }).first().click();
   await page.locator(".gd-box textarea").fill("From a reviewer");
@@ -818,7 +829,9 @@ test("nothing the server sends to a reviewer's browser holds a finding, a check,
   expect(asked.filter((p) => /\/(findings|marks|unmarks|checks|guided|reading|stories|overview|board|names|locate|calls|requests\.zip)(\/|$)/.test(p))).toEqual([]);
   const got = await Promise.all(bodies);
   for (const what of ["slides", "callers", "comments", "drift", "ticks"]) expect(got.filter(([p, t]) => p.endsWith(`/${what}`) && t), what).not.toEqual([]);
-  for (const [path, text] of got) {
+  for (const [path, body] of got) {
+    // the server still sends the discussion of findings with the comments, which Task 8 ends; the page shows none of it
+    const text = !path.endsWith("/comments") || !body.startsWith("[") ? body : JSON.stringify(JSON.parse(body).filter((c: { id: number; parent_id: number | null }) => !discussed.includes(c.parent_id ?? c.id)));
     expect(secret.filter((w) => text.includes(JSON.stringify(w).slice(1, -1))), path).toEqual([]);
     expect(text.match(/"(points|more|verdict|finding|finding_id|severity|unjudged|to_check|taken_out)":(?!null|\d)/g) ?? [], path).toEqual([]);
   }

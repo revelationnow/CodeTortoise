@@ -1224,17 +1224,18 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return swarm
 
     def summary_text(rid: int, a: Access) -> str:
-        """What the owner posts to Swarm: their review, where it has an explanation, else what the review says, and a link to it."""
+        """What the owner posts to Swarm: their review and a link to it. Without an explanation it has the review's title in
+        that one's place, never the analysis's risk or summary; while one is being made there is nothing to post."""
         link = f"{reg.base.server.public_url.rstrip('/')}/r/{rid}"
-        if store.review_mode(rid) == "changes":      # no risk or summary to give
-            cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
-            return f"Review in CodeTortoise: {a.review['title']}\nChangelists: {cls}\n\n{link}"
         state, root = making.state_in(store, rid, a.ws.cfg, a.ws.svc), canon(str(a.ws.cfg.workspace.root))
+        if state.state in ("waiting", "making"):
+            raise HTTPException(409, "The explanation of this review is being written. Post your review when it is there.")
+        comments = store.list_comments(rid)
         if state.read and (v := served.as_shown(store, rid, root, served.state_notes(state))) is not None:
-            return f"{settling.summary(v, a.user, store.list_comments(rid))}\n\n{link}"
-        sb = store.get_blob(rid, "storyboard") or {}
-        said = settling.quiet(sb.get("summary", ""))
-        return f"CodeTortoise review (risk: {sb.get('risk', 'n/a')}): {said}\n\nFull storyboard: {link}"
+            return f"{settling.summary(v, a.user, comments)}\n\n{link}"
+        cls = ", ".join(str(c) for c in sorted(a.review["cls"]))
+        about = f"Review in CodeTortoise: {settling.told(a.review['title'])}\nChangelists: {cls}"
+        return "\n\n".join([about, *settling.own_comments(None, a.user, comments), link])
 
     @app.get("/api/reviews/{rid}/cls/{cl}/swarm/summary")
     def swarm_summary(rid: int, cl: int, a: Access = Depends(owner_in_review)):

@@ -8,15 +8,15 @@ import { Threads, useTalk } from "../guided/talk";
 import { count, spell } from "../guided/text";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
-import { type Placed, spotOf, thingOf } from "./places";
+import { mayShow, type Placed, spotOf, thingOf } from "./places";
 import { stopsOf } from "./order";
 import type { SlidesView } from "./types";
 
-/** Every comment and draft of the reader's, with the batch and topic that show it. */
+/** Every comment that the reader may see here and draft of theirs, with the batch and topic that show it. */
 export function usePlaced(v: SlidesView): Placed {
   const { comments } = useWs().data, { index, drafts, pending } = useTalk();
   useSyncExternalStore(drafts.subscribe, () => drafts.written().map((b) => `${drafts.own(b) ? "!" : "?"}${b.key}`).join("\n") + drafts.here("review").length);
-  const roots = comments.filter((c) => c.parent_id === null).map((root) => ({ root, at: spotOf(root.anchor_kind, root.anchor, v, index) }));
+  const roots = comments.filter((c) => c.parent_id === null && mayShow(c, v.role)).map((root) => ({ root, at: spotOf(root.anchor_kind, root.anchor, v, index) }));
   const boxes = drafts.written().map((box) => ({ box, own: drafts.own(box), at: spotOf(box.kind, box.anchor, v, index, true) }));
   return { roots, drafts: pending ? boxes.filter((b) => b.at) : boxes, review: drafts.here("review").length > 0 };       // a line of a file that is on its way isn't gone
 }

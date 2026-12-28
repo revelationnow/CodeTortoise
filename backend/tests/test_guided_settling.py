@@ -15,7 +15,7 @@ from test_guided_report import _asks
 from test_guided_view import _of, _read, _scene
 from test_web import FakeSwarm
 
-from codetortoise.guided.blobs import BLOB, SCENES
+from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.slides import KEY as SLIDE
 from codetortoise.pipeline import run_review
@@ -270,12 +270,13 @@ def _on(b, topic="solution"):
 
 def test_the_review_for_swarm_has_the_headline_and_what_its_poster_marked(server):
     head, slides = server.seen["headline"], _slides(server.bob)
-    assert _shown(server)["text"] == f"{head}\n\nowner has marked none of the 4 batches as reviewed.\n\n{LINK}"
+    assert _shown(server)["text"] == f"Written by AI: {head}\n\nowner has marked none of the 4 batches as reviewed.\n\n{LINK}"
     _tick(server.bob, slides[1]["key"])                    # another's, which is theirs to tell
     assert "marked none of the 4" in _shown(server)["text"]
     for b in slides[:2]:
         _tick(server.owner, b["key"])
-    assert _shown(server)["text"] == (f"{head}\n\nReviewed by owner, 2 of 4 batches: {slides[0]['short']}; {slides[1]['short']}."
+    assert _shown(server)["text"] == (f"Written by AI: {head}\n\nReviewed by owner, 2 of 4 batches: {slides[0]['short']}; "
+                                      f"{slides[1]['short']}."
                                       f"\n\n{LINK}")
     for b in slides[2:]:
         _tick(server.owner, b["key"])
@@ -311,6 +312,42 @@ def test_the_review_for_swarm_says_nothing_of_a_finding_a_check_or_a_verdict(ser
     assert _shown(server)["text"] == was
 
 
+def _state(server, state, why=""):
+    server.store.put_blob(1, STATE, {"state": state, "why": why})
+
+
+@pytest.mark.parametrize("kept", [False, True])
+@pytest.mark.parametrize("state", ["waiting", "making"])
+def test_while_an_explanation_is_being_made_nothing_can_be_posted_to_swarm(server, state, kept):
+    """R22: also when the one from before is still there."""
+    text = _shown(server)["text"]
+    if not kept:
+        server.store.replace_blobs(1, [BLOB, SCENES], [], {})
+    _state(server, state)
+    for r in (server.owner.get("/api/reviews/1/cls/101/swarm/summary"), _post(server, text)):
+        assert r.status_code == 409 and r.json() == {
+            "detail": "The explanation of this review is being written. Post your review when it is there."}
+    assert server.fake.posts == []
+
+
+@pytest.mark.parametrize("state", ["failed", "none"])
+def test_without_an_explanation_the_text_for_swarm_has_the_title_and_ones_own_comments_and_no_rating(server, state):
+    """R22: neither the risk nor the summary of the analysis, on no way through the code."""
+    _comment(server.owner, "review", {}, body="Nice work.")
+    _comment(server.owner, "batch", BATCH, body="About a batch.")
+    _comment(server.owner, "finding", {"finding_id": "F1"}, body="on a finding")
+    _comment(server.bob, "review", {}, body="another's word")
+    server.store.replace_blobs(1, [BLOB, SCENES, *([STATE] if state == "none" else [])], [], {})
+    if state == "failed":
+        _state(server, state, "the model is down")
+    title = server.store.get_review(1)["title"]
+    cls = ", ".join(str(c["cl"]) for c in server.store.list_cls(1))
+    text = _shown(server)["text"]
+    assert text == (f"Review in CodeTortoise: {title}\nChangelists: {cls}\n\nOpen comments by owner:\n"
+                    f"- On the whole review: Nice work.\n- Long writes: About a batch.\n\n{LINK}")
+    assert "risk" not in text and _post(server, text).status_code == 200
+
+
 def test_long_and_many_comments_are_cut_and_hidden_characters_are_spelled_out(server):
     read = built(server)
     read.headline = "It\u202e turns\nround"
@@ -318,7 +355,7 @@ def test_long_and_many_comments_are_cut_and_hidden_characters_are_spelled_out(se
     for i in range(23):
         _comment(server.owner, "review", {}, body=f"{i} " + "x" * 600)
     said = _shown(server)["text"]
-    assert said.startswith("It‹U+202E› turns round\n") and "\n- and 3 more\n" in said and said.count("\n- ") == 21
+    assert said.startswith("Written by AI: It‹U+202E› turns round\n") and "\n- and 3 more\n" in said and said.count("\n- ") == 21
     assert max(map(len, said.splitlines())) < 340
 
 

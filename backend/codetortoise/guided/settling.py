@@ -162,18 +162,18 @@ def quiet(text: str) -> str:
     return "`".join(spans)
 
 
-def _told(text: str) -> str:
+def told(text: str) -> str:
     """On one line, with every character to be seen."""
     return quiet(_HIDDEN.sub(lambda m: f"‹U+{ord(m[0]):04X}›", " ".join(text.split())))
 
 
-def _said_on(c: dict, v: SlidesView) -> str | None:
-    """What a comment is on, in the words of the page; None: something the reviewers aren't shown there."""
+def _said_on(c: dict, v: SlidesView | None) -> str | None:
+    """What a comment is on, in the words of the page, if there is one; None: something the reviewers aren't shown there."""
     a, kind = c["anchor"], c["anchor_kind"]
     if kind == "review":
         return "On the whole review"
     if kind in ("batch", "scene"):
-        b = next((b for b in v.batches if b.key == a["key"]), None)
+        b = next((b for b in (v.batches if v else []) if b.key == a["key"]), None)
         topic = a["text"].partition(":")[0] if kind == "batch" else "the animation"
         if b is None:
             return a.get("title") or "On an earlier batch"
@@ -182,24 +182,28 @@ def _said_on(c: dict, v: SlidesView) -> str | None:
         return str(a.get("path") or "a file").rpartition("/")[2]
     if kind != "line" or a.get("question"):
         return None
-    path, side, line = _line_of(a, v.files) or (str(a.get("path") or a.get("depot") or "a file").rpartition("/")[2], a.get("side"),
-                                                a.get("line"))
+    name = str(a.get("path") or a.get("depot") or "a file").rpartition("/")[2]
+    path, side, line = _line_of(a, v.files if v else {}) or (name, a.get("side"), a.get("line"))
     return f"{path}, {'old ' if side == 'old' else ''}line {line}" if line else path
 
 
+def own_comments(v: SlidesView | None, user: str, comments: list[dict]) -> list[str]:
+    """The open comments of `user`, as a paragraph, if there are any. Not what others wrote, nor what is said of a finding or a
+    check; a question to the AI isn't for Swarm."""
+    said = [f"{on}: {body if len(body) <= SAID else body[:SAID - 1] + '…'}" for c in comments
+            if c["author"] == user and c["parent_id"] is None and not c["resolved"] and not mentions(c["body"])
+            and (on := _said_on(c, v)) is not None and (body := " ".join(c["body"].split()))]
+    more = len(said) - LISTED
+    rows = [told(r) for r in said[:LISTED]] + ([f"and {more} more"] if more > 0 else [])
+    return ["\n- ".join([f"Open comments by {told(user)}:", *rows])] if rows else []
+
+
 def summary(v: SlidesView, user: str, comments: list[dict]) -> str:
-    """The review that `user` posts to Swarm (spec 2026-12-27-issue-then-solution §4): the headline, which batches they marked, and
-    their own open comments. Nothing of a finding, a check or a verdict, nor what others wrote; a question to the AI isn't for
-    Swarm."""
+    """The review that `user` posts to Swarm (spec 2026-12-27-issue-then-solution §4): the headline, which is the AI's and says so,
+    which batches they marked, and their own open comments. Nothing of a finding, a check or a verdict."""
     mine, n = [b.short for b in v.batches if user in b.reviewed_by], len(v.batches)
     batches = f"{n} batch{'es' * (n != 1)}"
     marks = (f"{user} has marked none of the {batches} as reviewed." if not mine
              else f"Reviewed by {user}: all {batches}." if len(mine) == n and n > 1
              else f"Reviewed by {user}, {len(mine)} of {batches}: {'; '.join(mine)}.")
-    said = [f"{on}: {body if len(body) <= SAID else body[:SAID - 1] + '…'}" for c in comments
-            if c["author"] == user and c["parent_id"] is None and not c["resolved"] and not mentions(c["body"])
-            and (on := _said_on(c, v)) is not None and (body := " ".join(c["body"].split()))]
-    more = len(said) - LISTED
-    rows = [_told(r) for r in said[:LISTED]] + ([f"and {more} more"] if more > 0 else [])
-    listed = ["\n- ".join([f"Open comments by {_told(user)}:", *rows])] if rows else []
-    return "\n\n".join([_told(v.headline), _told(marks), *listed])
+    return "\n\n".join([f"Written by AI: {told(v.headline)}", told(marks), *own_comments(v, user, comments)])

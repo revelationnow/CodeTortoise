@@ -22,6 +22,11 @@ export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesV
   return topic < 0 && own ? null : { batch: s.n, topic: topic < 0 ? last(s) : topic };
 }
 
+/** What everybody in a review may talk about on the slides. The others are what Explore finds and checks, which is the creator's: a kind that is
+ * new stays with them until somebody puts it here. */
+const FOR_ALL: ReadonlySet<string> = new Set(["line", "file", "review", "batch", "scene"]);
+export const mayShow = (root: Comment, role: SlidesView["role"]): boolean => role === "creator" || FOR_ALL.has(root.anchor_kind);
+
 /** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. */
 export interface Placed {
   roots: { root: Comment; at: Spot | null }[];

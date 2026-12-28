@@ -155,10 +155,9 @@ def test_swarm_actions(env):
     cls = owner.get(f"/api/reviews/{rid}").json()["cls"]
     assert cls[0]["swarm"]["id"] == 42  # swarm_read stage used the (fake) client
     assert owner.post(f"/api/reviews/{rid}/cls/101/swarm/create").status_code == 409  # submitted CL
-    sb = svc.store.get_blob(rid, "storyboard")
-    svc.store.put_blob(rid, "storyboard", {**sb, "summary": "As @alice wrote [here](http://e)."})
+    owner.post(f"/api/reviews/{rid}/comments", json={"body": "As @alice wrote [here](http://e).", "anchor_kind": "review",
+                                                     "anchor": {}})
     assert ": As @ alice wrote [here] (http://e).\n" in owner.get(f"/api/reviews/{rid}/cls/101/swarm/summary").json()["text"]
-    svc.store.put_blob(rid, "storyboard", sb)
     shown = {"text": owner.get(f"/api/reviews/{rid}/cls/101/swarm/summary").json()["text"], "swarm": 42}
     r = owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json=shown)
     assert r.status_code == 200 and swarm.posts[0][0] == 42
@@ -1089,7 +1088,7 @@ def test_a_full_review_lists_viewed_files_beside_its_stories(env):
     assert owner.get(f"/api/reviews/{rid}/ticks").json() == {"stories": [], "checks": [], "files": [key], "batches": []}
 
 
-def test_the_swarm_post_of_a_changes_review_names_its_changelists_and_a_full_ones_its_risk(changes_env):
+def test_the_swarm_post_of_a_changes_review_and_a_full_ones_names_its_changelists_and_no_risk(changes_env):
     svc, app, swarm = changes_env
     owner = login(app, "owner")
     rid = owner.post("/api/reviews", json={"cls": [102, 101], "title": "UART stats"}).json()["id"]
@@ -1100,11 +1099,11 @@ def test_the_swarm_post_of_a_changes_review_names_its_changelists_and_a_full_one
         body = {"text": text, "swarm": 42, "confirm_repeat": True}
         return owner.post(f"/api/reviews/{rid}/cls/101/swarm/post", json=body).status_code
     assert post() == 200
-    assert swarm.posts[-1] == (42, f"Review in CodeTortoise: UART stats\nChangelists: 101, 102\n\n{link}")
+    text = f"Review in CodeTortoise: UART stats\nChangelists: 101, 102\n\n{link}"
+    assert swarm.posts[-1] == (42, text)
     run_review(rid, svc)
     assert post() == 200
-    sb = svc.store.get_blob(rid, "storyboard")
-    assert swarm.posts[-1][1] == f"CodeTortoise review (risk: high): {sb['summary']}\n\nFull storyboard: {link}"
+    assert svc.store.get_blob(rid, "storyboard")["risk"] == "high" and swarm.posts[-1] == (42, text)
 
 
 def test_a_design_context_saved_on_a_changes_review_is_stored_and_says_nothing_was_queued(changes_env):

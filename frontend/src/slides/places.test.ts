@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment } from "../api";
-import { commentOf, openIn, spotOf, thingOf, unsentIn } from "./places";
+import { commentOf, mayShow, openIn, spotOf, thingOf, unsentIn } from "./places";
 import type { Slide, SlidesView, TopicView } from "./types";
 
 const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quote: "", by: "", inferred: false, lines: [] });
@@ -36,6 +36,12 @@ describe("where a comment stands", () => {
     expect(thingOf({ anchor_kind: "line", anchor: line(3, "old") } as unknown as Comment, view)).toBe("a.c, old line 3");
     expect(thingOf({ anchor_kind: "batch", anchor: { text: "The issue: Lost" } } as unknown as Comment, view)).toBe("The issue");
   });
+});
+
+it("shows a reviewer comments on what a review tells everybody, and the creator those on findings too", () => {
+  const one = (anchor_kind: string) => ({ anchor_kind }) as Comment, kinds = ["line", "file", "review", "batch", "scene", "finding", "check", "story", "flow", "chapter", "function", "of a later version"];
+  expect(kinds.filter((k) => mayShow(one(k), "reviewer"))).toEqual(["line", "file", "review", "batch", "scene"]);
+  expect(kinds.filter((k) => mayShow(one(k), "creator"))).toEqual(kinds);
 });
 
 it("counts what is open and unsent in a batch, and what no batch shows", () => {

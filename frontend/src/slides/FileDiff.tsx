@@ -113,7 +113,7 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
       {!shut && (
         <Lines of={of} runs={runs} side={null} split={split} heads={several || !whole ? heads : undefined} label={`Changes to ${path}`} look={look} need={now[0]} gap={(run, then) => {
           const before = run.start ? nameAt(run.start - 1) : "", after = run.end < rows.length ? nameAt(run.end) : "";
-          return <Gap key={names.get(run.start)} hidden={run.end - run.start} name={after === before ? "" : after} first={!run.start} last={run.end === rows.length}
+          return <Gap key={names.get(run.start)} hidden={run.end - run.start} others={rows.slice(run.start, run.end).filter((r) => r.mark === "other").length} name={after === before ? "" : after} first={!run.start} last={run.end === rows.length}
             onOpen={(how, n) => { const range = expandRange(run, how, n); then(range[0]); setShown([...shown, range]); }} />;
         }} />
       )}
@@ -121,9 +121,10 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
   );
 }
 
-/** Unchanged lines that are folded: how many, what comes after them, and what opens some or all. */
-function Gap({ hidden, name, first, last, onOpen }:
-  { hidden: number; name: string; first: boolean; last: boolean; onOpen: (how: "up" | "down" | "all", n?: number) => void }) {
+/** Lines that are folded, which this batch leaves alone: how many, how many of them another batch changes, what comes after them, and what
+ * opens some or all. */
+function Gap({ hidden, others, name, first, last, onOpen }:
+  { hidden: number; others: number; name: string; first: boolean; last: boolean; onOpen: (how: "up" | "down" | "all", n?: number) => void }) {
   const some = (how: "up" | "down") => (
     <span className="sl-some"><i aria-hidden>{how === "down" ? "↓" : "↑"}</i>
       {[5, 10].filter((n) => n < hidden).map((n) =>
@@ -131,7 +132,7 @@ function Gap({ hidden, name, first, last, onOpen }:
     </span>);
   return (
     <div className="sl-gap">
-      <span>{count(hidden, "unchanged line")}{name && `, then ${spell(name)}()`}</span>
+      <span>{others ? `${count(hidden, "line")}, ${others} changed in another batch` : count(hidden, "unchanged line")}{name && `, then ${spell(name)}()`}</span>
       <span>
         {!first && hidden > 5 && some("down")}{!last && hidden > 5 && some("up")}
         <button type="button" aria-label={`Show all ${hidden} lines`} onClick={() => onOpen("all")}>All</button>
