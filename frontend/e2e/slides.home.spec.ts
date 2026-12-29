@@ -285,7 +285,7 @@ test("coming back to the window fetches the read again only when something chang
   await expect(line(page)).toHaveText("");
   await expect(headline(page)).toBeVisible();
   await page.goto(`${base}/b/4#solution`);
-  await expect(page.locator(".sl-acts")).toContainText("Looks good to guest");
+  await expect(page.locator(".sl-names")).toContainText("Looks good to guest");
   await expect(page.getByRole("button", { name: "Looks good" })).toBeVisible();                              // which is theirs, not this reader's
   await expect(tabs(page).getByRole("link", { name: "reviewed" })).toHaveCount(0);
   await two.request.delete(api(base, `/ticks/batch/${batches[3].key}`));
