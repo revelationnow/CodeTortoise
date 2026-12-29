@@ -459,3 +459,25 @@ def test_a_clang_caller_of_a_function_tree_sitter_parsed_is_marked_for_its_new_s
     x = _Ctx(_by_name(c, {"hal_write"}))
     assert [(i.severity, i.channel, i.text) for i in build_impacts(x) if x.label(i.node) == "old_user"] == [
         ("warn", "signature", "calls hal_write, whose signature changed: `void hal_write(void)` → `int hal_write(int n)`")]
+
+
+def test_every_part_of_a_function_counts_it_and_shows_it_as_its_own(monkeypatch):
+    """A function with too many courses for one board is shown on several. Each is about it: none may say "0 files", or show the
+    function as a visitor from another of its parts."""
+    import codetortoise.board as board_mod
+    from codetortoise.board import Flow
+    ctx, _ = _synthetic()
+    ctx.cfg = ctx.cfg.model_copy(update={"board_max_nodes": 5})
+    flows = []
+    for i in range(6):
+        way = [f"N{20 + i}", f"N{30 + i}"]
+        for n in way:
+            ctx.impact.nodes[n] = Node(id=n, key=f"fn:c:@F@{n}", kind="function", label=n, layer=2)
+        flows.append(Flow(id=f"FL{i + 1}", path=["N1", *way], tag="contract", lands=way[-1], severity="medium", text="t", what="w",
+                          effect="e", check="c", cause="N1"))
+    monkeypatch.setattr(board_mod, "build_flows", lambda x, impacts: flows)
+    bs = build_boards(ctx)
+    assert len(bs.overview.clusters) > 1 and sum("N1" in c.nodes for c in bs.overview.clusters) == 1
+    assert [(len(c.files), c.changed) for c in bs.overview.clusters] == [(1, 1)] * len(bs.overview.clusters)
+    assert [n.home for b in bs.clusters.values() for n in b.nodes if n.id == "N1"] == [None] * len(bs.clusters)
+    assert bs.overview.totals["changed"] == 1

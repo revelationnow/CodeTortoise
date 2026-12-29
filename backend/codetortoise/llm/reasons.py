@@ -348,7 +348,8 @@ def _claims(cl: int, good: list[_Reason | _Question], parts: list[str], plain: b
 
 def _settled(cl: int, parts: list[str], plain: bool, c: Confirmed, unsure: bool, notes: list[str]) -> ClReasons:
     """What stands of a changelist's claims. Reasons that rest on the same words are one, about the parts of each. Without a
-    trigger in its description the creator is asked for it, whatever a comment in the code says. Those that matter least are cut."""
+    trigger in its description the creator is asked for it, whatever a comment in the code says. Those that matter least are cut.
+    It is asked each thing once, since an answer goes by what it answers (`guided/answers.py`)."""
     reasons: dict[tuple, Reason] = {}
     for r in c.reasons:
         was = reasons.setdefault((r.kind, r.source, r.quote), r)
@@ -366,6 +367,7 @@ def _settled(cl: int, parts: list[str], plain: bool, c: Confirmed, unsure: bool,
     asks = [q for q in c.questions if q.text != ASKED or not known]
     if not plain and not known and not answered and not by_owner and all(q.about != "trigger" for q in asks):
         asks.insert(0, Ask(text=ASKED, about="trigger"))
+    asks = [q for i, q in enumerate(asks) if q.about not in [p.about for p in asks[:i]]]
     return ClReasons(cl=cl, parts=parts, plain=plain, reasons=kept, questions=asks[:MAX_QUESTIONS], told_by_owner=by_owner,
                      unsure=unsure or c.unjudged or answered and not kinds & {"trigger", "problem"})
 

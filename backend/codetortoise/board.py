@@ -18,7 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from codetortoise.cltext import first_line
-from codetortoise.clusters import altered_access, cluster_change
+from codetortoise.clusters import Cluster, altered_access, cluster_change
 from codetortoise.config import AnalysisConfig
 from codetortoise.detectors.base import SEVERITY_RANK, Finding
 from codetortoise.diffmap import DiffMap, FunctionChange
@@ -861,22 +861,29 @@ def _split(c: BoardContext, a: Analysis) -> BoardSet:
     picks = {}
     for cl in res.clusters:
         cf = [by_id[i] for i in cl.flows]
-        mem = cl.members or ([cl.of] if cl.of else [])
+        mem = _own(cl)
         req, core = _required(x, mem, cf), len(_required(x, mem, cf, fields=False))
         picks[cl.id] = (cf, *_choose(x, req, _neighbours(x, impacts, set(cl.members)), core))
     shown = {n for _, chosen, _ in picks.values() for n in chosen}
     locals_ = {x.local(n) for n in shown} | {i.path for i in impacts if i.node in shown}
     locals_ |= {x.local(m) for cl in res.clusters for m in cl.members}
     depots = c.depots_for(sorted(p for p in locals_ if p))
-    about = a.about
+    about, of = a.about, {cl.id: cl.of for cl in res.clusters}
     boards = {}
     for cl in res.clusters:
         cf, chosen, hidden = picks[cl.id]
-        files = {depots.get(x.local(m)) for m in (cl.members or [cl.of]) if x.local(m)} - {None}   # its own code
+        files = {depots.get(x.local(m)) for m in _own(cl) if x.local(m)} - {None}   # its own code
+        # what lives on another part of the same function is no visitor
+        home = {n: h for n, h in res.home.items() if not cl.of or of.get(h) != cl.of}
         part = about_for(about, files, set(cl.findings), c.findings)
         boards[cl.id] = _render(x, impacts, cf, chosen, depots, hidden=hidden, about=part,
-                                cluster=ClusterRef(id=cl.id, name=cl.name, told=cl.told), home=res.home)
+                                cluster=ClusterRef(id=cl.id, name=cl.name, told=cl.told), home=home)
     return BoardSet(overview=_overview(x, res, about, depots, flows), clusters=boards, home=res.home)
+
+
+def _own(cl: Cluster) -> list[str]:
+    """The changed code that a part is about; of a function on several parts, which is listed as one's alone, each is about it."""
+    return cl.members or ([cl.of] if cl.of else [])
 
 
 def about_for(about: About, files: set[str], mine: set[str], findings: list[Finding]) -> About:
@@ -896,8 +903,8 @@ def _overview(x: _Ctx, res, about: About, depots: dict[str, str], flows: list[Fl
     for cl in res.clusters:
         infos.append(ClusterInfo(
             id=cl.id, name=cl.name, told=cl.told, level=cl.level, also=cl.also, risk=cl.risk, test=cl.test,
-            files=sorted({depots[x.local(m)] for m in cl.members if x.local(m) in depots}),
-            changed=sum(1 for m in cl.members if x.im.nodes[m].kind == "function"), flows=len(cl.flows),
+            files=sorted({depots[x.local(m)] for m in _own(cl) if x.local(m) in depots}),
+            changed=sum(1 for m in _own(cl) if x.im.nodes[m].kind == "function"), flows=len(cl.flows),
             findings=sum(1 for i in cl.findings if i not in quiet), finding_ids=list(cl.findings),
             nodes=list(cl.members)))
     owner = {m: cl.id for cl in res.clusters for m in cl.members}
