@@ -101,7 +101,9 @@ export default function Workspace() {
   const onGuided = known && addr.place.kind === "guided", { openExplore } = data;
   const onChanges = !!asks?.changes, onPoints = side === "points";
   const settles = useGuided(data, onGuided && onPoints, onChanges, location.key);
-  const reads = useGuided(data, onGuided && !onPoints, onChanges, location.key, side && "reviewer"), guided = onPoints ? settles : reads;
+  const reads = useGuided(data, onGuided && !onPoints, onChanges, location.key, side && "reviewer"), here = onPoints ? settles : reads, { take } = here, { renew } = onPoints ? reads : settles;
+  const taken = useCallback((at: Parameters<typeof take>[0]) => take(at).then(renew), [take, renew]);          // nobody is offered on one side what they did on the other
+  const guided = { ...here, take: taken };
   const seen = useSeen(data, side === "reviewers" && onGuided && !!guided.view);
   const exploring = data.detail?.mode === "full" && !onGuided;
   useEffect(() => { if (exploring) openExplore(); }, [exploring, openExplore]);

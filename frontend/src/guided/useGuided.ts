@@ -25,6 +25,8 @@ export interface Guided {
   latest: SlidesView | null;
   show: (at: Place | TextAt) => void;
   take: (at: Place | TextAt) => Promise<void>;
+  /** Fetches what there is while the reader is on the other side, for this one to open on; nothing when it was never open. */
+  renew: () => void;
   /** The read that is offered, where another one is on the screen. */
   newer: SlidesView | null;
   /** Counts the presses: another read is another page. */
@@ -137,9 +139,13 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
     setLatest(v);
     setView((mine) => mine && (offerOf(mine, v) !== "read" || (!isText(at) && (!sceneAt(v, at) || sameScene(sceneAt(mine, at), sceneAt(v, at)))) ? putIn(mine, v, at) : mine));
   }, () => load()), [id, as, load]);                       // it is done all the same
+  const renew = useCallback(() => {
+    if (!now.current.latest) return;
+    api.slides(id, null, as).then((got) => { have.current = { id, tag: got!.tag }; setLatest(got!.value); }, () => { /* it is offered once they are there */ });
+  }, [id, as]);
   const mine = view ?? latest;
   const reading = asReader === "read";
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
            offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
-           newer: reading && newer === "read" ? latest : null, latest, show, take, load, accept, update, shown, same, asked, did };
+           newer: reading && newer === "read" ? latest : null, latest, show, take, renew, load, accept, update, shown, same, asked, did };
 }

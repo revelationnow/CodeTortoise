@@ -317,3 +317,22 @@ test("the longest texts have room for the box and for the line, at every size", 
     }
   expect(out).toEqual([]);
 });
+
+test("on the creator's own side nothing is offered for a text that they have just shown", async ({ page }) => {
+  const base = await draft(page), offer = page.locator(".gd-state.offer");
+  await page.goto(`${base}/b/1?side=points`);
+  await expect(page.locator(".sl-card, .sl-items").first()).toBeVisible();
+  await page.getByRole("link", { name: "What reviewers see" }).click();
+  await expect(title(page)).toHaveText(ISSUE);
+  await again(page, "Say it anew");
+  await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
+  await seen(page); await button(page, "Show it").click();
+  await expect(title(page)).toHaveText("Say it anew");
+  await page.getByRole("link", { name: "Your points" }).click();
+  await page.waitForTimeout(1500);
+  await expect(offer).toHaveCount(0);
+  await page.getByRole("link", { name: "What reviewers see" }).click();
+  await expect(title(page)).toHaveText("Say it anew");
+  await page.waitForTimeout(1500);
+  await expect(offer).toHaveCount(0);
+});
