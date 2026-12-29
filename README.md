@@ -711,11 +711,12 @@ neither, only for an answer of `@tortoise`.
 | Animations on request | 2 each, at most 4 | 20 for each review, in all its runs together; no setting | The same |
 | `@tortoise`, **Explain** and the like | 1 each | `llm.budget.per_review` and `per_person_daily` | Leaving `llm` out |
 
-None of these takes from another's allowance. With `guided_read: false` reviews get neither an explanation nor
-animations from their next run on, and open on Explore, for everybody at once. One that has an explanation keeps it until
-then, and its creator can still have its animations drawn again. With `read_per_review: 0` nothing is sent for an
-explanation, but a new review is still a draft that waits for its creator to share it. No animation is started with fewer than 4 calls left. When fewer than 4 of the
-20 are left, confirming, removing and undoing still work.
+None of these takes from another's allowance. With `guided_read: false` a new review gets neither an explanation nor
+animations, opens on Explore and is open to everybody at once. The reviews that there are lose theirs with their next run,
+and one that was never shared stays closed to others until its creator shares it. A review that still has its explanation
+can have its animations drawn again. With `read_per_review: 0` nothing is sent for an explanation, but a new review is
+still a draft that waits for its creator to share it. No animation is started with fewer than 4 calls left. When fewer than
+4 of the 20 are left, confirming, removing and undoing still work.
 
 The guided read has one step for the reasons, one that checks them, one for the batches, one for each batch's issue and
 solution, one that checks what was written, and one for the opening. A step usually takes one call, and two when its answer
