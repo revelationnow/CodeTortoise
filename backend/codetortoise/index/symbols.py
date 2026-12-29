@@ -6,9 +6,10 @@ import os
 import sqlite3
 import threading
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -128,9 +129,15 @@ BUILDING = "building:"     # an index's stamp while a build for that stamp hasn'
 
 
 class SymbolIndex:
+    """One connection serves every thread: reviews, explanations and page requests read while a build writes. sqlite3 gives two
+    threads with the same SQL the same prepared statement, so a statement and the fetch of its rows are one step under `_lock`
+    (`_read`), and so is each transaction (`_writes`): nobody reads what is half written. Nothing slow is done under it, no
+    parsing and no resolving of includes, and no cursor leaves it. Builds don't overlap: a workspace's jobs run in one queue."""
+
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._db = sqlite3.connect(str(self.db_path), check_same_thread=False)
         # closed once nothing holds the index (a bundle an edit or a Recheck replaced): sqlite3 keeps a connection in a
         # cycle with its statement cache, so it would otherwise stay open until a garbage collection
@@ -138,27 +145,39 @@ class SymbolIndex:
         self._db.executescript(_SCHEMA)
         self.skipped: list[str] = []  # files whose parse crashed in the last build
 
+    def _read(self, sql: str, params: tuple = ()) -> list[tuple]:
+        with self._lock:
+            return self._db.execute(sql, params).fetchall()
+
+    @contextmanager
+    def _writes(self) -> Iterator[sqlite3.Connection]:
+        """One transaction, whole for whoever reads."""
+        with self._lock, self._db:
+            yield self._db
+
+    def _meta(self, key: str) -> str | None:
+        rows = self._read("SELECT value FROM sym_meta WHERE key=?", (key,))
+        return rows[0][0] if rows else None
+
     def generation(self) -> int:
-        row = self._db.execute("SELECT value FROM sym_meta WHERE key='generation'").fetchone()
-        return int(row[0]) if row else 0
+        return int(self._meta("generation") or 0)
 
     def stamp(self) -> str | None:
         """What its last whole build was for (Services.index_stamp); BUILDING + that while a build for it hasn't ended;
         None for an index from before such stamps."""
-        row = self._db.execute("SELECT value FROM sym_meta WHERE key='stamp'").fetchone()
-        return row[0] if row else None
+        return self._meta("stamp")
 
     def root(self) -> str | None:
         """The root its last whole build was for; None before its first."""
-        row = self._db.execute("SELECT value FROM sym_meta WHERE key='root'").fetchone()
-        return row[0] if row else None
+        return self._meta("root")
 
     def set_stamp(self, stamp: str) -> None:
-        with self._db:
-            self._db.execute("INSERT OR REPLACE INTO sym_meta VALUES('stamp', ?)", (stamp,))
+        with self._writes() as db:
+            db.execute("INSERT OR REPLACE INTO sym_meta VALUES('stamp', ?)", (stamp,))
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:                                     # not under somebody's statement
+            self._db.close()
 
     def build(self, root: Path, workers: int = 0, include_dirs: list[str] | None = None,
               parser: Callable[[str], tuple[str, ParsedFile | None]] = _parse_file, *,
@@ -179,7 +198,6 @@ class SymbolIndex:
         of branch deferred-minors-2, M3): it ends at once, its files kept, and the next load builds it.
         """
         root = Path(root)
-        db = self._db
 
         def stopped() -> bool:
             return cancel is not None and cancel.is_set()
@@ -190,10 +208,10 @@ class SymbolIndex:
         if not root.is_dir():
             return self._count()
         if full:
-            with db:
+            with self._writes() as db:
                 for t in _PER_FILE:
                     db.execute(f"DELETE FROM {t}")
-        stored = {p: (m, z) for p, m, z in db.execute("SELECT path, mtime_ns, size FROM sym_stat")}
+        stored = {p: (m, z) for p, m, z in self._read("SELECT path, mtime_ns, size FROM sym_stat")}
         everything = iter_source_files(root, cancel)
         if seeds is None:
             queue, headers = everything, None
@@ -216,7 +234,7 @@ class SymbolIndex:
             for f in queue:
                 st = _stat(f)
                 if st is not None and stored.get(f) == st:
-                    includes[f] = [r[0] for r in db.execute("SELECT inc FROM sym_includes WHERE path=?", (f,))]
+                    includes[f] = [r[0] for r in self._read("SELECT inc FROM sym_includes WHERE path=?", (f,))]
                 else:
                     stale.append(f)
             pending: list[tuple[str, ParsedFile | None]] = []
@@ -236,14 +254,14 @@ class SymbolIndex:
             queue = sorted(found - scope)
         if stopped():
             return self._count()
-        with db:
-            gone = [p for (p,) in db.execute("SELECT path FROM sym_files UNION SELECT path FROM sym_stat")
-                    if p not in scope]
+        gone = [p for (p,) in self._read("SELECT path FROM sym_files UNION SELECT path FROM sym_stat") if p not in scope]
+        resolved = self._resolve_includes(include_dirs, set(gone))
+        with self._writes() as db:
             for p in gone:
                 for t in _PER_FILE:
                     db.execute(f"DELETE FROM {t} WHERE path=?", (p,))
             db.execute("DELETE FROM sym_inc_resolved")
-            db.executemany("INSERT INTO sym_inc_resolved VALUES(?,?)", self._resolve_includes(include_dirs))
+            db.executemany("INSERT INTO sym_inc_resolved VALUES(?,?)", resolved)
             db.execute("INSERT OR REPLACE INTO sym_meta VALUES('generation', ?)", (str(self.generation() + 1),))
             db.execute("INSERT OR REPLACE INTO sym_meta VALUES('root', ?)", (str(root),))
             if stamp is not None:
@@ -251,12 +269,11 @@ class SymbolIndex:
         return self._count()
 
     def _count(self) -> int:
-        return self._db.execute("SELECT COUNT(*) FROM sym_files").fetchone()[0]
+        return self._read("SELECT COUNT(*) FROM sym_files")[0][0]
 
     def _write(self, results: list[tuple[str, ParsedFile | None]]) -> None:
         """Replace the rows of each parsed file in one transaction; a file that could not be parsed is removed."""
-        db = self._db
-        with db:
+        with self._writes() as db:
             for path, pf in results:
                 for t in _PER_FILE:
                     db.execute(f"DELETE FROM {t} WHERE path=?", (path,))
@@ -305,32 +322,32 @@ class SymbolIndex:
                     yield f, None
 
     def files(self) -> list[str]:
-        return [r[0] for r in self._db.execute("SELECT path FROM sym_files ORDER BY path")]
+        return [r[0] for r in self._read("SELECT path FROM sym_files ORDER BY path")]
 
     def defs(self, name: str) -> list[DefRow]:
-        return [DefRow(*r) for r in self._db.execute(
+        return [DefRow(*r) for r in self._read(
             "SELECT qualname, path, line FROM sym_defs WHERE name=?", (name,))]
 
     def callers_of(self, name: str) -> list[CallRow]:
-        return [CallRow(*r) for r in self._db.execute(
+        return [CallRow(*r) for r in self._read(
             "SELECT caller, path, line FROM sym_calls WHERE callee=?", (name,))]
 
     def member_refs(self, field_name: str) -> list[MemberRow]:
-        return [MemberRow(r[0], r[1], r[2], bool(r[3])) for r in self._db.execute(
+        return [MemberRow(r[0], r[1], r[2], bool(r[3])) for r in self._read(
             "SELECT fn, path, line, is_write FROM sym_members WHERE name=?", (field_name,))]
 
-    def _resolve_includes(self, include_dirs: list[str] | None) -> list[tuple[str, str]]:
-        """(includer, target) pairs for every include of every indexed file (see `_resolve`)."""
-        files = set(self.files())
+    def _resolve_includes(self, include_dirs: list[str] | None, gone: Collection[str] = ()) -> list[tuple[str, str]]:
+        """(includer, target) pairs for every include of every indexed file (see `_resolve`), but for those that are `gone`."""
+        files = {f for f in self.files() if f not in gone}
         by_base: dict[str, list[str]] = {}
         for f in files:
             by_base.setdefault(os.path.basename(f), []).append(f)
         memo: dict[str, list[str]] = {}
-        return [(path, t) for path, inc in self._db.execute("SELECT path, inc FROM sym_includes").fetchall()
+        return [(path, t) for path, inc in self._read("SELECT path, inc FROM sym_includes") if path not in gone
                 for t in _resolve(path, inc, files, by_base, include_dirs, memo)]
 
     def includers_of(self, header: str) -> list[str]:
-        rows = self._db.execute("SELECT path FROM sym_inc_resolved WHERE target=?", (canon(header),))
+        rows = self._read("SELECT path FROM sym_inc_resolved WHERE target=?", (canon(header),))
         return sorted({r[0] for r in rows})
 
     def transitive_includers(self, header: str, limit: int = 1_000_000) -> set[str]:
@@ -346,13 +363,11 @@ class SymbolIndex:
 
     def include_edges(self) -> list[tuple[str, str]]:
         """Resolved (includer, included_file) pairs for files present in the index."""
-        return [(a, b) for a, b in self._db.execute("SELECT path, target FROM sym_inc_resolved")]
+        return self._read("SELECT path, target FROM sym_inc_resolved")
 
     def call_edges_by_path(self) -> list[tuple[str, str]]:
         """(caller_path, callee_def_path) for callees with a unique definition."""
-        rows = self._db.execute(
+        return self._read(
             "SELECT c.path, d.path FROM sym_calls c JOIN "
             "(SELECT name, MIN(path) AS path FROM sym_defs GROUP BY name HAVING COUNT(*) = 1) d "
             "ON d.name = c.callee")
-        out = [(a, b) for a, b in rows]
-        return out
