@@ -12,6 +12,7 @@ import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import { OTHER, topicsOf } from "./order";
 import { notSent, type Unsent } from "./places";
+import { toSlide } from "./Player";
 import { wordsOf } from "./talked";
 import { Said } from "./SceneLine";
 import TextLine from "./TextLine";
@@ -85,8 +86,8 @@ function Bare({ slide, children }: { slide: Slide; children: ReactNode }) {
   return <><div className="sl-acts">{good.button}{children}</div>{good.names}</>;
 }
 
-/** "Looks good": the reader is through with the batch. The button is as wide when it is Undo, so what stands after it stays, and so does the focus: a button that is off would lose it, so while
- * it is sent a press only does nothing (`useOnce`). `names`: a line of its
+/** "Looks good": the reader is through with the batch. The button is as wide when it is Undo, so what stands after it stays, and so does the focus of who pressed it by key: a button that is
+ * off would lose it, so while it is sent a press only does nothing (`useOnce`). The mouse never gives it the focus, nor does the second press of two. `names`: a line of its
  * own for who said so, whoever does. `before`: those who said it of another text. */
 function useGood(s: Slide, before: string[]): { button: ReactNode; names: ReactNode } {
   const { data } = useWs(), me = useViewer()?.user, { busy, refused, run } = useOnce(`good:${s.key}`);
@@ -94,7 +95,7 @@ function useGood(s: Slide, before: string[]): { button: ReactNode; names: ReactN
   const says = goodTo([...(on ? ["you"] : []), ...s.reviewed_by.filter((u) => u !== me)], before.map(named));
   const set = (to: boolean) => void run(() => data.tick("batch", s.key, to), "It could not be saved. Try again.");
   return {
-    button: <Press what={on ? "undo" : "good"} className="sl-btn sl-good" keysSoon={600} disabled={!data.ticks} aria-disabled={busy || undefined} onClick={() => set(!on)}>{on ? "Undo" : "Looks good"}</Press>,
+    button: <Press what={on ? "undo" : "good"} className="sl-btn sl-good" keysSoon={600} disabled={!data.ticks} aria-disabled={busy || undefined} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { set(!on); if (e.detail) toSlide(e.currentTarget); }}>{on ? "Undo" : "Looks good"}</Press>,
     names: (says.text || refused) && <div className={`sl-names${on && says.text.startsWith("Looks") ? " ok" : ""}`}>{refused ? <span className="error" role="alert">{refused}</span> : <Said {...says} lives={false} unsent="" />}</div>,
   };
 }

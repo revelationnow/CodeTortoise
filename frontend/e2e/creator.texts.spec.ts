@@ -342,6 +342,33 @@ test("who said that it looks good to them before the text was another is told, t
   await expect(names(page)).toHaveText("Looks good to you, ana");
 });
 
+test("after Looks good and its Undo by mouse or touch Space plays, and what was pressed stands", async ({ page, browser }) => {
+  const base = await draft(page, true), context = await browser.newContext({ baseURL: SCENES, viewport: { width: 1280, height: 720 }, hasTouch: true }), ana = await context.newPage();
+  await login(ana, "ana");
+  for (const how of ["mouse", "double click", "touch"])
+    for (const [first, then] of [["Looks good", "Undo"], ["Undo", "Looks good"]]) {
+      await ana.goto(`${base}/b/1`);
+      await next(ana).click();
+      await expect(play(ana)).toHaveText("Play");
+      await expect(button(ana, first)).toBeEnabled();
+      await seen(ana);
+      if (how === "touch") await button(ana, first).tap();
+      else {
+        const b = (await button(ana, first).boundingBox())!, at = [b.x + b.width / 2, b.y + b.height / 2] as const;
+        await ana.mouse.click(...at);
+        if (how === "double click") { await ana.waitForTimeout(150); await ana.mouse.click(...at, { clickCount: 2 }); }
+      }
+      await expect(button(ana, then)).toBeEnabled();
+      await expect.poll(() => holds(ana), `${how} on ${first}`).toBe("slide");
+      await ana.waitForTimeout(how === "mouse" ? 1200 : 0);
+      await ana.keyboard.press("Space");
+      await expect(play(ana), `${how} on ${first}`).toHaveText("Pause");
+      await ana.waitForTimeout(300);
+      await expect(button(ana, then)).toBeVisible();
+    }
+  await context.close();
+});
+
 test("an open page knows at once who approved the text that stands, the creator and others", async ({ page, browser }) => {
   const base = await draft(page, true), ana = await reviewer(browser), anew = async (who: Page) => {
     await seen(who); await button(who, "Undo").click(); await expect(button(who, "Looks good")).toBeEnabled();

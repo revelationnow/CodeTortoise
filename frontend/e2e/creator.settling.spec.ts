@@ -309,8 +309,6 @@ test("the focus stays on the button after Looks good and its Undo, and Enter twi
       await page.keyboard.press("Enter");                  // meant, and back to where this began
       await expect(first).toBeFocused();
     }
-  await good.click();
-  await expect(undo).toBeFocused();
 });
 
 test("sharing says that it is done, with the focus on it, until they go on", async ({ page }) => {
