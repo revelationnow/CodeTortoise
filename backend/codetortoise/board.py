@@ -606,7 +606,7 @@ def build_flows(x: _Ctx, impacts: list[Impact]) -> list[Flow]:
     sev_of = {f.id: f.severity for f in x.c.findings}
     warn: dict[str, int] = defaultdict(int)
     for i in impacts:
-        if i.severity == "warn":
+        if i.severity == "warn" and i.channel != "state":     # that is a verdict's, and a flow takes one course whatever that is
             warn[i.node] += 1
     by_key: dict[tuple[str, str, str], Impact] = {}   # one flow per (change, landing, state|contract)
     for imp in impacts:

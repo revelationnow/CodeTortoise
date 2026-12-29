@@ -101,11 +101,11 @@ export interface FileChange {
   functions?: FnAt[];
 }
 export type AnchorKind = "line" | "function" | "finding" | "chapter" | "review" | "story" | "flow" | "file" | "check" | "batch" | "scene"
-  /** `hidden`: on something that only the creator sees, which the server doesn't tell a reviewer. */
+  /** `hidden`: on something that only the creator sees, which the server doesn't tell a reviewer, nor whether it is resolved. */
   | "point" | "hidden";
 export interface Comment {
   id: number; review_id: number; parent_id: number | null; author: string; body: string;
-  anchor_kind: AnchorKind; anchor: Record<string, unknown>; resolved: boolean; created_at: string; edited_at: string | null;
+  anchor_kind: AnchorKind; anchor: Record<string, unknown>; resolved?: boolean; created_at: string; edited_at: string | null;
   ai_meta: AiMeta | null;
   /** Of one on a step of a drawing: the step isn't there any more. */
   gone?: boolean;

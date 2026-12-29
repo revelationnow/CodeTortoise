@@ -252,7 +252,7 @@ function Head({ onMenu, drawer }: { onMenu: () => void; drawer: boolean }) {
         {d.ready && <AiPill />}
         <ReviewMenu under={under} />
       </header>
-      {ai?.usageOpen && ai.view?.llm && <Usage top={usageTop} log={d.seesAll} onClose={() => ai.setUsageOpen(false)} />}
+      {ai?.usageOpen && ai.view?.llm && <Usage top={usageTop} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       {ws.screen === "desktop" && (
         <Resizer size={() => box.current?.offsetHeight ?? HEAD_MIN} edge="bottom" min={HEAD_MIN} max={() => headMax(window.innerHeight)}
                  onSize={setHeight} onDone={(h) => save(keys.headH, h)} onReset={() => { setHeight(null); save(keys.headH, null); }} />
@@ -305,7 +305,7 @@ function loadedFor(p: Place, d: ReviewData): boolean {
 export function Missing({ what }: { what: Place }) {
   const ws = useWs();
   const name = what.kind === "story" ? `Story ${what.sid}` : what.kind === "finding" ? `Finding ${what.fid}`
-    : what.kind === "cl" ? `CL ${what.cl}` : what.kind === "cluster" ? `Part ${what.cid}`
+    : what.kind === "cl" ? `CL ${what.cl}` : what.kind === "cluster" ? "This part"
     : what.kind === "walk" ? "This walk-through" : "This page";
   return (
     <div className="ws-page">

@@ -616,3 +616,23 @@ def test_a_shared_sink_finding_is_listed_but_never_counted_or_raises_the_risk():
     ss, _ = build_stories(c)
     (s,) = ss.stories
     assert s.findings == ["F1"] and s.counts["findings"] == 0 and s.risk is None
+
+
+def test_a_flow_takes_one_course_whatever_a_side_effect_is_judged_to_be():
+    """A reviewer gets the course and not the verdict (spec 2026-12-27 §4)."""
+    from codetortoise.board import analyse
+    from codetortoise.detectors.base import Finding
+    courses, same = [], ["x();"]
+    for severity in ("info", "high"):
+        c = _world([("way_a", "a.c", same, same), ("way_b", "b.c", same, same), ("send", "s.c", same, ["r->n = 1;"]),
+                    ("show", "v.c", same, same)],
+                   calls=[("way_a", "send"), ("way_b", "send")],
+                   fields=[("send", "R", "n", "write", "added"), ("way_a", "R", "n", "read", "unchanged"),
+                           ("show", "R", "n", "read", "unchanged")])
+        c.findings = [Finding(id="F1", kind="field_mutation", severity=severity, title="send now writes R::n", nodes=["N3", "N5"],
+                              summary="")]
+        c.impact.nodes["N3"].layer = 0                     # below its callers, which are where a course begins
+        flows = analyse(c).flows
+        assert max(len(f.path) for f in flows) == 4 and {f.severity for f in flows} == {severity}
+        courses.append(sorted(f.path for f in flows))
+    assert courses[0] == courses[1]

@@ -29,10 +29,10 @@ export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesV
 const FOR_ALL: ReadonlySet<string> = new Set(["line", "file", "review", "batch", "scene", "hidden"]);
 export const mayShow = (root: Comment, role: SlidesView["role"]): boolean => role === "creator" || FOR_ALL.has(root.anchor_kind);
 
-/** Whether somebody still has to do something about a comment: it isn't resolved, and no question to the AI that has its answer. */
+/** Whether somebody still has to do something about a comment: it isn't resolved nor closed, and no question to the AI that has its answer. */
 export function isOpen(root: Comment, answers: Comment[]): boolean {
   const last = answers.at(-1);
-  return !root.resolved && !(mentionsAi(root.body) && last?.author === TORTOISE && !last.ai_meta?.pending && !last.ai_meta?.error);
+  return !root.resolved && root.anchor_kind !== "hidden" && !(mentionsAi(root.body) && last?.author === TORTOISE && !last.ai_meta?.pending && !last.ai_meta?.error);
 }
 
 /** Something that is written and not sent. `box`: a new comment, which can be drawn where nothing else shows it; `to`: the comment that a reply or

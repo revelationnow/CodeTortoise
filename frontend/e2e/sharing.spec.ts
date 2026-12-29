@@ -1,7 +1,7 @@
 /** What somebody other than its creator gets of a review (spec 2026-12-27-issue-then-solution §4): nothing before it is shared, then the review and
  * its code, and no page that is the creator's. */
 import { expect, type Page } from "@playwright/test";
-import { GUIDED, login, sideways } from "./helpers";
+import { GUIDED, LARGE, login, sideways, startReview } from "./helpers";
 import { review, SIZES, test } from "./slides.helpers";
 
 test.use({ baseURL: GUIDED, viewport: SIZES[1] });
@@ -98,21 +98,69 @@ test("an old link to a finding, a check or a story says whose it is, and leads t
   expect(refused).toEqual([]);
 });
 
-test("an old discussion of a finding is told without what it was on, in the review and in Explore", async ({ page }) => {
+test("an old discussion of a finding is told without what it was on and closed, in the review and in Explore", async ({ page }) => {
   const base = await review(page, "ana");
   await page.route("**/api/reviews/*/comments", async (route) => {
-    const res = await route.fetch(), one = { id: 9001, review_id: 1, parent_id: null, author: "bob", body: "Can this overflow?", anchor_kind: "hidden", anchor: {}, resolved: false,
+    const res = await route.fetch(), one = { id: 9001, review_id: 1, parent_id: null, author: "bob", body: "Can this overflow?", anchor_kind: "hidden", anchor: {},
       created_at: "2026-10-28T10:00:00", edited_at: null, ai_meta: null };
     await route.fulfill({ response: res, json: [...await res.json(), one, { ...one, id: 9002, parent_id: 9001, author: "demo", body: "No, see above." }] });
   });
   await page.goto(`${base}#comments`);
+  await expect(page.getByRole("link", { name: "Overview", exact: true })).toBeVisible();                        // no count of what is open beside it
   for (const at of [base, `${base}/explore`]) {
     if (at !== base) await page.goto(at);
     const said = page.locator("main div", { has: page.getByText("Can this overflow?") }).last();
     await expect(page.getByText("On something only the creator sees")).toBeVisible();
     await expect(said).toBeVisible();
     await expect(page.getByText("No, see above.")).toBeVisible();
+    const thread = page.locator('.thread[data-root="9001"]');
+    await expect(thread).toContainText("This discussion is closed, since only the creator sees what it is on.");
+    await expect(thread.getByRole("button", { name: /Reply|Resolve|Reopen/ })).toHaveCount(0);
   }
+});
+
+test.describe("a change in parts", () => {
+  test.use({ baseURL: LARGE });
+
+  test("a reviewer opens each part by an address of their own, and one of the creator's leads back to the change", async ({ page }) => {
+    const base = await startReview(page, "201 202"), id = base.split("/").at(-1), get = async (what: string) => (await page.request.get(`/api/reviews/${id}/${what}`)).json();
+    expect((await page.request.post(`/api/reviews/${id}/share`)).ok()).toBe(true);
+    const mine = (await get("overview")).clusters as { id: string; name: string }[];
+    await login(page, "ana");
+    const theirs = (await get("overview")).clusters as { id: string; name: string; nodes: string[] }[];
+    expect(theirs.map((c) => c.name).sort()).toEqual(mine.map((c) => c.name).sort());
+    expect(theirs.filter((c) => mine.some((m) => m.id === c.id))).toEqual([]);
+
+    await page.goto(base);
+    await page.getByRole("link", { name: "Open drv/uart" }).click();
+    const part = theirs.find((c) => c.name === "drv/uart")!;
+    await expect(page).toHaveURL(new RegExp(`${base}/c/${part.id}$`));
+    await expect(page.locator(".bd-node").first()).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(part.id);
+    let visitor = page.locator(".bd-home").first();
+    for (let i = 0; i < 7 && !(await visitor.count()); i++) {
+      await page.getByRole("link", { name: /^Next part:/ }).click();
+      await expect(page.locator(".bd-node").first()).toBeVisible();
+      visitor = page.locator(".bd-home").first();
+    }
+    const was = page.url();
+    await visitor.press("Enter");                                                   // the legend may lie over it
+    await expect(page).not.toHaveURL(was);
+    await expect(page.locator(".bd-node").first()).toBeVisible();                    // its own part has a page
+
+    await page.goto(`${base}/board?node=${part.nodes[0]}`);                           // an address from before the workspace
+    await expect(page).toHaveURL(new RegExp(`${base}/c/${part.id}\\?open=${part.nodes[0]}$`));
+    await page.evaluate(([key, cid]) => {                                             // what the browser kept from when the ids were the creator's
+      const a = { place: { kind: "cluster", cid }, flow: 2, open: null, tab: "diff" };
+      sessionStorage.setItem(key, JSON.stringify({ [`c:${cid}`]: a }));
+    }, [`ct.ws.${id}.memory`, mine[0].id]);
+    for (const at of [`/c/${mine[0].id}`, `/c/${mine[0].id}?flow=2`]) {
+      await page.goto(base + at);
+      await expect(page.locator(".ws-centre .banner")).toHaveText("This part isn't in this review. Whole change");
+    }
+    await page.locator(".ws-centre").getByRole("link", { name: "Whole change" }).last().click();
+    await expect(page.getByRole("link", { name: "Open drv/uart" })).toBeVisible();
+  });
 });
 
 for (const size of SIZES)

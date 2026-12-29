@@ -68,6 +68,13 @@ ANCHOR_KINDS = {"line", "function", "finding", "chapter", "review", "story", "fl
 # What everybody in a review may talk about. The others are what the AI and the rules say of it, which is its creator's alone (spec
 # 2026-12-27-issue-then-solution §4): a kind that is new stays with them until somebody puts it here.
 PUBLIC_KINDS = frozenset({"line", "function", "review", "file", "batch", "scene"})
+
+
+def told_anchor(root: dict) -> dict:
+    """What the thread that `root` begins is on, as everybody may have it since the review ran again. While it showed everybody what
+    was found, one on a batch or a drawing kept words that are the creator's now: a question, a reason, a step of a point's."""
+    a = root["anchor"]
+    return {**a, "text": ""} if root["was_open"] and root["anchor_kind"] in ("batch", "scene") else a
 # a workspace's own columns (spec 2026-10-31 §5): compile_commands is JSON ("auto", a path or a list), settings YAML
 WORKSPACE_FIELDS = ("name", "vcs", "p4port", "client", "p4user", "root", "compile_commands", "build_root", "swarm_url",
                     "settings")
@@ -455,6 +462,12 @@ class Store:
         r["resolved"], r["was_open"] = bool(r["resolved"]), bool(r["was_open"])      # said while everybody saw the findings
         r["ai_meta"] = json.loads(r["ai_meta"]) if r.get("ai_meta") else None
         return r
+
+    def root_of(self, c: dict) -> dict | None:
+        """The comment that begins the thread `c` is in; None: it is gone."""
+        while c is not None and c["parent_id"] is not None:
+            c = self.get_comment(c["parent_id"])
+        return c
 
     def end_pending_ai_replies(self, body: str) -> int:
         """At startup: @tortoise replies left pending by a stopped server get `body` and stop being pending."""

@@ -108,7 +108,7 @@ export interface Talk { n: number; open: number }
 
 export function talk(comments: Comment[]): Talk {
   const roots = comments.filter((c) => c.parent_id === null);
-  return { n: roots.length, open: roots.filter((c) => !c.resolved).length };
+  return { n: roots.length, open: roots.filter((c) => !c.resolved && c.anchor_kind !== "hidden").length };
 }
 
 /** The threads each file shows, by its `tickKey`. */

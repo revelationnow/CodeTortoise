@@ -26,7 +26,7 @@ from codetortoise.llm.style import MODES, check_style
 from codetortoise.provenance import merge
 from codetortoise.reading import KIND_LABEL, Check, Reading
 from codetortoise.services import Services
-from codetortoise.store import PUBLIC_KINDS
+from codetortoise.store import PUBLIC_KINDS, told_anchor
 from codetortoise.tidy import tidy
 from codetortoise.vcs.model import ChangeSet
 
@@ -365,6 +365,8 @@ def answer(svc: Services, rid: int, user: str, question: dict, reply_id: int) ->
         ctx, board, findings, cs = context_for(svc, rid)
         reader = _Reader(svc, rid, ctx, cs)
         root = question["parent_id"] or question["id"]
+        if (first := svc.store.root_of(question)) is not None and not svc.store.get_review(rid)["findings_open"]:
+            question = {**question, "anchor_kind": first["anchor_kind"], "anchor": told_anchor(first)}
         known = set(ctx.impact.nodes) | ({f.id for f in findings} if question["anchor_kind"] not in PUBLIC_KINDS else set())
         convo = [f"QUESTION: {question['body']}", "THREAD SO FAR:\n" + _thread(svc, rid, root, question["id"]),
                  "CONTEXT:\n" + "\n\n".join(t for t in (_anchor_brief(svc, rid, question, ctx),

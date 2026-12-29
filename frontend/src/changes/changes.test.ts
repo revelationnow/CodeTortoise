@@ -115,6 +115,7 @@ describe("how many comments there are", () => {
     const list = [done, open, comment("line", open.anchor, open.id), comment("line", lineAnchor(LOG, "old", 3, 104)), comment("review", {}), comment("story", { id: "S1" })];
     expect(Object.fromEntries(talkAt(list, files))).toEqual({ [`105|${LOG}`]: { n: 2, open: 1 }, [`104|${LOG}`]: { n: 1, open: 1 } });
     expect(talk(list)).toEqual({ n: 5, open: 4 });
+    expect(talk([...list, comment("hidden", {})])).toEqual({ n: 6, open: 4 });            // a closed one is nobody's to answer
   });
 
   it("says the open ones only when some are resolved", () => {

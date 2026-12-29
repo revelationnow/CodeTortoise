@@ -37,6 +37,7 @@ from codetortoise.provenance import tag_board
 from codetortoise.reading import Check, Reading, headline_from, with_marks
 from codetortoise.services import Services
 from codetortoise.sinks import marks, set_mark
+from codetortoise.store import told_anchor
 from codetortoise.swarm import SwarmError, SwarmNoAnswer
 from codetortoise.tidy import tidy
 from codetortoise.vcs.model import DriftItem
@@ -281,9 +282,9 @@ class Access:
         before it was the creator's alone."""
         return self.is_owner or self.review["findings_open"]
 
-    def told(self, kind: str, answer):
-        """The answer as they may have it (web/sharing.py)."""
-        return answer if self.sees_all else sharing.for_reviewer(kind, answer)
+    def told(self, kind: str, answer, parts: dict[str, str] | None = None):
+        """The answer as they may have it (web/sharing.py). `parts`: their ids for the review's parts, if it names one."""
+        return answer if self.sees_all else sharing.for_reviewer(kind, answer, parts)
 
     def creators(self) -> None:
         """403 to whoever doesn't see all."""
@@ -547,7 +548,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         """Where the workspace has other versions of the review's files than the change was made on. A page that loads no board
         asks for it."""
         found = (store.get_blob(rid, "changeset") or {}).get("drift", [])
-        return drift_lines([DriftItem.model_validate(d) for d in found])
+        return a.told("drift", [d.model_dump() for d in drift_lines([DriftItem.model_validate(d) for d in found])])
 
     @app.post("/api/reviews/{rid}/rerun")
     def rerun(rid: int, request: Request, fresh: bool = False, a: Access = Depends(owner_in_review)):
@@ -713,17 +714,24 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    def parts_of(a: Access) -> dict[str, str]:
+        """A reviewer's ids for the review's parts, by the creator's; none for whoever gets the creator's."""
+        return {} if a.sees_all else sharing.part_ids(store, a.rid)
+
     @app.get("/api/reviews/{rid}/overview")
     def overview(rid: int, a: Access = Depends(in_review)):
         """A split review's overview (spec 2026-10-03-large-change-boards §4); 404 for a review shown as one board."""
         ov = boardstore.overview(store, rid)
         if ov is None:
             raise HTTPException(404, "this review is shown as one board")
-        return a.told("overview", ov.model_dump())
+        return a.told("overview", ov.model_dump(), parts_of(a))
 
     @app.get("/api/reviews/{rid}/board")
     def board(rid: int, cluster: str | None = None, a: Access = Depends(in_review)):
-        b = boardstore.board(store, rid, cluster)
+        parts, at = parts_of(a), cluster
+        if cluster and not a.sees_all:
+            at = next((cid for cid, theirs in parts.items() if theirs == cluster), None)
+        b = boardstore.board(store, rid, at) if at or not cluster else None
         if b is None:
             if cluster:
                 raise HTTPException(404, "That cluster no longer exists after the re-run.")
@@ -733,7 +741,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         # boards stored by an older version get current defaults and file tags (spec §14.3)
         tags = {f.id: f.files for f in store.list_findings(rid)}
         b = tag_board(b, tags)
-        return a.told("board", b.model_dump())
+        return a.told("board", b.model_dump(), parts)
 
     NO_STORIES = "this review has no stories: re-run it"
 
@@ -870,10 +878,20 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         """The cluster to open for a node, flow or finding (null for a review shown as one board), and its story."""
         if finding is not None:
             a.creators()
-        where = located(rid, node, flow, finding)
-        if where is None or where["cluster"] is None and where["story"] and not a.sees_all:       # a story is all that holds it
+        where = located(rid, node, flow, finding) if a.sees_all else on_board(rid, node, flow)
+        if where is None:
             raise HTTPException(404, "not on any board of this review")
-        return a.told("locate", where)
+        return a.told("locate", where, parts_of(a))
+
+    def on_board(rid: int, node: str | None, flow: str | None) -> dict | None:
+        """For a reviewer, who has no stories and whose flows have ids of their own: the board that has it, or none."""
+        boards = boardstore.boards(store, rid)
+        if flow:
+            return next(({"cluster": cid} for cid, b in boards.items()
+                         if any(sharing.flow_id(f.path) == flow for f in b.flows)), None)
+        holding = [cid for cid, b in boards.items() if any(n.id == node for n in b.nodes)]
+        home = (store.get_blob(rid, "node_cluster") or {}).get(node)
+        return {"cluster": home if home in holding else holding[0]} if holding else None
 
     def located(rid: int, node: str | None, flow: str | None, finding: str | None) -> dict | None:
         ss = boardstore.stories(store, rid)
@@ -942,7 +960,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         f = filestore.one(store, rid, path)
         if f is not None:
             rev = (f.get("base_rev") or "base") if side == "before" else "changed"
-            return {"path": path, "depot": path, "rev": rev, "text": f[side], "changed": True}
+            return a.told("source", {"path": path, "depot": path, "rev": rev, "text": f[side], "changed": True})
         key = f"source:{path}"
         cached = store.get_blob(rid, key)
         if cached is None:
@@ -958,7 +976,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
                 raise HTTPException(502, f"Perforce: {e}") from e
             cached = {"path": path, "depot": sf.depot, "rev": sf.rev, "text": sf.text, "changed": False}
             store.put_blob(rid, key, cached)
-        return cached
+        return a.told("source", cached)
 
     @app.get("/api/reviews/{rid}/findings")
     def findings(rid: int, a: Access = Depends(in_review)):
@@ -976,7 +994,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.get("/api/reviews/{rid}/files")
     def files(rid: int, a: Access = Depends(in_review)):
         """The changed files without their text (a file's text comes with /file, when it is shown)."""
-        return filestore.listing(store, rid)
+        return a.told("files", filestore.listing(store, rid))
 
     @app.get("/api/reviews/{rid}/file")
     def changed_file(rid: int, path: str, functions: bool = False, a: Access = Depends(in_review)):
@@ -986,9 +1004,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if f is None:
             raise HTTPException(404, f"{path} is not a changed file of this review")
         if functions:
-            f = {**f, "functions": settling.functions_in(path, f["before"] or "", f["after"] or "")}
+            f = {**f, "functions": [fn.model_dump() for fn in settling.functions_in(path, f["before"] or "", f["after"] or "")]}
         lines = store.get_blob(rid, "lines") or {}
-        return {**f, "lines": lines[path]} if path in lines else f
+        return a.told("file", {**f, "lines": lines[path]} if path in lines else f)
 
     # ---- shared sinks (spec 2026-10-09-shared-sinks §6), per workspace (spec 2026-10-31 §5) ----
     def sinks_view(ws: Workspace) -> dict:
@@ -1138,12 +1156,12 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         same = next((j for j in reg.pool.jobs.get(rid, []) if j["status"] == "running" and j["kind"] == body.kind
                      and j["target"] == body.target), None)
         if same:                                       # someone is already asking: share that answer, pay once
-            return same
+            return a.told("explain", same)
         reason = svc.ledger.check(rid, a.user)
         if reason:
             raise HTTPException(429, reason)
-        return a.ws.runner.submit_ai(rid, a.user, body.kind, body.target,
-                                     lambda: ondemand.explain(svc, rid, a.user, body.kind, body.target))
+        return a.told("explain", a.ws.runner.submit_ai(rid, a.user, body.kind, body.target,
+                                                       lambda: ondemand.explain(svc, rid, a.user, body.kind, body.target)))
 
     DESIGNING = "the design stage is running; try again when it finishes"
 
@@ -1213,11 +1231,12 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return [j for j in jobs if j["kind"] != "mention" or j["target"] in seen]
 
     @app.get("/api/reviews/{rid}/ai/calls")
-    def ai_calls(rid: int, a: Access = Depends(in_review)):
+    def ai_calls(rid: int, a: Access = Depends(owner_in_review)):
+        """The creator's also in a review that shows everybody what was found: a request may hold their points (as below)."""
         return reg.ledger.usage(rid)["calls"]
 
     @app.get("/api/reviews/{rid}/ai/requests.zip")
-    def ai_requests(rid: int, call: int | None = None, a: Access = Depends(in_review)):
+    def ai_requests(rid: int, call: int | None = None, a: Access = Depends(owner_in_review)):
         """The review's logged AI requests, one JSON file per request (spec 2026-10-08-llm-robustness §8.2)."""
         got = request_log.rows(store, rid, call)
         if not got:
@@ -1246,8 +1265,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         """The comment as this session may read it; None: it can't, which is no other than that there is none."""
         if c is None or a.sees_all:
             return c
-        root = store.get_comment(c["parent_id"]) if c["parent_id"] is not None else c
-        return sharing.comment_for_reviewer(c, root) if root is not None else None
+        return sharing.comment_for_reviewer(c, store.root_of(c))
 
     @app.get("/api/reviews/{rid}/comments")
     def comments(rid: int, a: Access = Depends(in_review)):
@@ -1260,9 +1278,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             parent = store.get_comment(body.parent_id)
             if parent is None or parent["review_id"] != rid or (shown := as_read(a, parent)) is None:
                 raise HTTPException(400, "bad parent_id")
-            if asks and shown["anchor_kind"] == sharing.HIDDEN:              # they would never see the answer
-                raise HTTPException(409, "The AI doesn't answer you here, since only the creator sees what this is on. Ask on a "
-                                         "line, or on the whole review.")
+            if shown["anchor_kind"] == sharing.HIDDEN:
+                raise HTTPException(409, sharing.CLOSED)
             body.anchor_kind, body.anchor = parent["anchor_kind"], parent["anchor"]
         elif not sharing.may_begin(body.anchor_kind):
             a.creators()
@@ -1314,6 +1331,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         c, a = got
         if body.body is not None and c["author"] != a.user:
             raise HTTPException(403, "only the author can edit")
+        if body.resolved is not None and as_read(a, c)["anchor_kind"] == sharing.HIDDEN:
+            raise HTTPException(409, sharing.CLOSED)
         return as_read(a, store.update_comment(cid, body=body.body, resolved=body.resolved))
 
     @app.delete("/api/comments/{cid}")
@@ -1325,8 +1344,12 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             raise HTTPException(403, "only the author or owner can delete")
         seen = {int(n) for n in answers.split(",") if n}
         if not a.sees_all:                                     # one that is kept from them can't stand in their way, nor be told of
-            every = {x["id"] for x in store.list_comments(a.rid) if x["parent_id"] == cid}
-            seen |= every - {x["id"] for x in comments_of(a)}
+            read = {x["id"] for x in comments_of(a)}
+            unread = [x for x in store.list_comments(a.rid) if x["parent_id"] == cid and x["id"] not in read]
+            if any(x["author"] != tortoise.AUTHOR for x in unread):          # what a person wrote isn't theirs to lose
+                store.update_comment(cid, body=sharing.WITHDRAWN)
+                return {"ok": True}
+            seen |= {x["id"] for x in unread}
         if not store.delete_comment(cid, seen):
             raise HTTPException(409, "An answer has come that you had not seen.")
         return {"ok": True}
@@ -1388,6 +1411,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if state.state in ("waiting", "making"):
             raise HTTPException(409, "The explanation of this review is being written. Post your review when it is there.")
         comments = store.list_comments(rid)
+        if not a.review["findings_open"]:                      # everybody in Swarm reads it
+            comments = [{**c, "anchor": told_anchor(c)} for c in comments]
         if state.read and (v := served.as_shown(store, rid, root, served.state_notes(state))) is not None:
             return f"{settling.summary(v, a.user, comments)}\n\n{link}"
         cls = ", ".join(str(c) for c in sorted(a.review["cls"]))

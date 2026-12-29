@@ -271,3 +271,18 @@ def test_a_shared_sink_finding_stays_on_its_cluster_but_never_sets_its_risk():
     sunk = Finding(id="F1", kind="field_mutation", severity="low", title="t", summary="s", nodes=[a], sink=True)
     (c,) = g.run([sunk]).clusters
     assert c.findings == ["F1"] and c.risk is None
+
+
+def test_where_a_node_of_several_parts_lives_does_not_follow_the_risk():
+    """Its home is on the board that a reviewer gets, who isn't told which part is the riskier (spec 2026-12-27 §4)."""
+    homes = []
+    for risky in (0, 1):
+        g = G()
+        fns = [g.fn("uart_send", "drv/uart.c"), g.fn("logger_put", "svc/logger.c")]
+        land = g.fn("report", "app/main.c", changed=False)
+        for f in fns:
+            g.flow(f, land)
+        res = g.run([Finding(id="F1", kind="contract", severity="high", title="x", nodes=[fns[risky]], summary="")])
+        assert next(c for c in res.clusters if fns[risky] in c.members).id == "C1"
+        homes.append(next(c.name for c in res.clusters if c.id == res.home[land]))
+    assert homes[0] == homes[1]

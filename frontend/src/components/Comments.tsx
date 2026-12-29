@@ -125,26 +125,28 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
       .then((sent) => { if (sent) shut(); return sent; });
   };
   const settle = () => { post.clear(); act.run(() => api.patchComment(root.id, { resolved: !root.resolved }), `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`); };
-  const line = root.resolved && folds;
+  const line = root.resolved && folds, closed = root.anchor_kind === "hidden";
   return (
     <div ref={box} className={`thread ${root.resolved ? "resolved" : ""}${line && !open ? " folded" : ""}`} data-root={root.id}>
       {line && <button type="button" className="cm-fold" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Resolved: {root.author}, {startOf(root.body)}</button>}
       {(!line || open) && <>
         {[root, ...replies].map((c) => <CommentView key={c.id} c={c} reviewId={reviewId} answers={c === root ? replies.map((r) => r.id) : NO_ANSWERS} onChange={onChange} />)}
-        <div className="thread-actions">
+        {closed ? <p className="muted small">{CLOSED}</p> : <div className="thread-actions">
           {writes ? <Composer small placeholder="Reply…" draft={draft} autoFocus={pressed} onCancel={() => { post.clear(); drafts?.drop(draft); shut(); }} own={() => !!drafts?.text(draft)?.trim()}
                               onSubmit={reply} />
             : <button type="button" ref={link} className="link small" onClick={() => { setPressed(true); setWrites(true); }}>Reply</button>}
           <button className="link small" onClick={settle}>
             {root.resolved ? "Reopen" : "Resolve"}
           </button>
-        </div>
+        </div>}
       </>}
       <Failure said={act.said ?? post.said} />
     </div>
   );
 }
 
+/** Under a discussion from before findings were the creator's, for a reviewer: the server takes no answer to it, nor lets them settle it. */
+const CLOSED = "This discussion is closed, since only the creator sees what it is on.";
 const NO_ANSWERS: number[] = [];
 /** Ctrl or Cmd with Enter, which sends. */
 const sends = (e: KeyboardEvent) => e.key === "Enter" && (e.ctrlKey || e.metaKey);
@@ -185,9 +187,9 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
     if (late) await Promise.resolve().then(onChange).then(() => setAsks(true), () => { /* it says why nothing was deleted */ });
     return gone;
   };
-  // what others wrote, or the AI answers, can't be brought back: it asks
+  // what others wrote, the AI answers or a closed discussion holds can't be brought back: it asks
   const question = answers.length || !mine ? `Delete ${mine ? "this" : `${c.author}'s comment`}${answers.length ? ` and ${count(answers.length, "answer")}` : ""}?`
-    : mentionsAi(c.body) ? "Delete this question to the AI?" : "";
+    : mentionsAi(c.body) ? "Delete this question to the AI?" : c.anchor_kind === "hidden" ? "Delete this comment?" : "";
   const onDelete = () => {
     if (question) { setAsks(true); return; }
     const leave = leaving(view.current!);

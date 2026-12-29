@@ -16,15 +16,20 @@ from test_guided_making import Inline, _login, answered
 from test_guided_slides import MARKER, _tainted
 from test_points import _served, _two
 
+from codetortoise import pipeline
 from codetortoise.board import About, AboutCl, AboutWhy, ClusterInfo, Overview
+from codetortoise.detectors.base import renumber
 from codetortoise.guided.blobs import ASKED, BLOB, SCENES, STATE
+from codetortoise.guided.callers import Callers
 from codetortoise.guided.model import GuidedRead
+from codetortoise.guided.slides import SlidesView
 from codetortoise.llm import tortoise
 from codetortoise.pipeline import run_review
 from codetortoise.store import ANCHOR_KINDS, PUBLIC_KINDS, Store
 from codetortoise.web import sharing
 
 CREATORS = "Only the review's creator sees this."
+CLOSED = "This discussion is closed, since only the creator sees what it is on."
 OPEN_KEYS = {"path", "local", "label", "description", "depot", "file"}       # what the code and the changelists say themselves
 FIXED = {"source_line", "sign"}                                              # marks go by the one, the other is of a diff
 
@@ -88,7 +93,27 @@ def _talk(svc):
     for c in hidden[:]:
         hidden.append(s.add_comment(1, tortoise.AUTHOR, f"{MARKER} says the AI", c["anchor_kind"], {}, c["id"]))
     seen = s.add_comment(1, "owner", "Look here.", "line", {**line, "question": f"{MARKER} asked"})
+    _old_talk(svc)
     return [c["id"] for c in hidden], seen["id"]
+
+
+def _old_talk(svc):
+    """What was said before the review's last run, while everybody saw what it found, and since."""
+    read = svc.store.get_blob(1, BLOB)
+    s, key = svc.store, svc.owner.get("/api/reviews/1/slides").json()["batches"][0]["key"] if read else "slide-" + "0" * 20
+    on = {"batch": {"key": key, "title": "Uart", "text": f"{MARKER} can the caller overflow?"},
+          "scene": {"key": key, "act": "now", "step": 0, "text": f"{MARKER} it overflows"}}
+    begun = {k: s.add_comment(1, who, f"It is the {k}.", k, on.get(k, {"id": MARKER, "title": MARKER}))["id"]
+             for k, who in (("batch", "owner"), ("scene", "bob"), ("finding", "bob"))}
+    s._exec(f"UPDATE comments SET was_open=1 WHERE id IN ({', '.join(map(str, begun.values()))})")
+    for k, of in begun.items():                            # each answer keeps what its thread is on, as the first comment has it
+        said = f"{MARKER} is real" if k == "finding" else "I looked."
+        for who, ai in (("owner", None), (tortoise.AUTHOR, {"pending": False})):
+            c = s.add_comment(1, who, said, k, s.get_comment(of)["anchor"], of)
+            if ai:
+                s.set_ai_reply(c["id"], said, ai)
+            s.add_comment(1, who, said, k, c["anchor"], c["id"])          # and an answer to an answer
+    return begun
 
 
 def _server(open_, answer=None):  # noqa: F811
@@ -101,6 +126,7 @@ def _server(open_, answer=None):  # noqa: F811
 
 
 # ------------------------------------------------------------------ every route of the app
+COMMENTS = "/api/reviews/{rid}/comments"
 BODIES = {
     ("PUT", "/api/reviews/{rid}/points/{key}"): {"state": "fine", "text": ""},
     ("PUT", "/api/reviews/{rid}/reasons/{cl}"): {"text": "Because."},
@@ -113,7 +139,7 @@ BODIES = {
     ("POST", "/api/reviews/{rid}/design/{part}/pin"): {"pinned": True},
     ("PUT", "/api/reviews/{rid}/ai/budget"): {"budget": 5},
     ("PUT", "/api/reviews/{rid}/ai/rounds"): {"rounds": 5},
-    ("POST", "/api/reviews/{rid}/comments"): {"body": "Hm.", "anchor_kind": "review", "anchor": {}},
+    ("POST", COMMENTS): {"body": "Hm.", "anchor_kind": "review", "anchor": {}},
     ("PATCH", "/api/comments/{cid}"): {"resolved": True},
     ("POST", "/api/reviews/{rid}/cls/{cl}/swarm/post"): {"text": "x", "swarm": 1},
 }
@@ -171,12 +197,16 @@ def test_no_answer_to_a_reviewer_holds_a_word_of_the_creators(open_):  # noqa: F
     calls = _calls(svc, [*hidden, seen])
     svc.store.set_cl_swarm(1, 101, {"id": 9, "url": "http://swarm/reviews/9"})
     posts = svc.owner.get("/api/reviews/1/cls/101/swarm/summary").json()["text"]       # everybody in Swarm reads it
-    assert posts and MARKER not in posts
+    assert posts and MARKER.lower() not in posts.lower()
     mine = _told(svc.owner, [c for c in calls if c[0] == "GET"])
     assert THE_CREATORS <= {*_leaks(mine)}
     asked = len(svc.llm.prompts), len(svc.big.prompts)
-    told = _told(svc.bob, calls)
+    old = [c["id"] for c in svc.store.list_comments(1) if c["was_open"]]            # on a batch, a scene and a finding
+    ask = {**BODIES["POST", COMMENTS], "body": "@tortoise why?"}
+    asks = [("POST", COMMENTS, "/api/reviews/1/comments", {}, {**ask, "parent_id": c}) for c in old]
+    told = _told(svc.bob, [*asks, *calls])
     assert _leaks(told) == []
+    assert [code for *_, code, _ in told[1:4]] == [200, 200, 409] and len(svc.llm.prompts) >= asked[0] + 2
     assert not any(MARKER in p for p in svc.llm.prompts[asked[0]:] + svc.big.prompts[asked[1]:])
     ok = {p for m, p, code, _ in told if code == 200 and m == "GET"}
     assert {"/api/reviews/{rid}" + p for p in ("", "/slides", "/board", "/files", "/file", "/source", "/names", "/comments", "/ai",
@@ -216,9 +246,19 @@ def test_a_split_review_tells_a_reviewer_its_parts_and_no_more():
     got = sharing.for_reviewer("overview", Overview(about=about, clusters=parts, totals={"files": 2, "findings": 3, "flows": 2,
                                                                                          "new": 1}).model_dump())
     assert MARKER not in json.dumps(got) and got["totals"] == {"files": 2, "findings": 0, "flows": 0}
-    assert [(c["id"], c["risk"], c["findings"], c["flows"], c["nodes"]) for c in got["clusters"]] == [
-        ("C2", None, 0, 0, ["N1"]), ("C1", None, 0, 0, ["N2"])]                    # not in the order of their risk
+    assert [(c["name"], c["risk"], c["findings"], c["flows"], c["nodes"]) for c in got["clusters"]] == [
+        ("hal", None, 0, 0, ["N1"]), ("uart", None, 0, 0, ["N2"])]                 # not in the order of their risk
     assert got["about"]["cls"][0]["description"] == "Say so"
+
+
+def test_what_a_reviewer_gets_in_a_row_stands_in_no_order_of_the_creators():
+    """Nodes are stored as the flows come, and links by the parts' ids: both the riskiest first."""
+    node = {"id": "", "home": None}
+    b = {"nodes": [{**node, "id": i} for i in ("N10", "N3", "N2")], "flows": [], "cluster": None}
+    assert [n["id"] for n in sharing.for_reviewer("board", b)["nodes"]] == ["N2", "N3", "N10"]
+    links = [{"src": "C1", "dst": "C2"}, {"src": "C2", "dst": "C1"}, {"src": "C2", "dst": "C3"}]
+    got = sharing.for_reviewer("overview", {"clusters": [], "links": links}, {"C1": "pz", "C2": "pa", "C3": "pb"})["links"]
+    assert [(k["src"], k["dst"]) for k in got] == [("pa", "pb"), ("pa", "pz"), ("pz", "pa")]
 
 
 def _with_new(x):
@@ -231,11 +271,14 @@ def _with_new(x):
 def test_a_field_that_nobody_listed_is_left_out(open_):  # noqa: F811
     svc = _server(open_)
     _say(svc.owner, "@tortoise is it so?", "line", {"path": "//d/x.c", "side": "new", "line": 1})
-    at = {"reviews": "", "review": "/1", "ticks": "/1/ticks", "reading": "/1/reading", "board": "/1/board", "stories": "/1/stories",
-          "story": "/1/stories/S1", "names": "/1/names", "design-context": "/1/design-context", "ai": "/1/ai",
+    path = svc.store.get_blob(1, "changed_files")[0]["depot"]
+    at = {"reviews": "", "review": "/1", "ticks": "/1/ticks", "reading": "/1/reading", "board": "/1/board", "names": "/1/names",
+          "design-context": "/1/design-context", "ai": "/1/ai", "drift": "/1/drift", "files": "/1/files",
+          "file": f"/1/file?path={path}&functions=true", "source": f"/1/source?path={path}",
           "comments": "/1/comments", "neighbours": f"/1/nodes/{svc.store.get_blob(1, 'board')['nodes'][0]['id']}/neighbours"}
     whole = {k: svc.owner.get("/api/reviews" + u).json() for k, u in at.items()}
-    whole |= {"events": whole["review"], "locate": {"cluster": "C1", "story": "S1"},
+    whole["drift"] = whole["drift"] or [{"text": "x", "files": [], "kind": "behind", "severity": "warn"}]
+    whole |= {"events": whole["review"], "explain": whole["ai"]["jobs"][0], "locate": {"cluster": "C1", "story": "S1"},
               "overview": Overview(about=About(intent="x"), clusters=[ClusterInfo(id="C1", name="a")]).model_dump()}
     assert whole.keys() == sharing.SHAPES.keys()
     for kind, answer in whole.items():
@@ -316,25 +359,249 @@ def test_a_thread_of_before_stays_without_what_it_was_on(open_):  # noqa: F811
     svc.store.start_run(1, ["ingest"], [], {})
     svc.store.set_review_status(1, "done")
     new = _say(svc.owner, "Mine alone", "finding", on).json()
+    since = _say(svc.owner, "It is real, I fix it.", parent=old["id"]).json()        # what is written there now is the creator's
+    svc.owner.patch(f"/api/comments/{old['id']}", json={"resolved": True})
     kinds = ["check", "story", "point"]
     assert [_say(svc.owner, "x", k, on).json()["anchor_kind"] for k in kinds] == kinds
-    reply = _say(svc.bob, "I still think so.", parent=old["id"])
-    assert reply.status_code == 200 and (reply.json()["anchor_kind"], reply.json()["anchor"]) == ("hidden", {})
     got = svc.bob.get("/api/reviews/1/comments").json()
-    assert [(c["id"], c["body"], c["anchor_kind"], c["anchor"]) for c in got] == [
-        (old["id"], "Is it so?", "hidden", {}), (line["id"], "And here?", "line", {"path": "//d/x.c", "side": "new", "line": 1}),
-        (reply.json()["id"], "I still think so.", "hidden", {})]
-    asked = len(svc.llm.prompts)
-    assert _say(svc.bob, "@tortoise is it?", parent=old["id"]).status_code == 409 and len(svc.llm.prompts) == asked
+    assert [(c["id"], c["body"], c["anchor_kind"], c["anchor"], c.get("resolved")) for c in got] == [
+        (old["id"], "Is it so?", "hidden", {}, None),              # nor that it is resolved, which says what became of the finding
+        (line["id"], "And here?", "line", {"path": "//d/x.c", "side": "new", "line": 1}, False)]
+    asked, n = len(svc.llm.prompts), len(svc.store.list_comments(1))
+    for r in (_say(svc.bob, "I still think so.", parent=old["id"]), _say(svc.bob, "@tortoise is it?", parent=old["id"]),
+              *(svc.bob.patch(f"/api/comments/{old['id']}", json={"resolved": on_, **more}) for on_ in (True, False)
+                for more in ({}, {"body": "Never mind."}))):
+        assert (r.status_code, r.json()) == (409, {"detail": CLOSED})
+    assert (len(svc.llm.prompts), len(svc.store.list_comments(1))) == (asked, n)
+    assert svc.store.get_comment(old["id"])["resolved"] is True and svc.store.get_comment(old["id"])["body"] == "Is it so?"
+    r = svc.bob.patch(f"/api/comments/{old['id']}", json={"body": "Is it really so?"})        # their own words stay theirs
+    assert (r.status_code, r.json()["body"], r.json()["anchor"], "resolved" in r.json()) == (200, "Is it really so?", {}, False)
     # one that they can't see answers as one that isn't there, whatever is done with it
-    for cid in (new["id"], ai["id"], 9999):
+    for cid in (new["id"], ai["id"], since["id"], 9999):
         assert _say(svc.bob, "Hm.", parent=cid).json() == {"detail": "bad parent_id"}
         assert svc.bob.patch(f"/api/comments/{cid}", json={"resolved": True}).json() == {"detail": "comment not found"}
         assert svc.bob.delete(f"/api/comments/{cid}").json() == {"detail": "comment not found"}
     for title in (f.title, "no such finding"):
         assert _say(svc.bob, "Hm.", "finding", {**on, "title": title}).json() == {"detail": CREATORS}
     assert svc.bob.delete(f"/api/comments/{line['id']}").json() == {"ok": True}    # an answer kept from them is no news to them
-    assert len(svc.owner.get("/api/reviews/1/comments").json()) == 7
+    # what the creator wrote there since isn't bob's to lose, nor to hear of: their own words go, and the creator's stay
+    assert svc.bob.delete(f"/api/comments/{old['id']}").json() == {"ok": True}
+    assert svc.bob.get("/api/reviews/1/comments").json() == []
+    assert svc.bob.delete(f"/api/comments/{old['id']}").json() == {"detail": "comment not found"}
+    kept = {c["id"]: c["body"] for c in svc.owner.get("/api/reviews/1/comments").json()}
+    assert kept[old["id"]] == "Deleted by its author." and kept[since["id"]] == "It is real, I fix it." and len(kept) == 7
+
+
+def test_a_reply_brings_back_no_question_that_is_the_creators_now(open_):  # noqa: F811
+    """A reply keeps what its thread is on. The thread's first comment decides who gets that, for the answers as for itself."""
+    svc = _server(open_)
+    svc.store._exec("UPDATE reviews SET findings_open=1")
+    batch = svc.owner.get("/api/reviews/1/slides").json()["batches"][0]
+    on = {"key": batch["key"], "title": batch["title"], "text": f"{MARKER} can the caller overflow?"}
+    old = _say(svc.owner, "I looked at it.", "batch", on).json()
+    step = _say(svc.owner, "And here.", "scene", {"key": batch["key"], "act": "now", "step": 0, "text": MARKER}).json()
+    assert _say(svc.bob, "@tortoise why?", parent=old["id"]).json()["anchor"] == on and MARKER in svc.llm.prompts[-1]
+    svc.store.start_run(1, ["ingest"], [], {})
+    svc.store.set_review_status(1, "done")
+    svc.store.set_cl_swarm(1, 101, {"id": 9, "url": "http://swarm/reviews/9"})
+    asked = len(svc.llm.prompts)
+    for who in (svc.owner, svc.bob):
+        for c in (old, step):
+            first = _say(who, "@tortoise why?", parent=c["id"])
+            again = _say(who, "@tortoise and then?", parent=first.json()["id"])                # an answer to an answer
+            assert first.status_code == again.status_code == 200
+            assert who is svc.owner or MARKER not in first.text + again.text
+    assert len(svc.llm.prompts) == asked + 8 and not any(MARKER in p for p in svc.llm.prompts[asked:])
+    got = svc.bob.get("/api/reviews/1/comments")
+    assert MARKER not in got.text and len(got.json()) > 8 and {c["anchor"]["text"] for c in got.json()} == {""}
+    assert MARKER.lower() not in svc.owner.get("/api/reviews/1/cls/101/swarm/summary").json()["text"].lower()
+    assert next(c for c in svc.owner.get("/api/reviews/1/comments").json() if c["id"] == old["id"])["anchor"] == on
+
+
+# ------------------------------------------------------------------ the risk
+PARTS = 4                             # nodes on a board, so that the demo doesn't fit on one
+
+
+def _split(svc, risk=None):
+    """The demo run again, in parts; `risk`: what the rules make of each finding's severity."""
+    svc.cfg.analysis.board_max_nodes = PARTS
+    real = pipeline.run_detectors
+
+    def found(c):
+        out = real(c)
+        for i, f in enumerate(out):
+            f.severity = risk(i, f)
+        return renumber(out)
+    with pytest.MonkeyPatch.context() as m:
+        if risk is not None:
+            m.setattr(pipeline, "run_detectors", found)
+        run_review(1, svc)
+    svc.store.share(1)
+    assert svc.store.has_blob(1, "overview")
+
+
+TIMES = ("started_at", "finished_at", "created_at", "made_at")
+
+
+def _still(x):
+    if isinstance(x, dict):
+        return {k: None if k in TIMES else _still(v) for k, v in x.items()}
+    return [_still(v) for v in x] if isinstance(x, list) else x
+
+
+def _whole(client, parts):
+    """All that a page can get of the review, as it comes: the order of things and of their fields too."""
+    at = ["", "/drift", "/slides", "/callers", "/design-context", "/reading", "/ticks", "/names", "/files", "/ai", "/comments",
+          "/board", "/overview", *(f"/board?cluster={c}" for c in parts)]
+    out = {u: client.get("/api/reviews/1" + u) for u in at}
+    nodes = sorted({n["id"] for c in parts for n in out[f"/board?cluster={c}"].json()["nodes"]})
+    flows = [f["id"] for c in parts for f in out[f"/board?cluster={c}"].json()["flows"]]
+    more = [f"/{u}" for n in nodes for u in (f"nodes/{n}/neighbours", f"locate?node={n}")] + [f"/locate?flow={f}" for f in flows]
+    out |= {u: client.get("/api/reviews/1" + u) for u in more}
+    assert nodes and flows and {r.status_code for u, r in out.items() if u.startswith("/locate") or "cluster=" in u} == {200}
+    return {u: (r.status_code, json.dumps(_still(r.json()))) for u, r in out.items()}
+
+
+def test_nothing_that_a_reviewer_gets_follows_the_risk(open_):  # noqa: F811
+    """The same change, whose findings are as grave as they are, all the other way round, and each of another gravity."""
+    svc = _server(open_)
+    svc.strong = svc.llm = None
+    up = {"high": "info", "medium": "low", "low": "medium", "info": "high"}
+    seen, ids = [], []
+    for risk in (None, lambda i, f: up[f.severity], lambda i, f: ("info", "high", "medium", "low")[i % 4],
+                 lambda i, f: ("high", "low", "info")[i % 3]):
+        _split(svc, risk)
+        parts = [c["id"] for c in svc.bob.get("/api/reviews/1/overview").json()["clusters"]]
+        assert len(parts) > 2
+        seen.append(_whole(svc.bob, parts))
+        ov = svc.owner.get("/api/reviews/1/overview").json()["clusters"]
+        ids.append(([(c["id"], c["name"]) for c in ov], [(f["id"], f["path"]) for c in ov for f in svc.owner.get(
+            f"/api/reviews/1/board?cluster={c['id']}").json()["flows"]]))
+    assert len({str(c) for c, _ in ids}) > 1 and len({str(f) for _, f in ids}) > 1             # the creator's ids do follow it
+    for other in seen[1:]:
+        assert other.keys() == seen[0].keys()
+        for u, answer in seen[0].items():
+            assert other[u] == answer, u
+
+
+def test_a_reviewers_ids_are_their_own(open_):  # noqa: F811
+    """One of the creator's says nothing to a reviewer, who gets the same for it as for any that isn't there."""
+    svc = _server(open_)
+    svc.strong = svc.llm = None
+    _split(svc)
+    his, mine = (c.get("/api/reviews/1/overview").json() for c in (svc.bob, svc.owner))
+    new = {next(c["id"] for c in his["clusters"] if (c["name"], c["nodes"]) == (m["name"], m["nodes"])): m["id"]
+           for m in mine["clusters"]}
+    assert len(new) == len(mine["clusters"]) and not {*new} & {*new.values()}
+    assert {(new[k["src"]], new[k["dst"]], k["calls"], k["fields"]) for k in his["links"]} == {
+        (k["src"], k["dst"], k["calls"], k["fields"]) for k in mine["links"]}
+    homes, on = 0, {}
+    for cid, was in new.items():
+        b, own = (c.get(f"/api/reviews/1/board?cluster={x}").json() for c, x in ((svc.bob, cid), (svc.owner, was)))
+        assert b["cluster"] == {"id": cid, "name": own["cluster"]["name"]}
+        at = {n["id"]: n["home"] for n in own["nodes"]}
+        assert {n["id"]: n["home"] and new[n["home"]] for n in b["nodes"]} == at
+        homes += sum(h is not None for h in at.values())
+        on[was] = {*at}
+        for f in b["flows"]:
+            assert svc.bob.get(f"/api/reviews/1/locate?flow={f['id']}").json() == {"cluster": cid, "story": None}
+    assert homes
+    for n in set().union(*on.values()):
+        got, owns = (c.get(f"/api/reviews/1/locate?node={n}").json()["cluster"] for c in (svc.bob, svc.owner))
+        assert n in on[new[got]] and (new[got] == owns or n not in on[owns])       # its home may have had no room for it
+    for url in ("board?cluster=C1", "board?cluster=C99", "locate?flow=FL1", "locate?flow=FL99", "locate?node=N9999"):
+        assert svc.bob.get(f"/api/reviews/1/{url}").status_code == 404, url
+    assert svc.bob.get("/api/reviews/1/board?cluster=C1").json() == svc.bob.get("/api/reviews/1/board?cluster=C99").json()
+
+
+def test_a_place_of_one_board_is_found_there_and_no_other_is(open_):  # noqa: F811
+    svc = _server(open_)
+    b = svc.bob.get("/api/reviews/1/board").json()
+    assert b["nodes"] and b["flows"]
+    for q in (*(f"node={n['id']}" for n in b["nodes"]), *(f"flow={f['id']}" for f in b["flows"])):
+        r = svc.bob.get(f"/api/reviews/1/locate?{q}")
+        assert (r.status_code, r.json()) == (200, {"cluster": None, "story": None}), q
+    said = {svc.bob.get(f"/api/reviews/1/locate?{q}").text for q in ("node=N999", *(f"flow=FL{i}" for i in range(1, 9)))}
+    assert said == {json.dumps({"detail": "not on any board of this review"}, separators=(",", ":"))}
+
+
+# ------------------------------------------------------------------ what is listed is there to be had
+def test_every_listed_route_answers_a_reviewer(open_):  # noqa: F811
+    """Else a test that looks at what it answers looks at refusals. In a review on one board, and in one in parts."""
+    svc = _server(open_)
+    _plant(svc)
+    path, rid = svc.store.get_blob(1, "changed_files")[0]["depot"], "/api/reviews/1"
+    batch = svc.bob.get(rid + "/slides").json()["batches"][0]["key"]
+    node = svc.bob.get(rid + "/board").json()["nodes"][0]["id"]
+    mine = _say(svc.bob, "Hm.").json()["id"]
+    cl = svc.store.get_blob(1, "changed_files")[0]["cls"][0]
+    r_, c_, tick = "/api/reviews/{rid}", "/api/comments/{cid}", "/ticks/{kind}/{key:path}"
+    ask = [("GET", r_ + p, rid + p, None) for p in (
+        "", "/drift", "/slides", "/callers", "/design-context", "/events", "/board", "/reading", "/ticks", "/names", "/files",
+        "/ai", "/comments")]
+    ask += [("GET", r_ + p, rid + u, None) for p, u in (
+        ("/locate", f"/locate?node={node}"), ("/nodes/{nid}/neighbours", f"/nodes/{node}/neighbours"),
+        ("/source", f"/source?path={path}"), ("/file", f"/file?path={path}&functions=true"))]
+    ask += [(m, r_ + tick, f"{rid}/ticks/{k}", None) for m in ("PUT", "DELETE") for k in (f"file/{cl}|{path}", f"batch/{batch}")]
+    ask += [("POST", r_ + "/explain", rid + "/explain", {"kind": "file", "target": path}),
+            ("POST", COMMENTS, rid + "/comments", BODIES["POST", COMMENTS]),
+            ("PATCH", c_, f"/api/comments/{mine}", {"body": "Hm!", "resolved": True}),
+            ("DELETE", c_, f"/api/comments/{mine}", None)]
+    done = set()
+    for method, route, url, body in ask:
+        r = svc.bob.request(method, url, json=body)
+        assert r.is_success and MARKER not in r.text, (method, url, r.text[:300])
+        done.add((method, route))
+    svc.strong = svc.llm = None
+    _split(svc)
+    _plant(svc)
+    r = svc.bob.get(rid + "/overview")
+    assert r.is_success and r.json()["clusters"] and MARKER not in r.text
+    calls = _calls(svc, [_say(svc.bob, "Hm.").json()["id"]])
+    assert _leaks(_told(svc.bob, [c for c in calls if "rerun" not in c[1]])) == []
+    assert {*done, ("GET", r_ + "/overview")} == sharing.ROUTES
+
+
+def test_the_request_log_is_the_creators_while_a_review_shows_what_it_did(open_):  # noqa: F811
+    svc = _server(open_)
+    _plant(svc)
+    svc.store._exec("UPDATE reviews SET findings_open=1")
+    assert {svc.bob.get(f"/api/reviews/1/{u}").status_code for u in ("checks/marks", "findings")} == {200}
+    for method, url, body in (("GET", "ai/calls", None), ("GET", "ai/requests.zip", None),
+                              ("PUT", "points/x", {"state": "fine", "text": ""}), ("DELETE", "points/x", None),
+                              ("PUT", "reasons/101", {"text": "Because."})):
+        assert svc.bob.request(method, f"/api/reviews/1/{url}", json=body).status_code == 403, url
+        assert svc.owner.request(method, f"/api/reviews/1/{url}", json=body).status_code != 403, url
+
+
+SLIDES = {
+    "slides": "role headline systems passes batches files stray notes", "Act": "things steps",
+    "AlsoRows": "label rows shown at text", "CheckRow": "at check text path line", "ClLines": "new old",
+    "ClRow": "cl part elsewhere author_text", "CodeRow": "old new text mark cl marks",
+    "EffectRow": "key label path line verdict text", "Excerpt": "path old new", "FileAt": "depot cls maps functions",
+    "FileRow": "path hunks also", "FnAt": "name side first last", "Fold": "first last text", "Frame": "name path line",
+    "Hunk": "cl rows", "Layout": "kind slots cells counts panel", "LineAt": "path side line says", "Mark": "from to n",
+    "More": "rows effects unjudged look left_out unknown marked taken_out", "Move": "thing after takes do to",
+    "Passes": "src dst text", "PointView": "key kind title what hit ask lines checks known scene state by said again",
+    "Quote": "text by cl kind about", "Reached": "label path line changed how rows folds", "Row": "excerpt old new text",
+    "Run": "after actor excerpt line thing stack", "Scene": "name pitch layout code before now confirm",
+    "SceneView": "scene rows key stacks by",
+    "Slide": "n key title short kind changelists files reached issue solution scene reviewed_by points more",
+    "Slot": "id name col row", "Stack": "id side goes_on included_by frames", "Step": "text takes source moves runs values",
+    "SystemRow": "name does batches", "TakenOut": "of text why", "Thing": "id kind label look at ends shown",
+    "TopicView": "name title what hit quotes inferred lines", "UnjudgedRow": "at finding text path line checks state",
+    "UnknownRow": "at text checks", "Value": "after actor name value code source", "callers": "functions included",
+    "Called": "name path side first last entry callers more others way goes_on cut", "Caller": "name path line lines",
+}
+
+
+def test_the_fields_of_the_slides_and_callers_are_those_that_were_looked_at():
+    """These two have no shape in `sharing`: a reviewer's are made without findings. A field that is new comes here once somebody
+    has seen that it holds nothing of the creator's for a reviewer."""
+    for model, name in ((SlidesView, "slides"), (Callers, "callers")):
+        s = model.model_json_schema(by_alias=True, mode="serialization")
+        found = {name: s["properties"], **{k: v["properties"] for k, v in s["$defs"].items()}}
+        assert {k: " ".join(v) for k, v in found.items()} == {k: SLIDES.get(k) for k in found}, name
 
 
 # ------------------------------------------------------------------ what the AI is told

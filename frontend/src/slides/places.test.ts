@@ -56,6 +56,7 @@ it("takes a question that the AI answered for done, until a person goes on", () 
   expect([isOpen(asks, [told]), isOpen(c("ana", "Why?"), [told]), isOpen(asks, []), isOpen(asks, [told, c("ana", "No.")])]).toEqual([false, true, true, true]);
   expect([{ pending: true }, { pending: false, error: "over the budget" }].map((ai_meta) => isOpen(asks, [c("tortoise", "…", { ai_meta })]))).toEqual([true, true]);
   expect(isOpen(c("ana", "Why?", { resolved: true }), [])).toBe(false);
+  expect(isOpen(c("ana", "Why?", { anchor_kind: "hidden" }), [])).toBe(false);           // closed for whoever gets it so
 });
 
 it("reads the comment an address names", () => {

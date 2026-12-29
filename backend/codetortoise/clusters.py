@@ -231,13 +231,13 @@ def cluster_change(im: ImpactModel, flows: list[_FlowLike], findings: list[Findi
         c.id = f"C{i}"
     home = {n: rename[k] for n, k in home.items()}
     # nodes without a cluster of their own live on a board that shows them: the one with most changed code in their
-    # directory, else the first (riskiest)
+    # directory, else the first by name (not the riskiest: a node's home is told to reviewers, who aren't told of risk)
     by_dir: dict[str, Counter] = defaultdict(Counter)
     for c in clusters:
         for m in c.members:
             by_dir[posixpath.dirname(file_of(m))][c.id] += 1
     shown: dict[str, list[str]] = defaultdict(list)
-    for c in clusters:
+    for c in sorted(clusters, key=lambda c: (c.name, sorted(c.required))):
         for n in c.required:
             if n not in home:
                 shown[n].append(c.id)
@@ -249,12 +249,14 @@ def cluster_change(im: ImpactModel, flows: list[_FlowLike], findings: list[Findi
 
 def _flow_groups(m: str, flows: list[_FlowLike], required: Callable, max_nodes: int) -> list[Cluster]:
     """One function that doesn't fit on a board: its flows in groups whose nodes fit (the function is home in the
-    first). Its fields don't count here: a board leaves out the fields past its budget."""
+    first). Its fields don't count here: a board leaves out the fields past its budget. The groups are numbered for all to
+    see, so they are filled in the order of the flows' courses and not of their risk, which each keeps within."""
     groups: list[list[_FlowLike]] = [[]]
-    for f in flows:
+    for f in sorted(flows, key=lambda f: f.path):
         if groups[-1] and len(required([m], groups[-1] + [f], fields=False)) > max_nodes:
             groups.append([])
         groups[-1].append(f)
+    groups = [[f for f in flows if any(f is g for g in group)] for group in groups]
     n = len(groups)
     if n == 1:
         return [Cluster(members=[m])]
