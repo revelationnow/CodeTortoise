@@ -13,6 +13,9 @@ export const undoable = {
   offer: (what: Undoable | null) => { now = what; seen.forEach((fn) => fn()); },
 };
 
+/** Comments that are brought back and were resolved: they are again in a moment, though a list may come before that. */
+export const folding = new Set<number>();
+
 /** What stands together with a comment: what is said on one line or topic, or all in the list. */
 const PLACE = ".gd-thread, .gd-talk, .sl-comments, .comments, .cm-off";
 /** To be asked before a comment is deleted. Once it is, it says how the focus goes on: to the comment after it, else the one before it, the box they

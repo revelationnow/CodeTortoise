@@ -311,6 +311,35 @@ test("delete asks when answers or another person's words would go, and offers Un
 const every = async (page: Page, base: string): Promise<{ id: number; body: string; resolved: boolean; parent_id: number | null }[]> => (await page.request.get(api(base, "/comments"))).json();
 const note = (page: Page) => page.getByRole("status").filter({ hasText: /Comment deleted|back/ });
 
+test("a comment that is brought back is folded, though the list came before it was resolved again", async ({ page }) => {
+  const base = await review(page), id = await say(page, base, "line", on(18), "Settled.");
+  await page.request.patch(`/api/comments/${id}`, { data: { resolved: true } });
+  await page.goto(`${base}/b/1#solution`);
+  const folded = page.getByRole("button", { name: /^Resolved: demo, Settled\./ });
+  await expect(folded).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  let posted = () => { /* set at once */ }, seen = () => { /* and this */ }, lists = 0;
+  const anew = new Promise<void>((done) => { posted = done; }), between = new Promise<void>((done) => { seen = done; });
+  await page.route("**/api/comments/*", async (r) => {
+    if (r.request().method() === "PATCH") await between;   // until the page has drawn it as it was made
+    await r.fallback();
+  });
+  await page.route(/\/comments\?as=reviewer$/, async (r) => {
+    if (++lists > 1) await anew;                            // asked for after the deletion, and answered late
+    await r.fallback();
+  });
+  page.on("response", (r) => { if (r.request().method() === "POST" && r.url().endsWith("/comments")) posted(); });
+  await folded.click();
+  await button(thread(page, "Settled."), "delete").click();
+  await expect(folded).toHaveCount(0);
+  await expect.poll(() => lists).toBe(2);
+  await page.exposeFunction("drawn", seen);
+  await page.evaluate(() => new MutationObserver((_, o) => { if (document.querySelector(".thread:not(.resolved)")) { o.disconnect(); (window as any).drawn(); } }).observe(document.body, { childList: true, subtree: true }));
+  await button(note(page), "Undo").click();
+  await expect(folded).toHaveCount(1);
+  await expect(thread(page, "Settled.")).toHaveClass(/folded/);
+});
+
 test("Undo brings a resolved comment back resolved, and one that fails half way goes on where it was", async ({ page }) => {
   const base = await review(page), id = await say(page, base, "line", on(18), "Settled.");
   await page.request.patch(`/api/comments/${id}`, { data: { resolved: true } });

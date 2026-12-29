@@ -7,7 +7,7 @@ import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
 import { minuteOf } from "../lib/day";
 import Press from "../lib/Press";
 import { reveal } from "../lib/reveal";
-import { focusComment, leaving, undoable } from "../lib/undo";
+import { focusComment, folding, leaving, undoable } from "../lib/undo";
 import { count, spell } from "../guided/text";
 import { insertMention, mentionOptions, mentionQuery, mentionsAi, TORTOISE } from "../lib/mention";
 import Logo from "./Logo";
@@ -123,7 +123,7 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
   const drafts = useContext(DraftsContext), draft = `reply:${root.id}`, link = useRef<HTMLButtonElement>(null), back = useRef(false), box = useRef<HTMLDivElement>(null);
   const act = useFailure(onChange), post = useFailure(onChange, draft);          // Resolve or Reopen that was refused, and a reply
   const [writes, setWrites] = useState(() => drafts?.text(draft) !== undefined), [pressed, setPressed] = useState(false);
-  const [folds] = useState(() => root.resolved), [open, setOpen] = useState(() => !folds || asked || writes);
+  const [was] = useState(root.resolved), folds = was || folding.has(root.id), [set, setOpen] = useState<boolean | null>(() => (asked || writes ? true : null)), open = set ?? !folds;
   useEffect(() => { if (asked) setOpen(true); }, [asked]);
   useEffect(() => { if (!writes && back.current) { back.current = false; link.current?.focus({ preventScroll: true }); } }, [writes]);
   const shut = () => { const at = document.activeElement; back.current = !at || at === document.body || !!box.current?.contains(at); setWrites(false); setPressed(false); };
@@ -249,6 +249,7 @@ function bringBack(c: Comment, reviewId: number, reload: Reload): { undo: () => 
   return {
     undo: async () => {
       id ??= (await api.addComment(reviewId, c.body, c.anchor_kind, c.undo ?? c.anchor, c.parent_id ?? undefined)).id;
+      if (c.resolved) folding.add(id);
       if (!settled) { await api.patchComment(id, { resolved: true }).catch(but("it could not be resolved")); settled = true; }
       await Promise.resolve().then(reload).catch(but("the comments could not be reloaded"));
     },
