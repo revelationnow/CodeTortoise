@@ -1,4 +1,4 @@
-import { useId, useMemo, useSyncExternalStore } from "react";
+import { useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import type { Comment } from "../api";
 import Comments, { answersTo, startOf } from "../components/Comments";
@@ -7,10 +7,12 @@ import Prose from "../guided/Prose";
 import { Threads, useTalk } from "../guided/talk";
 import { count } from "../guided/text";
 import { hereKey } from "../lib/drafts";
+import Press from "../lib/Press";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { type Spot, stopsOf } from "./order";
-import { spotOfItem } from "./points";
+import { itemAt, spotOfItem } from "./points";
+import { keysOn, unsentOn } from "./PointCard";
 import { isOpen, mayShow, type Placed, spotOf, thingOf, type Unsent } from "./places";
 import type { SlidesView } from "./types";
 
@@ -19,7 +21,7 @@ const NONE: Comment[] = [], WHOLE = {}, ON_ALL = hereKey("review", WHOLE);
 /** Every comment that the reader may see here and draft of theirs, with the batch and topic that show it. */
 export function usePlaced(v: SlidesView): Placed {
   const { comments } = useWs().data, { index, drafts, pending } = useTalk();
-  const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify([drafts.written().map((b) => [b.key, drafts.own(b) ? drafts.text(b.key) : ""]), drafts.answers().map((a) => [a.key, drafts.text(a.key)]), drafts.text(ON_ALL)]));
+  const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify([drafts.written().map((b) => [b.key, drafts.own(b) ? drafts.text(b.key) : ""]), drafts.answers().map((a) => [a.key, drafts.text(a.key)]), drafts.text(ON_ALL), drafts.here("point").map((a) => [a, drafts.text(hereKey("point", a))])]));
   return useMemo(() => {
     const by = new Map(comments.map((c) => [c.id, c])), answers = new Map<number, Comment[]>();
     for (const c of comments) if (c.parent_id !== null) answers.set(c.parent_id, [...(answers.get(c.parent_id) ?? []), c]);
@@ -31,7 +33,20 @@ export function usePlaced(v: SlidesView): Placed {
       const c = by.get(to), r = c && roots.find(({ root }) => root.id === (c.parent_id ?? c.id));
       return r && drafts.text(key) !== (key.startsWith("edit:") ? c.body : "") ? [{ key, text: drafts.text(key)!, at: r.at, kind: r.root.anchor_kind, anchor: r.root.anchor, to }] : [];
     });
-    return { roots, drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...replies, ...all] };       // a line of a file that is on its way isn't gone
+    const points: Unsent[] = [];                           // the creator's words on their points, and on what isn't asked any more
+    if (v.role === "creator") {
+      const found = new Set<string>();
+      for (const s of v.batches) for (const p of s.points ?? []) for (const { key, text, noun } of unsentOn(p, (k) => drafts.text(k))) {
+        if (!found.has(key)) points.push({ key, text, noun, at: { batch: s.n, topic: itemAt(s, p.key) }, kind: "point", anchor: { key: p.key, text: p.title } });
+        found.add(key);
+      }
+      const known = new Set(v.batches.flatMap((s) => (s.points ?? []).flatMap(keysOn)));
+      for (const a of drafts.here("point")) {
+        const key = hereKey("point", a);
+        if (!known.has(key)) points.push({ key, text: drafts.text(key)!, noun: "about" in a ? "reason" : "sentence", at: null, kind: "point", anchor: a, gone: true });
+      }
+    }
+    return { roots, drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...replies, ...all] };       // a line of a file that is on its way isn't gone
   }, [comments, v, index, drafts, pending, written]);      // eslint-disable-line react-hooks/exhaustive-deps
 }
 
@@ -39,12 +54,14 @@ export function usePlaced(v: SlidesView): Placed {
  * what no batch shows, which is told with what it was about. */
 export default function CommentsPanel({ view: v, placed }: { view: SlidesView; placed: Placed }) {
   const { data } = useWs(), others = placed.roots.filter(({ root, at }) => !at && root.anchor_kind !== "review");
-  const lost = placed.drafts.filter((d) => d.box && !d.at), kept = placed.drafts.filter((d) => d.text && !lost.includes(d));
+  const lost = placed.drafts.filter((d) => d.box && !d.at), gone = placed.drafts.filter((d) => d.gone), kept = placed.drafts.filter((d) => d.text && !d.gone && !lost.includes(d)), box = useRef<HTMLDivElement>(null);
   return (
-    <div className="sl-comments">
-      {kept.length + lost.length > 0 && (
+    <div className="sl-comments" ref={box} tabIndex={-1}>
+      {!data.commentsLoaded && <p className="muted" role="status">The comments are on their way.</p>}
+      {kept.length + lost.length + gone.length > 0 && (
         <Part title="Not sent yet">
           {kept.length > 0 && <ul>{kept.map((d) => <Kept key={d.key} draft={d} view={v} />)}</ul>}
+          {gone.map((d) => <Gone key={d.key} draft={d} onDrop={() => box.current!.focus({ preventScroll: true })} />)}
           {lost.map(({ box }) => <div key={box!.key}><p className="cm-about">{aboutHere({ anchor_kind: box!.kind, anchor: box!.anchor } as Comment)}</p><Threads roots={NONE} boxes={[box!]} /></div>)}
         </Part>)}
       <Part title="On the whole review">
@@ -79,6 +96,24 @@ function Entry({ root: c, view, at }: { root: Comment; view: SlidesView; at: Spo
       <Link to={ws.link(guided({ ...at, topic: 0 }, `comment-${c.id}`))} state={{ from: "comments" } satisfies From}><span><b>{c.author}:</b> {startOf(c.body)}</span>
         <small>{[thingOf(c, view), answers && count(answers, "answer"), c.resolved && "Resolved"].filter(Boolean).join(", ")}</small></Link>
     </li>
+  );
+}
+
+/** What was written on a point or a question that a newer explanation doesn't have: to be read, copied and thrown away. */
+function Gone({ draft: d, onDrop }: { draft: Unsent; onDrop: () => void }) {
+  const { drafts } = useTalk(), text = useRef<HTMLTextAreaElement>(null), [copied, setCopied] = useState(false), cl = Number(d.anchor.cl);
+  const copy = () => {                                     // the browser's own clipboard is there only for a page with a certificate
+    text.current!.select();
+    const byHand = () => { try { return document.execCommand("copy"); } catch { return false; } };
+    if (navigator.clipboard) void navigator.clipboard.writeText(d.text).then(() => setCopied(true), () => setCopied(byHand())); else setCopied(byHand());
+  };
+  return (
+    <div className="sl-gone">
+      <p className="cm-about">{d.noun === "reason" && cl > 0 ? `A reason for CL ${cl}. ` : ""}This isn’t asked any more.</p>
+      <textarea ref={text} readOnly rows={2} value={d.text} aria-label="What you wrote" />
+      <div className="sl-acts"><button type="button" className="sl-btn" onClick={copy}>Copy</button><Press what="drop" className="sl-btn" onClick={() => { drafts.drop(d.key); onDrop(); }}>Throw away</Press>
+        <span role="status" className="muted">{copied ? "Copied" : ""}</span></div>
+    </div>
   );
 }
 

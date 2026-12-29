@@ -198,9 +198,26 @@ GUIDED = ("Find out why", "Check each claim", "Group the changes", "Explain the 
 UNEXPLAINED = "Leave the engine unexplained."             # in a review's design context: its batch gets no explanation
 
 
+KINDS = "Say one thing to fix and one to know."           # in it too: the first batch gets a point of each kind
+
+
+def of_each_kind(user: str, said: dict) -> dict:
+    """The answer on the first batch, with a point to fix and a note beside the one to check."""
+    [check], cite = said["points"], lambda row: re.search(rf"^(E\d+) .*`{row}`", user, re.M).group(1)
+    fix = {**check, "kind": "fix", "title": "A refused write is dropped", "what": "`uart_send` returns before it sends a byte.",
+           "hit": "The text that the caller passed is gone.", "ask": "Should the caller get the text back?",
+           "cites": [cite("return -2")], "checks": [], "places": []}
+    note = {**fix, "kind": "note", "title": "Each byte is counted now", "what": "`uart_send` adds 1 to `tx` for each byte.",
+            "hit": "", "ask": "", "cites": [cite(r"st->tx\+\+")]}
+    return {**said, "points": [fix, check, note]}
+
+
 def answer(system: str, user: str) -> dict:
     if user.startswith(GUIDED):                            # the guided read (spec 2026-12-24-guided-read §7)
-        return {} if UNEXPLAINED in user and read_step(user) == READ_TITLES[-1] else read_answer(system, user)
+        if UNEXPLAINED in user and read_step(user) == READ_TITLES[-1]:
+            return {}
+        said = read_answer(system, user)
+        return of_each_kind(user, said) if KINDS in user and read_step(user) == READ_TITLES[0] else said
     if "REWRITE: write " in user:
         return rewrite(user)
     if "CHECKS BY CAUSE (id" in user:

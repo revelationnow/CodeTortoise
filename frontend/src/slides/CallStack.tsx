@@ -22,8 +22,8 @@ export const offersWho = (r: Reach | null | undefined, loading: boolean): boolea
 /** How the line that is lit was reached, the first caller first, in a split under the code; `reach` null: no line runs yet. It says where
  * nobody knows. What it is called, which moment it is of and "Who calls it?" stand left of it, in the same place whatever it shows.
  * `before`: the old code. `line`: no line of the topic has a known path, so one row is all it takes. `onWho` answers who calls the function
- * of the line; `asked`: that stands open. */
-export default function CallStack({ reach: r, line, before, asked, onWho, ...places }: { reach: Reach | null; line: boolean; before: boolean; asked: boolean; onWho: () => void } & Places) {
+ * of the line; `asked`: that stands open. `none`: what it says without a `reach`. */
+export default function CallStack({ reach: r, line, before, asked, onWho, none = "No line runs yet.", ...places }: { none?: string; reach: Reach | null; line: boolean; before: boolean; asked: boolean; onWho: () => void } & Places) {
   const loading = useCallers() === undefined;
   const who = offersWho(r, loading) ? <button type="button" className="link sl-whob" aria-expanded={asked} onClick={onWho}>Who calls it?</button> : null;
   if (line) return <OneLine r={r} who={who} loading={loading} {...places} />;
@@ -32,11 +32,11 @@ export default function CallStack({ reach: r, line, before, asked, onWho, ...pla
       <section className={`sl-stack${!r || r.when === "now" ? "" : " dim"}`} ref={ref} tabIndex={-1} aria-label="Call stack" style={high === null ? undefined : { height: high }}>
         <div>
           <h3>Call stack</h3>
-          <small title={r?.found ? FOUND : undefined}>{r?.when === "last" ? "last ran" : r?.when === "first" ? "comes next" : r?.found ? "found in the code" : before ? "old code" : "new code"}</small>
+          <small title={r?.found ? FOUND : undefined}>{r?.still ? (r.found ? "found in the code" : r.at.side === "before" ? "old code" : "new code") : r?.when === "last" ? "last ran" : r?.when === "first" ? "comes next" : r?.found ? "found in the code" : before ? "old code" : "new code"}</small>
           {who}
           {up}
         </div>
-        {r ? <Path r={r} onWho={onWho} loading={loading} {...places} /> : <p>No line runs yet.</p>}
+        {r ? <Path r={r} onWho={onWho} loading={loading} {...places} /> : <p>{none}</p>}
       </section>)}
     </Split>
   );
@@ -45,7 +45,7 @@ export default function CallStack({ reach: r, line, before, asked, onWho, ...pla
 function Path({ r, onWho, loading, ...places }: { r: Reach; onWho: () => void; loading: boolean } & Places) {
   const { stack: s, called: f, at } = r, code = SOURCES.test(at.path);
   const frames = s?.frames ?? [{ name: f?.name ?? base(at.path), path: at.path, line: null }];
-  const lone = frames.length === 1 && !s?.included_by, more = !lone && !!s?.goes_on, asks = lone && (!!f || loading) && f?.entry !== "main";
+  const lone = frames.length === 1 && !s?.included_by, more = !lone && !!s?.goes_on, asks = lone && (!!f || loading || !!r.still) && f?.entry !== "main";
   if (!code) return <ol><li><FrameBox frame={{ name: base(at.path), path: at.path, line: at.line }} side={at.side} here {...places} /></li><li className="sl-also">not C or C++ code</li></ol>;
   return (
     <ol>

@@ -5,8 +5,9 @@ import { useWs } from "../workspace/context";
 import { useAct } from "./Again";
 import Line from "./Line";
 import SlidesPage from "../slides/SlidesPage";
-import Making from "./Making";
-import { Asked, DidContext, type Guided } from "./useGuided";
+import Making from "../slides/Making";
+import Share from "../slides/Share";
+import { Asked, DidContext, type Guided, NewerContext } from "./useGuided";
 import "./guided.css";
 
 /** What a review opens on (spec 2026-12-24-guided-read §3): its slides, or its changes while there are none, at their own
@@ -17,9 +18,9 @@ export default function GuidedHome({ guided }: { guided: Guided }) {
   const line = ai && <Line guided={guided} onShow={() => { guided.accept(); navigate(ws.link(at({ kind: "guided" })), { replace: true }); }} />;
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
-    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}>
+    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.offer === "read"}>
       {guided.view ? <SlidesPage key={`${ws.side} ${guided.shown}`} view={guided.view} line={line} asked={guided.shown > 0} />
-        : <ChangesPage data={ws.data} above={<>{line}{ai && <Making />}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
-    </DidContext.Provider></Asked.Provider>
+        : <ChangesPage data={ws.data} above={<>{line}{ai ? <Making /> : <div className="sl-alone"><Share /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
+    </NewerContext.Provider></DidContext.Provider></Asked.Provider>
   );
 }

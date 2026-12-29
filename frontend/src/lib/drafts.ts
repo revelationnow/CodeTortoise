@@ -78,8 +78,9 @@ export class Drafts {
   written(): Box[] { return this.open_.filter((b) => b.wrote || this.own(b)); }
   text(key: string): string | undefined { return this.texts.get(key); }
 
-  write(key: string, text: string) {
-    if (text || this.open_.some((b) => b.key === key)) this.texts.set(key, text); else this.texts.delete(key);
+  /** `keep`: the box began with words, so an empty text is one too: they took those away. */
+  write(key: string, text: string, keep = false) {
+    if (text || keep || this.open_.some((b) => b.key === key)) this.texts.set(key, text); else this.texts.delete(key);
     this.open_ = this.open_.map((b) => (b.key === key && !b.wrote && this.own(b) ? { ...b, wrote: true } : b));
     this.changed();
   }
@@ -116,6 +117,9 @@ export class Drafts {
       try { return [Object.fromEntries(JSON.parse(k.slice(pre.length)) as [string, unknown][])]; } catch { return []; }
     });
   }
+
+  /** The server has these words. Others that stand there by now stay. */
+  landed(key: string, words: string) { if (this.texts.get(key)?.trim() === words) this.drop(key); }
 
   /** Sent, or given up. */
   drop(key: string) {
@@ -181,6 +185,6 @@ export function useDraft(key: string | undefined, start = ""): [string, (text: s
   const drafts = useContext(DraftsContext), kept = key === undefined ? null : drafts;
   const [own, setOwn] = useState(start);
   const text = useSyncExternalStore(kept?.subscribe ?? none, () => (kept ? kept.text(key!) ?? start : own));
-  const write = useCallback((t: string) => (kept ? kept.write(key!, t) : setOwn(t)), [kept, key]);
+  const write = useCallback((t: string) => (kept ? kept.write(key!, t, start !== "") : setOwn(t)), [kept, key, start]);
   return [text, write];
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ApiError, type ClRow, errorText, type SwarmInfo, type SwarmSummary } from "../api";
 import { spell } from "../guided/text";
+import Press from "../lib/Press";
 
 /** "Post summary link" (R27): shows the text the server would send and where to, both from its answer, and sends that text there or nothing.
  * When either changed in the meantime the owner reads the new one; when a summary went there before, it asks in the same place. `swarm`: the review
@@ -61,7 +62,7 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, name, begins = fals
           {shown.was && shown.was.text !== shown.now.text && <p role="status">It has changed since you read it. This is the new text.</p>}
           {shown.now.posted && <p>A summary was already posted there. Post again?</p>}
           <div className="sw-row">
-            <button type="button" disabled={busy} onClick={() => run(() => post(shown.now), `The ${name ? "review" : "summary link"} could not be posted to Swarm.`)}>{shown.now.posted ? "Post again" : "Post"}</button>
+            <Press what={JSON.stringify([shown.now.swarm, shown.now.text, shown.now.posted])} disabled={busy} onClick={() => run(() => post(shown.now), `The ${name ? "review" : "summary link"} could not be posted to Swarm.`)}>{shown.now.posted ? "Post again" : "Post"}</Press>
             <button type="button" className="link" disabled={busy} onClick={close}>Cancel</button>
           </div>
         </div>

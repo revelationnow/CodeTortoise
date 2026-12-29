@@ -11,8 +11,9 @@ import type { LineAt, SceneView, Slide } from "./types";
 import { usePlay } from "./usePlay";
 
 /** What one stop of a batch shows beside its text: the lines it speaks of, and of its scene the act that belongs to it. `title`: for the panel of the
- * code alone in the window; `none`: what stands where there is no animation. */
-export interface Shows { lines: LineAt[]; scene: SceneView | null; side: Side; title: string; none: string }
+ * code alone in the window; `none`: what stands where there is no animation; `still`: the line whose function the call stack is of then, null: the one
+ * that is read. */
+export interface Shows { lines: LineAt[]; scene: SceneView | null; side: Side; title: string; none: string; still: At | null }
 /** The callers come this soon, or late: until then nobody sees the code, which would jump once it is known whether there is a call path. */
 const SOON = 250;
 type Part = "left" | "film" | "code";
@@ -81,7 +82,7 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
       {left(onLine)}
       <div className="sl-right">
         <Player view={view} side={side} play={play} nav={nav} none={shows.none} />
-        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull} to={to} comment={comment}
+        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} still={act ? undefined : shows.still} full={full} onFull={onFull} to={to} comment={comment}
           title={shows.title} />
       </div>
     </div>

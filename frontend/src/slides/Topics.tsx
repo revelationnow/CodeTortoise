@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import AiText from "../components/AiText";
 import { useAi } from "../lib/ai";
 import { aboutBatch } from "../guided/anchors";
@@ -7,18 +7,20 @@ import Prose from "../guided/Prose";
 import { Under, useAsk } from "../guided/talk";
 import { clName, spell } from "../guided/text";
 import type { Comment } from "../api";
+import Press from "../lib/Press";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import { OTHER, topicsOf } from "./order";
-import { notSent } from "./places";
+import { notSent, type Unsent } from "./places";
 import { wordsOf } from "./talked";
 import type { Quote, Slide, TopicView } from "./types";
+import { useOnce } from "./useOnce";
 
 const LOOK: Record<string, string> = { "The issue": "issue", "The need": "need", "The solution": "solution" };
 
 /** The left of a slide: the batch's name, and its topics, of which one is open. `read`: whether the reader has had a topic open; `unsent`:
- * how much they have written there and not sent. */
-export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent: (topic: number) => number; slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void }) {
+ * what they have written there and not sent. */
+export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent: (topic: number) => Unsent[]; slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void }) {
   const all = topicsOf(s), { comments, detail } = useWs().data, act = useAct(), again = detail!.guided.why ? null : act;    // else the line above offers it
   const words = useMemo(() => new Set(all.map((t) => wordsOf(t))), [s]);         // eslint-disable-line react-hooks/exhaustive-deps
   /** What was said on the batch in words that none of its topics has any more stands with the last of them. */
@@ -31,7 +33,7 @@ export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent
         <article key={t.name} className={`sl-topic${i === at ? " open" : ""}`}>
           <button type="button" aria-expanded={i === at} onClick={(e) => onTopic(i, e.detail > 0)}>
             <span className={`sl-tag ${LOOK[t.name] ?? "solution"}`}>{t.name}</span><b><Prose text={t.title} /></b>
-            <small>{i !== at && unsent(i) > 0 ? <span className="sl-mark unsent" title={notSent(unsent(i))}><span aria-hidden>✎</span><span className="vh">{notSent(unsent(i))}</span></span> : i !== at && !read(i) ? "Unread" : ""}</small>
+            <small>{i !== at && unsent(i).length > 0 ? <span className="sl-mark unsent" title={notSent(unsent(i))}><span aria-hidden>✎</span><span className="vh">{notSent(unsent(i))}</span></span> : i !== at && !read(i) ? "Unread" : ""}</small>
           </button>
           {i === at && <Topic key={`${s.key}${i}`} slide={s} topic={t} asks={i > 0 ? all[0] : null} last={i === all.length - 1} roots={roots(t, i)} />}
         </article>
@@ -72,15 +74,15 @@ function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide;
 
 /** "Looks good": the reader is through with the batch. */
 function Good({ slide: s }: { slide: Slide }) {
-  const { data } = useWs(), me = useViewer()?.user, [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  const { data } = useWs(), me = useViewer()?.user, { busy, refused, run } = useOnce(`good:${s.key}`);
   const on = !!data.ticks?.batches?.includes(s.key), others = s.reviewed_by.filter((u) => u !== me);
-  const set = (to: boolean) => { setBusy(true); setFailed(false); data.tick("batch", s.key, to).catch(() => setFailed(true)).finally(() => setBusy(false)); };
+  const set = (to: boolean) => void run(() => data.tick("batch", s.key, to), "It could not be saved. Try again.");
   return (
     <>
-      {on ? <><b className="ok">Looks good</b><button type="button" className="sl-btn" disabled={busy} onClick={() => set(false)}>Undo</button></>
-        : <button type="button" className="sl-btn" disabled={busy || !data.ticks} onClick={() => set(true)}>Looks good</button>}
+      {on ? <><b className="ok">Looks good</b><Press what="undo" className="sl-btn" disabled={busy} onClick={() => set(false)}>Undo</Press></>
+        : <Press what="good" className="sl-btn" disabled={busy || !data.ticks} onClick={() => set(true)}>Looks good</Press>}
       {others.length > 0 && <span className="muted">{on ? "Also" : "Looks good"} to {others.join(", ")}</span>}
-      {failed && <span className="error" role="alert">It could not be saved. Try again.</span>}
+      {refused && <span className="error" role="alert">{refused}</span>}
     </>
   );
 }

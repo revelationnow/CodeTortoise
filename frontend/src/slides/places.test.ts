@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment } from "../api";
-import { commentOf, isOpen, mayShow, openIn, spotOf, thingOf, unsentIn } from "./places";
+import { commentOf, isOpen, mayShow, openIn, spotOf, thingOf, unsentIn, notSent } from "./places";
 import type { Slide, SlidesView, TopicView } from "./types";
 
 const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quotes: [], inferred: false, lines: [] });
@@ -47,7 +47,13 @@ it("shows a reviewer comments on what a review tells everybody, and the creator 
 it("counts what is open and unsent in a batch, and what no batch shows", () => {
   const root = {} as Comment, one = { batch: 1, topic: 0 }, draft = (text: string, at: typeof one | null) => ({ key: "k", kind: "line", anchor: {}, text, at });
   const p = { roots: [{ root, open: true, at: one }, { root, open: false, at: one }, { root, open: true, at: null }], drafts: [draft("a", null), draft("", one), draft("b", { batch: 2, topic: 1 }), draft("c", null)] };
-  expect([openIn(p, 1), openIn(p, null), openIn(p, 2), unsentIn(p, 1), unsentIn(p, null), unsentIn(p, 2), unsentIn(p, 2, 0), unsentIn(p, 2, 1)]).toEqual([1, 1, 0, 0, 2, 1, 0, 1]);
+  expect([openIn(p, 1), openIn(p, null), openIn(p, 2), ...[unsentIn(p, 1), unsentIn(p, null), unsentIn(p, 2), unsentIn(p, 2, 0), unsentIn(p, 2, 1)].map((d) => d.length)]).toEqual([1, 1, 0, 0, 2, 1, 0, 1]);
+});
+
+it("says what isn't sent by what it is", () => {
+  expect(notSent([{ noun: "reason" }])).toBe("1 reason not sent");
+  expect(notSent([{}, {}, { noun: "sentence" }])).toBe("1 sentence, 2 comments not sent");
+  expect(notSent([])).toBe("");
 });
 
 it("takes a question that the AI answered for done, until a person goes on", () => {

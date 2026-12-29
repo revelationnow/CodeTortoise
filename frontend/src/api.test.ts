@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { api, ApiError, errorText } from "./api";
+import { api, ApiError, errorText, refusal } from "./api";
+
+it("says of a server that is away that nothing was lost, and else what the server says", () => {
+  const away = "The server can’t be reached. Nothing was lost; try again.";
+  expect(["Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed"].map((m) => refusal(new TypeError(m), "Not saved."))).toEqual([away, away, away]);
+  expect([refusal(new ApiError(503, "Not now"), "Not saved."), refusal(new TypeError("x is undefined"), "Not saved.")]).toEqual(["Not now", "x is undefined"]);
+});
 
 describe("errorText", () => {
   const FALLBACK = "The server did not accept the mark.";

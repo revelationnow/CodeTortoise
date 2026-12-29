@@ -7,8 +7,8 @@ import type { SceneView, Stack } from "./types";
 
 type Ran = ReturnType<typeof runs>[number];
 /** `stack` null: no call path is known. `found`: it isn't the scene's, but the only calls that are known. `when`: whether the line runs now,
- * ran last, or nothing ran yet and this is the first path there will be. */
-export interface Reach { at: At; stack: Stack | null; found: boolean; called: Called | null; when: "now" | "last" | "first" }
+ * ran last, or nothing ran yet and this is the first path there will be. `still`: nothing runs here, it is of a function that is read. */
+export interface Reach { at: At; stack: Stack | null; found: boolean; called: Called | null; when: "now" | "last" | "first"; still?: boolean }
 
 const atOf = (v: SceneView, side: Side, r: Ran): At => ({ path: v.scene.code[r.excerpt ?? 0].path, side: side === "now" ? "after" : "before", line: r.line! });
 
@@ -19,6 +19,11 @@ function reachOf(v: SceneView, side: Side, r: Ran, all: Callers | null | undefin
     return { at, called, when, found: true, stack: { id: "", side: at.side, goes_on: called.goes_on, included_by: "", frames: [...called.way, { name: called.name, path: at.path, line: null }] } };
   const by = !called && all?.included[at.path];
   return { at, called, when, found: false, stack: by ? { id: "", side: at.side, goes_on: false, included_by: by, frames: [{ name: "", path: at.path, line: null }] } : null };
+}
+/** A function that is read, without an animation: how the code reaches it, from the calls that were found. `name`: what the diff calls it. */
+export function readReach(at: At, name: string, all: Callers | null | undefined): Reach {
+  const called = calledAt(all, at), here = { name: called?.name ?? name, path: at.path, line: null };
+  return { at, called, when: "now", still: true, found: !!called?.way.length, stack: { id: "", side: at.side, goes_on: !!called?.way.length && called.goes_on, included_by: "", frames: [...(called?.way ?? []), here] } };
 }
 /** Whether it says who called. */
 const leads = (r: Reach) => (r.stack?.frames.length ?? 0) > 1;

@@ -2,23 +2,23 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AiName } from "../components/AiText";
 import Prose from "../guided/Prose";
-import { count } from "../guided/text";
+import { dayOf } from "../lib/day";
 import { useWs } from "../workspace/context";
 import { at as place } from "../workspace/address";
 import CommentsPanel from "./CommentsPanel";
 import { toDraft } from "./draft";
 import { type Spot, topicsOf } from "./order";
 import { Map } from "./Overview";
-import type { Placed } from "./places";
-import { allPoints, isOpen, listOf, openPlaces, tally, worstOf, WORD } from "./points";
-import { statusOf } from "./Points";
+import { notSent, type Placed, unsentIn } from "./places";
+import { allPoints, isOpen, isSettled, listOf, placesSaid, tally, waits, worstOf, WORD } from "./points";
+import { Pencil, statusOf } from "./Points";
 import Share from "./Share";
 import type { Slide, SlidesView } from "./types";
 
 /** How a batch stands on the creator's map: by the worst that is still open in it. */
 function look(b: Slide): { cls: string; says: string } {
   const worst = worstOf(b), n = (b.points ?? []).filter(isOpen).length;
-  return worst ? { cls: worst, says: `${n} open: ` } : { cls: openPlaces(b.more) ? "" : "ok", says: "" };
+  return worst ? { cls: worst, says: `${n} open: ` } : { cls: isSettled(b) ? "ok" : "", says: "" };
 }
 
 /** The creator's overview (§5): what could go wrong in the change, the most harmful first, and the way to share it. The rest is as on the reviewers'
@@ -32,8 +32,8 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
     el?.focus({ preventScroll: true });
   }, [comment]);
   useLayoutEffect(() => { if (draft !== null) toDraft(box.current!, draft); }, [draft, comment]);
-  const items = listOf(v), points = allPoints(v), places = v.batches.reduce((n, b) => n + openPlaces(b.more), 0), bare = v.batches.length > 0 && !v.batches.some((b) => topicsOf(b).length);
-  const head = tally(points) || (places ? `${count(places, "more place")} to look over` : items.length ? "Everything is settled" : "Nothing to settle");
+  const items = listOf(v), points = allPoints(v), places = placesSaid(v.batches.map((b) => b.more)), bare = v.batches.length > 0 && !v.batches.some((b) => topicsOf(b).length);
+  const head = tally(points) || (places ? `Other places: ${places}` : items.length ? "Everything is settled" : "Nothing to settle");
   return (
     <div ref={box} tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
       <div className="sl-about">
@@ -51,15 +51,15 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
           ? <p>{bare ? "Nothing explains this change, so there are no points." : "The AI found nothing to fix, to check or to ask, and no open check is left."} You can look at what reviewers get, and share it.</p>
           : <ol>
             {items.map(({ slide: b, topic, item }) => {
-              const status = statusOf(item);
+              const status = statusOf(item), unsent = item.point ? unsentIn(placed, b.n, topic) : [];
               return (
-                <li key={item.id} className={status ? "done" : undefined}>
+                <li key={item.id} className={status || (item.more && !waits(item)) ? "done" : undefined}>
                   <Link to={to({ batch: b.n, topic })}>{item.point ? <span className={`sl-tag ${item.point.kind}`}>{WORD[item.point.kind]}</span> : <span className="sl-tag more" aria-hidden>+</span>}
-                    <span className="sl-what"><Prose text={item.title} /></span><small>{status || <Prose text={b.short} />}</small></Link>
+                    <span className="sl-what">{unsent.length > 0 && <><Pencil says={notSent(unsent)} /> </>}<Prose text={item.title} /></span><small>{status || <Prose text={b.short} />}</small></Link>
                 </li>);
             })}
           </ol>}
-        {!comments && <div className="sl-post sl-foot"><Share />{shared !== null && <p className="muted">Shared with reviewers on {shared.slice(0, 10)}.</p>}</div>}
+        {!comments && <div className="sl-post sl-foot"><Share lands />{shared !== null && <p className="muted">Shared with reviewers on {dayOf(shared)}.</p>}</div>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}

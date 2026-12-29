@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { DraftsContext, draftsOf } from "../lib/drafts";
 import { pollLoop } from "../lib/poll";
-import { reasonKey } from "../slides/PointCard";
-import Share from "../slides/Share";
-import type { Asked, Told } from "../slides/types";
-import Words from "../slides/Words";
+import { reasonKey } from "./PointCard";
+import Share from "./Share";
+import type { Asked, Told } from "./types";
+import Words from "./Words";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
-import "../slides/slides.css";
+import "./slides.css";
 
 /** What is being done, in the words of the page. */
 const STEPS: Record<Told["step"], string> = { "": "Getting ready", reasons: "Looking for why each changelist was made", batches: "Putting the changes in batches",
@@ -21,14 +21,15 @@ const idOf = (a: Asked) => `${a.cl} ${a.about}`;
  * until they leave the page: nobody loses a sentence because the explanation is ready. */
 export default function Making() {
   const { data } = useWs(), me = useViewer(), { guided: { state }, review } = data.detail!, on = !!me?.is_owner && (state === "waiting" || state === "making");
-  const [told, setTold] = useState<Told | null>(null), [asks, setAsks] = useState<Asked[]>([]), [over, setOver] = useState<ReadonlySet<string>>(() => new Set()), [thanks, setThanks] = useState(false);
+  const [told, setTold] = useState<Told | null>(null), [asks, setAsks] = useState<Asked[]>([]), [over, setOver] = useState<ReadonlyMap<string, boolean>>(() => new Map()), [thanks, setThanks] = useState(false);
+  const [shared, setShared] = useState(false), [far, setFar] = useState(0);        // `far`: the last step it got to; `over`: the questions they are through with, and whether they answered
   const drafts = useMemo(() => draftsOf(data.id, me?.user ?? ""), [data.id, me?.user]);
   useEffect(() => {
     if (!on) return;
     let live = true;
     const look = () => api.making(data.id).then((t) => {
       if (!live) return;
-      setTold(t);
+      if (t) { setTold(t); setFar((was) => Math.max(was, ORDER.indexOf(t.step))); }
       if (t) setAsks((was) => { const now = [...was, ...t.asks.filter((a) => !was.some((b) => idOf(a) === idOf(b)))]; return now.length === was.length ? was : now; });       // one that is being answered stays
     });
     look().catch(() => { /* the next look */ });
@@ -36,16 +37,17 @@ export default function Making() {
     return () => { live = false; stop(); };
   }, [on, data.id]);
   if (!me?.is_owner) return null;
-  const left = asks.filter((a) => !a.said && !over.has(idOf(a))), ask = left[0], step = told ? ORDER.indexOf(told.step) : 0, draft = review.shared_at === null;
-  if (!on && !ask && !draft) return null;
-  const next = (sent: boolean) => { setOver((was) => new Set(was).add(idOf(ask))); setThanks(sent); if (sent) drafts.drop(reasonKey(ask.cl, ask.about)); };
+  const left = asks.filter((a) => !a.said && !over.has(idOf(a))), ask = left[0], step = told ? ORDER.indexOf(told.step) : 0, draft = review.shared_at === null, again = [...over.values()].includes(true) && step < far;
+  if (!on && !ask && !draft && !shared) return null;
+  const doing = STEPS[told?.step ?? ""] + (told && told.of > 0 ? `: ${told.done} of ${told.of}` : "");
+  const next = (sent: boolean) => { setOver((was) => new Map(was).set(idOf(ask), sent)); setThanks(sent); };
   return (
     <DraftsContext.Provider value={drafts}>
       <section className="sl-making" aria-label="The explanation">
         <div>
-          {on && <p role="status">{STEPS[told?.step ?? ""]}{told && told.of > 0 && `: ${told.done} of ${told.of}`}</p>}
-          {on && <progress max={ORDER.length} value={step + (told?.of ? told.done / told.of : 0)} aria-label="How far the explanation is" />}
-          {draft && <Share />}
+          {(on || ask) && <p role="status" className="sl-step">{!on ? "The writing is over." : again ? `Starting again with your reason. ${doing}` : doing}</p>}
+          {(on || ask) && <progress max={ORDER.length} value={!on ? ORDER.length : step + (told?.of ? told.done / told.of : 0)} aria-label="How far the explanation is" />}
+          {(draft || shared) && <Share missing={asks.filter((a) => !a.said && !over.get(idOf(a))).length} onShared={() => setShared(true)} />}
         </div>
         {ask && (
           <div>

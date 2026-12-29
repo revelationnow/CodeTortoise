@@ -1,9 +1,11 @@
 import { Fragment, type KeyboardEvent, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, type AnchorKind, ApiError, type Comment, errorText } from "../api";
+import { api, type AnchorKind, ApiError, type Comment, refusal } from "../api";
 import { useViewer } from "../viewer";
 import { useAi } from "../lib/ai";
 import { aiAvailability } from "../lib/aiState";
 import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
+import { minuteOf } from "../lib/day";
+import Press from "../lib/Press";
 import { reveal } from "../lib/reveal";
 import { focusComment, leaving, undoable } from "../lib/undo";
 import { count, spell } from "../guided/text";
@@ -57,7 +59,7 @@ function useFailure(reload: Reload, draft?: string) {
     return act().then(() => {
       Promise.resolve().then(reload).catch(() => setSaid("Done, but the comments could not be reloaded."));
       return true;
-    }, (e) => { const said = errorText(e, failed); if (kept) kept.refuse(draft!, said); else setSaid(said); return false; });
+    }, (e) => { const said = refusal(e, failed); if (kept) kept.refuse(draft!, said); else setSaid(said); return false; });
   };
   return { said: own ?? why, run, clear };
 }
@@ -141,9 +143,9 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
           {writes ? <Composer small placeholder="Reply…" draft={draft} autoFocus={pressed} onCancel={() => { post.clear(); drafts?.drop(draft); shut(); }} own={() => !!drafts?.text(draft)?.trim()}
                               onSubmit={reply} />
             : <button type="button" ref={link} className="link small" onClick={() => { setPressed(true); setWrites(true); }}>Reply</button>}
-          <button className="link small" onClick={settle}>
+          <Press what={root.resolved ? "reopen" : "resolve"} className="link small" onClick={settle}>
             {root.resolved ? "Reopen" : "Resolve"}
-          </button>
+          </Press>
         </div>}
       </>}
       <Failure said={act.said ?? post.said} />
@@ -212,7 +214,7 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
       <div className="comment-head">
         {ai && <Logo size={16} />}
         <strong>{c.author}</strong>
-        <span className="muted small">{c.created_at.replace("T", " ").slice(0, 16)}{c.edited_at ? " (edited)" : ""}</span>
+        <span className="muted small">{minuteOf(c.created_at)}{c.edited_at ? " (edited)" : ""}</span>
         {mine && !editing && !stays && <button className="link small" ref={edit} onClick={() => { pressed.current = true; setEditing(true); }}>edit</button>}
         {(mine || me?.is_owner) && <button className="link small" ref={del} aria-expanded={question ? asks : undefined} onClick={onDelete}>delete</button>}
       </div>
@@ -260,7 +262,7 @@ function Asks({ question, onDelete, onKeep }: { question: string; onDelete: () =
   useEffect(() => { keep.current!.focus({ preventScroll: true }); reveal(box.current!); }, []);
   return (
     <div className="cm-ask" role="group" aria-label={question} ref={box} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onKeep(); } }}>
-      <span>{question}</span> <button type="button" onClick={onDelete}>Delete</button> <button type="button" className="link small" ref={keep} onClick={onKeep}>Keep</button>
+      <span>{question}</span> <Press what="delete" onClick={onDelete}>Delete</Press> <button type="button" className="link small" ref={keep} onClick={onKeep}>Keep</button>
     </div>
   );
 }

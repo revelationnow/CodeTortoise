@@ -18,13 +18,15 @@ import { type From, usePlaced } from "./CommentsPanel";
 import { OTHER, READING, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
 import Points from "./Points";
-import { isOpen, openPlaces, SETTLING, worstOf } from "./points";
+import { isOpen, isSettled, placesSaid, SETTLING, worstOf } from "./points";
 import PointsOverview from "./PointsOverview";
-import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, unsentIn } from "./places";
+import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, type Unsent, unsentIn } from "./places";
 import SlideView, { type Shows } from "./SlideView";
 import { talkOf } from "./talked";
 import Topics from "./Topics";
+import type { Just } from "./Share";
 import type { Slide, SlidesView } from "./types";
+import { useEdges } from "./useEdges";
 import "../scenes/scenes.css";
 import "./slides.css";
 
@@ -46,9 +48,9 @@ const NO_LINES: Shows["lines"] = [];
 /** What a slide shows beside a topic, or beside one of the creator's points: that one's own scene, where it has one, else its batch's. */
 function showsAt(s: Slide, topic: number, creators: boolean): Shows {
   const p = creators ? s.points?.[topic] : undefined, t = creators ? null : topicsOf(s)[topic] ?? null, title = SETTLING.stopsIn(s)[topic]?.says;
-  if (creators) return { lines: p?.lines ?? NO_LINES, scene: p?.scene ?? s.scene, side: "now", title: title ? `${s.short}. ${title}` : s.short, none: "No animation" };
+  if (creators) return { lines: p?.lines ?? NO_LINES, scene: p?.scene ?? s.scene, side: "now", title: title ? `${s.short}. ${title}` : s.short, none: "No animation", still: p?.lines[0] ?? null };
   return { lines: t?.lines ?? NO_LINES, scene: s.scene, side: t && t !== s.solution ? "before" : "now", title: t ? `${s.short}. ${t.name}: ${t.title}` : s.short,
-    none: s.scene ? "The animation is with the solution" : "No animation" };
+    none: s.scene ? "The animation is with the solution" : "No animation", still: null };
 }
 
 /** With more tabs than this, or where their names don't fit, only the open one has its name; the others are their numbers. */
@@ -65,9 +67,12 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const topic = shows ? shows.topic : slide ? way.topicAt(slide, spot) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
-  const { state, key: visit } = useLocation(), from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null;
+  const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null;
   const to = useDraftAt(v, draft, visit, asksFor) ?? asksFor ?? null, jump = useRef<{ top: number; to: string } | null>(null);
   const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.side ? { side: to.side } : {}), ...(to.batch === null ? {} : { batch: to.batch, spot: way.spotOf(stops.find((b) => b.n === to.batch)!, to.topic) }) })), [ws, way, stops]);
+  const [shared, setShared] = useState<string | null>(null), just = (state as Just | null)?.shared === true;
+  useEffect(() => { if (just) { setShared(here); navigate(here, { replace: true }); } }, [just]);          // eslint-disable-line react-hooks/exhaustive-deps
+  if (shared !== null && shared !== here) setShared(null);                               // said once, until they go on
   useFresh();
   const over = shows?.side;                                // the comment that is asked for stands on the other side
   useEffect(() => { if (over) navigate(ws.link(place({ kind: "guided", side: over, spot })), { replace: true, state }); }, [over]);        // eslint-disable-line react-hooks/exhaustive-deps
@@ -109,6 +114,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     greets.current = false;
     main.current!.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   }, [at]);
+  useEdges(main);
   const now = useRef({ next, goBack, go });
   now.current = { next, goBack, go };
   useEffect(() => {
@@ -184,8 +190,8 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
       <header className="sl-tabs" ref={bar}>
         <nav aria-label="Batches" className={many ? "many" : undefined} ref={tabs} onScroll={edges}>
           <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
-          {stops.map((b) => { const said = tells(openIn(placed, b.n), unsentIn(placed, b.n)); return (
-            <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={many ? [spell(`${b.short}. ${b.title}`), said].filter(Boolean).join("\n") : spell(b.title)} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
+          {stops.map((b) => { const said = [creators && placesSaid([b.more]), tells(openIn(placed, b.n), unsentIn(placed, b.n))].filter(Boolean).join(", "); return (
+            <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={[spell(many ? `${b.short}. ${b.title}` : b.title), (many || creators) && said].filter(Boolean).join("\n")} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
               <Dot slide={b} done={done(b.key)} creators={creators} />{b.n !== OTHER && <span className="no" data-n={b.n} />}<span className={b.n === OTHER ? undefined : "name"}><Prose text={b.short} /></span>{!creators && done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
             </Link>); })}
         </nav>
@@ -201,7 +207,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
           left={(onLine) => (creators ? <Points slide={slide} at={topic} read={(x) => read.has(x)} onTopic={onTopic} onLine={onLine} />
             : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} onTopic={onTopic} />)} />
         : creators ? <PointsOverview view={v} to={link} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />
-        : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />}
+        : <Overview view={v} shared={shared === here} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />}
     </main>
   );
 }
@@ -209,17 +215,17 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
 /** What a batch's tab says of it: for a reader that they reviewed it, for its creator how much is open, in the colour of the worst. */
 function Dot({ slide: b, done, creators }: { slide: Slide; done: boolean; creators: boolean }) {
   if (!creators) return <i aria-hidden className={done ? "ok" : ""}>{done ? "✓" : ""}</i>;
-  const worst = worstOf(b), n = (b.points ?? []).filter(isOpen).length, settled = !worst && !openPlaces(b.more) && b.n !== OTHER;
+  const worst = worstOf(b), n = (b.points ?? []).filter(isOpen).length, settled = isSettled(b);
   return <><i aria-hidden className={worst ? `n ${worst}` : settled ? "ok" : ""}>{worst ? n : settled ? "✓" : ""}</i>{(worst || settled) && <span className="vh">{worst ? `${n} open` : "settled"}</span>}</>;
 }
 
-const tells = (open: number, unsent: number) => [open && count(open, "open comment"), unsent && notSent(unsent)].filter(Boolean).join(", ");
+const tells = (open: number, unsent: Unsent[]) => [open && count(open, "open comment"), notSent(unsent)].filter(Boolean).join(", ");
 /** That something of the reader's own wasn't sent, else how much is open in a batch. Its place is kept, so that no tab moves when it comes; among
  * tabs that are numbers it is a dot, which takes none. */
-function Mark({ open, unsent }: { open: number; unsent: number }) {
+function Mark({ open, unsent }: { open: number; unsent: Unsent[] }) {
   const says = tells(open, unsent);
   if (!says) return <span className="sl-mark none" aria-hidden />;
-  return <span className={`sl-mark${unsent ? " unsent" : ""}`} title={says}><span aria-hidden>{unsent ? "✎" : open}</span><span className="vh">{says}</span></span>;
+  return <span className={`sl-mark${unsent.length ? " unsent" : ""}`} title={says}><span aria-hidden>{unsent.length ? "✎" : open}</span><span className="vh">{says}</span></span>;
 }
 
 /** Where what the reader has written stands, when a link of the list leads to it: a reply with the comment that the address names (`on`), a new one
@@ -229,7 +235,7 @@ function useDraftAt(v: SlidesView, key: string | null, visit: string, on: Target
   const found = useRef<{ of: string; target: Target | null }>({ of: "", target: null });
   if (found.current.of !== visit && !pending) {
     const box = key === null ? undefined : drafts.boxes().find((b) => b.key === key);
-    found.current = { of: visit, target: box ? { id: 0, line: box.kind === "line" ? lineAt(shownLine(box.anchor, v.files, index)) : null, draft: box.key } : null };
+    found.current = { of: visit, target: key?.startsWith("here:point:") ? { id: 0, line: null, draft: key } : box ? { id: 0, line: box.kind === "line" ? lineAt(shownLine(box.anchor, v.files, index)) : null, draft: box.key } : null };
   }
   return reply ?? (found.current.of === visit ? found.current.target : null);
 }

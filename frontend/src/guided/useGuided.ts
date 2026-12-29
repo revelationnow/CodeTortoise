@@ -30,6 +30,8 @@ export interface Did { point: (b: Became) => void; checks: (keys: string[], on: 
 /** `did` of the page, for what settles something on it. */
 export const DidContext = createContext<Did>({ point: () => { /* no points here */ }, checks: () => { /* nor checks */ } });
 
+/** Whether a newer explanation than the one on the page is there, and offered. */
+export const NewerContext = createContext(false);
 /** `asked` of the page, for the buttons in its chapters. */
 export const Asked = createContext<() => void>(() => { /* outside the page nobody waits for a read */ });
 

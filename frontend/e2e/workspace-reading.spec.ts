@@ -1,5 +1,5 @@
 import { devices, expect, type Locator, type Page } from "@playwright/test";
-import { barNames, expectNamed, expectNoNodeIds, openIndex, sideways, startReview, test } from "./helpers";
+import { barNames, expectNamed, expectNoNodeIds, openIndex, seen, sideways, startReview, test } from "./helpers";
 
 /** A review read as threads (spec 2026-10-07-review-reading §5, §7, §13): fixture CLs 101–104 make three threads, the
  * first two joined by a shared caller, the third only by arriving in CL 104. */
@@ -165,6 +165,7 @@ test.describe("desktop", () => {
     await expect(thread).toHaveClass(/\bresolved\b/);
     await expect(aboutThread, "a later success clears it").toHaveCount(0);
     refusing.on = true;
+    await seen(page);
     await thread.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(aboutThread).toHaveText("The comment could not be reopened.");
     await expect(thread).toHaveClass(/\bresolved\b/);
@@ -310,6 +311,7 @@ test.describe("desktop", () => {
     expect(await shown(words), "a resolved thread fades its words").toBe(0.6);
     expect(await shown(reopen), "…and its buttons").toBe(0.6);
     await refuseWrites(page);
+    await seen(page);
     await reopen.click();
     const aboutThread = thread.locator(":scope > [role=alert]"), aboutComment = comment.getByRole("alert");
     await expect(aboutThread).toHaveText("The comment could not be reopened.");

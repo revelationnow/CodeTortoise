@@ -67,6 +67,16 @@ describe("drafts", () => {
     d.drop(box.key);
     expect(d.refused(box.key)).toBeNull();
   });
+  it("that began with words can be cleared, and the server's having them takes away no others", () => {
+    const d = new Drafts("1.ana", shelf()), key = hereKey("point", { key: "p", on: "fine" });
+    d.write(key, "", true);
+    expect([d.text(key), d.here("point")]).toEqual(["", []]);
+    d.write(key, " Old. And more.");
+    d.landed(key, "Old.");
+    expect(d.text(key)).toBe(" Old. And more.");
+    d.landed(key, "Old. And more.");
+    expect(d.text(key)).toBeUndefined();
+  });
   it("work without a storage, or with one that holds nonsense", () => {
     const broken: Shelf = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("no"); } };
     const d = new Drafts("1.ana", broken), box = d.open("line", at, "");

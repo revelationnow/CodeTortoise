@@ -11,7 +11,7 @@ import { COLS, placed as inCells } from "./map";
 import { allReviewed, OTHER, topicsOf } from "./order";
 import type { Placed } from "./places";
 import PostReview from "./PostReview";
-import Share from "./Share";
+import Share, { Shared } from "./Share";
 import type { Slide, SlidesView } from "./types";
 
 const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -21,9 +21,10 @@ const ofCls = (cls: number[]): string => {
 };
 
 /** The review in one look: what it is about, where its batches land, and what was wrong or needed in each. `comments`: what was said stands in
- * the place of the list, `comment` the one that was asked for, `draft` what is written and was gone to. `lost`: what the address names and isn't here. */
-export default function Overview({ view: v, done, to, nav, lost, placed, comments, comment, draft }:
-  { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: string; placed: Placed; comments: boolean; comment: number | null; draft: string | null }) {
+ * the place of the list, `comment` the one that was asked for, `draft` what is written and was gone to. `lost`: what the address names and isn't here. `shared`: its creator
+ * has just shared it. */
+export default function Overview({ view: v, done, to, nav, lost, placed, comments, comment, draft, shared }:
+  { shared: boolean; view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string; nav: ReactNode; lost: string; placed: Placed; comments: boolean; comment: number | null; draft: string | null }) {
   const ws = useWs(), { detail } = ws.data, unsent = placed.drafts.filter((d) => d.text).length, box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = comment === null ? null : box.current!.querySelector<HTMLElement>(`[data-comment="${comment}"]`);
@@ -36,6 +37,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
     <div ref={box} tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
       <div className="sl-about">
         <h1 tabIndex={-1}><AiName><Prose text={v.headline} /></AiName></h1>
+        {shared && <Shared />}
         <p className="muted">{lost && <span role="status">{lost} </span>}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.{ws.side && detail!.review.shared_at === null && " Reviewers see this once you share it."}</p>
       </div>
       {v.systems.length > 0 && <Map view={v} look={(b) => (done(b.key) ? { cls: "ok", says: "Reviewed: " } : { cls: "", says: "" })} to={to} legend="Green: you have reviewed it." />}
@@ -57,7 +59,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
           })}
           {v.stray.length > 0 && <li><Link to={to(OTHER)}><span className="sl-n" aria-hidden>+</span><span className="sl-what">Changed code that is in no batch</span><small>{count(v.stray.length, "file")}</small></Link></li>}
         </ol>
-        {ws.side && detail!.review.shared_at === null && <div className="sl-post"><Share /></div>}<PostReview /></>}
+        {ws.side && detail!.review.shared_at === null && <div className="sl-post"><Share lands /></div>}<PostReview /></>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}

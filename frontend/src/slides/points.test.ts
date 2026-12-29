@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Spot } from "./order";
-import { backPoint, became, itemAt, itemsOf, listOf, marked, nextPoint, openPlaces, spotOfItem, tally, waits, withDone, worstOf } from "./points";
+import { KIND_LABEL } from "../reading/checks";
+import { saysOf } from "./kinds";
+import { backPoint, became, isSettled, itemAt, itemsOf, listOf, marked, nextPoint, openPlaces, placesSaid, spotOfItem, tally, waits, withDone, worstOf } from "./points";
 import type { More, Point, PointKind, Slide, SlidesView } from "./types";
 
 const point = (key: string, kind: PointKind, more: Partial<Point> = {}): Point => ({ key, kind, title: `Title ${key}`, what: "", hit: "", ask: "", lines: [], checks: [], known: [],
@@ -21,7 +23,7 @@ describe("the creator's way", () => {
     let n = nextPoint(v, OVERVIEW, none)!;
     for (; n.to.batch !== null; n = nextPoint(v, n.to, none)!) { out.push(n.to); said.push(`${n.first}|${n.second}`); }
     expect(out).toEqual([{ batch: 1, topic: 0 }, { batch: 1, topic: 1 }, { batch: 1, topic: 2 }, { batch: 3, topic: 0 }, { batch: 3, topic: 1 }]);
-    expect(said).toEqual(["Start with|Batch 1", "Next point, 2 of 2|Title b", "Next|2 more places to look over", "Next batch|Batch 3", "Next point, 2 of 2|Title d"]);
+    expect(said).toEqual(["Start with|Batch 1", "Next point, 2 of 2|Title b", "Next|Other places", "Next batch|Batch 3", "Next point, 2 of 2|Title d"]);
     expect([n.first, n.second]).toEqual(["Back to the overview", "3 still open"]);
     out.forEach((at, i) => expect(backPoint(v, at)).toEqual(out[i - 1] ?? OVERVIEW));
   });
@@ -58,9 +60,23 @@ describe("what is still to settle", () => {
     const u = (finding: string, state: "open" | "ack", checks: string[] = []) => ({ at: "", finding, text: "", path: "", line: null, checks, state });
     const m = { ...NOTHING, unjudged: [u("F1", "open"), u("F2", "ack"), u("F3", "open", ["x", "y"])], unknown: [{ at: "", text: "Why 64?", checks: [] }], marked: ["x"] };
     expect([openPlaces(m), openPlaces({ ...m, marked: ["x", "y"] })]).toEqual([2, 1]);
-    expect(itemsOf(slide(1, [], m))[0].title).toBe("4 more places to look over");
+    expect(itemsOf(slide(1, [], m))[0].title).toBe("Other places: 2 to look over, 1 only to know");
+    expect([placesSaid([m]), placesSaid([m, null, m]), placesSaid([{ ...m, unjudged: [u("F2", "ack")] }]), placesSaid([{ ...NOTHING, unknown: m.unknown }]), placesSaid([NOTHING, null])])
+      .toEqual(["2 to look over, 1 only to know", "4 to look over, 2 only to know", "all looked over, 1 only to know", "1 only to know", ""]);
     expect(itemsOf(slide(1, [], { look: ["the build"] })).map((i) => [i.title, waits(i)])).toEqual([["What the AI left out", false]]);
   });
+});
+
+it("calls a batch settled when nothing in it waits, and never one that nobody could explain", () => {
+  const told = { name: "The solution" } as Slide["solution"], done = point("a", "fix", { state: "fine" });
+  expect([{ ...slide(1, [done]), solution: told }, slide(1, []), { ...slide(1, [point("a", "fix")]), solution: told }, { ...slide(1, [], { rows: [{ label: "", rows: [row("k")], shown: 1, at: "", text: "" }] }), solution: told }].map(isSettled)).toEqual([true, false, false, false]);
+});
+
+it("says what may be wrong instead of the tool's names, and keeps a name it doesn't know", () => {
+  const kinds = [...Object.values(KIND_LABEL), "Not judged"];
+  expect(kinds.filter((k) => saysOf(k) === k)).toEqual([]);
+  expect(new Set(kinds.map(saysOf)).size).toBe(kinds.length);
+  expect(saysOf("Something new")).toBe("Something new");
 });
 
 describe("a page that stays while something is done", () => {

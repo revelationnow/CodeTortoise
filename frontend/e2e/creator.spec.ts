@@ -2,7 +2,7 @@
  * reviewers get, and share. The words are the fake model's (backend/tests/scripted_llm.py). */
 import { type Browser, expect, type Locator, type Page } from "@playwright/test";
 import type { Point, SlidesView } from "../src/slides/types";
-import { GUIDED, login } from "./helpers";
+import { GUIDED, login, seen } from "./helpers";
 import { back, DESKTOP, fits, marked, next, SHORTS, SIZES, slides, tabs, test } from "./slides.helpers";
 
 test.use({ baseURL: GUIDED, viewport: SIZES[1] });
@@ -25,6 +25,8 @@ const card = (page: Page) => page.locator(".sl-card"), items = (page: Page) => p
 const rows = (page: Page) => page.locator(".sl-list ol .sl-what"), press = (page: Page, name: string | RegExp) => card(page).getByRole("button", { name, exact: typeof name === "string" });
 const share = (page: Page) => page.getByRole("button", { name: "Share with reviewers" }), head = (page: Page) => page.locator("#sl-list");
 const CHECK = "One long line fails the whole program", MISSING = "Missing: what triggered it";
+/** What no point holds, batch by batch. */
+const PLACES = ["3 to look over, 1 only to know", "1 to look over", "4 to look over", "1 to look over"].map((s) => `Other places: ${s}`);
 const box = async (l: Locator) => { const b = (await l.boundingBox())!; return [b.x, b.y].map(Math.round); };
 /** A page of somebody else. */
 async function guest(browser: Browser, user = "ana"): Promise<Page> {
@@ -37,13 +39,12 @@ test("the creator lands on their points: how many, the most harmful first, and N
   const base = await draft(page);
   await page.goto(base);
   await expect(head(page)).toHaveText("1 to check, 5 reasons missing");
-  await expect(rows(page)).toHaveText([CHECK, MISSING, ...[103, 104, 105].map((n) => `CL ${n}, missing: what triggered it`), MISSING, "4 more places to look over", "1 more place to look over",
-    "4 more places to look over", "1 more place to look over"]);
+  await expect(rows(page)).toHaveText([CHECK, MISSING, ...[103, 104, 105].map((n) => `CL ${n}, missing: what triggered it`), MISSING, ...PLACES]);
   await expect(page.locator(".sl-about")).toContainText("Only you see this page.");
   await expect(tabs(page).getByRole("link")).toHaveText(["Overview", ...SHORTS.map((s, i) => new RegExp(`^${["2", "3", "1", ""][i]}.*${s}`))]);
   await expect(next(page)).toHaveText(/Start with\s*Long writes refused/);
-  for (const [batch, title] of [[1, CHECK], [1, MISSING], [1, "4 more places to look over"], ...[103, 104, 105].map((n) => [2, `CL ${n}, missing: what triggered it`]), [2, "1 more place to look over"], [3, MISSING],
-    [3, "4 more places to look over"], [4, "1 more place to look over"]] as [number, string][]) {
+  for (const [batch, title] of [[1, CHECK], [1, MISSING], [1, PLACES[0]], ...[103, 104, 105].map((n) => [2, `CL ${n}, missing: what triggered it`]), [2, PLACES[1]], [3, MISSING],
+    [3, PLACES[2]], [4, PLACES[3]]] as [number, string][]) {
     await next(page).click();
     await expect(page.locator(".sl-left h1")).toHaveText(SHORTS[batch - 1]);
     await expect(card(page).locator("header b")).toHaveText(title);
@@ -51,7 +52,7 @@ test("the creator lands on their points: how many, the most harmful first, and N
   }
   await expect(next(page)).toHaveText(/Back to the overview\s*6 still open/);
   await back(page).click();
-  await expect(card(page).locator("header b")).toHaveText("4 more places to look over");
+  await expect(card(page).locator("header b")).toHaveText(PLACES[2]);
   await page.goto(base);
   await expect(next(page)).toHaveText(/Continue with\s*Long writes refused/);                                  // all read: to the first that is open
 });
@@ -95,6 +96,7 @@ test("Start, Next and Back stand where they stand for a reviewer, on both sides 
       await page.goto(`${base}?side=${side}`);
       at.push(await next(page).boundingBox());
       await next(page).click();
+      await expect(back(page)).toBeVisible();
       at.push(await next(page).boundingBox());
     }
     at.forEach((b) => expect(b, `at ${size.width}`).toEqual(at[1]));
@@ -108,19 +110,21 @@ test("I'll fix it and Fine as it is settle a point, a sentence can say why, and 
   await press(page, "I’ll fix it").click();
   await expect(card(page).locator(".sl-became")).toHaveText("You’ll fix it");
   await expect(press(page, "Undo")).toBeFocused();
+  await seen(page);
   await expect(items(page).first()).toContainText("You’ll fix it");
   await expect(tabs(page).getByRole("link", { name: /^1.*Long writes refused/ })).toHaveCount(1);
   await press(page, "Undo").dblclick();
   await expect(press(page, "I’ll fix it")).toBeVisible();
   expect(sent).toEqual(["PUT", "DELETE"]);
 
+  await seen(page);
   await press(page, "Fine as it is").click();
   await expect(card(page).locator(".sl-became")).toHaveText("Fine as it is");
   await press(page, "Say why").click();
   await expect(page.getByLabel("Why is it fine?")).toBeFocused();
   await page.getByLabel("Why is it fine?").fill("It is meant to stop there.");
   await next(page).click();                                                                                // it stays while they are at another
-  await expect(items(page).first()).toContainText("Not sent");
+  await expect(items(page).first()).toContainText("1 sentence not sent");
   await back(page).click();
   await expect(page.getByLabel("Why is it fine?")).toHaveValue("It is meant to stop there.");
   await press(page, "Save").click();
@@ -226,6 +230,10 @@ test("a group of places is settled with one press, a single one too, and Explore
     m.taken_out = [{ of: "point", text: "The count may overflow.", why: "no line shows it" }];
     m.effects = [{ key: "effect-1", label: "main", path: "app/main.c", line: 13, verdict: "unclear", text: "The exit code may confuse a script." }];
   });
+  await page.goto(`${base}/explore`);
+  const open = page.locator(".ws-progress"), count = async () => Number(/(\d+) checks? open/.exec(await open.innerText())?.[1] ?? 0);
+  await expect(open).toContainText(/checks? open/);
+  const was = await count();
   await page.goto(`${base}/b/1#more`);
   await expect(card(page)).toContainText("Suggested by AI, confirmed by nobody");
   await expect(card(page)).toContainText("The changelist description doesn't say why the limit is 64.");
@@ -233,18 +241,19 @@ test("a group of places is settled with one press, a single one too, and Explore
   await expect(card(page)).toContainText("Nobody confirmed these");
   await expect(card(page).getByRole("button", { name: /^Looks fine: / })).toHaveCount(3);
   await press(page, "Show 1 more").click();
-  await press(page, "All look fine: Hazard").click();
-  await expect(card(page).getByText("Looks fine to demo")).toHaveCount(3);
-  await expect(card(page).locator("footer")).toHaveText("3 of 4 looked over");
+  await press(page, "All look fine: Something here may go wrong").click();
+  await expect(card(page).getByText("Looks fine to you")).toHaveCount(3);
+  await expect(card(page).locator("footer")).toHaveText("1 to look over, 1 only to know");
+  await seen(page);
   await press(page, /^Reopen: logger_flush/i).click();
-  await expect(card(page).locator("footer")).toHaveText("2 of 4 looked over");
+  await expect(card(page).locator("footer")).toHaveText("2 to look over, 1 only to know");
   const marks = Object.keys(await (await page.request.get(api(base, "/checks/marks"))).json());
   expect(marks.map((k) => k.split("|")[0]).sort()).toEqual(["hazard", "reader"]);
   await page.goto(`${base}/explore`);
-  await expect(page.locator(".ws-progress")).toContainText(/\d+ checks? open|open/);
+  await expect.poll(count).toBe(was - 2);                                                                      // those two, and no other
   await page.request.delete(api(base, `/checks/${encodeURIComponent(marks[0])}/mark`));                     // in another window
   await page.goBack();
-  await expect(card(page).locator("footer")).toHaveText("1 of 4 looked over");
+  await expect(card(page).locator("footer")).toHaveText("3 to look over, 1 only to know");
   await page.goto(`${base}/b/4`);
   await press(page, /^Looks fine: Nothing in the code ties/).click();                                         // what isn't known has a mark too
   await expect(card(page).locator("footer")).toHaveText("All looked over");
@@ -286,6 +295,7 @@ test("Share asks once while points are open, and then shows what reviewers get, 
   await asks.getByRole("button", { name: "Not yet" }).click();
   await expect(share(page)).toBeFocused();
   expect((await (await page.request.get(api(base))).json()).review.shared_at).toBeNull();
+  await seen(page);
   await share(page).click();
   await asks.getByRole("button", { name: "Share anyway" }).click();
   await expect(head(page)).toHaveText("What was wrong or needed");
@@ -313,7 +323,7 @@ test("with every point settled Share asks nothing", async ({ page }) => {
   const base = await draft(page);
   await settleAll(page, base);
   await page.goto(base);
-  await expect(head(page)).toHaveText(/^\d+ more places to look over$/);
+  await expect(head(page)).toHaveText("Other places: 9 to look over, 1 only to know");
   await share(page).click();
   await expect(head(page)).toHaveText("What was wrong or needed");
   expect((await (await page.request.get(api(base))).json()).review.shared_at).not.toBeNull();
@@ -383,7 +393,7 @@ test("a batch without an explanation says so on the creator's side too, with its
   await expect.poll(async () => (await (await page.request.get(api(base))).json()).guided, { timeout: 90_000 }).toMatchObject({ state: "ready", read: true });
   await page.goto(`${base}/b/4`);
   await expect(page.locator(".sl-left")).toContainText("Nothing explains this batch yet.");
-  await expect(card(page)).toContainText("1 more place to look over");
+  await expect(card(page)).toContainText("Other places: 1 to look over");
   await expect(page.locator(".gd-line.a, .gd-line.d")).not.toHaveCount(0);
   const asked = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(api(base, "/guided")));
   await page.locator(".sl-left").getByRole("button", { name: "Try again" }).click();

@@ -43,8 +43,8 @@ export function isOpen(root: Comment, answers: Comment[]): boolean {
 }
 
 /** Something that is written and not sent. `box`: a new comment, which can be drawn where nothing else shows it; `to`: the comment that a reply or
- * an edit is of. `at` null: no batch shows it. */
-export interface Unsent { key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
+ * an edit is of. `at` null: no batch shows it. `noun`: it is on one of the creator's points, else a comment; `gone`: that isn't asked any more. */
+export interface Unsent { noun?: "reason" | "sentence"; gone?: boolean; key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
 /** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. What stands on the other side is told there. */
 export interface Placed {
   roots: { root: Comment; at: Spot | null; open: boolean }[];
@@ -53,9 +53,13 @@ export interface Placed {
 export const openIn = (p: Placed, batch: number | null) => p.roots.filter(({ open, at }) => open && !at?.side && (at?.batch ?? null) === batch).length;
 /** `topic`: in that one alone. */
 export const unsentIn = (p: Placed, batch: number | null, topic?: number) =>
-  p.drafts.filter(({ text, at }) => text && !at?.side && (at?.batch ?? null) === batch && (topic === undefined || at?.topic === topic)).length;
+  p.drafts.filter(({ text, at }) => text && !at?.side && (at?.batch ?? null) === batch && (topic === undefined || at?.topic === topic));
 
-export const notSent = (n: number) => `${count(n, "comment")} not sent`;
+/** "1 comment, 2 reasons not sent"; "": nothing is. */
+export function notSent(some: Pick<Unsent, "noun">[]): string {
+  const said = (["reason", "sentence", undefined] as const).flatMap((noun) => { const n = some.filter((d) => d.noun === noun).length; return n ? [count(n, noun ?? "comment")] : []; });
+  return said.length ? `${said.join(", ")} not sent` : "";
+}
 
 /** The thing a comment is on, where a batch shows it: "uart.c, line 18", "The solution". */
 export function thingOf(c: Pick<Comment, "anchor_kind" | "anchor">, v: SlidesView): string {

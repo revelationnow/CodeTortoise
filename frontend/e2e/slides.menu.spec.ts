@@ -1,5 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
-import { expectNamed, GUIDED, openAiUsage, reviewMenu } from "./helpers";
+import { expectNamed, GUIDED, openAiUsage, reviewMenu, seen } from "./helpers";
 import { fits, forget, next, review, SHORTS, SIZES, tabs, test } from "./slides.helpers";
 
 /** The ⋯ menu of a review that opens as slides, and the review that its owner posts to Swarm (spec 2026-12-27-issue-then-solution §4 and §6). The
@@ -120,6 +120,7 @@ test("the owner reads the review before it is posted: what they marked and what 
   await expect(pre).toContainText("And one on the logger.");
   expect(await sent(page, base)).toHaveLength(before);
   const shown = await pre.innerText();
+  await seen(page);
   await box.getByRole("button", { name: /^Post( again)?$/ }).click();
   await expect(page.getByText("Posted to Swarm", { exact: true })).toBeVisible();
   expect((await sent(page, base)).slice(before)).toEqual([shown]);

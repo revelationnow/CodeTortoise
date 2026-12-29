@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { contrast, GUIDED, login } from "./helpers";
+import { contrast, GUIDED, login, seen } from "./helpers";
 import { animated, back, change, code, COMMENTS, fits, forget, next, review, SHORTS, SIZES, slides, stack, tabs, test, theme, topic } from "./slides.helpers";
 
 /** Talking in the code and under a topic: what one has just done is in sight, asking the AI is at hand, and nothing is lost by a slip. */
@@ -397,6 +397,7 @@ test("an answer that came since is not deleted unasked: it is shown, and the que
   await button(asks, "Delete").click();
   await expect(asks).toContainText("Delete this and 2 answers?");
   expect(await every(page, base)).toHaveLength(3);
+  await seen(page);
   await button(asks, "Delete").click();
   await expect(thread(page, "Mine.")).toHaveCount(0);
   expect(await every(page, base)).toEqual([]);

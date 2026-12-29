@@ -3,7 +3,7 @@ import type { Act, Scene } from "../scenes/scene";
 import { type Called, calledAt, type Callers } from "./callers";
 import { placed } from "./map";
 import { FIRST, linesAt, linesOf, press, shownAt, valuesAt } from "./moment";
-import { anyPath, reachAt } from "./reach";
+import { anyPath, reachAt, readReach } from "./reach";
 import type { SceneView, Stack } from "./types";
 
 const now: Act = { things: [], steps: [
@@ -100,5 +100,10 @@ describe("how a line is reached", () => {
     const f = all(fn({}), fn({ name: "inner", first: 15, last: 17 }), fn({ name: "old", side: "before", first: 1, last: 99 }));
     expect(calledAt(f, { path: "a.c", side: "after", line: 16 })?.name).toBe("inner");
     expect(calledAt(f, { path: "b.c", side: "after", line: 16 })).toBeNull();
+  });
+  it("is told of the function that is read too, whose callers may be unknown", () => {
+    const at = { path: "a.c", side: "after" as const, line: 18 }, way = [{ name: "main", path: "m.c", line: 4, lines: 1 }], one = all(fn({ callers: way, way }));
+    expect(readReach(at, "send", one)).toMatchObject({ at, still: true, found: true, stack: { frames: [...way, { name: "send", path: "a.c", line: null }] } });
+    expect(readReach(at, "send", null)).toMatchObject({ still: true, found: false, stack: { goes_on: false, frames: [{ name: "send", path: "a.c", line: null }] } });
   });
 });

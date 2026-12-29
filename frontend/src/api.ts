@@ -168,6 +168,11 @@ export function errorText(e: unknown, fallback: string): string {
   return (typeof said === "string" && said.trim()) || fallback;
 }
 
+/** The same of something the reader did, whose words stay with them. Of a server that can't be reached a browser says only "Failed to fetch". */
+export function refusal(e: unknown, fallback: string): string {
+  return e instanceof TypeError && /fetch|network|load failed/i.test(e.message) ? "The server can’t be reached. Nothing was lost; try again." : errorText(e, fallback);
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   return (await send(method, path, body)).json() as Promise<T>;
 }

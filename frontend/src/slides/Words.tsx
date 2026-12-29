@@ -1,25 +1,36 @@
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
 import Prose from "../guided/Prose";
-import { useDraft } from "../lib/drafts";
+import { DraftsContext, useDraft } from "../lib/drafts";
+import Press from "../lib/Press";
 import { useOnce } from "./useOnce";
 
 /** A box for the creator's own words, in the place of a point's buttons. They are kept under `draft` until the server has them: a refusal, a new
- * explanation or another point take none away. `post` sends them; `onDone`: they are sent, or given up. */
+ * explanation or another point take none away, and while they are on their way the box takes no others, wherever it is drawn by then. `post` sends
+ * them; `onDone`: they are sent, or given up. */
 export default function Words({ draft, label, hint, start = "", send, cancel = "Cancel", most, focus, post, onDone }:
   { draft: string; label: string; hint: string; start?: string; send: string; cancel?: string; most: number; focus: boolean; post: (text: string) => Promise<unknown>; onDone: (sent: boolean) => void }) {
-  const [text, write] = useDraft(draft, start), { busy, refused, run } = useOnce(), box = useRef<HTMLTextAreaElement>(null);
+  const [text, write] = useDraft(draft, start), { busy, refused, run } = useOnce(draft), box = useRef<HTMLTextAreaElement>(null), drafts = useContext(DraftsContext);
   useEffect(() => { if (focus) box.current!.focus({ preventScroll: true }); }, []);        // eslint-disable-line react-hooks/exhaustive-deps
-  const go = () => { if (text.trim()) run(() => post(text.trim()), "It could not be saved.").then((sent) => { if (sent) onDone(true); }); };
+  const went = useRef(busy), done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {                                        // also of a request that another box for the same words began
+    const landed = went.current && !busy && !refused;
+    went.current = busy;
+    if (landed) done.current(true);
+  }, [busy, refused]);
+  const go = () => {
+    const words = text.trim();
+    if (words) void run(() => post(words).then(() => { drafts?.landed(draft, words); }), "It could not be saved.");
+  };
   return (
     <form className="sl-words" onSubmit={(e) => { e.preventDefault(); go(); }}>
       <label><span><Prose text={label} /></span>
         <textarea ref={box} rows={3} value={text} maxLength={most} readOnly={busy} data-draft={draft} onChange={(e) => write(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(); } }} /></label>
-      <small>{hint}</small>
+      {refused ? <small className="error" role="alert">{refused}</small> : <small>{hint}</small>}
       <div className="sl-acts">
-        <button type="submit" className="sl-btn first" disabled={busy || !text.trim()}>{send}</button>
+        <Press what="send" type="submit" className="sl-btn first" disabled={busy || !text.trim()}>{send}</Press>
         <button type="button" className="sl-btn" disabled={busy} onClick={() => onDone(false)}>{cancel}</button>
-        {refused && <span className="error" role="alert">{refused}</span>}
       </div>
     </form>
   );

@@ -5,18 +5,23 @@ import { useTalk } from "../guided/talk";
 import { useWs } from "../workspace/context";
 import type { At } from "./moment";
 import MorePlaces from "./MorePlaces";
-import { type Item, itemsOf, openPlaces, waits, WORD } from "./points";
-import PointCard, { BECAME, isWritten } from "./PointCard";
+import { type Item, itemsOf, waits, WORD } from "./points";
+import { notSent } from "./places";
+import PointCard, { BECAME, unsentOn } from "./PointCard";
 import type { Slide } from "./types";
 
-/** What became of an item, in the words that its row has room for; "": it still waits. */
-export const statusOf = (i: Item): string => (i.point ? (i.point.state === "open" ? "" : BECAME[i.point.state]) : openPlaces(i.more) ? "" : "Looked over");
+/** What became of a point, in the words that its row has room for; "": it still waits. The other places say it in their title. */
+export const statusOf = (i: Item): string => (i.point && i.point.state !== "open" ? BECAME[i.point.state] : "");
+
+/** That something was written there and not sent. */
+export const Pencil = ({ says }: { says: string }) => <span className="sl-mark unsent" title={says}><span aria-hidden>✎</span><span className="vh">{says}</span></span>;
 
 /** The left of a slide on the creator's side: what the batch is about in two lines, the open one of its points, and under it all of them. */
 export default function Points({ slide: s, at, read, onTopic, onLine }:
   { slide: Slide; at: number; read: (id: string) => boolean; onTopic: (topic: number, byMouse: boolean) => void; onLine: (at: At) => void }) {
   const items = itemsOf(s), item = items[at], { drafts } = useTalk(), act = useAct(), again = useWs().data.detail!.guided.why ? null : act;
-  const written = useSyncExternalStore(drafts.subscribe, () => items.filter((i) => i.point && isWritten(i.point, (k) => drafts.text(k))).map((i) => i.id).join());
+  const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify(Object.fromEntries(items.flatMap((i) => { const some = i.point ? unsentOn(i.point, (k) => drafts.text(k)) : []; return some.length ? [[i.id, notSent(some)]] : []; }))));
+  const unsent = JSON.parse(written) as Record<string, string>;
   const list = useRef<HTMLOListElement>(null);
   useLayoutEffect(() => {                                  // the list alone moves, and only as far as it must
     const ol = list.current, row = ol?.children[at] as HTMLElement | undefined;
@@ -41,7 +46,7 @@ export default function Points({ slide: s, at, read, onTopic, onLine }:
               <li key={i.id} className={i.point && status ? "done" : undefined}>
                 <button type="button" aria-current={now || undefined} onClick={(e) => onTopic(n, e.detail > 0)}>
                   {i.point && <span className={`sl-tag ${i.point.kind}`}>{WORD[i.point.kind]}</span>}<span className="sl-what"><Prose text={i.title} /></span>
-                  <small>{written.split(",").includes(i.id) ? <span className="sl-mark unsent" title="Not sent"><span aria-hidden>✎</span><span className="vh">Not sent</span></span> : status || (!now && !read(i.id) ? "Unread" : now || !waits(i) ? "" : "Open")}</small>
+                  <small>{unsent[i.id] ? <Pencil says={unsent[i.id]} /> : status || (!now && !read(i.id) ? "Unread" : now || !waits(i) ? "" : "Open")}</small>
                 </button>
               </li>);
           })}

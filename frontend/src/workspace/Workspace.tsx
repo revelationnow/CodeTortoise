@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api } from "../api";
+import { api, type Comment } from "../api";
 import { useRefreshMe } from "../App";
 import { keys, load, save } from "../board/prefs";
 import Resizer from "../board/Resizer";
@@ -9,6 +9,7 @@ import GuidedHome from "../guided/GuidedHome";
 import { homeOf, type Visit, visitOf } from "../guided/state";
 import { useGuided } from "../guided/useGuided";
 import HeadlinePill from "../components/HeadlinePill";
+import { commentOf, mayShow } from "../slides/places";
 import Share from "../slides/Share";
 import SignInForm from "../components/SignInForm";
 import { useSources } from "../board/useSources";
@@ -47,6 +48,12 @@ import { type ReviewData, useReview } from "./useReview";
 import WholePage, { ReviewGraph } from "./WholePage";
 import "./workspace.css";
 
+/** Whether an address names a comment that only the review's creator sees: on a point, or on what Explore finds. */
+function isMine(spot: string | undefined, all: Comment[]): boolean {
+  const id = commentOf(spot), c = id === null ? undefined : all.find((x) => x.id === id), root = c && all.find((x) => x.id === (c.parent_id ?? c.id));
+  return !!root && !mayShow(root, "reviewer");
+}
+
 /** Where the workspace lives (spec 2026-10-04-review-workspace §6). */
 export const base = (id: number) => `/r/${id}`;
 
@@ -80,7 +87,7 @@ export default function Workspace() {
   const begins = useRef<PageSide | null>(null), inside = known && addr.place.kind === "guided";
   if (known && (begins.current === null || !inside)) begins.current = data.detail!.review.shared_at === null ? "points" : "reviewers";
   const first = begins.current, asks = addr.place.kind === "guided" ? addr.place : null;
-  const side = !data.detail?.viewer.is_owner ? null : asks?.side ?? (isPointSpot(asks?.spot) ? "points" : first);
+  const side = !data.detail?.viewer.is_owner ? null : asks?.side ?? (isPointSpot(asks?.spot) || isMine(asks?.spot, data.comments) ? "points" : first);
   const link = useCallback((a: Address) => {
     if (a.place.kind !== "guided" || side === null) return href(root, a, home);
     const whose = a.place.side ?? side;                    // what is linked to is on this side, unless it says so
@@ -261,7 +268,7 @@ function Head({ onMenu, drawer }: { onMenu: () => void; drawer: boolean }) {
         {rd && d.ticks && <span className="ws-progress">{line}</span>}
         {next && <Link className="ws-next" to={ws.link(ws.opened({ cause: next.cause, at: next.at }))} aria-label="Next open check"
                        title={`Next open check: ${nextLine}`}>Next open check ›</Link>}
-        {homeOf(d.detail) === "whole" && <Share />}
+        <Share />
         {homeOf(d.detail) === "guided" && <Link className="ws-guided" to={ws.base}>{d.detail!.guided.read ? "Guided read" : "Changes"}</Link>}
         {!d.ready && <span className="bd-pill ghost">{r.status}</span>}
         {d.ready && <AiPill />}
