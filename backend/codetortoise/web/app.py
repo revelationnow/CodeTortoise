@@ -23,14 +23,14 @@ from codetortoise.config import program_settings
 from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
-from codetortoise.guided import making, marking, served, settling
+from codetortoise.guided import making, marking, rewriting, served, settling
 from codetortoise.guided.callers import callers
 from codetortoise.guided.model import Kind
 from codetortoise.guided.slides import Role
 from codetortoise.health import HealthReport
 from codetortoise.impact import ImpactModel, Node
 from codetortoise.init_config import scan
-from codetortoise.llm import ondemand, request_log, tortoise
+from codetortoise.llm import ondemand, request_log, rewrite, tortoise
 from codetortoise.llm.design import MAX_INSTRUCTION
 from codetortoise.llm.ledger import REDRAWS
 from codetortoise.names import cited, names, neighbours
@@ -79,6 +79,13 @@ class FindingStateIn(BaseModel):
 class ExplainIn(BaseModel):
     kind: Literal["flow", "finding", "file", "story"]
     target: str = Field(min_length=1, max_length=2000)
+
+
+class ScenesAndTexts(marking.Scenes):
+    """What the creator can change of a review's explanation. The AI calls that are left are for both."""
+    writes: bool                      # whether a text can be written again
+    writing_needs: int = rewriting.CALLS                   # what that needs of the calls
+    texts: list[rewriting.TextRow]
 
 
 class RewriteIn(BaseModel):
@@ -192,6 +199,20 @@ class SceneIn(BaseModel):
 
 class WishIn(BaseModel):
     wish: Annotated[str, StringConstraints(strip_whitespace=True, max_length=marking.MOST_WISH)] = ""     # "": another idea
+
+
+Tag = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
+class TextIn(BaseModel):
+    do: rewriting.Do
+    tag: Tag                          # of the text that they were offered, or that Undo is to take away, as `get_scenes` tells it
+    step: str | None = Field(default=None, max_length=64)  # which rewrite Undo is of, as that tells it
+
+
+class TextWishIn(BaseModel):
+    wish: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=rewrite.MOST_WISH)]
+    tag: Tag                          # of the text that they looked at
 
 
 class SwarmPostIn(BaseModel):
@@ -338,6 +359,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     end_design_reruns(store)                   # a design re-run the stopped queue held (final review I3)
     making.after_restart(store, lost)          # and the guided reads that waited or were being made
     marking.after_restart(store)               # and the animations its creators asked for
+    rewriting.after_restart(store)             # and the texts
     reg.ledger.fail_running()
     reg.ledger.prune()                         # logged requests past llm.request_log_days
 
@@ -673,51 +695,69 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         except points.NoPoint:
             raise HTTPException(404, NO_POINT) from None
 
-    # ---- the creator's animations (guided/marking.py); the slides show the version that stands -----------------------------
-    def scenes_told(a: Access) -> marking.Scenes:
-        return marking.told(a.ws.svc, store, a.rid, reg.ledger.redraws_left(a.rid))
+    # ---- the creator's animations and texts (guided/marking.py, rewriting.py); the slides show the version that stands -----
+    def scenes_told(a: Access) -> ScenesAndTexts:
+        scenes = marking.told(a.ws.svc, store, a.rid, reg.ledger.redraws_left(a.rid))
+        return ScenesAndTexts(**dict(scenes), writes=a.ws.svc is not None and a.ws.svc.strong is not None,
+                              texts=rewriting.told(store, a.rid))
 
     @contextmanager
-    def refused() -> Iterator[None]:
+    def refused(what: str = "animation") -> Iterator[None]:
         try:
             yield
         except marking.NoScene:
-            raise HTTPException(404, "this animation isn't there any more") from None
+            raise HTTPException(404, f"this {what} isn't there any more") from None
         except marking.CantDo as e:
             raise HTTPException(409, str(e)) from None
 
     @app.get("/api/reviews/{rid}/scenes")
-    def get_scenes(rid: int, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+    def get_scenes(rid: int, a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
         """What the creator did with each animation, what is being drawn for them, and the AI calls that are left for that."""
         return scenes_told(a)
 
     @app.put("/api/reviews/{rid}/scenes/{key}")
-    def mark_scene(rid: int, key: str, body: SceneIn, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+    def mark_scene(rid: int, key: str, body: SceneIn, a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
         """ "Use this", Remove, "Show it" of what was drawn since, or Undo of whatever was done with it last."""
         with refused():
             marking.act(store, rid, key, body.do, a.user, body.tag, body.step)
         return scenes_told(a)
 
-    def drawn_anew(rid: int, request: Request, a: Access, **what: str) -> marking.Scenes:
+    def made_anew(rid: int, request: Request, a: Access, ask: Callable[..., None], what: str = "animation",
+                  **of: str) -> ScenesAndTexts:
         reg.settle(a.ws)                             # waited for without its guard, as a re-run is
         with reg.guard(a.ws.id):
             a = owner_in_review(in_review(rid, request))
             bundle(a.ws, wait=False)
             if a.review["status"] not in TERMINAL or a.ws.runner.run_waits(rid):
                 raise HTTPException(409, RERUNNING)
-            with refused():
-                marking.ask(a.ws.runner, rid, a.user, **what)
+            with refused(what):
+                ask(a.ws.runner, rid, a.user, **of)
         return scenes_told(a)
 
     @app.post("/api/reviews/{rid}/scenes/{key}/redraw", status_code=202)
-    def redraw_scene(rid: int, key: str, body: WishIn, request: Request, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+    def redraw_scene(rid: int, key: str, body: WishIn, request: Request, a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
         """Draw an animation again, as its creator wishes or in a different way. What stands stays until they show the new one."""
-        return drawn_anew(rid, request, a, key=key, wish=body.wish)
+        return made_anew(rid, request, a, marking.ask, key=key, wish=body.wish)
 
     @app.post("/api/reviews/{rid}/points/{key}/scene", status_code=202)
-    def draw_point(rid: int, key: str, request: Request, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+    def draw_point(rid: int, key: str, request: Request, a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
         """Draw an animation for a point that has none."""
-        return drawn_anew(rid, request, a, point=key)
+        return made_anew(rid, request, a, marking.ask, point=key)
+
+    @app.put("/api/reviews/{rid}/texts/{batch}/{topic}")
+    def mark_text(rid: int, batch: str, topic: rewriting.TopicName, body: TextIn,
+                  a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
+        """ "Show it" of a text that was written since, or Undo of the one that was put in place last."""
+        with refused("text"):
+            rewriting.act(store, rid, batch, topic, body.do, body.tag, body.step)
+        return scenes_told(a)
+
+    @app.post("/api/reviews/{rid}/texts/{batch}/{topic}/rewrite", status_code=202)
+    def rewrite_text(rid: int, batch: str, topic: rewriting.TopicName, body: TextWishIn, request: Request,
+                     a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
+        """Write the issue or the solution of a batch again, as its creator says what is wrong with it. What stands stays until they
+        show the new one."""
+        return made_anew(rid, request, a, rewriting.ask, "text", batch=batch, topic=topic, wish=body.wish, tag=body.tag)
 
     @app.put("/api/reviews/{rid}/reasons/{cl}", status_code=202)
     def give_reason(rid: int, cl: int, body: ReasonIn, request: Request, a: Access = Depends(owner_in_review)):
@@ -1294,7 +1334,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         reg.settle(a.ws)                               # right after a start: what its bundle has, once built
         svc, cfg, ledger = a.ws.svc, a.ws.cfg, reg.ledger
         b = cfg.llm.budget
-        u = ledger.usage(rid, () if a.is_owner else REDRAWS)       # what the creator has drawn, nobody else is told
+        u = ledger.usage(rid, () if a.is_owner else REDRAWS)       # what the creator has made, nobody else is told
         u.pop("calls", None)                           # polled while work is pending; the list is /ai/calls
         if not a.is_owner:
             del u["redraws"]
@@ -1306,7 +1346,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     def ai_jobs(a: Access) -> list[dict]:
         """The review's, without those that answer in a thread that they can't see."""
-        jobs = [j for j in reg.pool.jobs.get(a.rid, []) if a.is_owner or j["kind"] != marking.JOB]
+        jobs = [j for j in reg.pool.jobs.get(a.rid, []) if a.is_owner or j["kind"] not in (marking.JOB, rewriting.JOB)]
         if a.sees_all or not any(j["kind"] == "mention" for j in jobs):
             return jobs
         seen = {str(c["id"]) for c in comments_of(a)}

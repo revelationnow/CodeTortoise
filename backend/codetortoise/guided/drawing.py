@@ -551,10 +551,11 @@ def _asks(p: Point) -> str:
 def chapter_key(title: str, b: Batch, ch: Chapter, lines: _Lines, n: int, seen: set[str], report: bool = False) -> str:
     """What a reader's marks on this chapter are kept under: what the chapter says, so that they last while it says the
     same, and `title`, for a place that several reviews share. Ids, line numbers and the batch's place in the list change
-    without it. `n`: the batch's place, for its lines. `seen`: the keys given so far; chapters that say the same get one each.
+    without it, and so does a text that its creator had written again: what people said and settled there stays. `n`: the
+    batch's place, for its lines. `seen`: the keys given so far; chapters that say the same get one each.
     The report keeps the keys it has, which don't tell of `_unseen`."""
     causes, places = {c.id: c for c in ch.causes}, {p.id: p for p in ch.places}
-    own = [s for s in ch.snippets if s.id not in places]
+    own, told = [s for s in ch.snippets if s.id not in places], ch.first or ch
 
     def effect(c: Cause | None) -> tuple:
         return (c.kind, c.at.path, c.at.text, c.when, c.conditional) if c else ()
@@ -562,12 +563,12 @@ def chapter_key(title: str, b: Batch, ch: Chapter, lines: _Lines, n: int, seen: 
     def place(p: Place | None) -> tuple:
         return (p.label, p.at.path, p.at.text, p.kind, p.handling, p.changed) if p else ()
     said = repr((
-        title, b.title, ch.source, ch.kind, [t and (t.title, t.what, t.hit) for t in (ch.issue, ch.solution)],
+        title, b.title, ch.source, ch.kind, [t and (t.title, t.what, t.hit) for t in (told.issue, told.solution)],
         [(c.verdict, c.text, effect(causes.get(c.cause)), place(places.get(c.place))) for c in ch.connections],
         [(m.differs, [place(places.get(i)) for i in m.places]) for m in ch.more],
         [(a.kind, a.text, a.path, a.label) for a in ch.also], [_asks(p) for p in _asking(ch)], [s.text for s in ch.unknown],
         ch.rewritten, ch.left_out, *([unseen] if not report and (unseen := _unseen(own, lines, n)) else []),
-        *([ch.lost] if ch.lost else []),
+        *([told.lost] if told.lost else []),
         *([[s.text for s in ch.to_check]] if ch.to_check else []), *([[a.text for a in ch.untested]] if ch.untested else []),
         *([[(r.kind, r.text, r.quote, r.source) for r in ch.why]] if ch.why else []),
         *([[(d.quote, d.text) for d in ch.disputes]] if ch.disputes else []),

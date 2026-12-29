@@ -43,7 +43,7 @@ from codetortoise.guided.scenes import (
 )
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.stacks import Stack
-from codetortoise.llm.ledger import REDRAWS_PER_REVIEW
+from codetortoise.llm.ledger import REDRAWS_PER_REVIEW, REWRITE_CALLS
 from codetortoise.llm.replies import Asker
 from codetortoise.pipeline import JobRunner
 from codetortoise.scenes import check
@@ -57,7 +57,7 @@ MOST_WISH = 300                       # characters of what the creator wants to 
 JOB = "scene"                         # the kind of its jobs, which only the creator is told of
 
 DRAWING = "It is being drawn. Wait until that is done."
-BUSY = "The AI calls that are left are kept for what is being drawn now. Try again when that is done."
+BUSY = "The AI calls that are left are kept for what the AI is doing now. Try again when that is done."
 OTHER = "This animation has changed meanwhile. Look at it again."
 OFF = "No animations are drawn here now."
 NO_READ = "There is no explanation at the moment. The new animation waits for the next one."
@@ -468,11 +468,11 @@ def ask(runner: JobRunner, rid: int, user: str, key: str = "", point: str = "", 
     if not scenes_on(svc):
         raise CantDo(OFF)
 
-    def may(others: int) -> None:
+    def may() -> None:
         left = svc.ledger.redraws_left(rid)
         if left < CALLS:
             raise CantDo(NO_CALLS)
-        if left < CALLS * (others + 1):
+        if left < CALLS + calls_kept(store, rid):
             raise CantDo(BUSY)
     job, name = secrets.token_hex(8), _asked_at(store.scene_requests(rid), a.batch, a.point) or key or point
     noted = store.ask_scene(rid, name, job, a.model_dump(mode="json"), may, stamp)
@@ -485,6 +485,12 @@ def ask(runner: JobRunner, rid: int, user: str, key: str = "", point: str = "", 
     except Exception:
         store.end_scene(rid, name, job, BROKE)
         raise
+
+
+def calls_kept(store: Store, rid: int) -> int:
+    """How many of the calls left are for what is being drawn and written now."""
+    return CALLS * sum(r["state"] == "drawing" for r in store.scene_requests(rid).values()) + \
+        REWRITE_CALLS * sum(r["state"] == "writing" for r in store.text_marks(rid).values())
 
 
 def after_restart(store: Store) -> int:

@@ -13,14 +13,14 @@ from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
 from codetortoise.guided import making
 from codetortoise.guided import scenes as scenes_of
 from codetortoise.guided.making import PARTLY, State, after_restart, start, state_of
-from codetortoise.llm import batches, chapter_prompt, opening, points, reason_check, reasons, scene_judge, scene_prompt
+from codetortoise.llm import batches, chapter_prompt, opening, points, reason_check, reasons, rewrite, scene_judge, scene_prompt
 from codetortoise.llm.client import LlmError
 from codetortoise.llm.scene_judge import Drawn
 from codetortoise.pipeline import CHANGES_STAGES, STAGES, AiPool, JobRunner, RunsAlready, run_review
 from codetortoise.running import alone
 from codetortoise.scenes.model import Scene
 
-READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, points, opening)}
+READS = {m.SYSTEM for m in (reasons, reason_check, batches, chapter_prompt, points, opening)} | {rewrite.SYSTEM, points.SYSTEM_ONE}
 DRAWS = {scene_prompt.SYSTEM, scene_prompt.SYSTEM_AGAIN, scene_judge.SYSTEM}
 SCENES = {"scenes_per_review": 12}                       # there are none unless the owner sets a number
 NONE = {"none_because": "It changes a name.", "scene": None}

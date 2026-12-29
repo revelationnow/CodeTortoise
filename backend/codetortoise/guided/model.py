@@ -194,6 +194,13 @@ class Snippet(BaseModel):
     label: str = ""                   # the changed functions in it
 
 
+class First(BaseModel):
+    """The texts that a chapter was made with."""
+    issue: Topic | None = None
+    solution: Topic | None = None
+    lost: list[Literal["issue", "solution"]] = Field(default_factory=list)
+
+
 class Chapter(BaseModel):
     """One batch explained. The model wrote the texts and picked the ids; everything else is cut and counted by code."""
     batch: str
@@ -219,6 +226,7 @@ class Chapter(BaseModel):
     lost: list[Literal["issue", "solution"]] = Field(default_factory=list)   # those not told whole: some of it isn't confirmed
     taken_out: list[TakenOut] = Field(default_factory=list)          # what a second look found wrong; only for the creator
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
+    first: First | None = None        # where its creator had a text written again: what the marks on the chapter still go by
 
     def reason(self, main: int | None = None, quoted: Callable[[Reason], str] = lambda r: r.quote) -> str:
         """Why the change was made, in a line; "" when nobody says. A person's words go before those read from the code. `main`:

@@ -134,6 +134,8 @@ BODIES = {
     ("PUT", "/api/reviews/{rid}/reasons/{cl}"): {"text": "Because."},
     ("PUT", "/api/reviews/{rid}/scenes/{key}"): {"do": "remove"},
     ("POST", "/api/reviews/{rid}/scenes/{key}/redraw"): {"wish": "Slower."},
+    ("PUT", "/api/reviews/{rid}/texts/{batch}/{topic}"): {"do": "show", "tag": "x"},
+    ("POST", "/api/reviews/{rid}/texts/{batch}/{topic}/rewrite"): {"wish": "Slower.", "tag": "x"},
     ("PUT", "/api/reviews/{rid}/design-context"): {"notes": "x"},
     ("POST", "/api/reviews/{rid}/checks/marks"): {"keys": ["k"]},
     ("POST", "/api/reviews/{rid}/checks/unmarks"): {"keys": ["k"]},
@@ -157,8 +159,9 @@ def _calls(svc, cids):
     file = s.get_blob(1, "changed_files")[0]["depot"]
     clusters = [k.removeprefix("board:") for k in s.blob_keys(1, "board:")] or ["C1"]
     key = next(iter(s.get_blob(1, "reading")["checks"]), {"key": "k"})["key"] if s.has_blob(1, "reading") else "k"
-    values = {"rid": [1], "cid": cids, "cl": [101], "key": [key, f"{MARKER}-fix"], "sid": ["S1", "S99"], "part": ["verdict"],
-              "fid": ["F1"], "nid": [board["nodes"][0]["id"]], "kind": ["story", "check", "file", "batch"]}
+    values = {"rid": [1], "cid": cids, "cl": [101], "batch": ["B1"], "topic": ["issue"], "key": [key, f"{MARKER}-fix"],
+              "sid": ["S1", "S99"], "part": ["verdict"], "fid": ["F1"], "nid": [board["nodes"][0]["id"]],
+              "kind": ["story", "check", "file", "batch"]}
     flow = (board["flows"] or [{"id": "C1"}])[0]["id"]
     query = {"fresh": "true", "cluster": clusters[0], "node": board["nodes"][0]["id"], "flow": flow, "finding": "F1", "limit": "5",
              "callers": "3", "as": "reviewer", "callees": "3", "path": file, "side": "before", "functions": "true", "call": "1",
@@ -730,7 +733,7 @@ SLIDES = {
     "Slide": "n key title short kind changelists files reached issue solution scene reviewed_by points more",
     "Slot": "id name col row", "Stack": "id side goes_on included_by frames", "Step": "text takes source moves runs values",
     "SystemRow": "name does batches", "TakenOut": "of text why", "Thing": "id kind label look at ends shown",
-    "TopicView": "name title what hit quotes inferred lines", "UnjudgedRow": "at finding text path line checks state",
+    "TopicView": "name title what hit quotes inferred lines tag", "UnjudgedRow": "at finding text path line checks state",
     "UnknownRow": "at text checks", "Value": "after actor name value code source", "callers": "functions included",
     "Called": "name path side first last entry callers more others way goes_on cut", "Caller": "name path line lines",
 }

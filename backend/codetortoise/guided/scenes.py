@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 CALLS = 4                             # what a scene may cost: fewer would leave a drawing that nobody checked
 MOST_OWN = 300                        # lines that a scene keeps of its batch
 NO_ISSUE = "What was wrong before could not be confirmed, so there is nothing for Before to show."
-NO_CALLS = "This review has used its AI calls for changing animations."
+NO_CALLS = "This review has used its AI calls for changing animations and texts."
 NO_TEXT = "No text of this change could be confirmed, so there is nothing to show."
 
 

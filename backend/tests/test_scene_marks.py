@@ -26,7 +26,7 @@ from codetortoise.store import Store
 R = "/api/reviews/1"
 POINT = "One long line fails the whole program"
 GONE = "this animation isn't there any more"
-SPENT = "This review has used its AI calls for changing animations."
+SPENT = "This review has used its AI calls for changing animations and texts."
 
 
 def model(system, user):
@@ -407,7 +407,7 @@ def test_what_the_creator_asks_for_has_an_allowance_of_its_own(server):
     _ok(_redraw(server, "Slower."))
     _ok(_animate(server))
     purposes = [c["purpose"] for c in ledger.usage(1)["calls"]][-4:]
-    assert purposes == ["redraw_scene"] * 2 + ["draw_point"] * 2 and {*purposes} == {*REDRAWS}
+    assert purposes == ["redraw_scene"] * 2 + ["draw_point"] * 2 and {*purposes} == {*REDRAWS} - {"rewrite_text"}
     assert (ledger.scenes_left(1), ledger.read_used(1), ledger.used(1), ledger.tier1_used(1)) == was
     assert ledger.redraws_left(1) == 16 and server.owner.get(R + "/scenes").json()["left"] == 16
     _run_again(server)                                     # another run brings no more of them
@@ -438,7 +438,7 @@ def test_a_drawing_under_way_keeps_its_calls(open_):  # noqa: F811
     svc, held = _held(open_, "THE SCENE TO DRAW AGAIN:")
     _spend(svc, 13)
     assert _redraw(svc, "Slower.").status_code == 202 and held.reached.wait(30)
-    _no(_animate(svc), "The AI calls that are left are kept for what is being drawn now. Try again when that is done.")
+    _no(_animate(svc), "The AI calls that are left are kept for what the AI is doing now. Try again when that is done.")
     held.go.set()
     _until(lambda: not _told(svc)[""]["drawing"])
     assert _animate(svc).status_code == 202

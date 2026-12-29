@@ -330,14 +330,15 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
     """The scenes of the read just stored; whatever goes wrong, it stays ready. `lacks`: what is missing from the read, which goes
     before what became of its scenes."""
     from codetortoise.guided.marking import Placer, carried  # it imports this module
+    from codetortoise.guided.rewriting import but_texts  # so does it
     store, asker = svc.store, Asker(svc.strong, svc.ledger, rid, store=svc.store)
 
-    lost = f"{OF_SCENES} couldn't be stored; the server's log says why"
+    lost, mine = f"{OF_SCENES} couldn't be stored; the server's log says why", but_texts(json.loads(read.model_dump_json()))
 
     def same_read() -> None:
         nonlocal lost
         _check(store, rid, key)
-        if store.get_blob(rid, BLOB) != json.loads(read.model_dump_json()):          # the command line made it
+        if but_texts(store.get_blob(rid, BLOB)) != mine:   # the command line made it
             lost = f"{OF_SCENES}: another read was stored meanwhile"
             raise _Overtaken
     try:

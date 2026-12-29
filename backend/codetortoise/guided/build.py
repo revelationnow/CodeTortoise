@@ -379,7 +379,15 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     note_lines(svc.store, rid)
     kept = _kept_scenes(rid, read, by)
     kept(None, svc.store.scene_marks(rid), svc.store.scene_requests(rid))            # whole files are gone through here, not below
-    svc.store.change_scenes(rid, SCENES, kept, lambda _: {BLOB: read, ASKED: questions(read)}, same_run)
+    from codetortoise.guided.rewriting import carrier  # it imports this module
+    carry = carrier(read, by)
+    carry(svc.store.text_marks(rid))                       # so too
+
+    def texts(rows: Rows) -> Rows:
+        nonlocal read
+        read, rows = carry(rows)
+        return rows
+    svc.store.change_scenes(rid, SCENES, kept, lambda _: {BLOB: read, ASKED: questions(read)}, same_run, texts)
     _drop_marks(svc.store, rid)
     _carry_over(svc.store, rid, read)
     return read, by

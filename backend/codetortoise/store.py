@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS scene_marks(review_id INTEGER, key TEXT, state TEXT, 
     drawn TEXT, before TEXT, PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS scene_requests(review_id INTEGER, key TEXT, job TEXT, state TEXT, why TEXT NOT NULL DEFAULT '',
     asked TEXT NOT NULL DEFAULT '{}', drawn TEXT, PRIMARY KEY(review_id, key));
+CREATE TABLE IF NOT EXISTS text_marks(review_id INTEGER, key TEXT, state TEXT, mark TEXT, PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS read_ticks(review_id INTEGER, user TEXT, kind TEXT, key TEXT, at TEXT,
     PRIMARY KEY(review_id, user, kind, key));
 """
@@ -638,10 +639,12 @@ class Store:
             "SELECT key, job, state, why, asked, drawn FROM scene_requests WHERE review_id=? ORDER BY key", (rid,))}
 
     def change_scenes(self, rid: int, blob: str, change: Callable[[Any, Rows, Rows], tuple[Any, Rows, Rows] | None],
-                      puts: Callable[[Any], dict[str, Any]] = lambda scenes: {}, check: Callable[[], None] | None = None) -> None:
+                      puts: Callable[[Any], dict[str, Any]] = lambda scenes: {}, check: Callable[[], None] | None = None,
+                      texts: Callable[[Rows], Rows] | None = None) -> None:
         """In one transaction: the scenes of the review, which the blob `blob` holds, the creator's marks on them and what they
         asked for, as `change` makes these from what they are now (None: there are no scenes), and the blobs that `puts` makes from
-        the new scenes. None from `change` leaves everything as it is. `check`: as in `put_blob_if`."""
+        the new scenes. None from `change` leaves everything as it is. `check`: as in `put_blob_if`. `texts`: what becomes of
+        what the creator did with the texts (`text_marks`), before `puts` is asked."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             if check is not None:
@@ -650,6 +653,8 @@ class Store:
             if (made := change(self.get_blob(rid, blob), had, asked)) is None:
                 return
             scenes, marks, requests = made
+            if texts is not None:
+                self._put_text_marks(rid, texts(self.text_marks(rid)))
             rows = [(rid, k, _dump(v)) for k, v in puts(scenes).items()]
             if scenes is None:
                 self._db.execute("DELETE FROM blobs WHERE review_id=? AND key=?", (rid, blob))
@@ -669,22 +674,49 @@ class Store:
                 [(r["state"], r["why"], _dump(r["asked"]), r["drawn"] and _dump(r["drawn"]), rid, k)
                  for k, r in requests.items() if r != asked[k]])
 
+    # ---- what the creator did with the texts of a batch (guided/rewriting.py) ------
+    def text_marks(self, rid: int) -> Rows:
+        """By the batch and the text, "B1:issue": what `rewriting.Rewrite` holds."""
+        return {r["key"]: json.loads(r["mark"]) for r in self._all(
+            "SELECT key, mark FROM text_marks WHERE review_id=? ORDER BY key", (rid,))}
+
+    def _put_text_marks(self, rid: int, rows: Rows) -> None:
+        self._db.execute("DELETE FROM text_marks WHERE review_id=?", (rid,))
+        self._db.executemany("INSERT INTO text_marks(review_id, key, state, mark) VALUES(?,?,?,?)",
+                             [(rid, k, r["state"], _dump(r)) for k, r in rows.items()])
+
+    def change_texts(self, rid: int, blob: str, change: Callable[[Any, Rows], tuple[Any, Rows] | None]) -> None:
+        """In one transaction: the read of the review, which the blob `blob` holds, and what its creator did with its texts, as
+        `change` makes these from what they are now. A read of None stays as it is, and None from `change` leaves all as it is."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if (made := change(self.get_blob(rid, blob), self.text_marks(rid))) is None:
+                return
+            read, rows = made
+            if read is not None:
+                self._db.execute("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", (rid, blob, _dump(read)))
+            self._put_text_marks(rid, rows)
+
+    def texts_under_way(self) -> list[int]:
+        """The reviews of which a text is being written."""
+        return [r["review_id"] for r in self._all(
+            "SELECT DISTINCT review_id FROM text_marks WHERE state='writing' ORDER BY review_id")]
+
     def _raw(self, rid: int, key: str) -> str | None:
         rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))
         return rows[0]["json"] if rows else None
 
-    def ask_scene(self, rid: int, key: str, job: str, asked: dict, may: Callable[[int], None], read: str | None) -> bool | None:
+    def ask_scene(self, rid: int, key: str, job: str, asked: dict, may: Callable[[], None], read: str | None) -> bool | None:
         """Notes that a scene is being drawn for `key`, in place of what was asked for it before; False when one is being drawn
         already. None, and nothing is noted: the read isn't the one with the stamp `read` any more, which `asked` names a batch of.
-        `asked`: what for. `may` gets how many others are being drawn for the review, and raises when no more may be."""
+        `asked`: what for. `may` raises when no more may be drawn."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             if self.stamps(rid).get("read") != read:
                 return None
-            under_way = [k for k, r in self.scene_requests(rid).items() if r["state"] == "drawing"]
-            if key in under_way:
+            if (was := self.scene_requests(rid).get(key)) is not None and was["state"] == "drawing":
                 return False
-            may(len(under_way))
+            may()
             self._db.execute("INSERT OR REPLACE INTO scene_requests(review_id, key, job, state, asked) VALUES(?,?,?,'drawing',?)",
                              (rid, key, job, _dump(asked)))
             return True

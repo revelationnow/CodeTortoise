@@ -8,6 +8,7 @@ it. Nothing is made whole first and then cut. Whatever is new in a read stays un
 Texts are data, raw, and shown as text, as `shapes.py` says."""
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Set
 from typing import Literal
 
@@ -136,6 +137,7 @@ class TopicView(BaseModel):
     quotes: list[Quote]               # why the change was made, in the words of its description, then of its creators
     inferred: bool                    # nobody says why the change was made: this was read from the code
     lines: list[LineAt]
+    tag: str = ""                     # of the text, by which its creator says which one they looked at; "": no model wrote it
 
 
 class SceneView(shapes.SceneView):
@@ -304,6 +306,11 @@ def held_by(read: GuidedRead) -> set[str]:
         *(k for x in (*c.points, *c.connections, *c.unknown) for k in x.checks), *(a.check for a in (*c.also, *c.untested)))}
 
 
+def text_tag(t: Topic) -> str:
+    """Of an issue or a solution, by what everybody reads of it."""
+    return hashlib.sha256(repr((t.title, t.what, t.hit)).encode("utf-8", "replace")).hexdigest()[:16]
+
+
 # ------------------------------------------------------------------ one slide
 class _Slide:
     """One batch being turned into its slide."""
@@ -328,6 +335,7 @@ class _Slide:
     def topic(self, name: str, t: Topic | None, first: bool = False) -> TopicView | None:
         """`first`: it says why the change was made, so it has the words of whoever says so."""
         quotes = self.quotes() if first else []
+        tag = text_tag(t) if t is not None else ""
         if t is None:
             if not any(q.by for q in quotes):
                 return None
@@ -335,7 +343,7 @@ class _Slide:
         unsaid = first and t.what != "" and all(q.kind in ("", "noticed") for q in quotes) \
             and nobody_says(self.b, self.read.reasons)
         return TopicView(name=name, title=t.title, what=t.what, hit=t.hit, quotes=quotes, inferred=unsaid,
-                         lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first))
+                         lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first), tag=tag)
 
     def quotes(self) -> list[Quote]:
         """Why a description says the change was made, and then every answer of its creators."""
@@ -348,11 +356,17 @@ class _Slide:
 
     def key(self, issue: TopicView | None, solution: TopicView | None, paths: list[str], seen: set[str]) -> str:
         """Made from the kind, the texts, the quotes and the changed code: a mark lasts while these stay, and nothing that a
-        reviewer can't see ends it. Slides that say the same get one each."""
-        def told(t: TopicView) -> tuple:                   # as it was while there was one quote at most, where nobody was asked
+        reviewer can't see ends it. A text that the creator had written again counts as it was before. Slides that say the
+        same get one each."""
+        first = self.ch.first
+
+        def told(t: TopicView, was: Topic | None) -> tuple:
+            # as it was while there was one quote at most, where nobody was asked
             theirs = [(q.text, q.by, q.cl, q.about, *[q.kind] * (q.kind not in ("", "trigger"))) for q in t.quotes if q.by]
-            return t.title, t.what, t.hit, next((q.text for q in t.quotes if not q.by), ""), *([theirs] if theirs else [])
-        said = repr((self.ch.kind, [t and told(t) for t in (issue, solution)],
+            x = was or t
+            return x.title, x.what, x.hit, next((q.text for q in t.quotes if not q.by), ""), *([theirs] if theirs else [])
+        said = repr((self.ch.kind, [t and told(t, was) for t, was in
+                                     ((issue, first and first.issue), (solution, first and first.solution))],
                      [(p, [(r.side, r.rows) for r in self.lines.of(p, self.n)]) for p in sorted(paths)]))
         return _new_key(KEY, said, seen)
 
