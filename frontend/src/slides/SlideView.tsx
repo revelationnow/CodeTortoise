@@ -22,18 +22,19 @@ const SOON = 250;
 type Part = "left" | "film" | "code";
 
 /** One batch at one of its topics: what is told, the picture of it, and the code, all on one screen. `keys`: gets the keys that are the slide's
- * own while it stands. On a phone it shows one `part` at a time. `to`: the comment that its address leads to. `left`: what is told, given the
+ * own while it stands. On a phone it shows one `part` at a time. `to`: the comment that its address leads to; `film`: the visit that asks for the
+ * animation, "": this one doesn't. `left`: what is told, given the
  * way to a line in the code. */
-export default function SlideView({ slide: s, topic, shows, left, nav, keys, to: asked }:
-  { slide: Slide; topic: number; shows: Shows; left: (onLine: (at: At) => void) => ReactNode; nav: ReactNode; to: Target | null;
+export default function SlideView({ slide: s, topic, shows, left, nav, keys, to: asked, film }:
+  { slide: Slide; topic: number; shows: Shows; left: (onLine: (at: At) => void) => ReactNode; nav: ReactNode; to: Target | null; film: string;
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
   const { lines, side } = shows, view = shows.scene?.scene[side] ? shows.scene : null, act = view?.scene[side] ?? null;
   const own = useOwn(view || !shows.scene ? shows.at : null, shows.scene, shows.here), has = !!act || !!own && !isBare(own);
   const drawn = useMemo(() => JSON.stringify(view?.scene ?? null), [view]), play = usePlay(act, `${view?.key ?? s.key} ${side} ${drawn}`), { shown, toggle, send } = play, callers = useCallers();
   const [line, setLine] = useState<{ topic: number; asked: Target | null; to: Target } | null>(null);              // one that was pressed on the left, until the reader goes on
   const to = line && line.topic === topic && line.asked === asked ? line.to : asked, onLine = useCallback((at: At) => setLine({ topic, asked, to: { id: 0, line: at } }), [topic, asked]);
-  const [full, setFull] = useState(false), opens: Part = to?.line || s.n === OTHER ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to });
-  if (of.topic !== topic || (to && of.to !== to)) { setOf({ topic, to }); setFull(false); setPart(opens); }                  // another topic opens as every slide does
+  const [full, setFull] = useState(false), opens: Part = film ? "film" : to?.line || s.n === OTHER ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to, film });
+  if (of.topic !== topic || (to && of.to !== to) || (film && of.film !== film)) { setOf({ topic, to, film }); setFull(false); setPart(opens); }                  // another topic opens as every slide does
 
   const runs = useMemo(() => (view ? linesOf(view, side) : []), [view, side]);
   const known = useMemo(() => !!view && anyPath(view, side, callers), [view, side, callers]), waits = callers === undefined, topicKey = `${s.key} ${side}`;
@@ -76,12 +77,13 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
     };
     return () => { keys.current = null; };
   });
-  const parts: [Part, string][] = [["left", "Explanation"], ...(has ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]];
+  const parts: [Part, string][] = [["left", "Explanation"], ...(has ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]], news = !!own?.waits && part !== "film";
   return (
     <div ref={box} tabIndex={-1} onFocusCapture={(e) => { if (e.target instanceof HTMLTextAreaElement && play.playing) send({ do: "pause" }); }}
       className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}${soon ? " soon" : ""}`}>
       <div className="sl-parts" role="group" aria-label="What the slide shows">
-        {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}</button>)}
+        {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} aria-label={p === "film" && news ? `${name}, a new one is ready` : undefined} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}{p === "film" && news && <i className="sl-news" aria-hidden />}</button>)}
+        <span className="vh" role="status">{news && "A new animation is ready."}</span>
       </div>
       {left(onLine)}
       <div className="sl-right">

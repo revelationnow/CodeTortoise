@@ -6,17 +6,17 @@ import { useOnce } from "./useOnce";
 
 /** A box for the creator's own words, in the place of a point's buttons. They are kept under `draft` until the server has them: a refusal, a new
  * explanation or another point take none away, and while they are on their way the box takes no others, wherever it is drawn by then. `post` sends
- * them; `onDone`: they are sent, or given up. */
+ * them; `onDone`: they are sent, or given up, and whether by the keyboard. */
 export default function Words({ draft, label, hint, start = "", send, cancel = "Cancel", most, focus, post, onDone }:
-  { draft: string; label: string; hint: string; start?: string; send: string; cancel?: string; most: number; focus: boolean; post: (text: string) => Promise<unknown>; onDone: (sent: boolean) => void }) {
+  { draft: string; label: string; hint: string; start?: string; send: string; cancel?: string; most: number; focus: boolean; post: (text: string) => Promise<unknown>; onDone: (sent: boolean, byKeys: boolean) => void }) {
   const [text, write] = useDraft(draft, start), { busy, refused, run } = useOnce(draft), box = useRef<HTMLTextAreaElement>(null), drafts = useContext(DraftsContext);
   useEffect(() => { if (focus) box.current!.focus({ preventScroll: true }); }, []);        // eslint-disable-line react-hooks/exhaustive-deps
-  const went = useRef(busy), done = useRef(onDone);
+  const went = useRef(busy), done = useRef(onDone), byKeys = useRef(false);
   done.current = onDone;
   useEffect(() => {                                        // also of a request that another box for the same words began
     const landed = went.current && !busy && !refused;
     went.current = busy;
-    if (landed) done.current(true);
+    if (landed) done.current(true, byKeys.current);
   }, [busy, refused]);
   const go = () => {
     const words = text.trim();
@@ -26,11 +26,11 @@ export default function Words({ draft, label, hint, start = "", send, cancel = "
     <form className="sl-words" onSubmit={(e) => { e.preventDefault(); go(); }}>
       <label><span><Prose text={label} /></span>
         <textarea ref={box} rows={3} value={text} maxLength={most} readOnly={busy} data-draft={draft} onChange={(e) => write(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(); } }} /></label>
+                  onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); byKeys.current = true; go(); } }} /></label>
       {refused ? <small className="error" role="alert">{refused}</small> : <small>{hint}</small>}
       <div className="sl-acts">
-        <Press what="send" type="submit" className="sl-btn first" disabled={busy || !text.trim()}>{send}</Press>
-        <Press what={`none ${draft}`} className="sl-btn" disabled={busy} onClick={() => onDone(false)}>{cancel}</Press>
+        <Press what="send" type="submit" className="sl-btn first" disabled={busy || !text.trim()} onClick={(e) => { byKeys.current = e.detail === 0; }}>{send}</Press>
+        <Press what={`none ${draft}`} className="sl-btn" disabled={busy} onClick={(e) => onDone(false, e.detail === 0)}>{cancel}</Press>
       </div>
     </form>
   );

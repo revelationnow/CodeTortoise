@@ -8,8 +8,8 @@ export interface Place { slide: string; point: string }
 export type Do = "use" | "remove" | "undo" | "wish" | "other" | "animate" | "show" | "update";
 export const NAMES: Record<Do, string> = { use: "Use this", remove: "Remove", undo: "Undo", wish: "Change something", other: "Another idea", animate: "Animate this point", show: "Show it", update: "Update" };
 /** `first`: what has a button; `menu`: what is behind the ⋯; `off`: why those that need the model can't be pressed, "": they can; `full`: the
- * text where it needn't be short; `lives`: something is being done; `again`: it was tried before. */
-export interface Says { text: string; full: string; first: Do[]; menu: Do[]; off: string; lives: boolean; again: boolean }
+ * text where it needn't be short; `lives`: something is being done; `again`: it was tried before; `waits`: a new one is ready. */
+export interface Says { text: string; full: string; first: Do[]; menu: Do[]; off: string; lives: boolean; again: boolean; waits: boolean }
 
 export const MOST_WISH = 300;
 const NONE = "No animation";
@@ -27,7 +27,7 @@ export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? 
 export function sceneSays({ row, how, here, tag, there, point, by, me, shared }:
   { row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; tag: string; there: string | null; point: boolean; by: string; me: string; shared: boolean }): Says {
   const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? SPENT : "", present = row?.tag ?? "";
-  const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, ...more });
+  const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, waits: false, ...more });
   const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. Reviewers read that you haven't confirmed it.";
   const none = here === "batch" ? "This shows the whole batch." : NONE;
   if (!how) return just(own ? (by ? confirmed(by) : plain) : none);
@@ -38,7 +38,14 @@ export function sceneSays({ row, how, here, tag, there, point, by, me, shared }:
   if (row?.drawing) return just(`${own ? "Drawing it again" : "Drawing it"}. You can go on meanwhile.`, [], [], { lives: true });
   const used = row?.state === "used", redrawn = row?.state === "redrawn" && row.undo, first: Do[] = used || point ? [] : ["use"];
   const menu: Do[] = own ? [...(model ? ["wish" as const, "other" as const] : []), "remove"] : [], undo: Do[] = row?.undo ? ["undo"] : [];
-  if (row?.ready) return just(`The new animation is ready.${own && shared && !point ? " Reviewers keep this one until you press Show it." : ""}`, ["show"], own ? [...first, ...menu, ...undo] : undo);
+  if (row?.ready) {
+    const others = own ? [...first, ...menu, ...undo] : undo, theirs = shared && !point;
+    if (there === null) return just("A new animation is ready. It is in the new explanation.", [], others, { waits: true });       // which has a "Show it" itself
+    const text = row.state === "removed" ? `You removed it. A new animation is ready${theirs ? ": reviewers have none until you press Show it" : ""}.`
+      : used ? `${confirmed(row.by)} A new animation is ready${theirs ? ": reviewers keep this one until you press Show it" : ""}.`
+      : `The new animation is ready.${own && theirs ? " Reviewers keep this one until you press Show it." : ""}`;
+    return just(text, ["show"], others, { waits: true });
+  }
   if (row?.state === "removed") return just("You removed the animation.", ["undo"]);
   if (!own) return !point || !model ? just(row?.why || none) : just(off || row?.why || none, ["animate"], [], { again: !!row?.why });
   if (!row?.key) return just(by ? confirmed(by) : plain);

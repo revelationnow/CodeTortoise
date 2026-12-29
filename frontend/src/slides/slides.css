@@ -316,6 +316,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-slide, .sl-slide.full { display: flex; flex-direction: column; gap: 9px; padding: 10px 12px 8px; }
   .sl-parts { flex: none; display: flex; padding: 3px; border-radius: 9px; background: var(--gap-bg); }
   .sl-parts button { flex: 1; padding: 6px 4px; border: 0; border-radius: 7px; background: none; color: var(--muted); }
+  .sl-parts button { position: relative; } .sl-news { position: absolute; top: 8px; margin-left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
   .sl-parts button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; }
   .sl-left { flex: 1; gap: 8px; font-size: 14.5px; } .sl-left h1 { font-size: 19px; }
   .sl-topic > button { padding: 7px 10px; font-size: 14px; } .sl-told { padding: 0 10px 10px; gap: 7px; font-size: 14px; line-height: 1.38; }

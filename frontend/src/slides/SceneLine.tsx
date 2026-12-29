@@ -9,8 +9,9 @@ import { type Do, isOff, MOST_WISH, nameOf } from "./scenes";
 import type { Own } from "./useScenes";
 import Words from "./Words";
 
-/** How the creator pressed something of the line that may be gone after it; null: nothing. */
-export type Acted = "keys" | "mouse" | null;
+/** Who has the keys after the creator pressed something of the line that may be gone then: the line, where they were pressed, else the slide,
+ * whose Space plays; null: nothing was pressed. */
+export type Acted = "line" | "slide" | null;
 
 /** What the creator reads of an animation, and what they can do with it. It has one place and one height, whatever it says: what they press
  * stands still, and so does all around it. `bar`: in the row of the controls, where there is no animation; `said`: what the moment tells that is
@@ -21,13 +22,14 @@ export default function SceneLine({ own, bar = false, said = "", acted }: { own:
   if (open === null && can && begun && !bar) setOpen(true);          // what they began to write stands open again, once it is known that they can send it
   useEffect(() => {                                        // the button that was pressed may be gone, and the keyboard's place with it
     if (!acted.current || own.busy || !box.current!.checkVisibility()) return;
-    const first = acted.current === "keys" && box.current!.querySelector<HTMLElement>(".sl-acts button:not(:disabled)");
+    const find = (what: string) => box.current!.querySelector<HTMLElement>(`${what}:not(:disabled)`);
+    const next = acted.current === "line" && (find(".sl-others > button") ?? find(".sl-acts button"));       // not "Use this", which a second press would do
     acted.current = null;
-    if (!hasFocus()) (first || box.current!.closest<HTMLElement>(".sl-slide"))?.focus({ preventScroll: true });
+    if (!hasFocus()) (next || box.current!.closest<HTMLElement>(".sl-slide"))?.focus({ preventScroll: true });
   });
   const act = (what: Do, byKeys: boolean) => {
     if (what === "wish") { setPressed(true); setOpen(true); return; }
-    acted.current = byKeys ? "keys" : "mouse";
+    acted.current = byKeys && what !== "show" ? "line" : "slide";                      // a new one is looked at first
     void own.run(what);
   };
   if (open && own.key && !bar)                             // whatever comes meanwhile, nobody loses the box they write in
@@ -35,7 +37,7 @@ export default function SceneLine({ own, bar = false, said = "", acted }: { own:
       <div className="sl-own writes" ref={box}>
         {said && <p className="sl-now" tabIndex={-1}><Prose text={said} /></p>}
         <Words draft={draft} label="What should it show instead?" hint="This one stays until you show the new one." start={own.asked} send="Draw it again" most={MOST_WISH} focus={pressed} post={own.ask}
-          onDone={(sent) => { if (!sent) drafts?.drop(draft); acted.current = "keys"; setOpen(false); }} />
+          onDone={(sent, byKeys) => { if (!sent) drafts?.drop(draft); acted.current = byKeys ? "line" : "slide"; setOpen(false); }} />
       </div>);
   const button = (what: Do): ReactNode => (
     <Press key={what} what={`${what} ${own.text}`} className={`sl-btn${what === "use" || what === "show" || what === "update" ? " first" : ""}`} disabled={own.busy || isOff(own, what)} onClick={(e) => act(what, e.detail === 0)}>{nameOf(own, what)}</Press>);

@@ -22,7 +22,7 @@ export default function Line({ guided, quiet, waits, onShow }: { guided: Guided;
   return (
     <div className={`gd-state${offered || goes ? " offer" : ""}${text ? "" : " none"}`} ref={box}>
       <span role="status" title={text || undefined}>{text}</span>
-      {goes ? <Link to={goes.to} title={goes.text}><small>New animation</small> Go to it</Link>
+      {goes ? <Link to={goes.to} state={{ film: true }} title={goes.text}><small>New animation</small> Go to it</Link>
         : offered ? <button type="button" onClick={press}>{shown && <small>{guided.offer === "read" ? "New explanation" : "Animations"}</small>} {shown && guided.offer !== "read" ? "Update" : "Show it"}</button>
         : guided.error ? <button type="button" onClick={guided.load}>Retry</button> : <Again act={line?.act ?? null} />}
     </div>

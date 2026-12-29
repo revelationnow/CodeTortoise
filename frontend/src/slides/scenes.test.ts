@@ -30,11 +30,26 @@ describe("what the creator reads of an animation, and can do", () => {
   it("tells of a new drawing that reviewers have the old one until it is shown", () => {
     const ready = "The new animation is ready.";
     expect(says(row({ ready: "n" }))).toEqual([`${ready} Reviewers keep this one until you press Show it.`, "show", "use,wish,other,remove"]);
-    expect(says(row({ ready: "n", state: "used", undo: true }))).toEqual([`${ready} Reviewers keep this one until you press Show it.`, "show", "wish,other,remove,undo"]);
     expect(says(row({ ready: "n" }), { shared: false })[0]).toBe(ready);
     expect(says(row({ ready: "n" }), { point: true })).toEqual([ready, "show", "wish,other,remove"]);
     expect(says(row({ ready: "n", tag: "", key: "p" }), { ...NOT, here: "batch", point: true })).toEqual([ready, "show", ""]);
-    expect(says(row({ ready: "n", tag: "", state: "removed", undo: true }), NOT)).toEqual([ready, "show", "undo"]);
+    expect(all(row({ ready: "n" })).waits).toBe(true);
+    expect(all(row()).waits).toBe(false);
+  });
+  it("tells with a new drawing what became of the present one", () => {
+    const used = row({ ready: "n", state: "used", by: "ana", undo: true }), gone = row({ ready: "n", tag: "", state: "removed", undo: true });
+    expect(says(used)).toEqual(["Confirmed by you. A new animation is ready: reviewers keep this one until you press Show it.", "show", "wish,other,remove,undo"]);
+    expect(says(used, { shared: false })[0]).toBe("Confirmed by you. A new animation is ready.");
+    expect(says(gone, NOT)).toEqual(["You removed it. A new animation is ready: reviewers have none until you press Show it.", "show", "undo"]);
+    expect(says(gone, { ...NOT, shared: false })[0]).toBe("You removed it. A new animation is ready.");
+    expect(says(gone, { ...NOT, point: true })[0]).toBe("You removed it. A new animation is ready.");      // no reviewer has it
+  });
+  it("has no Show it of its own while a new explanation is offered with one", () => {
+    const text = "A new animation is ready. It is in the new explanation.";
+    expect(says(row({ ready: "n" }), { there: null })).toEqual([text, "", "use,wish,other,remove"]);
+    expect(says(row({ ready: "n", state: "used", by: "ana", undo: true }), { there: null })).toEqual([text, "", "wish,other,remove,undo"]);
+    expect(says(row({ ready: "n", tag: "", key: "p" }), { ...NOT, there: null, here: "batch", point: true })).toEqual([text, "", ""]);
+    expect(all(row({ ready: "n" }), { there: null }).waits).toBe(true);
   });
   it("says why nothing came, that this one stays, and how that stands", () => {
     const failed = { why: "The new drawing was not right when it was checked.", short: "The new drawing was wrong" };

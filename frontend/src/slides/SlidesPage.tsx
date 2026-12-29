@@ -74,7 +74,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
   const topic = shows ? shows.topic : slide ? way.topicAt(slide, spot) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
-  const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null;
+  const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null, film = (state as { film?: boolean } | null)?.film ? visit : "";
   const to = useDraftAt(v, draft, visit, asksFor) ?? asksFor ?? null, jump = useRef<{ top: number; to: string } | null>(null);
   const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.side ? { side: to.side } : {}), ...(to.batch === null ? {} : { batch: to.batch, spot: way.spotOf(stops.find((b) => b.n === to.batch)!, to.topic) }) })), [ws, way, stops]);
   const [shared, setShared] = useState<string | null>(null), just = (state as Just | null)?.shared === true;
@@ -111,10 +111,10 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
       list.scrollTop = kept.top;
       [...list.querySelectorAll<HTMLAnchorElement>(".sl-comments a")].find((a) => a.getAttribute("href") === kept.to)?.focus({ preventScroll: true });
     } else if (goal.current) { /* the comment that was asked for has it */ }
-    else if (was === "slide") main.current!.querySelector<HTMLElement>(".sl-slide, .sl-overview")?.focus({ preventScroll: true });       // so that Space plays
+    else if (was === "slide" || film) main.current!.querySelector<HTMLElement>(".sl-slide, .sl-overview")?.focus({ preventScroll: true });       // so that Space plays
     else if (was && (!now || now === document.body)) (main.current!.querySelector<HTMLElement>(was === "back" ? ".sl-back" : ".sl-next") ?? main.current!.querySelector<HTMLElement>(".sl-next"))?.focus({ preventScroll: true });
     toTab();
-  }, [at]);
+  }, [at]);                                                // eslint-disable-line react-hooks/exhaustive-deps
   const sided = (state as { side?: boolean } | null)?.side, greets = useRef(asked && !sided);
   useEffect(() => {                                        // the new explanation opens on its overview, where the address leads a moment later
     if (!greets.current || at.batch !== null) return;
@@ -177,8 +177,9 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
   /** Pressed with the keyboard, a control keeps the focus; the mouse leaves it to the slide. */
   const by = (e: React.MouseEvent, what: "next" | "back") => { pressed.current = e.detail === 0 ? what : "slide"; };
   const lost = asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : "", changing = useContext(ScenesContext), shown = useMemo(() => slide && showsAt(slide, topic, creators, changing), [slide, topic, creators, changing]);
-  const others = changing?.there ? changedAt(v, changing.there) : [], offered = others.length > 0 && (!shown?.scene || !!shown.scene.scene[shown.side]) && others.every((x) => x.slide === shown?.at?.slide && x.point === shown.at.point);
-  const ready = readyElsewhere(changing?.how ?? null, v, shown?.at ?? null), waiting = ready && { text: ready.text, to: ws.link(place({ kind: "guided", batch: ready.batch, side: ready.at.point ? "points" : "reviewers", spot: ready.at.point || "solution" })) };
+  const has = !shown?.scene || !!shown.scene.scene[shown.side];                          // whether the slide has a line for its animation
+  const others = changing?.there ? changedAt(v, changing.there) : [], offered = others.length > 0 && has && others.every((x) => x.slide === shown?.at?.slide && x.point === shown.at.point);
+  const ready = readyElsewhere(changing?.how ?? null, v, (has && shown?.at) || null), waiting = ready && { text: ready.text, to: ws.link(place({ kind: "guided", batch: ready.batch, side: ready.at.point ? "points" : "reviewers", spot: ready.at.point || "solution" })) };
   const onTopic = (i: number, byMouse: boolean) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide!.n, topic: i }); };
   const backs = from ? "Back to Comments" : "Back";
   const nav = (
@@ -212,7 +213,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       </header>
       <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].says}` : ""}` : "Overview"}</p>
-      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} shows={shown!} nav={nav} keys={keys} to={to}
+      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} shows={shown!} nav={nav} keys={keys} to={to} film={film}
           left={(onLine) => (creators ? <Points slide={slide} at={topic} read={(x) => read.has(x)} onTopic={onTopic} onLine={onLine} />
             : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} onTopic={onTopic} />)} />
         : creators ? <PointsOverview view={v} to={link} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />
