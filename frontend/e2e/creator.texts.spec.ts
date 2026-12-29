@@ -325,9 +325,12 @@ test("who said that it looks good to them before the text was another is told, t
   await again(page, "Say it anew");
   await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
   await seen(page); await button(page, "Show it").click();
-  await expect(names(page)).toHaveText("Looks good to ana, before this text");
+  await expect(names(page)).toHaveText("Before this text, it looked good to ana");
   await button(page, "Looks good").click();
-  await expect(names(page)).toHaveText("Looks good to you; to ana, before this text");
+  await expect(names(page)).toHaveText("1 of 2 before this text. Looks good to you, ana");
+  await names(page).getByRole("button").click();
+  await expect(names(page).getByRole("note")).toHaveText("Looks good to you\nBefore this text: ana", { useInnerText: true });
+  await page.keyboard.press("Escape");
   await ana.reload();
   await expect(title(ana)).toHaveText("Say it anew");
   await expect(names(ana)).toHaveText("Looks good to you, demo");
@@ -335,6 +338,31 @@ test("who said that it looks good to them before the text was another is told, t
   await seen(ana); await button(ana, "Undo").click();
   await seen(ana); await button(ana, "Looks good").click();
   await expect(names(ana)).toHaveText("Looks good to you, demo");
+  await back(page);
+  await expect(names(page)).toHaveText("Looks good to you, ana");
+});
+
+test("an open page knows at once who approved the text that stands, the creator and others", async ({ page, browser }) => {
+  const base = await draft(page, true), ana = await reviewer(browser), anew = async (who: Page) => {
+    await seen(who); await button(who, "Undo").click(); await expect(button(who, "Looks good")).toBeEnabled();
+    await seen(who); await button(who, "Looks good").click(); await expect(button(who, "Undo")).toBeEnabled();
+  };
+  await ana.goto(`${base}/b/1#solution`);
+  await button(ana, "Looks good").click();
+  await expect(names(ana)).toHaveText("Looks good to you");
+  await onIssue(page, base);
+  await next(page).click();
+  await button(page, "Looks good").click();
+  await again(page, "Say it anew");
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
+  await seen(page); await button(page, "Show it").click();
+  await expect(names(page)).toHaveText("Before this text, it looked good to you, ana");
+  await anew(page);
+  await expect(names(page)).toHaveText("1 of 2 before this text. Looks good to you, ana");
+  const got = page.waitForResponse((r) => /\/slides/.test(r.url()));
+  await back(page);                                        // the page has the slides as they are
+  await got;
+  await anew(ana);                                         // the same names as before: the slides say nothing new
   await back(page);
   await expect(names(page)).toHaveText("Looks good to you, ana");
 });
@@ -371,7 +399,7 @@ for (const size of FOUR)
         await expect(dots(page)).toBeVisible();
         await look(name);
         await button(page, "Looks good").click();
-        await expect(names(page)).toContainText("Looks good to you");
+        await expect(names(page)).toContainText(set.before.length ? "2 of 5 before this text. Looks good to you" : "Looks good to you");
         await expect(button(page, "Undo")).toBeEnabled();
         await look(`${name}, and the creator`);
         expect((await names(page).boundingBox())!.height).toBeLessThan(24);                                 // one line
@@ -390,6 +418,49 @@ for (const size of FOUR)
         if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-names-${n}${ready && "-waits"}-${t}.png` }); }
         await theme(page, "light");
       }
+  });
+
+for (const size of FOUR)
+  test(`only names are cut from the line of names, and a refusal's advice is read without a press, at ${size.width}x${size.height}`, async ({ page }) => {
+    const base = await draft(page, true), set = { before: [] as string[] }, seenWhole = (what: string) => names(page).locator("p span").first().evaluate((el, what) => {
+      const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), box = el.getBoundingClientRect(), r = document.createRange();
+      let left = what.length, node: Node | null;
+      while (left > 0 && (node = text.nextNode())) { const n = Math.min(left, node.textContent!.length); r.setStart(node, 0); r.setEnd(node, n); left -= n; if (r.getBoundingClientRect().bottom > box.bottom + 2 || r.getBoundingClientRect().right > box.right + 1) return false; }
+      return el.textContent!.startsWith(what);
+    }, what);
+    await page.route(/\/slides(\?as=reviewer)?$/, async (r) => {
+      const { "if-none-match": _, ...headers } = r.request().headers(), res = await r.fetch({ headers }), j = await res.json() as SlidesView;
+      j.batches[0].reviewed_by = LONG;
+      await r.fulfill({ response: res, json: j });
+    });
+    await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(), j = await res.json(); for (const t of j.texts) t.before = set.before; await r.fulfill({ response: res, json: j }); });
+    await page.setViewportSize(size);
+    const shots = async (name: string) => {
+      await page.mouse.move(2, 2);
+      expect(await fits(page), name).toEqual([]);
+      expect(await page.locator(".sl-left").evaluate((e) => e.scrollHeight - e.clientHeight), `${name}: scrolls`).toBeLessThanOrEqual(0);
+      if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-${name}-${t}.png` }); }
+      await theme(page, "light");
+    };
+    for (const [name, before, first] of [["older", LONG, "Before this text, it looked good to max"], ["mixed", LONG.slice(0, 2), "2 of 4 before this text. Looks good to kon"]] as const) {
+      set.before = [...before];
+      await onIssue(page, base);
+      await next(page).click();
+      await expect(names(page)).toContainText(first);
+      await expect.poll(() => seenWhole(first), name).toBe(true);
+      await shots(name);
+    }
+    await names(page).getByRole("button").click();
+    await expect(names(page).getByRole("note")).toHaveText(`Looks good to ${LONG[2]}, ${LONG[3]}\nBefore this text: ${LONG[0]}, ${LONG[1]}`, { useInnerText: true });
+    if (SHOTS) for (const t of ["light", "dark"] as const) { await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, t); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-mixed-open-${t}.png` }); }
+    await page.keyboard.press("Escape");
+    set.before = [];
+    await onIssue(page, base);
+    await next(page).click();
+    await again(page, "Say a guess");
+    await expect(line(page)).toHaveText("Nothing shown here says that. If you know it, give it as a reason under Your points.", { timeout: 30_000 });
+    await expect(line(page).getByRole("button")).toHaveCount(0);                             // all of it is there
+    await shots("refused");
   });
 
 test("the longest texts have room for the box and for the line, at every size", async ({ page }) => {

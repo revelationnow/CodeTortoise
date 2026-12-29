@@ -3,11 +3,11 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type As, errorText } from "../api";
 import type { ReviewData } from "../workspace/useReview";
-import { type Place, sameScene, sceneAt, withScene } from "../slides/scenes";
-import { type TextAt, withText } from "../slides/texts";
+import { type Place, sameScene, sceneAt } from "../slides/scenes";
+import type { TextAt } from "../slides/texts";
 import { became, marked, withDone } from "../slides/points";
 import type { Became, SlidesView } from "../slides/types";
-import { type Offer, offerOf, retryFailed } from "./state";
+import { type Offer, offerOf, putIn, retryFailed } from "./state";
 
 export interface Guided {
   /** The read on the screen; null: the changes are, or it is on its way (`opening`). */
@@ -43,7 +43,6 @@ export interface Did { point: (b: Became) => void; checks: (keys: string[], on: 
 export const DidContext = createContext<Did>({ point: () => { /* no points here */ }, checks: () => { /* nor checks */ } });
 
 const isText = (at: Place | TextAt): at is TextAt => "topic" in at;
-const putIn = (mine: SlidesView, v: SlidesView, at: Place | TextAt) => (isText(at) ? withText(mine, v, at) : withScene(mine, v, at));
 /** The newer explanation than the one on the page, while it is offered. */
 export const NewerContext = createContext<SlidesView | null>(null);
 /** `asked` of the page, for the buttons in its chapters. */

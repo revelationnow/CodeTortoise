@@ -22,7 +22,7 @@ export default function GuidedHome({ guided }: { guided: Guided }) {
     navigate(ws.link(at({ kind: "guided" })), { replace: true });
   };
   const line: Above = (quiet, waits) => ai && <Line guided={guided} quiet={quiet} waits={waits} onShow={show} />;
-  const scenes = useScenes(ws.data.id, guided, ai && ws.side !== null && !!guided.view, ws.data.detail!.review.shared_at !== null);
+  const scenes = useScenes(ws.data.id, guided, ai && ws.side !== null && !!guided.view, ws.data.detail!.review.shared_at !== null, ws.data.ticks);
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
     <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.newer}><ScenesContext.Provider value={scenes}>

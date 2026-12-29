@@ -718,9 +718,10 @@ With both, `llm` is asked when the strong model fails. An animation sends the sa
 solution or the point that it has to show, and the call paths that lead to the code, to the strong model alone. One that is
 drawn again also sends the present animation and what the creator wished for. A text that is written again sends the same as
 a read does for its batch, with both of its texts and what the creator said is wrong, to the strong model alone. The check of
-the new text sends that text to the same model with the batch's code, the descriptions of its changelists, the reasons that the
-creator gave, the design context, the open checks and what the text cites of the other code, but neither the texts that stand
-nor what the creator said. Comments made in the review are sent for none of
+the new text sends that text to the same model with all that a read sends for the batch: its code, the code that uses it or
+lies behind it, the changelists' descriptions, the reasons that the creator gave, the design context and the open checks. Where
+that is too long for one call, the other code goes only as far as the text cites it. Neither the texts that stand nor what the
+creator said is wrong go along. Comments made in the review are sent for none of
 these, only for an answer of `@tortoise`.
 
 #### How many calls

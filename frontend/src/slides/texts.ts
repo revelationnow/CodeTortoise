@@ -30,7 +30,11 @@ export function textSays({ row, how, tag, there, shared }: { row: TextRow | unde
   const menu: TextDo[] = [...(how.writes ? ["again" as const] : []), ...(row.undo ? ["undo" as const] : [])];
   if (row.ready) return there === null ? just("A new text is ready. It is in the new explanation.", [], menu, { waits: true })        // which has a "Show it" itself
     : just(`A new text is ready.${shared ? " Reviewers keep this one until you press Show it." : ""}`, ["show"], menu, { waits: true });
-  if (row.why) return just(`${row.short}, so this text stays.`, [], menu, { full: row.why.endsWith("this text stays.") ? row.why : `${row.why} This text stays.` });
+  if (row.why && !row.short) return just(row.why, [], menu);
+  if (row.why) {
+    const text = `${row.short}, so this text stays.`;
+    return just(text, [], menu, { full: row.why === `${row.short}.` ? text : /this text stays\.$/i.test(row.why) ? row.why : `${row.why} This text stays.` });
+  }
   return just(row.gone, [], menu);
 }
 
@@ -39,21 +43,22 @@ export const textRowAt = (how: Scenes | null, at: TextAt, tag: string): TextRow 
   ?? how?.texts.find((r) => r.topic === at.topic && tag !== "" && r.tag === tag);
 export const textTag = (v: SlidesView, at: TextAt): string => v.batches.find((b) => b.key === at.slide)?.[at.topic]?.tag ?? "";
 
-/** The page with this one text as it is by now, and with the files that it names. While others wait, what they name stays too. */
+/** The page with this one text as it is by now (`putIn` of guided/state.ts). */
 export function withText(shown: SlidesView, next: SlidesView, at: TextAt): SlidesView {
   const now = next.batches.find((b) => b.key === at.slide)?.[at.topic];
-  if (!now) return shown;
-  const v = { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) };
-  return { ...v, files: changedTexts(v, next).length ? { ...shown.files, ...next.files } : next.files };
+  return now ? { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) } : shown;
 }
 /** The texts that are others by now. */
 export const changedTexts = (shown: SlidesView, next: SlidesView): TextAt[] => shown.batches.flatMap((b) => TOPICS.map((topic) => ({ slide: b.key, topic })))
   .filter((at) => { const now = textTag(next, at); return now !== "" && now !== textTag(shown, at); });
 
-/** Who the batch looks good to. `before`: those who said so of another text than the one that stands, as its creator is told. */
-export function goodTo(who: string[], before: string[]): string {
-  const now = who.filter((u) => !before.includes(u)), then = who.filter((u) => before.includes(u));
-  return !who.length ? "" : `Looks good ${[now.length && `to ${now.join(", ")}`, then.length && `to ${then.join(", ")}, before this text`].filter(Boolean).join("; ")}`;
+/** Who the batch looks good to: `text` is a line, whose end may be cut, so names come last in it; `full`: all of it, where the line says less.
+ * `before`: those who said so of another text than the one that stands, as its creator is told. */
+export function goodTo(who: string[], before: string[]): { text: string; full: string } {
+  const now = who.filter((u) => !before.includes(u)), then = who.filter((u) => before.includes(u)), just = (text: string) => ({ text, full: text });
+  if (!then.length) return just(who.length ? `Looks good to ${who.join(", ")}` : "");
+  if (!now.length) return just(`Before this text, it looked good to ${then.join(", ")}`);
+  return { text: `${then.length} of ${who.length} before this text. Looks good to ${[...now, ...then].join(", ")}`, full: `Looks good to ${now.join(", ")}\nBefore this text: ${then.join(", ")}` };
 }
 
 /** A new text that waits where the creator isn't, and the batch that they find it in; null: none does. `at`: where they are. */

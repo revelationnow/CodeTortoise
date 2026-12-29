@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { offered, offerOf } from "../guided/state";
+import { offered, offerOf, putIn } from "../guided/state";
 import { READING } from "./order";
 import { spotOf, textWishKey, wishesOn } from "./places";
 import { changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
@@ -35,6 +35,12 @@ describe("what the creator reads of a text, and can do", () => {
     expect([s.text, s.full]).toEqual(["The new text was wrong, so this text stays.", "The new text was not right when it was checked. This text stays."]);
     const untrue = "The code shown says otherwise, so this text stays.";
     expect(all(row({ why: untrue, short: "The code shown says otherwise" }))).toMatchObject({ text: untrue, full: untrue, menu: ["again"] });
+    const advice = "Nothing shown here says that. If you know it, give it as a reason under Your points.";
+    expect(all(row({ why: advice, short: "" }))).toMatchObject({ text: advice, full: advice });              // which is all there is to say
+    const twice = "That is about a problem in the new code, which reviewers aren't told of here. So this text stays.";
+    expect(all(row({ why: twice, short: "That is about a problem in the new code" })).full).toBe(twice);
+    const again = "The AI wrote the same again, so this text stays.";
+    expect(all(row({ why: "The AI wrote the same again.", short: "The AI wrote the same again" }))).toMatchObject({ text: again, full: again });
   });
   it("tells that a rewrite went, and why", () => {
     const gone = "The code was changed, so your rewritten text is gone.";
@@ -68,14 +74,16 @@ describe("a text among the slides", () => {
     const file = (depot: string) => ({ depot, cls: [], maps: {} }), a = { ...was, files: { "a.c": file("//d/a.c") } } as unknown as SlidesView, more = { ...a.files, "b.c": file("//d/b.c") } as SlidesView["files"];
     const b = { ...now, files: more }, at = { slide: "slide-1", topic: "solution" as const };
     expect([offerOf(a, b), offerOf(b, a)]).toEqual(["texts", "texts"]);
-    expect(offerOf(withText(a, b, at), b)).toBeNull();
-    expect(withText(b, a, at)).toEqual(a);                 // Undo
-    const two = view(slide(1, "Lost at last", "Kept longer"), slide(2, "Slow", "Fast")), both = { ...two, files: more }, one = withText(b, { ...both, files: a.files }, { slide: "slide-1", topic: "issue" });
+    expect(offerOf(putIn(a, b, at), b)).toBeNull();
+    expect(putIn(b, a, at)).toEqual(a);                 // Undo
+    const two = view(slide(1, "Lost at last", "Kept longer"), slide(2, "Slow", "Fast")), both = { ...two, files: more }, one = putIn(b, { ...both, files: a.files }, { slide: "slide-1", topic: "issue" });
     expect(offerOf(one, { ...both, files: a.files })).toBeNull();
-    expect(withText(a, both, at).files).toEqual(more);     // what the other one names isn't missing meanwhile
-    expect(offerOf(withText(a, both, at), both)).toBe("texts");
+    expect(putIn(a, both, at).files).toEqual(more);     // what the other one names isn't missing meanwhile
+    expect(offerOf(putIn(a, both, at), both)).toBe("texts");
     expect(offerOf(a, { ...b, files: { "a.c": file("//d/other.c") } } as unknown as SlidesView)).toBe("read");      // other code
     expect(offerOf(a, { ...a, files: more })).toBe("read");
+    const moved = { ...b, batches: b.batches.map((x, i) => (i ? x : { ...x, files: [{ path: "a.c" }] })) } as unknown as SlidesView;
+    expect(offerOf(a, moved)).toBe("read");                // the batch's own diff is another
   });
   it("is offered by the name of its batch when that is the only one", () => {
     expect(offered("texts", was, now)).toBe("The explanation of S1 has changed.");
@@ -110,9 +118,10 @@ describe("a text among the slides", () => {
     expect(ids(was)[0]).not.toBe(ids(view({ ...slide(1, "Lost", "Kept"), key: "slide-7" }))[0]);             // the same words over other code
   });
   it("tells who the batch looks good to, and to whom it did before this text", () => {
-    expect([goodTo([], []), goodTo(["ana"], []), goodTo(["you", "ana", "bo"], [])]).toEqual(["", "Looks good to ana", "Looks good to you, ana, bo"]);
-    expect(goodTo(["ana"], ["ana"])).toBe("Looks good to ana, before this text");
-    expect(goodTo(["you", "ana", "bo"], ["ana", "bo", "cy"])).toBe("Looks good to you; to ana, bo, before this text");
+    const same = (text: string) => ({ text, full: text });
+    expect([goodTo([], []), goodTo(["ana"], []), goodTo(["you", "ana", "bo"], ["cy"])]).toEqual([same(""), same("Looks good to ana"), same("Looks good to you, ana, bo")]);
+    expect(goodTo(["ana", "bo"], ["ana", "bo"])).toEqual(same("Before this text, it looked good to ana, bo"));
+    expect(goodTo(["you", "ana", "bo"], ["you", "bo", "cy"])).toEqual({ text: "2 of 3 before this text. Looks good to ana, you, bo", full: "Looks good to ana\nBefore this text: you, bo" });
   });
   it("tells of a wish that wasn't sent, with its topic", () => {
     const written = [{ key: textWishKey({ slide: "slide-2", topic: "solution" }), text: "Shorter." }];

@@ -292,6 +292,27 @@ test("on the reviewers' side a double click on Looks good keeps it", async ({ pa
   await expect(good).toBeVisible();
 });
 
+test("the focus stays on the button after Looks good and its Undo, and Enter twice keeps what the first did", async ({ page }) => {
+  await page.goto(`${await review(page)}/b/2#solution`);
+  const good = page.locator(".sl-told").getByRole("button", { name: "Looks good", exact: true }), undo = page.locator(".sl-told").getByRole("button", { name: "Undo", exact: true });
+  for (const [first, then] of [[good, undo], [undo, good]])
+    for (const wait of [60, 300, 550]) {
+      await first.focus();
+      await page.waitForTimeout(700);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(wait);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(400);
+      await expect(then, `after ${wait} ms`).toBeFocused();
+      if (wait === 550) break;
+      await page.waitForTimeout(700);
+      await page.keyboard.press("Enter");                  // meant, and back to where this began
+      await expect(first).toBeFocused();
+    }
+  await good.click();
+  await expect(undo).toBeFocused();
+});
+
 test("sharing says that it is done, with the focus on it, until they go on", async ({ page }) => {
   const base = await draft(page), said = page.getByRole("status").filter({ hasText: "Shared. Reviewers can see this review now." });
   await page.goto(base);

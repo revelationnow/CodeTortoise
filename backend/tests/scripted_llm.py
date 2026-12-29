@@ -118,11 +118,14 @@ def agreed(user: str) -> dict:
 
 
 def rewritten(user: str) -> dict:
-    """A text written again: as it was, with the first line of the wish as its title. A wish for something untrue is refused."""
+    """A text written again: as it was, with the first line of the wish as its title. A wish for something untrue is refused,
+    and so is a guess."""
     import re
     wish = re.search(r"^WHAT THE CHANGE'S CREATOR SAYS IS WRONG[^>]*\n> (.*)", user, re.M)[1]
     if "untrue" in wish:
         return {"why_not": "untrue", "text": None}
+    if "guess" in wish:
+        return {"why_not": "unknown", "text": None}
     was = re.search(r"^THE TEXT TO WRITE AGAIN[^\n]*\ntitle: (.*)\nwhat: (.*)\nhit: ?(.*)\ncites: (.*)$", user, re.M)
     return {"why_not": "", "text": {"title": wish[:60].rstrip("."), "what": was[2], "hit": was[3], "cites": was[4].split(", ")}}
 

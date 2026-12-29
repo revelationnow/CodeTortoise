@@ -57,7 +57,7 @@ export default function SceneLine({ own, bar = false, said = "", acted }: { own:
 export function Said({ text: says, full, lives, bar = false, unsent }: { text: string; full: string; lives: boolean; bar?: boolean; unsent: string }) {
   const text = useRef<HTMLSpanElement>(null), [cut, setCut] = useState(false), [open, setOpen] = useState(""), whole = open !== "" && open === full;
   useLayoutEffect(() => {
-    const el = text.current!, look = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    const el = text.current!, look = () => setCut(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
     look();
     const seen = new ResizeObserver(look);
     seen.observe(el);

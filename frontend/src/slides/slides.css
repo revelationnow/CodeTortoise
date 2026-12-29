@@ -120,7 +120,7 @@
 .sl-anew { position: relative; display: flex; align-items: center; gap: 10px; min-height: 37px; font-size: 13px; line-height: 1.38; } .sl-anew > p { flex: 1; min-width: 0; color: var(--muted); } .sl-anew > .sl-btn { flex: none; }
 .sl-anew > p > span, .sl-anew .sl-cut > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .sl-anew .sl-mark.unsent { margin-right: 6px; }
 /* who a batch looks good to: one line; all of it opens over what stands above */
-.sl-names { position: relative; font-size: 13px; line-height: 1.38; color: var(--muted); } .sl-names .sl-cut > span, .sl-names > p > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; } .sl-names .sl-whole { left: 0; color: var(--ink); }
+.sl-names { position: relative; font-size: 13px; line-height: 1.38; color: var(--muted); } .sl-names .sl-cut > span, .sl-names > p > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .sl-names .sl-whole { left: 0; color: var(--ink); white-space: pre-line; }
 .sl-good::after { content: "Looks good"; display: block; height: 0; overflow: hidden; visibility: hidden; }
 .sl-nofilm { display: none; }
 .sl-said { flex: none; margin: 0; font-size: 14.5px; overflow-wrap: anywhere; }

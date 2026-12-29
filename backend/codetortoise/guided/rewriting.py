@@ -54,14 +54,14 @@ BROKE = "Something went wrong while it was written; the server's log says what."
 RERUN = "The review is being run again, so nothing was written."
 LOST = "The batch that it was asked for is gone."
 UNTRUE = "The code shown says otherwise, so this text stays."
-UNKNOWN = "Nothing shown here says that, so this text stays. If you know it, give it as a reason under Your points."
+UNKNOWN = "Nothing shown here says that. If you know it, give it as a reason under Your points."
 PROBLEM = "That is about a problem in the new code, which reviewers aren't told of here. So this text stays."
 WRONG = "The new text was not right when it was checked, so this text stays."
 SAME = "The AI wrote the same again."
 WHY: dict[WhyNot, str] = {"untrue": UNTRUE, "unknown": UNKNOWN, "problem": PROBLEM, "wrong": WRONG, "none": UNUSABLE, "same": SAME}
-# what each says at the start of a sentence, where there is no more room
+# what each says at the start of a sentence, where there is no more room; "": it is read whole
 SHORT = {ENDED: "The server was started again", BROKE: "Something went wrong", RERUN: "The review is being run again",
-         LOST: "Its batch is gone", UNTRUE: "The code shown says otherwise", UNKNOWN: "Nothing shown here says that",
+         LOST: "Its batch is gone", UNTRUE: "The code shown says otherwise", UNKNOWN: "",
          PROBLEM: "That is about a problem in the new code", WRONG: "The new text was wrong", SAME: "The AI wrote the same again",
          DOWN: "The AI can't be reached", UNUSABLE: "The AI gave no usable answer", NO_CALLS: "No AI calls are left for this"}
 CODE_CHANGED, REASON_GIVEN = "The code was changed, so ", "You gave a reason, so this batch was explained anew, and "
@@ -156,10 +156,10 @@ def _named(f: ChapterFacts) -> dict[str, str]:
     return out
 
 
-def _version(topic: Topic, lost: bool, f: ChapterFacts, names: dict[str, str], at: str = "") -> Version:
+def _version(topic: Topic, lost: bool, f: ChapterFacts, names: dict[str, str], at: str = "", wish: str = "") -> Version:
     """`names`: from `_named`."""
     cited = {*topic.cites}
-    return Version(topic=topic, lost=lost, at=at, behind=[s for s in f.behind if s.id in cited],
+    return Version(topic=topic, lost=lost, at=at, wish=wish, behind=[s for s in f.behind if s.id in cited],
                    facts={i: names[i] for i in topic.cites if i in names})
 
 
@@ -167,7 +167,7 @@ def _moved(v: Version, f: ChapterFacts, names: dict[str, str]) -> Version:
     """A version with the ids and the code that its facts have in these. One that isn't there any more is cited no longer."""
     by = {name: i for i, name in names.items()}
     cites = [by[name] for i in v.topic.cites if (name := v.facts.get(i)) in by]
-    return _version(v.topic.model_copy(update={"cites": cites}), v.lost, f, names, v.at)
+    return _version(v.topic.model_copy(update={"cites": cites}), v.lost, f, names, v.at, v.wish)
 
 
 def _stands(read: GuidedRead, batch: str, topic: TopicName) -> tuple[Chapter, Topic] | None:

@@ -492,6 +492,66 @@ test("a creator who is elsewhere reads which animation is ready, and one press l
   await expect(page.locator(".sl-era")).toHaveText("New code");
 });
 
+/** The slides as if the animation that `has` picks went through a file that no slide names; while `none`, there is no animation yet. */
+async function through(page: Page, has: (name: string) => boolean, set = { none: false }) {
+  await page.route(/\/slides(\?.*)?$/, async (r) => {
+    const { "if-none-match": _, ...headers } = r.request().headers(), res = await r.fetch({ headers }), j = await res.json() as SlidesView, s = j.batches[0].scene;
+    if (s && set.none) for (const b of j.batches) b.scene = null;
+    else if (s && has(s.scene.name)) {
+      j.files["service/other.c"] = { ...Object.values(j.files)[0], depot: "//depot/service/other.c" };
+      s.stacks = [{ id: "W9", side: "after", goes_on: false, included_by: "", frames: [{ name: "boot", path: "service/other.c", line: 3 }, { name: "uart_send", path: "driver/uart.c", line: null }] }];
+    }
+    await r.fulfill({ response: res, json: j });
+  });
+  return set;
+}
+const looks = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+test("an animation through a file that no slide names is put in place and taken back like any other", async ({ page, browser, context }) => {
+  const base = await draft(page, true), ana = await reviewer(browser), other = await context.newPage(), above = (p: Page) => p.locator(".gd-state.offer");
+  for (const p of [page, ana, other]) await through(p, (name) => name === "Show it anew");
+  await onSolution(ana, base, "");
+  await onSolution(page, base);
+  await onSolution(other, base);
+  await wish(page, "Show it anew");
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
+  for (const [press, says] of [["Show it", "Changed as you asked: Show it anew"], ["Undo", PLAIN]]) {
+    await seen(page); await button(page, press).click();
+    await expect(line(page)).toHaveText(says);
+    await expect(above(page)).toHaveCount(0);
+    await looks(ana);
+    await expect(above(ana).locator("> span")).toHaveText("The animations have changed.");
+    await above(ana).getByRole("button").click();
+    await expect(above(ana)).toHaveCount(0);
+    await expect(ana).toHaveURL(/\/b\/1#solution$/);
+    await looks(other);
+    await expect(line(other)).toHaveText("This animation has changed.");
+    await seen(other); await button(other, "Update").click();
+    await expect(line(other)).toHaveText(says);
+  }
+});
+
+test("a review's first animations through a file that no slide names come without a new explanation", async ({ page, browser }) => {
+  const base = await draft(page, true), ana = await reviewer(browser);
+  for (const [p, side] of [[ana, ""], [page, "?side=reviewers"]] as const) {
+    const set = await through(p, () => true, { none: true }), above = p.locator(".gd-state.offer");
+    await p.goto(`${base}/b/1${side}#solution`);
+    await expect(p.locator(".sl-topic.open")).toContainText("The solution");
+    await expect(p.locator(".sl-picture:visible")).toHaveCount(0);
+    set.none = false;
+    await looks(p);
+    if (side) {                                            // the creator reads it where it belongs
+      await expect(line(p)).toHaveText("The animation is ready.");
+      await seen(p); await button(p, "Update").click();
+    } else {
+      await expect(above.locator("> span")).toHaveText("The animations are ready.");
+      await above.getByRole("button").click();
+    }
+    await expect(p.locator(".sl-picture")).toBeVisible();
+    await expect(p).toHaveURL(/\/b\/1(\?side=reviewers)?#solution$/);
+  }
+});
+
 test("what is done in another window is offered where it stands, and called by what it is", async ({ page, context }) => {
   const base = await draft(page), other = await context.newPage(), above = page.locator(".gd-state.offer"), looks = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await onSolution(page, base); await onSolution(other, base);

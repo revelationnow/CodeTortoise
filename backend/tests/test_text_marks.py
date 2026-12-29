@@ -1,6 +1,7 @@
 """What a review's creator does with the texts of a batch, the issue and the solution: "Write it again…", "Show it" and Undo (spec
 2026-12-27-issue-then-solution §5)."""
 import json
+import re
 import shutil
 import sqlite3
 
@@ -25,7 +26,7 @@ OTHER = "This text has changed meanwhile. Look at it again."
 WRITING = "It is being written. Wait until that is done."
 UNTRUE = "The code shown says otherwise, so this text stays."
 SPENT = "This review has used its AI calls for changing animations and texts."
-UNKNOWN = "Nothing shown here says that, so this text stays. If you know it, give it as a reason under Your points."
+UNKNOWN = "Nothing shown here says that. If you know it, give it as a reason under Your points."
 WRONG = "The new text was not right when it was checked, so this text stays."
 WISH = "Say it in shorter words."
 TITLE = "Say it in shorter words"
@@ -197,6 +198,9 @@ def test_the_same_facts_go_with_both_texts_and_the_wish_as_data(server):
     assert "Say why.\n" not in look and "The solution, on the new code" not in look and "What the batch is called" not in look
     for sent in ("CODE OF THE BATCH (C", "in its author's words", "K1 |"):                 # what README says of both calls
         assert sent in write and sent in look
+    rests = re.search(r"It rests on (.*):", look)[1].split(", ")
+    uncited = {*re.findall(r"^([HL]\d+) \|", look, re.M)} - {*rests}
+    assert uncited and uncited <= {*re.findall(r"^([HL]\d+) \|", write, re.M)}               # the other code, too
     calls = server.ledger.usage(1)["calls"][-2:]
     assert [(c["purpose"], c["target"], c["outcome"]) for c in calls] == [("rewrite_text", "B1", "ok")] * 2
     assert server.ledger.redraws_left(1) == 18
@@ -230,7 +234,7 @@ def test_what_is_not_so_is_not_written(server, answer, why):
     _ok(_ask(server, "It is wrong."))
     row = _row(server)
     assert (row["why"], row["ready"], row["writing"], row["asked"]) == (why, "", False, "It is wrong.")
-    assert row["short"] and len(row["short"]) <= 45 and not row["short"].endswith(".")
+    assert len(row["short"]) <= 45 and not row["short"].endswith(".") and bool(row["short"]) == (why != UNKNOWN)
     assert server.bob.get(R + "/slides").content == before
 
 
@@ -491,10 +495,13 @@ def _reason(svc, text="A field unit hung."):
     return svc.owner.put(R + "/reasons/101", json={"text": text})
 
 
-@pytest.mark.parametrize("shown", [True, False])
-def test_a_new_reason_for_its_batch_ends_it_and_the_creator_is_told(server, shown):
+@pytest.mark.parametrize("shown, rerun", [(True, False), (False, False), (True, True), (False, True)])
+def test_a_new_reason_for_its_batch_ends_it_and_the_creator_is_told(server, shown, rerun):
     for batch in ("B1", "B4"):                             # the other batch is of another changelist
         _changed(server, batch=batch) if shown else _ok(_ask(server, batch=batch))
+    if rerun:
+        _run_again(server)
+        _read_anew(server)
     cl = next(c["cl"] for c in server.bob.get(R + "/slides").json()["batches"][0]["changelists"])
     _ok(server.owner.put(f"{R}/reasons/{cl}", json={"text": "A field unit hung."}))
     _idle(server.runner)

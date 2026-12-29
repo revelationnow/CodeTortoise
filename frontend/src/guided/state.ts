@@ -1,8 +1,8 @@
 /** Which page a review opens on, and what it says of the explanation being made (spec 2026-12-24-guided-read §3). Pure. */
 import type { GuidedState, ReviewDetail } from "../api";
 import type { Home } from "../workspace/address";
-import { changedAt, sceneAt } from "../slides/scenes";
-import { changedTexts } from "../slides/texts";
+import { changedAt, type Place, sceneAt, withScene } from "../slides/scenes";
+import { changedTexts, type TextAt, withText } from "../slides/texts";
 import type { SlidesView } from "../slides/types";
 
 /** What the review's own address opens: the guided read's page, which is the Changes page while there is no read. */
@@ -76,14 +76,22 @@ export function offered(offer: Offer, shown: SlidesView | null, next: SlidesView
   return one ? `The explanation of ${one.short} has changed.` : OFFERED[offer].again;
 }
 
-/** Whether what both say of a file is the same: a text may cite code of one that the slides didn't name before. */
-const sameFiles = (a: SlidesView["files"], b: SlidesView["files"]) => Object.keys(a).every((path) => !(path in b) || JSON.stringify(a[path]) === JSON.stringify(b[path]));
+/** Whether what both say of a file is the same: a text or an animation may lead to one that the slides didn't name before. */
+const sameFiles = (a: SlidesView["files"], b: SlidesView["files"]) => a === b || Object.keys(a).every((path) => !(path in b) || JSON.stringify(a[path]) === JSON.stringify(b[path]));
 
-/** What `next` has that the slides on the screen (null: none yet) don't; null: nothing worth a word. */
+/** What `next` has that the slides on the screen (null: none yet) don't; null: nothing worth a word. The files by themselves, which every slide's
+ * own code, texts and animations name, are a new explanation only where nothing that is offered here brought them. */
 export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | null {
-  const bare = (v: SlidesView, scenes: boolean, texts = true) => JSON.stringify(v, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") || (!texts && (k === "issue" || k === "solution" || k === "files")) ? undefined : x));
-  if (!shown) return "read";
-  if (bare(shown, false) !== bare(next, false)) return bare(shown, false, false) === bare(next, false, false) && sameFiles(shown.files, next.files) && changedTexts(shown, next).length ? "texts" : "read";
-  if (bare(shown, true) === bare(next, true)) return null;
+  const bare = (v: SlidesView, scenes: boolean, texts: boolean) => JSON.stringify({ ...v, files: null }, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") || (!texts && (k === "issue" || k === "solution")) ? undefined : x));
+  if (!shown || bare(shown, false, false) !== bare(next, false, false) || !sameFiles(shown.files, next.files)) return "read";
+  if (bare(shown, false, true) !== bare(next, false, true)) return changedTexts(shown, next).length ? "texts" : "read";
+  if (bare(shown, true, true) === bare(next, true, true)) return JSON.stringify(shown.files) === JSON.stringify(next.files) ? null : "read";
   return changedAt(shown, next).some((at) => sceneAt(shown, at)) ? "changed" : "scenes";
+}
+
+const isText = (at: Place | TextAt): at is TextAt => "topic" in at;
+/** The page with this one text or animation as it is by now, and with the files that it names. While others wait, what they name stays too. */
+export function putIn(shown: SlidesView, next: SlidesView, at: Place | TextAt): SlidesView {
+  const v = isText(at) ? withText(shown, next, at) : withScene(shown, next, at);
+  return v === shown ? v : { ...v, files: changedTexts(v, next).length || changedAt(v, next).length ? { ...shown.files, ...next.files } : next.files };
 }

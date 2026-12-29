@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { offerOf } from "../guided/state";
+import { offerOf, putIn } from "../guided/state";
 import { withDone } from "./points";
 import { changedAt, isOff, nameOf, readyElsewhere, rowAt, sceneSays, withScene } from "./scenes";
 import type { SceneRow, Scenes, SceneView, SlidesView } from "./types";
@@ -104,6 +104,15 @@ describe("another drawing on the page", () => {
     expect(offerOf(view(null), view(scene("A")))).toBe("scenes");
     expect([offerOf(view(scene("A")), view(scene("B"))), offerOf(view(scene("A")), view(null))]).toEqual(["changed", "changed"]);
     expect(offerOf(view(scene("A")), view(scene("A", "ana")))).toBeNull();
+  });
+  it("may go through a file that no slide named, and takes it along", () => {
+    const file = { depot: "//d/b.c", cls: [], maps: {} }, bare = { ...view(null), files: {} } as SlidesView, had = { ...view(scene("A")), files: {} } as SlidesView, at = { slide: "s", point: "" };
+    const now = { ...view(scene("B")), files: { "b.c": file } } as unknown as SlidesView;
+    expect([offerOf(bare, now), offerOf(had, now), offerOf(now, had)]).toEqual(["scenes", "changed", "changed"]);
+    expect(putIn(had, now, at)).toEqual(now);
+    expect(putIn(now, had, at)).toEqual(had);              // Undo
+    const two = { ...view(scene("B"), scene("D")), files: { "b.c": file } } as unknown as SlidesView, other = putIn(had, two, { slide: "t", point: "" });
+    expect([offerOf(other, two), offerOf(putIn(other, two, at), two)]).toEqual(["changed", null]);
   });
   it("comes to one place alone", () => {
     const had = view(scene("A"), scene("C")), now = view(scene("B"), scene("D"));

@@ -19,14 +19,15 @@ if (typeof window !== "undefined") {                       // they wrote since, 
 }
 
 /** Whether a press was meant for the button that stood there before. `born`: when this one came; `detail`: which click of a quick row it is; `where`:
- * whether the press before was at this place, or by the keyboard, whose focus was moved here. Pure. */
-export const meantForOther = (now: number, born: number, was: { time: number } | null, detail: number, where: boolean): boolean =>
-  !!was && was.time <= born && where && (detail > 1 || now - born < TOO_SOON);
+ * whether the press before was at this place, or by the keyboard, whose focus was moved here; `keysSoon`: how long after it a key isn't meant, which no
+ * browser counts as a double press. Pure. */
+export const meantForOther = (now: number, born: number, was: { time: number } | null, detail: number, where: boolean, keysSoon = 0): boolean =>
+  !!was && was.time <= born && where && (detail > 1 || now - born < TOO_SOON || (detail === 0 && now - was.time < keysSoon));
 
 /** A button that can take the place of another one, and does something that the reader has to mean: Undo where "Fine as it is" was. The second
  * click of a double click, and one that comes at once, were meant for the other, so it takes neither. `what`: what it does; with another it
- * is another button. Holding Enter down presses it once. */
-export default function Press({ what, onClick, onKeyDown, type = "button", ...rest }: { what: string; ref?: Ref<HTMLButtonElement>; onClick?: (e: MouseEvent<HTMLButtonElement>) => void } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick">) {
+ * is another button. Holding Enter down presses it once. `keysSoon`: for one that keeps the focus as it becomes another. */
+export default function Press({ what, onClick, onKeyDown, type = "button", keysSoon, ...rest }: { what: string; keysSoon?: number; ref?: Ref<HTMLButtonElement>; onClick?: (e: MouseEvent<HTMLButtonElement>) => void } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick">) {
   const born = useRef(0);
   useLayoutEffect(() => { born.current = performance.now(); }, [what]);
   return (
@@ -34,7 +35,7 @@ export default function Press({ what, onClick, onKeyDown, type = "button", ...re
       onClick={(e) => {
         const b = e.currentTarget.getBoundingClientRect(), was = before, there = !!was && (was.byKey || e.detail === 0 ? was.onPress
           : Math.hypot(was.x - e.clientX, was.y - e.clientY) < NEAR || (was.x >= b.left && was.x <= b.right && was.y >= b.top && was.y <= b.bottom));
-        if (meantForOther(performance.now(), born.current, was, e.detail, there)) { last = before; e.preventDefault(); e.stopPropagation(); return; }
+        if (meantForOther(performance.now(), born.current, was, e.detail, there, keysSoon)) { last = before; e.preventDefault(); e.stopPropagation(); return; }
         onClick?.(e);
       }} />
   );
