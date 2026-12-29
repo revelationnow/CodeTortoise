@@ -1,6 +1,4 @@
-// @ts-expect-error: nothing here has types for node
 import { execFileSync } from "node:child_process";
-// @ts-expect-error: nothing here has types for node
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { rowsOf, type Sample, SAMPLES } from "../src/scenes/samples";

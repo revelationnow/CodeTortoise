@@ -1336,7 +1336,7 @@ test("a function with a name of 80 characters, and a batch of 30 files, fit and 
   const NAME = "uart_send_everything_that_is_waiting_in_the_ring_buffer_of_the_first_channel_now".padEnd(80, "x");
   await slides(page, (v) => {
     animated(v);
-    v.files["driver/uart.c"].functions.forEach((f) => { if (f.name === "uart_send") f.name = NAME; });
+    v.files["driver/uart.c"].functions!.forEach((f) => { if (f.name === "uart_send") f.name = NAME; });
     const b = v.batches[0], one = b.files[0];
     b.files = [one, ...Array.from({ length: 29 }, (_, i) => ({ ...structuredClone(one), path: `driver/a_rather_long_folder_name/channel_${i + 2}.c` }))];
   });

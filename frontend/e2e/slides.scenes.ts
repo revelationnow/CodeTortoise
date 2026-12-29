@@ -48,7 +48,7 @@ const stacks: Stack[] = [
 ];
 
 /** Of the first batch: both acts, code of a file that the batch leaves alone, and a step whose call path isn't known. */
-export const LONG_WRITE: SceneView = { scene, key: "scene-1", stacks, by: "",
+export const LONG_WRITE: SceneView = { scene, key: "scene-1", stacks, by: "", tag: "",
   rows: [...ROWS.map(([t, o, n]) => uart(0, t, o, n)), ...LOGGER.map(([t, o, n]) => uart(1, t, o, n))] };
 
 /** The longest that a scene may be: six steps of 90 characters, four values, ten calls. */
