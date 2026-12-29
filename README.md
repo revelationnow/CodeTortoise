@@ -38,6 +38,13 @@ calls what, and the comments on those. A review that the AI explains is a **draf
 others see it in the list, marked *Not shared yet*, and can't open it. Sharing can't be taken back, and a re-run doesn't. A
 review without an explanation is open from the start.
 
+A draft opens for its creator on their **points**, the most harmful first: something to **fix**, something to **check**, a
+**reason** nobody gave, or a **note**. **I'll fix it** or **Fine as it is** settles one (the latter marks its checks *Looks
+fine*, as in Explore), a reason goes into the issue word for word, and **Ask the reviewers** (in the point's `⋯`) makes a
+comment of it. Whatever no point covers stands after them as **more places to look over**. While the explanation is being
+written, the page asks for the reasons it misses; nothing waits for an answer. **What reviewers see** shows the review as the
+server gives it to a reviewer, and **Your points** leads back. **Share with reviewers** asks once if points are still open.
+
 The server leaves the findings, checks, verdicts, risk, stories' texts and points out of everything it sends a reviewer, on
 every page and in the API, and refuses the addresses that hold nothing else. A reviewer can ask the AI anything; it isn't
 given findings for that, nor discussions that the reviewer can't see. Three things to know:

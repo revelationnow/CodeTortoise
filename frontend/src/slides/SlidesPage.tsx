@@ -15,12 +15,16 @@ import { shortcutsOn, useShortcutsOn } from "../workspace/shortcuts";
 import { CallersContext, useLoadCallers } from "./callers";
 import type { Target } from "./Change";
 import { type From, usePlaced } from "./CommentsPanel";
-import { backOf, nextOf, OTHER, type Spot, stopsOf, topicsOf } from "./order";
+import { OTHER, READING, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
+import Points from "./Points";
+import { isOpen, openPlaces, SETTLING, worstOf } from "./points";
+import PointsOverview from "./PointsOverview";
 import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, unsentIn } from "./places";
-import SlideView from "./SlideView";
+import SlideView, { type Shows } from "./SlideView";
 import { talkOf } from "./talked";
-import type { SlidesView } from "./types";
+import Topics from "./Topics";
+import type { Slide, SlidesView } from "./types";
 import "../scenes/scenes.css";
 import "./slides.css";
 
@@ -35,8 +39,17 @@ export default function SlidesPage(props: { view: SlidesView; line: ReactNode; a
 }
 
 /** What a question to the AI on a topic is about. What the panel of the code says of one on a line stands in Change.tsx. */
-const aboutTopic = (b: Box) => ({ about: String(b.anchor.text ?? "").split(":")[0].toLowerCase() || "this batch",
-  more: <p className="muted small">Everyone in this review sees the question and the answer.</p> });
+const aboutTopic = (b: Box) => (b.kind === "point" ? { about: "this point", more: <p className="muted small">Only you see the question and the answer.</p> }
+  : { about: String(b.anchor.text ?? "").split(":")[0].toLowerCase() || "this batch", more: <p className="muted small">Everyone in this review sees the question and the answer.</p> });
+
+const NO_LINES: Shows["lines"] = [];
+/** What a slide shows beside a topic, or beside one of the creator's points: that one's own scene, where it has one, else its batch's. */
+function showsAt(s: Slide, topic: number, creators: boolean): Shows {
+  const p = creators ? s.points?.[topic] : undefined, t = creators ? null : topicsOf(s)[topic] ?? null, title = SETTLING.stopsIn(s)[topic]?.says;
+  if (creators) return { lines: p?.lines ?? NO_LINES, scene: p?.scene ?? s.scene, side: "now", title: title ? `${s.short}. ${title}` : s.short, none: "No animation" };
+  return { lines: t?.lines ?? NO_LINES, scene: s.scene, side: t && t !== s.solution ? "before" : "now", title: t ? `${s.short}. ${t.name}: ${t.title}` : s.short,
+    none: s.scene ? "The animation is with the solution" : "No animation" };
+}
 
 /** With more tabs than this, or where their names don't fit, only the open one has its name; the others are their numbers. */
 const MANY = 8;
@@ -47,23 +60,26 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const ws = useWs(), navigate = useNavigate(), ai = useAi(), { data, addr } = ws, ticks = data.ticks?.batches;
   const spot = addr.place.kind === "guided" ? addr.place.spot : undefined, asksFor = useAsked(v, commentOf(spot)), shows = asksFor?.at;
   const batch = shows ? shows.batch : asksFor || addr.place.kind !== "guided" ? null : addr.place.batch ?? null, placed = usePlaced(v);
-  const stops = useMemo(() => stopsOf(v), [v]), [roomy, setRoomy] = useState(true), many = stops.length > MANY || !roomy, slide = stops.find((b) => b.n === batch) ?? null, all = slide ? topicsOf(slide) : [];
-  const topic = shows ? shows.topic : spot === "solution" ? Math.max(0, all.length - 1) : 0;
+  const stops = useMemo(() => stopsOf(v), [v]), [roomy, setRoomy] = useState(true), many = stops.length > MANY || !roomy, slide = stops.find((b) => b.n === batch) ?? null;
+  const creators = v.role === "creator", way = creators ? SETTLING : READING, all = useMemo(() => (slide ? way.stopsIn(slide) : []), [slide, way]);
+  const topic = shows ? shows.topic : slide ? way.topicAt(slide, spot) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
-  const next = nextOf(v, at, done), back = backOf(v, at);
   const { state, key: visit } = useLocation(), from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null;
   const to = useDraftAt(v, draft, visit, asksFor) ?? asksFor ?? null, jump = useRef<{ top: number; to: string } | null>(null);
-  const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.batch === null ? {} : { batch: to.batch, ...(to.topic > 0 ? { spot: "solution" } : {}) }) })), [ws]);
+  const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.side ? { side: to.side } : {}), ...(to.batch === null ? {} : { batch: to.batch, spot: way.spotOf(stops.find((b) => b.n === to.batch)!, to.topic) }) })), [ws, way, stops]);
   useFresh();
+  const over = shows?.side;                                // the comment that is asked for stands on the other side
+  useEffect(() => { if (over) navigate(ws.link(place({ kind: "guided", side: over, spot })), { replace: true, state }); }, [over]);        // eslint-disable-line react-hooks/exhaustive-deps
 
-  const id = slide ? `${slide.key}|${topic}` : null, [read, setRead] = useState<ReadonlySet<string>>(() => {
+  const id = slide ? all[topic]?.id ?? null : null, [read, setRead] = useState<ReadonlySet<string>>(() => {
     const was = load<unknown>(stored.topicsRead(data.id), []);
     return new Set(Array.isArray(was) ? was.filter((x) => typeof x === "string") : []);
   });
   useEffect(() => { if (id) setRead((was) => (was.has(id) ? was : new Set(was).add(id))); }, [id]);
   useEffect(() => { if (read.size) save(stored.topicsRead(data.id), [...read]); }, [read, data.id]);
 
+  const next = way.next(v, at, done, (x) => read.has(x)), back = way.back(v, at);
   const main = useRef<HTMLElement>(null), tabs = useRef<HTMLElement>(null), pressed = useRef<"next" | "back" | "slide" | null>(null), keys = useRef<((key: string) => boolean) | null>(null);
   const goal = useRef<Target | null>(to);
   goal.current = to;
@@ -87,7 +103,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
     else if (was && (!now || now === document.body)) (main.current!.querySelector<HTMLElement>(was === "back" ? ".sl-back" : ".sl-next") ?? main.current!.querySelector<HTMLElement>(".sl-next"))?.focus({ preventScroll: true });
     toTab();
   }, [at]);
-  const greets = useRef(asked);
+  const sided = (state as { side?: boolean } | null)?.side, greets = useRef(asked && !sided);
   useEffect(() => {                                        // the new explanation opens on its overview, where the address leads a moment later
     if (!greets.current || at.batch !== null) return;
     greets.current = false;
@@ -100,7 +116,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
       const el = e.target as Element | null, { next, goBack, go } = now.current;
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || typing(el)) return;
       if (e.key !== "Escape" && !shortcutsOn()) return;
-      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); if (!e.repeat) { if (e.key === "ArrowRight") go(next.to); else goBack(); } }
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); if (!e.repeat) { if (e.key === "ArrowRight") go(next?.to ?? null); else goBack(); } }
       else if (e.key === " " && el?.closest("button, a, summary, [role=button]")) return;
       else if (e.key === " " && e.repeat) e.preventDefault();
       else if (keys.current?.(e.key)) e.preventDefault();
@@ -144,14 +160,17 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   }, [edges, measure]);
   const bar = useRef<HTMLElement>(null), under = useCallback(() => (bar.current?.getBoundingClientRect().bottom ?? 50) + 6, []), [top, setTop] = useState(56);
   useLayoutEffect(() => { if (ai?.usageOpen) setTop(under()); }, [ai?.usageOpen, under]);
-  const named = useShortcutsOn(), says = `${next.first}${next.first.includes(":") ? "," : ":"} ${next.second}`;
+  const named = useShortcutsOn(), says = next && `${next.first}${next.first.includes(":") ? "," : ":"} ${next.second}`;
   /** Pressed with the keyboard, a control keeps the focus; the mouse leaves it to the slide. */
   const by = (e: React.MouseEvent, what: "next" | "back") => { pressed.current = e.detail === 0 ? what : "slide"; };
+  const lost = asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : "", shown = useMemo(() => slide && showsAt(slide, topic, creators), [slide, topic, creators]);
+  const onTopic = (i: number, byMouse: boolean) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide!.n, topic: i }); };
   const backs = from ? "Back to Comments" : "Back";
   const nav = (
     <div className="sl-nav">
       {slide && <button type="button" className={`sl-btn sl-back${from ? " list" : ""}`} aria-label={backs} title={named ? `${backs} (←)` : backs} onClick={(e) => { by(e, "back"); goBack(); }}>{from ? <>Back to Comments</> : <><span aria-hidden>‹</span> Back</>}</button>}
-      {stops.length > 0 && (
+      {!next && !slide && creators && <Link className="sl-next" to={link({ ...at, side: "reviewers" })} state={{ side: true }}><span><small>Go on to</small> <b>What reviewers see</b></span><span aria-hidden>›</span></Link>}
+      {stops.length > 0 && next && says && (
         <button type="button" className={`sl-next${next.quiet ? " quiet" : ""}`} title={named ? `${says} (→)` : says} onClick={(e) => { by(e, "next"); go(next.to); }}>
           <span><small>{next.first}</small> <b><Prose text={next.second} /></b></span><span aria-hidden>›</span>
         </button>)}
@@ -167,20 +186,31 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
           <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
           {stops.map((b) => { const said = tells(openIn(placed, b.n), unsentIn(placed, b.n)); return (
             <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={many ? [spell(`${b.short}. ${b.title}`), said].filter(Boolean).join("\n") : spell(b.title)} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
-              <i aria-hidden className={done(b.key) ? "ok" : ""}>{done(b.key) ? "✓" : ""}</i>{b.n !== OTHER && <span className="no" data-n={b.n} />}<span className={b.n === OTHER ? undefined : "name"}><Prose text={b.short} /></span>{done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
+              <Dot slide={b} done={done(b.key)} creators={creators} />{b.n !== OTHER && <span className="no" data-n={b.n} />}<span className={b.n === OTHER ? undefined : "name"}><Prose text={b.short} /></span>{!creators && done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
             </Link>); })}
         </nav>
+        {ws.side && <Link className="sl-btn sl-side" to={link({ batch: at.batch, topic: 0, side: creators ? "reviewers" : "points" })} state={{ side: true }} ref={sided ? (el) => { if (el && !document.activeElement?.closest("main")) el.focus({ preventScroll: true }); } : undefined}
+          title={creators ? "The review as the server gives it to a reviewer" : "What you settle, which no reviewer sees"}>{creators ? <>What reviewers see</> : <>Your points</>}</Link>}
         {line}
         {!data.ready && <span className="muted">{data.detail!.review.status}</span>}
         <ReviewMenu under={under} slides />
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       </header>
-      <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].name}: ${all[topic].title}` : ""}` : "Overview"}</p>
-      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} read={(i) => read.has(`${slide.key}|${i}`)} unsent={(i) => unsentIn(placed, slide.n, i)} onTopic={(i, byMouse) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide.n, topic: i }); }} nav={nav} keys={keys} to={to} />
-        : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft}
-            lost={asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : ""} />}
+      <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].says}` : ""}` : "Overview"}</p>
+      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} shows={shown!} nav={nav} keys={keys} to={to}
+          left={(onLine) => (creators ? <Points slide={slide} at={topic} read={(x) => read.has(x)} onTopic={onTopic} onLine={onLine} />
+            : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} onTopic={onTopic} />)} />
+        : creators ? <PointsOverview view={v} to={link} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />
+        : <Overview view={v} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />}
     </main>
   );
+}
+
+/** What a batch's tab says of it: for a reader that they reviewed it, for its creator how much is open, in the colour of the worst. */
+function Dot({ slide: b, done, creators }: { slide: Slide; done: boolean; creators: boolean }) {
+  if (!creators) return <i aria-hidden className={done ? "ok" : ""}>{done ? "✓" : ""}</i>;
+  const worst = worstOf(b), n = (b.points ?? []).filter(isOpen).length, settled = !worst && !openPlaces(b.more) && b.n !== OTHER;
+  return <><i aria-hidden className={worst ? `n ${worst}` : settled ? "ok" : ""}>{worst ? n : settled ? "✓" : ""}</i>{(worst || settled) && <span className="vh">{worst ? `${n} open` : "settled"}</span>}</>;
 }
 
 const tells = (open: number, unsent: number) => [open && count(open, "open comment"), unsent && notSent(unsent)].filter(Boolean).join(", ");

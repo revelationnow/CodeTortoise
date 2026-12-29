@@ -14,6 +14,9 @@ export function prose(text: string): { text: string; code: boolean }[] {
   return text.split(/`([^`\n]+)`/).map((t, i) => ({ text: spell(t), code: i % 2 === 1 })).filter((p) => p.text);
 }
 
+/** The same as words alone, for what is read out. */
+export const plain = (text: string): string => prose(text).map((p) => p.text).join("");
+
 export const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : what.endsWith("ch") ? "es" : "s"}`;
 export const clName = (c: ClRow) => `CL ${c.cl}${c.part ? ", part" : ""}`;
 

@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { SlidesView } from "../src/slides/types";
 import { GUIDED } from "./helpers";
-import { back, code, fits, forget, next, review, SHORTS, SIZES, slides, STOPS, tabs, test, topic } from "./slides.helpers";
+import { back, code, COMMENTS, fits, forget, next, review, SHORTS, SIZES, slides, STOPS, tabs, test, topic } from "./slides.helpers";
 
 /** What the tabs and the overview tell of what was said and what wasn't sent, and the way to it and back. */
 
@@ -116,7 +116,7 @@ test("a question that the AI answered isn't counted as open, one that it couldn'
   await expect(page.locator(".comment.ai")).toBeVisible();
   await expect(tab(page, SHORTS[0])).toHaveAccessibleName(SHORTS[0]);
   let error = "it is over its budget";
-  await page.route("**/api/reviews/*/comments", async (r) => {
+  await page.route(COMMENTS, async (r) => {
     const res = await r.fetch(), all = await res.json();
     for (const c of all) if (c.author === "tortoise") c.ai_meta = { ...c.ai_meta, error };
     await r.fulfill({ response: res, json: all });

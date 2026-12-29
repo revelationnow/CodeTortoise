@@ -3,6 +3,7 @@
 import type { Comment } from "../api";
 import { aboutOf, pathOf } from "../changes/changes";
 import { cut } from "../lib/anchors";
+import { spell } from "./text";
 import type { CodeRow, FileAt } from "./types";
 
 export { cut };
@@ -66,6 +67,7 @@ export function shownLine(a: Anchor, files: Files, index: Index): string | null 
 export function aboutHere(c: Comment): string {
   if (c.anchor_kind === "review") return "on the whole review";
   if (c.anchor_kind === "hidden") return aboutOf(c);
+  if (c.anchor_kind === "point") return `on a point: “${spell(String(c.anchor.text ?? ""))}”`;
   return pathOf(c) !== undefined || ["line", "file", "batch", "scene"].includes(c.anchor_kind) ? aboutOf(c) : "made in Explore";
 }
 

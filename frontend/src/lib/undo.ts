@@ -27,7 +27,7 @@ export function leaving(comment: HTMLElement): () => (() => void) | null {
     const to = others.find((c) => comment.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) ?? others.at(-1)
       ?? outside(place.querySelectorAll("textarea"))
       ?? (line && place.closest(".gd-code")?.querySelector<HTMLElement>(`[data-line="${CSS.escape(line)}"]`)
-        || outside(place.closest(".sl-topic")?.querySelectorAll<HTMLElement>(".sl-acts button") ?? [])
+        || outside(place.closest(".sl-topic, .sl-card")?.querySelectorAll<HTMLElement>(".sl-acts button") ?? [])
         || place.parentElement!.closest<HTMLElement>("[tabindex], main"));
     return () => { if (to) put(to); };
   };

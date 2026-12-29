@@ -10,6 +10,7 @@ import { hereKey } from "../lib/drafts";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { type Spot, stopsOf } from "./order";
+import { spotOfItem } from "./points";
 import { isOpen, mayShow, type Placed, spotOf, thingOf, type Unsent } from "./places";
 import type { SlidesView } from "./types";
 
@@ -24,7 +25,7 @@ export function usePlaced(v: SlidesView): Placed {
     for (const c of comments) if (c.parent_id !== null) answers.set(c.parent_id, [...(answers.get(c.parent_id) ?? []), c]);
     const roots = comments.filter((c) => c.parent_id === null && mayShow(c, v.role))
       .map((root) => ({ root, at: spotOf(root.anchor_kind, root.anchor, v, index), open: isOpen(root, answers.get(root.id) ?? NONE) }));
-    const boxes: Unsent[] = drafts.written().map((box) => ({ key: box.key, text: drafts.own(box) ? drafts.text(box.key)! : "", at: spotOf(box.kind, box.anchor, v, index, true), kind: box.kind, anchor: box.anchor, box }));
+    const boxes: Unsent[] = drafts.written().filter((b) => b.kind !== "point" || v.role === "creator").map((box) => ({ key: box.key, text: drafts.own(box) ? drafts.text(box.key)! : "", at: spotOf(box.kind, box.anchor, v, index, true), kind: box.kind, anchor: box.anchor, box }));
     const all = drafts.text(ON_ALL)?.trim() ? [{ key: ON_ALL, text: drafts.text(ON_ALL)!, at: null, kind: "review", anchor: WHOLE }] : [];
     const replies: Unsent[] = drafts.answers().flatMap(({ key, to }) => {
       const c = by.get(to), r = c && roots.find(({ root }) => root.id === (c.parent_id ?? c.id));
@@ -52,7 +53,7 @@ export default function CommentsPanel({ view: v, placed }: { view: SlidesView; p
       </Part>
       {stopsOf(v).map((b) => {
         const here = placed.roots.filter(({ at }) => at?.batch === b.n);
-        return here.length > 0 && <Part key={b.n} title={b.short}><ul>{here.map(({ root }) => <Entry key={root.id} root={root} view={v} batch={b.n} />)}</ul></Part>;
+        return here.length > 0 && <Part key={b.n} title={b.short}><ul>{here.map(({ root, at }) => <Entry key={root.id} root={root} view={v} at={at!} />)}</ul></Part>;
       })}
       {others.length > 0 && (
         <Part title="Not shown in a batch">
@@ -69,13 +70,13 @@ function Part({ title, children }: { title: string; children: React.ReactNode })
 
 /** What a link of the list says of where it leads, for the page: Back returns to the list, and `draft` is what it goes to. */
 export interface From { from: "comments"; draft?: string }
-const guided = (at: Spot, spot?: string) => place({ kind: "guided", ...(at.batch === null ? {} : { batch: at.batch }), ...(spot ? { spot } : {}) });
+const guided = (at: Spot, spot?: string) => place({ kind: "guided", ...(at.batch === null ? {} : { batch: at.batch }), ...(at.side ? { side: at.side } : {}), ...(spot ? { spot } : {}) });
 
-function Entry({ root: c, view, batch }: { root: Comment; view: SlidesView; batch: number }) {
+function Entry({ root: c, view, at }: { root: Comment; view: SlidesView; at: Spot }) {
   const ws = useWs(), answers = answersTo(c, ws.data.comments).length;
   return (
     <li className={c.resolved ? "done" : undefined}>
-      <Link to={ws.link(guided({ batch, topic: 0 }, `comment-${c.id}`))} state={{ from: "comments" } satisfies From}><span><b>{c.author}:</b> {startOf(c.body)}</span>
+      <Link to={ws.link(guided({ ...at, topic: 0 }, `comment-${c.id}`))} state={{ from: "comments" } satisfies From}><span><b>{c.author}:</b> {startOf(c.body)}</span>
         <small>{[thingOf(c, view), answers && count(answers, "answer"), c.resolved && "Resolved"].filter(Boolean).join(", ")}</small></Link>
     </li>
   );
@@ -85,7 +86,7 @@ function Entry({ root: c, view, batch }: { root: Comment; view: SlidesView; batc
 function Kept({ draft: d, view }: { draft: Unsent; view: SlidesView }) {
   const ws = useWs(), slide = d.at && stopsOf(view).find((b) => b.n === d.at!.batch), whole = d.kind === "review" && !d.to;
   const thing = slide ? `${thingOf({ anchor_kind: d.kind, anchor: d.anchor } as Comment, view)}, ${slide.short}` : d.kind === "review" ? "The whole review" : aboutHere({ anchor_kind: d.kind, anchor: d.anchor } as Comment);
-  const spot = whole ? "comments" : d.at && !d.to ? (d.at.topic > 0 ? "solution" : undefined) : `comment-${d.to}`;
+  const spot = whole ? "comments" : d.at && !d.to ? (d.kind === "point" ? spotOfItem(slide!, d.at.topic) : d.at.topic > 0 ? "solution" : undefined) : `comment-${d.to}`;
   return (
     <li>
       <Link to={ws.link(guided(d.at ?? { batch: null, topic: 0 }, spot))} state={{ from: "comments", draft: d.key } satisfies From}><span><span aria-hidden>✎ </span>{startOf(d.text)}</span>

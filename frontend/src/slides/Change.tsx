@@ -84,14 +84,16 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
   }, [readAt]);
 
   const follow = useCallback((smooth: boolean) => {
-    const el = box.current!, line = goes.map((a) => shelves.current.get(a.path)?.keyOf(a)).find((k) => k != null);
+    const el = box.current;
+    if (!el) return;                                       // told of its going, too
+    const line = goes.map((a) => shelves.current.get(a.path)?.keyOf(a) ?? (marked.includes(a) && el.querySelector(`[data-key="${CSS.escape(keyAt(a))}"]`) ? keyAt(a) : null)).find((k) => k != null);
     const target = line ? el.querySelector<HTMLElement>(`[data-key="${CSS.escape(line)}"]`)
-      : pick && came.current ? el.querySelector<HTMLElement>(`[data-comment="${came.current.id}"]`) : null;        // it is in code that the change reaches
+      : pick && came.current?.id ? el.querySelector<HTMLElement>(`[data-comment="${came.current.id}"]`) : null;        // it is in code that the change reaches
     if (!target || !el.clientHeight || writes(el)) return;
     const y = Math.max(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight * LIT);
     const far = Math.abs(y - el.scrollTop) > FAR || matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ top: y, behavior: smooth && !far ? "smooth" : "instant" });
-  }, [goes, pick]);
+  }, [goes, marked, pick]);
   const first = useRef(true), followNow = useRef(follow);
   followNow.current = follow;
   useLayoutEffect(() => {                                  // another line runs: to it, wherever the reader is
@@ -166,7 +168,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, full, 
         <div>
           {s.files.map((f) => <FileDiff key={f.path} file={f} several={s.changelists.length > 1} {...files(f.path)} />)}
           {guests.map((g) => <Guest key={g.path} rows={g.rows} {...files(g.path)} />)}
-          {s.reached.length > 0 && <ReachedCode all={s.reached} />}
+          {s.reached.length > 0 && <ReachedCode all={s.reached} at={marked[0] && !s.files.some((f) => f.path === marked[0].path) && !guests.some((g) => g.path === marked[0].path) ? marked[0] : null} />}
         </div>
       </div>
       {now && <CallStack reach={now.reach} line={!now.paths} before={before} canShow={canShow} onPick={onPick} asked={!!told}
@@ -202,24 +204,28 @@ function useMedia(query: string): boolean {
   return on;
 }
 
-const NO_LIT = { lit: new Set<string>(), tip: () => null };
+const NO_KEYS: ReadonlySet<string> = new Set(), none = () => null;
+/** The key that a line has in code that the change reaches, which has one version. */
+const keyAt = (a: At) => `${a.path}|${a.side === "after" ? "new" : "old"}|${a.line}`;
 /** Code that the change reaches and leaves alone, folded: who gets what it changed, and how. What was said in there opens it, until the reader
- * shuts it, and is counted. */
-function ReachedCode({ all }: { all: Reached[] }) {
+ * shuts it, and is counted. `at`: a line that is pointed out and
+ * that nothing above shows, which opens it too. */
+function ReachedCode({ all, at }: { all: Reached[]; at: At | null }) {
   const { lines, drafts, placeOf } = useTalk(), inside = useMemo(() => new Set(all.flatMap((r) => r.rows.map((x) => rowKey(r.path, x)))), [all]);
   const written = useSyncExternalStore(drafts.subscribe, () => drafts.boxes().filter((b) => drafts.own(b) && inside.has(placeOf(b) ?? "")).length);
   const said = [...inside].reduce((n, key) => n + (lines.get(key)?.length ?? 0), 0), notes = [said && count(said, "comment"), written && count(written, "draft")].filter(Boolean).join(", ");
-  const [set, setOpen] = useState<boolean | null>(null), open = set ?? !!notes;
+  const key = at && inside.has(keyAt(at)) ? keyAt(at) : null, look = useMemo(() => ({ lit: NO_KEYS, marked: key ? new Set([key]) : undefined, tip: none }), [key]);
+  const [set, setOpen] = useState<{ open: boolean; at: At | null } | null>(null), open = set && (!key || set.at === at) ? set.open : !!notes || !!key;
   return (
     <section className="sl-reached">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Code this change reaches <small>{count(all.length, "place")}{notes && `, ${notes}`}</small></button>
+      <button type="button" aria-expanded={open} onClick={() => setOpen({ open: !open, at })}><span aria-hidden>{open ? "▾" : "▸"}</span> Code this change reaches <small>{count(all.length, "place")}{notes && `, ${notes}`}</small></button>
       {open && all.map((r, i) => {
         const file = r.path && r.label !== r.path, name = `${r.label}${file ? ` in ${r.path}` : ""}`;
         return (
           <section key={i} aria-label={name}>
             <header className="sl-head"><h3 title={r.path}>{spell(r.label)}</h3><span className="sl-counts">{file && spell(r.path)}{r.line !== null && `${file ? ", " : ""}line ${r.line}`}</span>
               <span className="sl-how"><Prose text={r.how} /></span></header>
-            {r.rows.length > 0 && <Code path={r.path} rows={r.rows} folds={r.folds} side={null} label={name} look={NO_LIT} />}
+            {r.rows.length > 0 && <Code path={r.path} rows={r.rows} folds={r.folds} side={null} label={name} look={look} />}
           </section>
         );
       })}

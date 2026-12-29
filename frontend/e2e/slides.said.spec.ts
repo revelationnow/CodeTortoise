@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { contrast, GUIDED, login } from "./helpers";
-import { animated, back, change, code, fits, forget, next, review, SHORTS, SIZES, slides, stack, tabs, test, theme, topic } from "./slides.helpers";
+import { animated, back, change, code, COMMENTS, fits, forget, next, review, SHORTS, SIZES, slides, stack, tabs, test, theme, topic } from "./slides.helpers";
 
 /** Talking in the code and under a topic: what one has just done is in sight, asking the AI is at hand, and nothing is lost by a slip. */
 
@@ -29,7 +29,7 @@ const wholly = (at: Locator) => at.first().evaluate((el) => {
 /** The answer of the AI stays "thinking" until `ready`, so that a test says when it comes. */
 async function slowly(page: Page) {
   const now = { ready: false };
-  await page.route("**/api/reviews/*/comments", async (r) => {
+  await page.route(COMMENTS, async (r) => {
     if (r.request().method() !== "GET") return r.fallback();
     const res = await r.fetch(), all = await res.json();
     if (!now.ready) for (const c of all) if (c.author === "tortoise") Object.assign(c, { body: "thinking…", ai_meta: { ...c.ai_meta, pending: true, read: [] } });
@@ -131,7 +131,7 @@ test("an answer moves nothing for whoever scrolled on, is writing, or didn't ask
   const base = await review(page), scroll = () => code(page).evaluate((el) => Math.round(el.scrollTop));
   const now = await slowly(page);
   let long = "";
-  await page.route("**/api/reviews/*/comments", async (r) => {
+  await page.route(COMMENTS, async (r) => {
     if (r.request().method() !== "GET" || !long) return r.fallback();
     const res = await r.fetch(), all = await res.json();
     for (const c of all) if (c.author === "tortoise") c.body = long;
@@ -205,7 +205,7 @@ test("a comment being sent is locked, also after Next and Back, and is posted on
   const base = await review(page);
   let posts = 0, go = () => { /* set below */ };
   const held = new Promise<void>((done) => { go = done; });
-  await page.route("**/api/reviews/*/comments", async (r) => {
+  await page.route(COMMENTS, async (r) => {
     if (r.request().method() !== "POST") return r.fallback();
     posts++;
     await held;
@@ -318,7 +318,7 @@ test("Undo brings a resolved comment back resolved, and one that fails half way 
   const folded = page.getByRole("button", { name: /^Resolved: demo, Settled\./ });
   const fail = { patch: false, list: false };
   await page.route("**/api/comments/*", (r) => (r.request().method() === "PATCH" && fail.patch ? r.fulfill({ status: 503, json: { detail: "Not now" } }) : r.fallback()));
-  await page.route("**/api/reviews/*/comments", (r) => (r.request().method() === "GET" && fail.list ? r.fulfill({ status: 503, json: { detail: "Not now" } }) : r.fallback()));
+  await page.route(COMMENTS, (r) => (r.request().method() === "GET" && fail.list ? r.fulfill({ status: 503, json: { detail: "Not now" } }) : r.fallback()));
   const drop = async () => {
     await folded.click();
     await button(thread(page, "Settled."), "delete").click();
@@ -406,7 +406,7 @@ test("a comment that was refused while its box was away says why when the box is
   const base = await review(page), root = await say(page, base, "line", on(20), "Good.");
   let go = () => { /* set below */ };
   const held = new Promise<void>((done) => { go = done; });
-  await page.route("**/api/reviews/*/comments", async (r) => {
+  await page.route(COMMENTS, async (r) => {
     if (r.request().method() !== "POST") return r.fallback();
     await held;
     await r.fulfill({ status: 503, json: { detail: "The server is being updated" } });

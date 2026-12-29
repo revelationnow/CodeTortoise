@@ -196,6 +196,14 @@ describe("a review with a guided read (spec 2026-12-24-guided-read §3, §5.5)",
     expect(read("/b/4", "", "comments")).toEqual({ kind: "guided", batch: 4 });
   });
 
+  it("names the side of the page, and a point or the places that no point holds", () => {
+    expect(read("/b/2", "side=points", "more")).toEqual({ kind: "guided", batch: 2, side: "points", spot: "more" });
+    expect(read("", "side=reviewers")).toEqual({ kind: "guided", side: "reviewers" });
+    expect(read("/b/2", "", "point-0123456789abcdef0123")).toEqual({ kind: "guided", batch: 2, spot: "point-0123456789abcdef0123" });
+    expect(read("", "side=else")).toEqual({ kind: "guided" });
+    expect(href("/r/7", at({ kind: "guided", batch: 2, side: "reviewers", spot: "solution" }), G)).toBe("/r/7/b/2?side=reviewers#solution");
+  });
+
   it("has the whole change at /explore", () => {
     expect(read("/explore")).toEqual({ kind: "whole" });
     expect(read("/explore", "view=graph")).toEqual({ kind: "whole", view: "graph" });

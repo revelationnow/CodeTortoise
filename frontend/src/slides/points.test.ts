@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import type { Spot } from "./order";
+import { backPoint, became, itemAt, itemsOf, listOf, marked, nextPoint, openPlaces, spotOfItem, tally, waits, withDone, worstOf } from "./points";
+import type { More, Point, PointKind, Slide, SlidesView } from "./types";
+
+const point = (key: string, kind: PointKind, more: Partial<Point> = {}): Point => ({ key, kind, title: `Title ${key}`, what: "", hit: "", ask: "", lines: [], checks: [], known: [],
+  scene: null, state: "open", by: "", said: "", again: false, cl: null, about: "", ...more });
+const NOTHING: More = { rows: [], effects: [], unjudged: [], look: [], left_out: [], unknown: [], marked: [], taken_out: [] };
+const row = (check: string) => ({ at: "", check, text: check, path: "a.c", line: 1 });
+const slide = (n: number, points: Point[], more: Partial<More> = {}): Slide => ({ n, key: `slide-${n}`, title: "", short: `Batch ${n}`, kind: "fix", changelists: [], files: [], reached: [],
+  issue: null, solution: null, scene: null, reviewed_by: [], points, more: { ...NOTHING, ...more } });
+const view = (...batches: Slide[]): SlidesView => ({ role: "creator", headline: "", systems: [], passes: [], batches, files: {}, stray: [], notes: [] });
+const OVERVIEW: Spot = { batch: null, topic: 0 }, none = () => false, all = () => true;
+
+const v = view(slide(1, [point("a", "check"), point("b", "note")], { rows: [{ label: "Hazard", rows: [row("k1"), row("k2")], shown: 2, at: "", text: "" }] }), slide(2, []),
+               slide(3, [point("c", "fix"), point("d", "reason")]));
+
+describe("the creator's way", () => {
+  it("goes over every point, then the places no point holds, batch by batch, and passes only a batch with nothing", () => {
+    const out: Spot[] = [], said: string[] = [];
+    let n = nextPoint(v, OVERVIEW, none)!;
+    for (; n.to.batch !== null; n = nextPoint(v, n.to, none)!) { out.push(n.to); said.push(`${n.first}|${n.second}`); }
+    expect(out).toEqual([{ batch: 1, topic: 0 }, { batch: 1, topic: 1 }, { batch: 1, topic: 2 }, { batch: 3, topic: 0 }, { batch: 3, topic: 1 }]);
+    expect(said).toEqual(["Start with|Batch 1", "Next point, 2 of 2|Title b", "Next|2 more places to look over", "Next batch|Batch 3", "Next point, 2 of 2|Title d"]);
+    expect([n.first, n.second]).toEqual(["Back to the overview", "3 still open"]);
+    out.forEach((at, i) => expect(backPoint(v, at)).toEqual(out[i - 1] ?? OVERVIEW));
+  });
+  it("leads from the overview to the first that nobody read, then to the first that is open", () => {
+    const from = (read: string[]) => { const { to, first, second } = nextPoint(v, OVERVIEW, (id) => read.includes(id))!; return [to.batch, to.topic, first, second]; };
+    expect(from(["a", "c"])).toEqual([1, 1, "Continue with", "Title b"]);
+    expect(from(["a", "b", "slide-1|more", "c", "d"])).toEqual([1, 0, "Continue with", "Batch 1"]);
+    const done = marked(["a", "c", "d"].reduce((w, key) => became(w, { key, state: "fine", by: "ana", said: "", again: false }), v), ["k1", "k2"], true);
+    expect(nextPoint(done, OVERVIEW, all)).toMatchObject({ first: "Everything is settled", second: "Look again", quiet: true });
+    expect(nextPoint(done, { batch: 3, topic: 1 }, all)!.second).toBe("Everything is settled");
+  });
+  it("leads on from a batch with nothing to settle, from the changes in none back, and nowhere without a point", () => {
+    expect(nextPoint(v, { batch: 2, topic: 0 }, none)!.to).toEqual({ batch: 3, topic: 0 });
+    expect([nextPoint(v, { batch: 0, topic: 0 }, none)!.to, backPoint(v, { batch: 0, topic: 0 })]).toEqual([OVERVIEW, OVERVIEW]);
+    expect(nextPoint(view(slide(1, [])), OVERVIEW, none)).toBeNull();
+  });
+  it("names an item in the address by its key, so that it is found when others come before it", () => {
+    expect([0, 1, 2].map((i) => spotOfItem(v.batches[0], i))).toEqual([undefined, "b", "more"]);
+    expect(["b", "more", "gone", undefined].map((s) => itemAt(v.batches[0], s))).toEqual([1, 2, 0, 0]);
+  });
+});
+
+describe("what is still to settle", () => {
+  it("is counted by kind; a note is nothing to settle, and one that will be fixed is answered", () => {
+    expect(tally([point("a", "fix"), point("b", "check"), point("c", "check"), point("d", "reason"), point("e", "note")])).toBe("1 to fix, 2 to check, 1 reason missing");
+    expect(tally([point("a", "fix", { state: "fixing" }), point("d", "reason"), point("e", "reason")])).toBe("2 reasons missing");
+    expect(tally([])).toBe("");
+    expect([worstOf(v.batches[0]), worstOf(v.batches[1]), worstOf(v.batches[2])]).toEqual(["check", null, "fix"]);
+  });
+  it("lists the most harmful first, notes after them, and the places last", () => {
+    expect(listOf(v).map((x) => x.item.id)).toEqual(["c", "a", "d", "b", "slide-1|more"]);
+  });
+  it("counts places by what a press settles, and what was settled in Explore", () => {
+    const u = (finding: string, state: "open" | "ack", checks: string[] = []) => ({ at: "", finding, text: "", path: "", line: null, checks, state });
+    const m = { ...NOTHING, unjudged: [u("F1", "open"), u("F2", "ack"), u("F3", "open", ["x", "y"])], unknown: [{ at: "", text: "Why 64?", checks: [] }], marked: ["x"] };
+    expect([openPlaces(m), openPlaces({ ...m, marked: ["x", "y"] })]).toEqual([2, 1]);
+    expect(itemsOf(slide(1, [], m))[0].title).toBe("4 more places to look over");
+    expect(itemsOf(slide(1, [], { look: ["the build"] })).map((i) => [i.title, waits(i)])).toEqual([["What the AI left out", false]]);
+  });
+});
+
+describe("a page that stays while something is done", () => {
+  it("takes what became of its points and checks from a newer explanation, and none of its words", () => {
+    const next = view(slide(1, [point("a", "check", { title: "Another title", state: "fine", by: "ana", said: "Meant so." })], { rows: v.batches[0].more!.rows, marked: ["k2"] }));
+    const now = withDone(marked(v, ["k1"], true), next);
+    expect(now.batches[0].points!.map((p) => [p.title, p.state, p.by, p.said])).toEqual([["Title a", "fine", "ana", "Meant so."], ["Title b", "open", "", ""]]);
+    expect(now.batches[0].more!.marked).toEqual(["k2"]);
+    expect(now.batches[2]).toEqual(v.batches[2]);
+  });
+});

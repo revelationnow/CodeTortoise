@@ -107,7 +107,10 @@ describe("the offer of a newer read", () => {
     expect(offerOf(view("a"), view("b", { scene: { key: "s" } }))).toBe("read");
   });
   it("isn't made for what people do meanwhile", () => {
-    expect(offerOf(view("a"), view("a", { reviewed_by: ["ana"], points: [{ title: "p" }] }))).toBeNull();
+    const own = (state: string, title = "p") => ({ points: [{ title, state, by: "", said: "", again: false }], more: { unjudged: [{ state }], marked: [state] } });
+    expect(offerOf(view("a"), view("a", { reviewed_by: ["ana"] }))).toBeNull();
+    expect(offerOf(view("a", own("open")), view("a", own("fine")))).toBeNull();
+    expect(offerOf(view("a", own("open")), view("a", own("open", "another point")))).toBe("read");       // which the creator didn't read yet
   });
 });
 

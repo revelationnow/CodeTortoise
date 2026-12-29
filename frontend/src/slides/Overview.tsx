@@ -11,7 +11,8 @@ import { COLS, placed as inCells } from "./map";
 import { allReviewed, OTHER, topicsOf } from "./order";
 import type { Placed } from "./places";
 import PostReview from "./PostReview";
-import type { SlidesView } from "./types";
+import Share from "./Share";
+import type { Slide, SlidesView } from "./types";
 
 const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const ofCls = (cls: number[]): string => {
@@ -35,9 +36,9 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
     <div ref={box} tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
       <div className="sl-about">
         <h1 tabIndex={-1}><AiName><Prose text={v.headline} /></AiName></h1>
-        <p className="muted">{lost && <span role="status">{lost} </span>}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.</p>
+        <p className="muted">{lost && <span role="status">{lost} </span>}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.{ws.side && detail!.review.shared_at === null && " Reviewers see this once you share it."}</p>
       </div>
-      {v.systems.length > 0 && <Map view={v} done={done} to={to} />}
+      {v.systems.length > 0 && <Map view={v} look={(b) => (done(b.key) ? { cls: "ok", says: "Reviewed: " } : { cls: "", says: "" })} to={to} legend="Green: you have reviewed it." />}
       <section className="sl-list" aria-labelledby="sl-list">
         <div className="sl-listhead">
           <h2 id="sl-list">{comments ? "Comments" : reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>
@@ -56,7 +57,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
           })}
           {v.stray.length > 0 && <li><Link to={to(OTHER)}><span className="sl-n" aria-hidden>+</span><span className="sl-what">Changed code that is in no batch</span><small>{count(v.stray.length, "file")}</small></Link></li>}
         </ol>
-        <PostReview /></>}
+        {ws.side && detail!.review.shared_at === null && <div className="sl-post"><Share /></div>}<PostReview /></>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}
@@ -64,8 +65,9 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
   );
 }
 
-/** The parts of the code, with the batches that land in each, and what passes between neighbours. */
-function Map({ view: v, done, to }: { view: SlidesView; done: (key: string) => boolean; to: (batch: number) => string }) {
+/** The parts of the code, with the batches that land in each, and what passes between neighbours. `look`: the colour of a batch and what it says,
+ * `legend` in words. */
+export function Map({ view: v, look, to, legend }: { view: SlidesView; look: (b: Slide) => { cls: string; says: string }; to: (batch: number) => string; legend: string }) {
   const { cells, joins, rest } = useMemo(() => inCells(v.systems, v.passes), [v]);
   const cell = (i: number): CSSProperties => ({ gridColumn: (i % COLS) * 2 + 1, gridRow: Math.floor(i / COLS) * 2 + 1 });
   const box = useRef<HTMLElement>(null);
@@ -89,7 +91,7 @@ function Map({ view: v, done, to }: { view: SlidesView; done: (key: string) => b
             <b>{spell(c.name)}</b>
             {c.batches.map((n) => {
               const b = v.batches.find((x) => x.n === n);
-              return b && <Link key={n} to={to(n)}><i aria-hidden className={done(b.key) ? "ok" : ""} />{done(b.key) && <span className="vh">Reviewed: </span>}<Prose text={b.short} /></Link>;
+              return b && <Link key={n} to={to(n)}><i aria-hidden className={look(b).cls} />{look(b).says && <span className="vh">{look(b).says}</span>}<Prose text={b.short} /></Link>;
             })}
             <small title={spell(c.does)}><Prose text={c.does} /></small>
           </div>
@@ -104,7 +106,7 @@ function Map({ view: v, done, to }: { view: SlidesView; done: (key: string) => b
           );
         })}
       </div>
-      <p>{rest.map((p, i) => <span key={i}>{spell(p.src)} → {spell(p.dst)}: <Prose text={p.text} />. </span>)}Green: you have reviewed it.</p>
+      <p>{rest.map((p, i) => <span key={i}>{spell(p.src)} → {spell(p.dst)}: <Prose text={p.text} />. </span>)}{legend}</p>
     </section>
   );
 }

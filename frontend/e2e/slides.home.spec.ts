@@ -1,6 +1,6 @@
 import { type Browser, expect, type Page } from "@playwright/test";
 import { GUIDED, login, reviewMenu, storyLink } from "./helpers";
-import { forget, next, review, SHORTS, slides, STOPS, tabs, test, topic } from "./slides.helpers";
+import { forget, next, review, SHORTS, SLIDES, slides, STOPS, tabs, test, topic } from "./slides.helpers";
 
 /** Which page a review with AI opens on, while its explanation is made, fails, or is made again: its slides, or its changes, and never another
  * under its reader. And what the changes keep of what is said (spec 2026-12-24-guided-read §3, for the slides of 2026-12-27-issue-then-solution). */
@@ -229,7 +229,7 @@ test("the read leads to the changes and back", async ({ page }) => {
 test("a read that can't be loaded leaves the changes to work with", async ({ page }) => {
   const base = await review(page);
   let down = true;
-  await page.route("**/api/reviews/*/slides", (r) => (down ? r.fulfill({ status: 500, json: { detail: "the disk is full" } }) : r.fallback()));
+  await page.route(SLIDES, (r) => (down ? r.fulfill({ status: 500, json: { detail: "the disk is full" } }) : r.fallback()));
   await page.goto(base);
   await expect(line(page)).toContainText("The explanation could not be loaded: the disk is full");
   await expect(files(page).getByRole("link").first()).toBeVisible();
@@ -261,7 +261,7 @@ test("a try that ends before the next look is noticed", async ({ page }) => {
 
 test("coming back to the window fetches the read again only when something changed, and draws nothing else", async ({ page, browser }) => {
   const base = await review(page), got: number[] = [];
-  page.on("response", (r) => { if (r.url().endsWith(`${api(base, "/slides")}`) && r.request().method() === "GET") got.push(r.status()); });
+  page.on("response", (r) => { if (SLIDES.test(r.url()) && r.request().method() === "GET") got.push(r.status()); });
   await page.goto(base);
   await expect(headline(page)).toBeVisible();
   expect(got).toEqual([200]);
@@ -501,7 +501,7 @@ test("a comment being written on the changes stays over other files, other pages
 
 test("a batch without an explanation says so and has its code, and the owner can try again", async ({ page }) => {
   const base = await another(page, "Leave the engine unexplained.");
-  await page.goto(`${base}/b/4`);
+  await page.goto(`${base}/b/4?side=reviewers`);
   await expect(page.locator(".sl-left")).toContainText("Nothing explains this batch yet. Its code is here to read.");
   await expect(page.locator(".gd-line.a, .gd-line.d")).not.toHaveCount(0);
   await expect(page.getByRole("button", { name: "Looks good" })).toBeVisible();

@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Address, Home, Item, Open, Place, Tab } from "./address";
+import type { Address, Home, Item, Open, PageSide, Place, Tab } from "./address";
 import type { useSources } from "../board/useSources";
 import type { OutlineView } from "../reading/causes";
 import type { CheckKind } from "../reading/types";
@@ -17,6 +17,8 @@ export interface Ws {
   /** What `base` opens. */
   home: Home;
   data: ReviewData;
+  /** Whose side of the slides is on the screen, for the review's creator; null: they are a reviewer, who has one. */
+  side: PageSide | null;
   addr: Address;
   screen: Screen;
   /** File text for the detail panel, fetched once per session. */

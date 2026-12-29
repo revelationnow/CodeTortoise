@@ -2,7 +2,7 @@
  * its code, and no page that is the creator's. */
 import { expect, type Page } from "@playwright/test";
 import { GUIDED, LARGE, login, sideways, startReview } from "./helpers";
-import { review, SIZES, test } from "./slides.helpers";
+import { COMMENTS, review, SIZES, test } from "./slides.helpers";
 
 test.use({ baseURL: GUIDED, viewport: SIZES[1] });
 
@@ -100,7 +100,7 @@ test("an old link to a finding, a check or a story says whose it is, and leads t
 
 test("an old discussion of a finding is told without what it was on and closed, in the review and in Explore", async ({ page }) => {
   const base = await review(page, "ana");
-  await page.route("**/api/reviews/*/comments", async (route) => {
+  await page.route(COMMENTS, async (route) => {
     const res = await route.fetch(), one = { id: 9001, review_id: 1, parent_id: null, author: "bob", body: "Can this overflow?", anchor_kind: "hidden", anchor: {},
       created_at: "2026-10-28T10:00:00", edited_at: null, ai_meta: null };
     await route.fulfill({ response: res, json: [...await res.json(), one, { ...one, id: 9002, parent_id: 9001, author: "demo", body: "No, see above." }, { ...one, id: 9003, parent_id: 9001, author: "ana", body: "I thought so." }] });
@@ -124,7 +124,7 @@ test("a creator edits only what they wrote since in an old discussion, and Undo 
   const base = await review(page), comments = `/api${base.replace("/r/", "/reviews/")}/comments`;
   const key = (await (await page.request.get(comments.replace("comments", "slides"))).json()).batches[0].key, anchor = { key, title: "Uart", text: "Can it overflow?" };
   for (const body of ["Said before.", "Said since."]) expect((await page.request.post(comments, { data: { body, anchor_kind: "batch", anchor } })).ok()).toBe(true);
-  await page.route("**/api/reviews/*/comments", async (route) => {
+  await page.route(COMMENTS, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const res = await route.fetch(), all = await res.json();
     await route.fulfill({ response: res, json: all.map((c: { body: string; anchor: object }) => (c.body === "Said before." && !("text" in c.anchor && c.anchor.text === "") ? { ...c, kept: true, undo: { ...c.anchor, text: "" } } : c)) });

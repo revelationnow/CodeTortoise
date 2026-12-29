@@ -7,10 +7,16 @@ import { FINDING_STATES, type FindingState, SEVERITIES } from "./findings";
  * to /r/:id/explore, or the whole change, for a review without one. */
 export type Home = "whole" | "guided";
 
+/** What a review's creator can look at: what they settle before they share it, or what reviewers get. */
+export type PageSide = "points" | "reviewers";
+/** Whether a place in a batch is the creator's alone. */
+export const isPointSpot = (spot: string | undefined): boolean => !!spot && /^point-|^more$/.test(spot);
+
 export type Place =
   /** The slides, or the Changes page until there are any; `batch`: the one to go to, from 1, or 0 for the changes in none, and `spot` its
-   * second topic, a comment, which can be in none, or the list of them. `changes`: the Changes page, whether there is a read or not. */
-  | { kind: "guided"; batch?: number; spot?: string; changes?: true }
+   * second topic, one of its points or what no point holds, a comment, which can be in none, or the list of them. `side`: whose the page is,
+   * for the review's creator, who has two; absent: the one that a visit begins on. `changes`: the Changes page, whether there is a read or not. */
+  | { kind: "guided"; batch?: number; spot?: string; side?: PageSide; changes?: true }
   | { kind: "whole"; view?: "graph" }
   | { kind: "story"; sid: string; view: "steps" | "graph" }
   | { kind: "finding"; fid: string }
@@ -61,19 +67,19 @@ export interface Address {
 const EXPLORE_QUERY = ["view", "open", "node", "flow", "story", "check", "tab", "x"];
 const EXPLORE_HASH = new Set(["map", "checks", "findings", "changeset", "files", "stories"]);
 
-/** A comment by its number ("line-comment-3" is from before the slides), or a batch's second topic. And the list of the comments, on the overview.
+/** A comment by its number ("line-comment-3" is from before the slides), a batch's second topic, or one of its points. And the list of the comments, on the overview.
  * What else an old address names in a batch opens the batch. */
-const SPOT = /^(line-)?comment-\d+$|^solution$/, AT_END = /^((line-)?comment-\d+|comments)$/;
+const SPOT = /^(line-)?comment-\d+$|^solution$|^more$|^point-[0-9a-f]{20}(-\d+)?$/, AT_END = /^((line-)?comment-\d+|comments)$/;
 
 function readPlace(path: string, q: URLSearchParams, home: Home, hash: string): Place {
   const parts = path.split("/").filter(Boolean);
-  const [kind, id, ...rest] = parts;
+  const [kind, id, ...rest] = parts, whose = q.get("side"), side = whose === "points" || whose === "reviewers" ? { side: whose as PageSide } : {};
   if (!kind && home === "guided" && !EXPLORE_HASH.has(hash) && !EXPLORE_QUERY.some((k) => q.has(k)) && (!q.has("file") || q.has("cl")))
-    return q.has("file") ? { kind: "guided", changes: true } : { kind: "guided", ...(AT_END.test(hash) ? { spot: hash } : {}) };     // the Changes page's address of a file
+    return q.has("file") ? { kind: "guided", changes: true } : { kind: "guided", ...side, ...(AT_END.test(hash) ? { spot: hash } : {}) };     // the Changes page's address of a file
   if (kind === "changes" && !id) return home === "guided" ? { kind: "guided", changes: true } : { kind: "whole" };
   if (!kind || (kind === "explore" && !id)) return q.get("view") === "graph" ? { kind: "whole", view: "graph" } : { kind: "whole" };
   if (kind === "b" && !rest.length && /^\d+$/.test(id ?? ""))
-    return home === "guided" ? { kind: "guided", batch: Number(id), ...(SPOT.test(hash) ? { spot: hash } : {}) } : { kind: "whole" };
+    return home === "guided" ? { kind: "guided", batch: Number(id), ...side, ...(SPOT.test(hash) ? { spot: hash } : {}) } : { kind: "whole" };
   if (!id || rest.length) return { kind: "unknown", path };
   if (kind === "s") return { kind: "story", sid: id, view: q.get("view") === "graph" || q.get("sec") === "graph" ? "graph" : "steps" };
   if (kind === "f") return { kind: "finding", fid: id };
@@ -137,6 +143,7 @@ function placePath(p: Place, home: Home): string {
 export function href(base: string, a: Address, home: Home = "whole"): string {
   const q = new URLSearchParams();
   if ((a.place.kind === "story" || a.place.kind === "whole") && a.place.view === "graph") q.set("view", "graph");
+  if (a.place.kind === "guided" && a.place.side) q.set("side", a.place.side);
   if (a.story && (a.place.kind === "whole" || a.place.kind === "cluster")) q.set("story", a.story);
   if (a.flow) q.set("flow", String(a.flow));
   if (a.open) q.set("open", "node" in a.open ? a.open.node : "finding" in a.open ? `finding:${a.open.finding}`

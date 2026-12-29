@@ -9,6 +9,7 @@ import GuidedHome from "../guided/GuidedHome";
 import { homeOf, type Visit, visitOf } from "../guided/state";
 import { useGuided } from "../guided/useGuided";
 import HeadlinePill from "../components/HeadlinePill";
+import Share from "../slides/Share";
 import SignInForm from "../components/SignInForm";
 import { useSources } from "../board/useSources";
 import Stages from "../components/Stages";
@@ -19,7 +20,7 @@ import { progress, progressText } from "../reading/plan";
 import type { CheckKind } from "../reading/types";
 import { walkScope } from "../reading/walks";
 import { ViewerContext, viewerOf } from "../viewer";
-import { type Address, at, href, type Item, type Open, type Place, readAddress, type Tab } from "./address";
+import { type Address, at, href, isPointSpot, type Item, type Open, type PageSide, type Place, readAddress, type Tab } from "./address";
 import { type Folds, useWs, type Ws, WsContext } from "./context";
 import Crumbs, { PhoneBar } from "./Crumbs";
 import Detail from "./Detail";
@@ -34,6 +35,7 @@ import FindingPage from "./FindingPage";
 import IndexPage from "./IndexPage";
 import Outline, { useStoryThread } from "./Outline";
 import Rail from "./Rail";
+import { useSeen } from "./useSeen";
 import ReviewMenu from "./ReviewMenu";
 import StoryPage from "./StoryPage";
 import WalkPage from "./WalkPage";
@@ -74,11 +76,23 @@ export default function Workspace() {
   useEffect(() => { if (known) setMemory((m) => remember(m, addr)); }, [known, addr]);
   useEffect(() => saveMemory(id, memory), [id, memory]);
 
-  const link = useCallback((a: Address) => href(root, a, home), [root, home]);
+  // the creator's page has two sides: a draft opens on their points, a shared review on what reviewers get, for as long as they stay
+  const begins = useRef<PageSide | null>(null), inside = known && addr.place.kind === "guided";
+  if (known && (begins.current === null || !inside)) begins.current = data.detail!.review.shared_at === null ? "points" : "reviewers";
+  const first = begins.current, asks = addr.place.kind === "guided" ? addr.place : null;
+  const side = !data.detail?.viewer.is_owner ? null : asks?.side ?? (isPointSpot(asks?.spot) ? "points" : first);
+  const link = useCallback((a: Address) => {
+    if (a.place.kind !== "guided" || side === null) return href(root, a, home);
+    const whose = a.place.side ?? side;                    // what is linked to is on this side, unless it says so
+    return href(root, { ...a, place: { ...a.place, side: whose === first || isPointSpot(a.place.spot) ? undefined : whose } }, home);
+  }, [root, home, side, first]);
   const go = useCallback((a: Address, replace = false) => navigate(link(a), { replace }), [navigate, link]);
   const whole = link(at({ kind: "whole" }));
   const onGuided = known && addr.place.kind === "guided", { openExplore } = data;
-  const guided = useGuided(data, onGuided, addr.place.kind === "guided" && !!addr.place.changes, location.key);
+  const onChanges = !!asks?.changes, onPoints = side === "points";
+  const settles = useGuided(data, onGuided && onPoints, onChanges, location.key);
+  const reads = useGuided(data, onGuided && !onPoints, onChanges, location.key, side && "reviewer"), guided = onPoints ? settles : reads;
+  const seen = useSeen(data, side === "reviewers" && onGuided && !!guided.view);
   const exploring = data.detail?.mode === "full" && !onGuided;
   useEffect(() => { if (exploring) openExplore(); }, [exploring, openExplore]);
   const item = useCallback((p: Place) => recall(memory, p), [memory]);
@@ -106,10 +120,10 @@ export default function Workspace() {
   const setHidden = useCallback((h: ReadonlySet<CheckKind>) => { setHiddenState(h); saveHidden(h); }, []);
   const shown = useMemo(() => (focus ? { rail: true } : folds), [focus, folds]);   // Focus folds the outline only
   const [clsOpen, setClsOpen] = useState<ReadonlySet<number>>(() => new Set());
-  const ws: Ws = useMemo(() => ({ base: root, whole, home, data, addr, screen, sources, link, go, item, opened, hover, setHover,
+  const ws: Ws = useMemo(() => ({ base: root, whole, home, data: seen, side, addr, screen, sources, link, go, item, opened, hover, setHover,
                                   tabs, closeTab, folds: shown, setFold, focus, toggleFocus,
                                   outline, setOutline, hidden, setHidden, clsOpen, setClsOpen }),
-                         [root, whole, home, data, addr, screen, sources, link, go, item, opened, hover, tabs, closeTab, shown, setFold, focus,
+                         [root, whole, home, seen, side, addr, screen, sources, link, go, item, opened, hover, tabs, closeTab, shown, setFold, focus,
                           toggleFocus, outline, setOutline, hidden, setHidden, clsOpen]);
 
   const d = data.detail;
@@ -247,6 +261,7 @@ function Head({ onMenu, drawer }: { onMenu: () => void; drawer: boolean }) {
         {rd && d.ticks && <span className="ws-progress">{line}</span>}
         {next && <Link className="ws-next" to={ws.link(ws.opened({ cause: next.cause, at: next.at }))} aria-label="Next open check"
                        title={`Next open check: ${nextLine}`}>Next open check ›</Link>}
+        {homeOf(d.detail) === "whole" && <Share />}
         {homeOf(d.detail) === "guided" && <Link className="ws-guided" to={ws.base}>{d.detail!.guided.read ? "Guided read" : "Changes"}</Link>}
         {!d.ready && <span className="bd-pill ghost">{r.status}</span>}
         {d.ready && <AiPill />}

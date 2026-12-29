@@ -86,7 +86,7 @@ export function TalkProvider({ of, children }: { of: Talked; children: ReactNode
   }, [data.comments, files, index]);
   const placeOf = useMemo(() => {
     const known = new Map<string, string | null>();
-    const place = ({ kind, anchor: a }: Box) => (kind === "line" ? shownLine(a, files, index) : `${a.key}|${a.text}`);
+    const place = ({ kind, anchor: a }: Box) => (kind === "line" ? shownLine(a, files, index) : kind === "point" ? String(a.key) : `${a.key}|${a.text}`);
     return (b: Box) => {
       if (!known.has(b.key)) known.set(b.key, place(b));
       return known.get(b.key)!;
@@ -121,7 +121,7 @@ function useOwn(comments: Comment[]): Pick<Talk, "sent" | "settle"> {
     if (el && w.box.isConnected && !typing() && Math.abs(w.box.scrollTop - w.top) < 2) { reveal(el); w.box.dispatchEvent(new Event("scroll")); }
   }, [comments]);
   return useMemo(() => ({
-    sent: (c) => { said.current = { id: c.id, from: document.activeElement?.closest(".gd-code, .sl-topic, .sl-comments") ?? null }; },
+    sent: (c) => { said.current = { id: c.id, from: document.activeElement?.closest(".gd-code, .sl-topic, .sl-card, .sl-comments") ?? null }; },
     settle: () => { const w = waits.current; if (w) requestAnimationFrame(() => { w.top = w.box.scrollTop; }); },
   }), []);
 }
@@ -186,10 +186,14 @@ function DraftBox({ box: b }: { box: Box }) {
 
 /** Talking about these words of a batch: `ask` opens a comment box that begins with `start` under the button that was pressed, where `Under`
  * stands, and nothing scrolls. `ai`: it is a question to the AI. */
-export function useAsk(batch: Batch, text: string) {
-  const { drafts } = useTalk(), { holder, boxes } = useBoxes(useMemo(() => [`${batch.key}|${cut(text)}`], [batch.key, text]));
+export const useAsk = (batch: Batch, text: string) => useAskOn("batch", batchAnchor(batch, text), `${batch.key}|${cut(text)}`);
+/** The same about one of the creator's points. */
+export const useAskPoint = (batch: Batch, key: string, title: string) => useAskOn("point", { ...batchAnchor(batch, title), key }, key);
+
+function useAskOn(kind: "batch" | "point", anchor: Record<string, unknown>, place: string) {
+  const { drafts } = useTalk(), { holder, boxes } = useBoxes(useMemo(() => [place], [place]));
   const ask = (start: string, ai = false) => {
-    const box = drafts.open("batch", batchAnchor(batch, text), start, holder, document.activeElement as HTMLElement | null, ai);
+    const box = drafts.open(kind, anchor, start, holder, document.activeElement as HTMLElement | null, ai);
     const open = [...document.querySelectorAll<HTMLElement>(`[data-asks="${holder}"] .gd-box`)].find((el) => el.dataset.box === box.key);
     open?.querySelector("textarea")?.focus({ preventScroll: true });       // one that was open; a thread above it has a box of its own
   };
@@ -197,7 +201,7 @@ export function useAsk(batch: Batch, text: string) {
 }
 
 /** What was said about these words, and the boxes open on them; nothing when there is nothing. */
-export function Under({ roots, of: { holder, boxes } }: { roots: Comment[]; of: ReturnType<typeof useAsk> }) {
+export function Under({ roots, of: { holder, boxes } }: { roots: Comment[]; of: ReturnType<typeof useAskOn> }) {
   return roots.length || boxes.length ? <div className="gd-talk" data-asks={holder}><Threads roots={roots} boxes={boxes} /></div> : null;
 }
 

@@ -3,28 +3,30 @@ import type { Side } from "../scenes/Picture";
 import Change, { type Now, type Target } from "./Change";
 import { useCallers } from "./callers";
 import { toDraft } from "./draft";
-import { linesAt, linesOf, valuesAt } from "./moment";
-import { OTHER, topicsOf } from "./order";
+import { type At, linesAt, linesOf, valuesAt } from "./moment";
+import { OTHER } from "./order";
 import Player from "./Player";
 import { anyPath, reachAt } from "./reach";
-import Topics from "./Topics";
-import type { LineAt, Slide } from "./types";
+import type { LineAt, SceneView, Slide } from "./types";
 import { usePlay } from "./usePlay";
 
-const NO_LINES: LineAt[] = [];
+/** What one stop of a batch shows beside its text: the lines it speaks of, and of its scene the act that belongs to it. `title`: for the panel of the
+ * code alone in the window; `none`: what stands where there is no animation. */
+export interface Shows { lines: LineAt[]; scene: SceneView | null; side: Side; title: string; none: string }
 /** The callers come this soon, or late: until then nobody sees the code, which would jump once it is known whether there is a call path. */
 const SOON = 250;
 type Part = "left" | "film" | "code";
 
 /** One batch at one of its topics: what is told, the picture of it, and the code, all on one screen. `keys`: gets the keys that are the slide's
- * own while it stands. On a phone it shows one `part` at a time. `to`: the comment that its address leads to. `unsent`: how
- * much the reader has written on a topic and its code, and not sent. */
-export default function SlideView({ slide: s, topic, read, unsent, onTopic, nav, keys, to }:
-  { unsent: (topic: number) => number; slide: Slide; topic: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void; nav: ReactNode; to: Target | null;
+ * own while it stands. On a phone it shows one `part` at a time. `to`: the comment that its address leads to. `left`: what is told, given the
+ * way to a line in the code. */
+export default function SlideView({ slide: s, topic, shows, left, nav, keys, to: asked }:
+  { slide: Slide; topic: number; shows: Shows; left: (onLine: (at: At) => void) => ReactNode; nav: ReactNode; to: Target | null;
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
-  const all = topicsOf(s), t = all[topic] ?? null, lines = t?.lines ?? NO_LINES;
-  const side: Side = t && t !== s.solution ? "before" : "now", view = s.scene?.scene[side] ? s.scene : null, act = view?.scene[side] ?? null;
-  const play = usePlay(act, `${s.key} ${side}`), { shown, toggle, send } = play, callers = useCallers();
+  const { lines, side } = shows, view = shows.scene?.scene[side] ? shows.scene : null, act = view?.scene[side] ?? null;
+  const play = usePlay(act, `${view?.key ?? s.key} ${side}`), { shown, toggle, send } = play, callers = useCallers();
+  const [line, setLine] = useState<{ topic: number; asked: Target | null; to: Target } | null>(null);              // one that was pressed on the left, until the reader goes on
+  const to = line && line.topic === topic && line.asked === asked ? line.to : asked, onLine = useCallback((at: At) => setLine({ topic, asked, to: { id: 0, line: at } }), [topic, asked]);
   const [full, setFull] = useState(false), opens: Part = to?.line || s.n === OTHER ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to });
   if (of.topic !== topic || (to && of.to !== to)) { setOf({ topic, to }); setFull(false); setPart(opens); }                  // another topic opens as every slide does
 
@@ -76,11 +78,11 @@ export default function SlideView({ slide: s, topic, read, unsent, onTopic, nav,
       <div className="sl-parts" role="group" aria-label="What the slide shows">
         {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}</button>)}
       </div>
-      <Topics slide={s} at={topic} read={read} unsent={unsent} onTopic={onTopic} />
+      {left(onLine)}
       <div className="sl-right">
-        <Player view={view} side={side} play={play} nav={nav} none={s.scene ? "The animation is with the solution" : "No animation"} />
+        <Player view={view} side={side} play={play} nav={nav} none={shows.none} />
         <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} full={full} onFull={onFull} to={to} comment={comment}
-          title={t ? `${s.short}. ${t.name}: ${t.title}` : s.short} />
+          title={shows.title} />
       </div>
     </div>
   );

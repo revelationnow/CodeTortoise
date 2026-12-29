@@ -1,11 +1,25 @@
 /** The one way through a review (spec 2026-12-27-issue-then-solution §3): the overview, then every topic of every batch, and back.
  * Pure. */
+import type { PageSide } from "../workspace/address";
 import type { Slide, SlidesView, TopicView } from "./types";
 
-/** Where the reader is. `batch`: its number, null on the overview; `topic`: which of its topics, from 0. */
-export interface Spot { batch: number | null; topic: number }
+/** Where the reader is. `batch`: its number, null on the overview; `topic`: which of its topics, or of the creator's points, from 0. `side`: it
+ * stands on that side of the creator's page, not on this one. */
+export interface Spot { batch: number | null; topic: number; side?: PageSide }
 /** Where Next goes, and the two lines it says so in. `quiet`: the reader has been through all of it. */
 export interface Next { to: Spot; first: string; second: string; quiet?: boolean }
+
+/** One of the two ways through a review: its topics, for a reviewer, or its points, for its creator (`SETTLING` of points.ts). */
+export interface Way {
+  /** What a batch has to read, in order: what a mark of having read it goes by, its title, and what the page says when it opens. */
+  stopsIn: (s: Slide) => { id: string; title: string; says: string }[];
+  /** `done`: whether the reader has reviewed a batch; `read`: whether they have had something open. */
+  next: (v: SlidesView, at: Spot, done: (key: string) => boolean, read: (id: string) => boolean) => Next | null;
+  back: (v: SlidesView, at: Spot) => Spot | null;
+  /** What the address calls a stop of a batch, and which one it calls so. */
+  spotOf: (s: Slide, topic: number) => string | undefined;
+  topicAt: (s: Slide, spot: string | undefined) => number;
+}
 
 export const allReviewed = (n: number) => (n === 1 ? "Reviewed" : `All ${n} reviewed`);
 const OVERVIEW: Spot = { batch: null, topic: 0 };
@@ -46,3 +60,10 @@ export function backOf(v: SlidesView, at: Spot): Spot | null {
   const every = stopsOf(v), last = every[every.findIndex((b) => b.n === at.batch) - 1];
   return last ? { batch: last.n, topic: stops(last) - 1 } : OVERVIEW;
 }
+
+export const READING: Way = {
+  stopsIn: (s) => topicsOf(s).map((t, i) => ({ id: `${s.key}|${i}`, title: t.title, says: `${t.name}: ${t.title}` })),
+  next: nextOf, back: backOf,
+  spotOf: (_, topic) => (topic > 0 ? "solution" : undefined),
+  topicAt: (s, spot) => (spot === "solution" ? Math.max(0, topicsOf(s).length - 1) : 0),
+};

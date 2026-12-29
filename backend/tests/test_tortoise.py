@@ -333,7 +333,7 @@ def test_a_question_on_a_point_never_lists_a_shared_sinks_finding(world):
     script = Script({"action": "answer", "text": "ok", "cites": []})
     svc, app, rid = world(script, sinks=["Stats::*"])
     sunk = [f.id for f in svc.store.list_findings(rid) if f.sink]
-    _ask(login(app, "owner"), rid, "@tortoise point?", "point", {"key": "point-1"})
+    _ask(login(app, "owner"), rid, "@tortoise point?", "point", {"key": "point-0123456789abcdef0123", "title": "T", "text": "Lost"})
     finds = script.prompts[0].split("FINDINGS:", 1)[1]
     assert sunk and re.search(r"^F\d+ \[", finds, re.M)
     assert not any(re.search(rf"^{i} \[", finds, re.M) for i in sunk)

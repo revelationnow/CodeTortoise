@@ -1,0 +1,17 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, type Comment } from "../api";
+import type { ReviewData } from "./useReview";
+
+/** The review as its creator sees it on the reviewers' side: with the comments that a reviewer gets, from the server, which asks nobody else for them.
+ * `on`: that side is on the screen. What they write there is theirs, as everywhere. */
+export function useSeen(data: ReviewData, on: boolean): ReviewData {
+  const { id, comments: mine, commentsLoaded, loadComments: own } = data, [seen, setSeen] = useState<Comment[] | null>(null);
+  const look = useCallback(() => api.comments(id, "reviewer").then(setSeen), [id]);
+  useEffect(() => { if (on && commentsLoaded) look().catch(() => { /* asked for again with the next that comes */ }); }, [on, commentsLoaded, mine, look]);
+  const loadComments = useCallback(() => Promise.all([own(), look()]).then(() => { /* both are in */ }), [own, look]);
+  const theirs = useMemo(() => {                           // what they may still do with their own words stays what it is
+    const by = new Map(mine.map((c) => [c.id, c]));
+    return (seen ?? []).map((c) => { const m = by.get(c.id); return m?.kept || m?.undo ? { ...c, kept: m.kept, undo: m.undo } : c; });
+  }, [seen, mine]);
+  return useMemo(() => (on ? { ...data, comments: theirs, commentsLoaded: seen !== null, loadComments } : data), [on, data, seen, theirs, loadComments]);
+}

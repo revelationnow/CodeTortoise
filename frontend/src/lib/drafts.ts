@@ -11,7 +11,7 @@ export interface Box { key: string; kind: AnchorKind; anchor: Anchor; start: str
 /** `wrote`: the reader did write in it, so it stays although they cleared it; `fresh`: they have just opened it, and it isn't drawn yet. */
 interface Open extends Box { holder?: number; from?: HTMLElement | null; wrote?: boolean; fresh?: boolean }
 
-const KINDS: readonly unknown[] = ["line", "batch"];       // what a box can be opened for
+const KINDS: readonly unknown[] = ["line", "batch", "point"];       // what a box can be opened for
 const isObj = (v: unknown): v is Anchor => !!v && typeof v === "object" && !Array.isArray(v);
 const flat = (kind: AnchorKind, a: Anchor) => `${kind}:${JSON.stringify(Object.entries(a).sort(([x], [y]) => (x < y ? -1 : 1)))}`;
 const keyOf = (kind: AnchorKind, a: Anchor) => `new:${flat(kind, a)}`;

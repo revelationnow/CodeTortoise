@@ -62,3 +62,20 @@ it("takes a question that the AI answered for done, until a person goes on", () 
 it("reads the comment an address names", () => {
   expect(["comment-12", "line-comment-3", "solution", undefined].map(commentOf)).toEqual([12, 3, null, null]);
 });
+
+describe("where a comment stands for the creator", () => {
+  const point = (key: string) => ({ key, title: "Lost", kind: "check", state: "open", checks: [], lines: [] });
+  const own = { ...view, role: "creator", batches: [{ ...view.batches[0], points: [point("point-a"), point("point-b")], more: null }, view.batches[1]] } as unknown as SlidesView;
+  it("puts one on a point at that point, for the creator alone", () => {
+    expect(spotOf("point", { key: "point-b" }, own, new Map())).toEqual({ batch: 1, topic: 1 });
+    expect(spotOf("point", { key: "point-gone" }, own, new Map())).toBeNull();
+    expect(spotOf("point", { key: "point-b" }, view, new Map())).toBeNull();
+    expect(mayShow({ anchor_kind: "point" } as Comment, "creator")).toBe(true);
+    expect(mayShow({ anchor_kind: "point" } as Comment, "reviewer")).toBe(false);
+  });
+  it("sends one on a topic to the reviewers' side, and doesn't count it on this one", () => {
+    const at = spotOf("batch", { key: "slide-1", text: "The solution: Kept" }, own, new Map());
+    expect(at).toEqual({ batch: 1, topic: 1, side: "reviewers" });
+    expect(openIn({ roots: [{ root: {} as Comment, at, open: true }], drafts: [] }, 1)).toBe(0);
+  });
+});

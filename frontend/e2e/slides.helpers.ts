@@ -45,9 +45,12 @@ export async function review(page: Page, user = "demo"): Promise<string> {
   return base;
 }
 
+/** What the page asks for: as the reader gets it, and for the review's creator as a reviewer would. */
+export const SLIDES = /\/api\/reviews\/\d+\/slides(\?as=reviewer)?$/, COMMENTS = /\/api\/reviews\/\d+\/comments(\?as=reviewer)?$/;
+
 /** Serves the review's slides with `edit` applied, whole each time. */
 export async function slides(page: Page, edit: (v: SlidesView) => void) {
-  await page.route("**/api/reviews/*/slides", async (route) => {
+  await page.route(SLIDES, async (route) => {
     const { "if-none-match": _, ...headers } = route.request().headers();
     const res = await route.fetch({ headers }), j = await res.json();
     edit(j);

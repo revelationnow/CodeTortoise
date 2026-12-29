@@ -1,5 +1,6 @@
 /** The review as slides, as the server sends it (GET /api/reviews/{id}/slides): backend/codetortoise/guided/slides.py, whose
  * comments say what each field holds. Texts are raw, with code between backticks: `guided/text.ts` spells out what nobody could see. */
+import type { Comment } from "../api";
 import type { ClRow, CodeFold, CodeRow, FileAt, FileRow, Passes, Side, SystemRow } from "../guided/types";
 import type { Row, Scene } from "../scenes/scene";
 
@@ -21,12 +22,39 @@ export interface SceneView { scene: Scene; rows: Row[]; key: string; stacks: Sta
 export interface Reached { label: string; path: string; line: number | null; changed: boolean; how: string; rows: CodeRow[]; folds: CodeFold[] }
 /** What stood in an explanation until a second look took it out, for the creator alone; "question": what a point asked. */
 export interface TakenOut { of: "batch" | "issue" | "solution" | "point" | "question" | "dispute" | "to_check" | "unknown"; text: string; why: string }
+export type PointKind = "fix" | "check" | "reason" | "note";
+/** "answered": `said` is what they answered, and an explanation with that is on its way. */
+export type PointState = "open" | "fixing" | "fine" | "asked" | "answered";
+/** What of why a change was made; "": words of its message that the code contradicts. */
+export type About = Quote["kind"];
+/** Something the creator should look at. `cl`, `about`: of a "reason", whose answer it wants and what of; no `cl`: nobody can answer it. */
+export interface Point {
+  key: string; kind: PointKind; title: string; what: string; hit: string; ask: string; lines: LineAt[]; checks: string[]; known: string[]; scene: SceneView | null;
+  state: PointState; by: string; said: string; again: boolean; cl: number | null; about: About;
+}
+/** What became of a point, as the server answers. `comment`: the one that asking the reviewers made. */
+export interface Became extends Pick<Point, "key" | "state" | "by" | "said" | "again"> { comment?: Comment | null }
+export interface CheckRow { at: string; check: string; text: string; path: string; line: number | null }
+/** Open checks of one kind. `shown`: how many are seen at once; 0: `text` stands for all of them. */
+export interface AlsoRows { label: string; rows: CheckRow[]; shown: number; at: string; text: string }
+/** What a model says goes wrong, or may, which nobody confirmed. `label` "": the read doesn't describe the place. */
+export interface EffectRow { key: string; label: string; path: string; line: number | null; verdict: string; text: string }
+/** A finding that no model judged. Without `checks` it is settled in Explore. */
+export interface UnjudgedRow { at: string; finding: string; text: string; path: string; line: number | null; checks: string[]; state: "open" | "ack" | "dismissed" }
+export interface UnknownRow { at: string; text: string; checks: string[] }
+/** What no point holds. `marked`: those of the checks and effects that somebody marked "Looks fine". */
+export interface More {
+  rows: AlsoRows[]; effects: EffectRow[]; unjudged: UnjudgedRow[]; look: string[]; left_out: string[]; unknown: UnknownRow[]; marked: string[]; taken_out: TakenOut[];
+}
+/** How far the explanation being made is, and what it asks already (GET /api/reviews/{id}/making). */
+export interface Told { step: "" | "reasons" | "batches" | "chapters" | "points" | "opening"; done: number; of: number; asks: Asked[] }
+export interface Asked { cl: number; about: About; text: string; said: string }
 export type Kind = "fix" | "new" | "changed" | "cleanup";
 export interface Slide {
   n: number; key: string; title: string; short: string; kind: Kind; changelists: ClRow[]; files: FileRow[]; reached: Reached[];
   issue: TopicView | null; solution: TopicView | null; scene: SceneView | null; reviewed_by: string[];
   /** The creator's alone: a reviewer's browser never gets either. */
-  points: unknown[] | null; more: { taken_out: TakenOut[] } | null;
+  points: Point[] | null; more: More | null;
 }
 export interface SlidesView {
   role: "reviewer" | "creator"; headline: string; systems: SystemRow[]; passes: Passes[]; batches: Slide[];

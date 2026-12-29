@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { Scene } from "../src/scenes/scene";
 import type { Quote, SceneView, SlidesView } from "../src/slides/types";
 import { expectNamed, GUIDED, reviewMenu } from "./helpers";
-import { animated, back, bare, change, code, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
+import { animated, back, bare, change, code, COMMENTS, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, SLIDES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
 import { densest, longest, LONG_WRITE } from "./slides.scenes";
 
 /** A review with AI opens on one screen: each batch tells its issue, then its solution, beside its animation, its code and its call stack
@@ -532,7 +532,7 @@ test("the call stack keeps its height when its callers come late, and they are a
   await expect(stack(page)).toContainText("mainmain.c:11");
   expect(await high()).toBe(was);
   people = ["bob"];                                                              // somebody marks another batch
-  const again = page.waitForResponse((r) => r.url().endsWith("/slides"));
+  const again = page.waitForResponse((r) => SLIDES.test(r.url()));
   await page.getByRole("button", { name: "Comment", exact: true }).first().click();
   await page.locator(".sl-topic.open").getByPlaceholder("Leave a comment…").fill("Seen.");
   await page.locator(".sl-topic.open .composer").getByRole("button", { name: "Comment" }).click();
@@ -580,7 +580,7 @@ test("the call stack is always called that, with Who calls it? in one place", as
   await moment(page, 1).click();
   const x = async () => [(await stack(page).getByRole("heading").boundingBox())!.x, (await ask.boundingBox())!.x], left = await x();
   await page.goto("about:blank");
-  await page.unroute("**/slides");
+  await page.unroute(SLIDES);
   await slides(page, bare);                                                       // one row, where no path is known: the same column
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
@@ -1108,7 +1108,7 @@ for (const name of ["light", "dark"] as const)
   });
 
 test("code this change reaches opens by itself when something was said in it", async ({ page }) => {
-  await page.route("**/api/reviews/*/comments", async (route) => {
+  await page.route(COMMENTS, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const res = await route.fetch(), j = await res.json();
     j.push({ id: 9001, review_id: 1, parent_id: null, author: "ana", body: "Is this one checked?", anchor_kind: "line", resolved: false, created_at: "2026-12-28T10:00:00", edited_at: null, ai_meta: null,

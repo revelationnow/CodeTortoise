@@ -59,9 +59,9 @@ export const OFFERED: Record<Offer, { first: string; again: string }> = {
   scenes: { first: "The explanation is ready.", again: "The animations are ready." },
 };
 
-/** What people do while the page is open, which is shown without a word (`useGuided`): a finding's state, who reviewed a batch, who confirmed
- * something, and all that the creator alone gets. */
-const DONE = new Set(["state", "reviewed_by", "by", "points", "more"]);
+/** What people do while the page is open, which is shown without a word (`useGuided`): what became of a finding or a point, by whom and in what
+ * words, which checks look fine, who reviewed a batch, who confirmed something. */
+const DONE = new Set(["state", "reviewed_by", "by", "said", "again", "marked"]);
 
 /** What `next` has that the slides on the screen (null: none yet) don't; null: nothing worth a word. */
 export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | null {

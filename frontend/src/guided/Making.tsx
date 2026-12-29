@@ -1,0 +1,60 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import { DraftsContext, draftsOf } from "../lib/drafts";
+import { pollLoop } from "../lib/poll";
+import { reasonKey } from "../slides/PointCard";
+import Share from "../slides/Share";
+import type { Asked, Told } from "../slides/types";
+import Words from "../slides/Words";
+import { useViewer } from "../viewer";
+import { useWs } from "../workspace/context";
+import "../slides/slides.css";
+
+/** What is being done, in the words of the page. */
+const STEPS: Record<Told["step"], string> = { "": "Getting ready", reasons: "Looking for why each changelist was made", batches: "Putting the changes in batches",
+  chapters: "Writing the issue and the solution of each batch", points: "Looking for what could go wrong", opening: "Writing the overview" };
+const ORDER = Object.keys(STEPS) as Told["step"][];
+const idOf = (a: Asked) => `${a.cl} ${a.about}`;
+
+/** What the creator has above the changes until there is an explanation (spec 2026-12-27-issue-then-solution §5): how far it is, the reasons that
+ * are missing as soon as they are known, one at a time, which they can skip, and the way to share. Nothing waits for an answer. What is asked stays
+ * until they leave the page: nobody loses a sentence because the explanation is ready. */
+export default function Making() {
+  const { data } = useWs(), me = useViewer(), { guided: { state }, review } = data.detail!, on = !!me?.is_owner && (state === "waiting" || state === "making");
+  const [told, setTold] = useState<Told | null>(null), [asks, setAsks] = useState<Asked[]>([]), [over, setOver] = useState<ReadonlySet<string>>(() => new Set()), [thanks, setThanks] = useState(false);
+  const drafts = useMemo(() => draftsOf(data.id, me?.user ?? ""), [data.id, me?.user]);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    const look = () => api.making(data.id).then((t) => {
+      if (!live) return;
+      setTold(t);
+      if (t) setAsks((was) => { const now = [...was, ...t.asks.filter((a) => !was.some((b) => idOf(a) === idOf(b)))]; return now.length === was.length ? was : now; });       // one that is being answered stays
+    });
+    look().catch(() => { /* the next look */ });
+    const stop = pollLoop(look, 1500);
+    return () => { live = false; stop(); };
+  }, [on, data.id]);
+  if (!me?.is_owner) return null;
+  const left = asks.filter((a) => !a.said && !over.has(idOf(a))), ask = left[0], step = told ? ORDER.indexOf(told.step) : 0, draft = review.shared_at === null;
+  if (!on && !ask && !draft) return null;
+  const next = (sent: boolean) => { setOver((was) => new Set(was).add(idOf(ask))); setThanks(sent); if (sent) drafts.drop(reasonKey(ask.cl, ask.about)); };
+  return (
+    <DraftsContext.Provider value={drafts}>
+      <section className="sl-making" aria-label="The explanation">
+        <div>
+          {on && <p role="status">{STEPS[told?.step ?? ""]}{told && told.of > 0 && `: ${told.done} of ${told.of}`}</p>}
+          {on && <progress max={ORDER.length} value={step + (told?.of ? told.done / told.of : 0)} aria-label="How far the explanation is" />}
+          {draft && <Share />}
+        </div>
+        {ask && (
+          <div>
+            <p className="muted">{thanks ? "Thank you, that goes into the issue. " : ""}{left.length > 1 ? `${left.length} reasons are missing.` : "One reason is missing."} Nothing waits for your answer.</p>
+            <Words key={idOf(ask)} draft={reasonKey(ask.cl, ask.about)} label={`CL ${ask.cl}: ${ask.text}`} hint="It goes into the issue as you write it, under your name." send="Post the reason" cancel="Skip" most={1000} focus={over.size > 0}
+                   post={(text) => api.giveReason(data.id, ask.cl, { text, about: ask.about })} onDone={next} />
+          </div>)}
+        {!ask && thanks && <p className="muted">Thank you, that goes into the issue.</p>}
+      </section>
+    </DraftsContext.Provider>
+  );
+}

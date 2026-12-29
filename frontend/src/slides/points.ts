@@ -1,0 +1,111 @@
+/** The creator's way through a review (spec 2026-12-27-issue-then-solution §5): the points of each batch, then what no point holds, batch by batch.
+ * And what is still to be settled of them. Pure. */
+import { count } from "../guided/text";
+import type { Next, Spot, Way } from "./order";
+import type { More, Point, PointKind, Slide, SlidesView } from "./types";
+
+/** One stop of a batch: a point, or `more`: the places that no point holds. */
+export type Item = { id: string; title: string } & ({ point: Point; more?: undefined } | { more: More; point?: undefined });
+
+export const WORD: Record<PointKind, string> = { fix: "Fix", check: "Check", reason: "Reason", note: "Note" };
+const HARM: readonly PointKind[] = ["fix", "check", "reason", "note"];
+
+/** A place that no point holds and that somebody can settle. `keys`: the checks a "Looks fine" on it marks; none: it is settled in Explore. */
+export interface Place { keys: string[]; done: boolean }
+export function placesOf(m: More): Place[] {
+  const marked = new Set(m.marked), of = (keys: string[], other = false): Place => ({ keys, done: other || (keys.length > 0 && keys.every((k) => marked.has(k))) });
+  return [...m.rows.flatMap((g) => g.rows.map((r) => of([r.check]))), ...m.effects.map((e) => of([e.key])), ...m.unjudged.map((u) => of(u.checks, u.state !== "open")),
+    ...m.unknown.filter((u) => u.checks.length).map((u) => of(u.checks))];
+}
+export const openPlaces = (m: More | null): number => (m ? placesOf(m).filter((p) => !p.done).length : 0);
+/** All that `more` lists as places, also what only can be read. */
+const listed = (m: More) => placesOf(m).length + m.unknown.filter((u) => !u.checks.length).length;
+const holds = (m: More | null): m is More => !!m && (listed(m) > 0 || [m.look, m.left_out, m.taken_out].some((l) => l.length > 0));
+
+export function itemsOf(s: Slide): Item[] {
+  const points = (s.points ?? []).map((point): Item => ({ id: point.key, title: point.title, point }));
+  if (!holds(s.more)) return points;
+  const n = listed(s.more);
+  return [...points, { id: `${s.key}|more`, title: n ? `${count(n, "more place")} to look over` : "What the AI left out", more: s.more }];
+}
+
+/** Whether a point waits for the creator. A note never does: there is nothing to do about it. */
+export const isOpen = (p: Point): boolean => p.state === "open" && p.kind !== "note";
+export const waits = (i: Item): boolean => (i.point ? isOpen(i.point) : openPlaces(i.more) > 0);
+export const allPoints = (v: SlidesView): Point[] => v.batches.flatMap((b) => b.points ?? []);
+
+/** "2 to fix, 5 to check, 1 reason missing"; "" when there is nothing. */
+export function tally(points: Point[]): string {
+  const n = (kind: PointKind) => points.filter((p) => p.kind === kind && isOpen(p)).length, [fix, check, reason] = [n("fix"), n("check"), n("reason")];
+  return [fix && `${fix} to fix`, check && `${check} to check`, reason && `${count(reason, "reason")} missing`].filter(Boolean).join(", ");
+}
+
+/** What the overview lists: every point, the most harmful first, notes last, and then the places of each batch. */
+export function listOf(v: SlidesView): { slide: Slide; topic: number; item: Item }[] {
+  const all = v.batches.flatMap((slide) => itemsOf(slide).map((item, topic) => ({ slide, topic, item })));
+  const rank = (i: Item) => (i.point ? HARM.indexOf(i.point.kind) : HARM.length);
+  return all.sort((a, b) => rank(a.item) - rank(b.item));
+}
+
+/** The worst that is still open in a batch: the colour of its count. */
+export const worstOf = (s: Slide): PointKind | null => HARM.find((k) => (s.points ?? []).some((p) => p.kind === k && isOpen(p))) ?? null;
+
+const OVERVIEW: Spot = { batch: null, topic: 0 };
+/** Every stop on the way, in order. A batch with nothing to settle is none; its tab still opens it. */
+const wayOf = (v: SlidesView) => v.batches.flatMap((slide) => itemsOf(slide).map((item, topic) => ({ slide, item, topic, at: { batch: slide.n, topic } as Spot })));
+
+/** Where Next goes on the creator's side: it never passes a point. The overview leads to the first that wasn't read, else to the first that is
+ * open. `read`: whether they have had an item open. null: there is nothing to go to. */
+export function nextPoint(v: SlidesView, at: Spot, read: (id: string) => boolean): Next | null {
+  const way = wayOf(v);
+  if (!way.length) return null;
+  if (at.batch === null) {
+    const to = way.find((x) => !read(x.item.id)) ?? way.find((x) => waits(x.item));
+    if (!to) return { to: way[0].at, first: "Everything is settled", second: "Look again", quiet: true };
+    return { to: to.at, first: way.some((x) => read(x.item.id)) ? "Continue with" : "Start with", second: to.topic ? to.item.title : to.slide.short };
+  }
+  const next = way.find((x) => x.at.batch! > at.batch! || (x.at.batch === at.batch && x.topic > at.topic));
+  if (at.batch > 0 && next) {
+    if (next.at.batch !== at.batch) return { to: next.at, first: "Next batch", second: next.slide.short };
+    return { to: next.at, first: next.item.point ? `Next point, ${next.topic + 1} of ${next.slide.points!.length}` : "Next", second: next.item.title };
+  }
+  const open = allPoints(v).filter(isOpen).length, places = v.batches.reduce((n, b) => n + openPlaces(b.more), 0);
+  return { to: OVERVIEW, first: "Back to the overview", second: open ? `${open} still open` : places ? `${count(places, "place")} to look over` : "Everything is settled" };
+}
+
+export function backPoint(v: SlidesView, at: Spot): Spot | null {
+  if (at.batch === null) return null;
+  const way = wayOf(v), before = way.filter((x) => x.at.batch! < at.batch! || (x.at.batch === at.batch && x.topic < at.topic)).at(-1);
+  return (at.batch > 0 && before?.at) || OVERVIEW;
+}
+
+/** What the address calls an item: "point-…" or "more". The first of a batch needs no name. */
+export const spotOfItem = (s: Slide, topic: number): string | undefined => { const i = topic > 0 ? itemsOf(s)[topic] : undefined; return i && (i.point ? i.id : "more"); };
+export function itemAt(s: Slide, spot: string | undefined): number {
+  return Math.max(0, itemsOf(s).findIndex((i) => (i.point ? i.id === spot : spot === "more")));
+}
+
+export const SETTLING: Way = {
+  stopsIn: (s) => itemsOf(s).map((i) => ({ id: i.id, title: i.title, says: i.point ? `${WORD[i.point.kind]}: ${i.title}` : i.title })),
+  next: (v, at, _, read) => nextPoint(v, at, read), back: backPoint, spotOf: spotOfItem, topicAt: itemAt,
+};
+
+// ------------------------------------------------------------------ what people do while the page stays
+const each = (v: SlidesView, edit: (s: Slide) => Slide): SlidesView => ({ ...v, batches: v.batches.map(edit) });
+type Did = Pick<Point, "state" | "by" | "said" | "again">;
+/** The view after something became of a point. */
+export const became = (v: SlidesView, b: { key: string } & Did): SlidesView => each(v, (s) => (s.points?.some((p) => p.key === b.key)
+  ? { ...s, points: s.points.map((p) => (p.key === b.key ? { ...p, state: b.state, by: b.by, said: b.said, again: b.again } : p)) } : s));
+/** The view after "Looks fine" on these checks, or Reopen. */
+export const marked = (v: SlidesView, keys: string[], on: boolean): SlidesView => each(v, (s) => (s.more
+  ? { ...s, more: { ...s.more, marked: [...s.more.marked.filter((k) => !keys.includes(k)), ...(on ? keys : [])] } } : s));
+
+/** The page on the screen, with what was done with its points since: a new explanation never swaps in, but nobody settles anything twice. */
+export function withDone(shown: SlidesView, next: SlidesView): SlidesView {
+  const did = new Map(allPoints(next).map((p) => [p.key, p])), marks = new Set(next.batches.flatMap((b) => b.more?.marked ?? []));
+  const more = new Map(next.batches.flatMap((b) => b.more?.unjudged ?? []).map((u) => [u.finding, u.state])), known = new Set(next.batches.flatMap((b) => (b.more ? placesOf(b.more).flatMap((p) => p.keys) : [])));
+  return each(shown, (s) => ({ ...s,
+    points: s.points && s.points.map((p) => { const d = did.get(p.key); return d ? { ...p, state: d.state, by: d.by, said: d.said, again: d.again } : p; }),
+    more: s.more && { ...s.more, unjudged: s.more.unjudged.map((u) => ({ ...u, state: more.get(u.finding) ?? u.state })),
+      marked: [...new Set([...s.more.marked.filter((k) => !known.has(k)), ...placesOf(s.more).flatMap((p) => p.keys).filter((k) => marks.has(k))])] } }));
+}

@@ -151,7 +151,7 @@ import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
 import type { FnAt } from "./guided/types";
 import type { Callers } from "./slides/callers";
-import type { SlidesView } from "./slides/types";
+import type { About, Became, PointState, SlidesView, Told } from "./slides/types";
 import type { ReadTicks } from "./reading/plan";
 import type { FileLines, Headline, Mark, Reading } from "./reading/types";
 export type { Headline, Mark, Reading } from "./reading/types";
@@ -171,6 +171,10 @@ export function errorText(e: unknown, fallback: string): string {
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   return (await send(method, path, body)).json() as Promise<T>;
 }
+
+/** Whose answer the creator asks for: "reviewer", what one of them gets; null: their own. */
+export type As = "reviewer" | null;
+const seenAs = (as: As) => (as ? `?as=${as}` : "");
 
 /** What came with a tag; the next time, `null` stands for the same (`tagged`). */
 export interface Tagged<T> { value: T; tag: string | null }
@@ -224,8 +228,18 @@ export const api = {
     call<ReviewRow>("POST", "/api/reviews", { workspace_id, cls, title, design_context }),
   review: (id: number) => call<ReviewDetail>("GET", `/api/reviews/${id}`),
   rerun: (id: number, fresh = false) => call("POST", `/api/reviews/${id}/rerun${fresh ? "?fresh=true" : ""}`),
-  /** The same as slides: what a review opens on. */
-  slides: (id: number, have: string | null = null) => tagged<SlidesView>(`/api/reviews/${id}/slides`, have),
+  /** The same as slides: what a review opens on. `as`: for its creator, what a reviewer gets. */
+  slides: (id: number, have: string | null = null, as: As = null) => tagged<SlidesView>(`/api/reviews/${id}/slides${seenAs(as)}`, have),
+  /** What the creator does with a point; what became of it is in the answer. */
+  settlePoint: (id: number, key: string, state: Extract<PointState, "fixing" | "fine" | "asked">, text = "") =>
+    call<Became>("PUT", `/api/reviews/${id}/points/${key}`, { state, text }),
+  reopenPoint: (id: number, key: string) => call<Became>("DELETE", `/api/reviews/${id}/points/${key}`),
+  /** What the creator answers on a changelist; `point`: the key of the one that asks, else it goes by `about`. `queued`: whether the
+   * explanation is made anew with it. */
+  giveReason: (id: number, cl: number, answer: { text: string; point?: string; about?: About }) =>
+    call<{ by: string; text: string; queued: boolean }>("PUT", `/api/reviews/${id}/reasons/${cl}`, answer),
+  /** How far the explanation being made is, for the creator; null: none is being made. */
+  making: (id: number) => call<Told | null>("GET", `/api/reviews/${id}/making`),
   /** Who calls the functions they show; seconds when nobody asked since the explanation was made. */
   callers: (id: number) => call<Callers>("GET", `/api/reviews/${id}/callers`),
   /** Make it again (the owner): refused while the review runs, while one is being made, and where the review's own run failed. */
@@ -274,7 +288,7 @@ export const api = {
   file: (id: number, path: string) => call<FileChange>("GET", `/api/reviews/${id}/file?${new URLSearchParams({ path })}`),
   /** The same, with every function of it. */
   fileFunctions: (id: number, path: string) => call<FileChange>("GET", `/api/reviews/${id}/file?${new URLSearchParams({ path, functions: "true" })}`),
-  comments: (id: number) => call<Comment[]>("GET", `/api/reviews/${id}/comments`),
+  comments: (id: number, as: As = null) => call<Comment[]>("GET", `/api/reviews/${id}/comments${seenAs(as)}`),
   share: (id: number) => call<{ shared_at: string }>("POST", `/api/reviews/${id}/share`),
   addComment: (id: number, body: string, anchor_kind: AnchorKind, anchor: Record<string, unknown>, parent_id?: number) =>
     call<Comment>("POST", `/api/reviews/${id}/comments`, { body, anchor_kind, anchor, parent_id }),

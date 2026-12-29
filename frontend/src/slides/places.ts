@@ -6,6 +6,7 @@ import { cut, type Index, lineOf, shownLine } from "../guided/anchors";
 import { count } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import type { At } from "./moment";
+import { itemAt } from "./points";
 import { type Spot, stopsOf, topicsOf } from "./order";
 import { wordsOf } from "./talked";
 import type { Slide, SlidesView } from "./types";
@@ -14,14 +15,20 @@ const last = (s: Slide) => Math.max(0, topicsOf(s).length - 1);
 
 /** The batch and topic that show a comment; null: none does. `own`: a draft, whose topic has to say what it said when it was begun. */
 export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesView, index: Index, own = false): Spot | null {
+  const creators = v.role === "creator";
+  if (kind === "point") {
+    const s = creators ? v.batches.find((b) => b.points?.some((p) => p.key === anchor.key)) : undefined;
+    return s ? { batch: s.n, topic: itemAt(s, String(anchor.key)) } : null;
+  }
   if (kind === "line") {
     const key = shownLine(anchor, v.files, index), n = key === null ? null : index.get(key)!.n, s = stopsOf(v).find((b) => b.n === n);
-    return s ? { batch: s.n, topic: /\|old\|\d+$/.test(key!) ? 0 : last(s) } : null;
+    return s ? { batch: s.n, topic: creators || /\|old\|\d+$/.test(key!) ? 0 : last(s) } : null;
   }
   const s = kind === "batch" ? v.batches.find((b) => b.key === anchor.key) : undefined;
   if (!s) return null;
   const topic = topicsOf(s).findIndex((t) => cut(wordsOf(t)) === anchor.text);
-  return topic < 0 && own ? null : { batch: s.n, topic: topic < 0 ? last(s) : topic };
+  if (topic < 0 && own) return null;
+  return { batch: s.n, topic: topic < 0 ? last(s) : topic, ...(creators ? { side: "reviewers" as const } : {}) };
 }
 
 /** What everybody in a review may talk about on the slides. The others are what Explore finds and checks, which is the creator's: a kind that is
@@ -38,20 +45,21 @@ export function isOpen(root: Comment, answers: Comment[]): boolean {
 /** Something that is written and not sent. `box`: a new comment, which can be drawn where nothing else shows it; `to`: the comment that a reply or
  * an edit is of. `at` null: no batch shows it. */
 export interface Unsent { key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
-/** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. */
+/** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. What stands on the other side is told there. */
 export interface Placed {
   roots: { root: Comment; at: Spot | null; open: boolean }[];
   drafts: Unsent[];
 }
-export const openIn = (p: Placed, batch: number | null) => p.roots.filter(({ open, at }) => open && (at?.batch ?? null) === batch).length;
+export const openIn = (p: Placed, batch: number | null) => p.roots.filter(({ open, at }) => open && !at?.side && (at?.batch ?? null) === batch).length;
 /** `topic`: in that one alone. */
 export const unsentIn = (p: Placed, batch: number | null, topic?: number) =>
-  p.drafts.filter(({ text, at }) => text && (at?.batch ?? null) === batch && (topic === undefined || at?.topic === topic)).length;
+  p.drafts.filter(({ text, at }) => text && !at?.side && (at?.batch ?? null) === batch && (topic === undefined || at?.topic === topic)).length;
 
 export const notSent = (n: number) => `${count(n, "comment")} not sent`;
 
 /** The thing a comment is on, where a batch shows it: "uart.c, line 18", "The solution". */
 export function thingOf(c: Pick<Comment, "anchor_kind" | "anchor">, v: SlidesView): string {
+  if (c.anchor_kind === "point") return String(c.anchor.text ?? "");
   if (c.anchor_kind !== "line") return String(c.anchor.text ?? "").split(":")[0];
   const [path, side, no] = lineOf(c.anchor, v.files)!.split("|");
   return `${path.split("/").at(-1)}, ${side === "old" ? "old " : ""}line ${no}`;
