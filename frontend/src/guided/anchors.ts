@@ -74,6 +74,9 @@ export function aboutHere(c: Comment): string {
 /** What a comment on a batch is anchored to. */
 export interface Batch { key: string; title: string }
 export const batchAnchor = (ch: Batch, text: string): Anchor => ({ key: ch.key, title: cut(ch.title, 1000), text: cut(text) });
-/** The comments on these words of the batch; "": on the batch itself. */
+/** The topic of a batch that these words begin with, "The issue". A comment goes by it and not by the rest: the batch has the same key only while it says
+ * the same, but for a text that its creator had written again. */
+export const topicIn = (text: unknown): string => String(text).split(":")[0];
+/** The comments on this topic of the batch. */
 export const aboutBatch = (ch: Pick<Batch, "key">, text: string) => (c: Comment): boolean =>
-  c.anchor_kind === "batch" && c.anchor.key === ch.key && c.anchor.text === cut(text);
+  c.anchor_kind === "batch" && c.anchor.key === ch.key && topicIn(c.anchor.text) === topicIn(text);

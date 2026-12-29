@@ -10,13 +10,14 @@ import { anyPath, reachAt } from "./reach";
 import type { LineAt, SceneView, Slide } from "./types";
 import { isBare, type Place } from "./scenes";
 import { usePlay } from "./usePlay";
-import { useOwn } from "./useScenes";
+import type { TextAt } from "./texts";
+import { useOwn, useOwnText } from "./useScenes";
 
 /** What one stop of a batch shows beside its text: the lines it speaks of, and of its scene the act that belongs to it. `title`: for the panel of the
  * code alone in the window; `none`: what stands where there is no animation; `at`: the place whose animation its
  * creator can change, `here`: whose the one that is shown is; `still`: the line whose function the call stack is of then, null: the one
- * that is read. */
-export interface Shows { at: Place | null; here: "own" | "batch" | "none"; lines: LineAt[]; scene: SceneView | null; side: Side; title: string; none: string; still: At | null }
+ * that is read; `text`: the one that its creator can have written again. */
+export interface Shows { at: Place | null; here: "own" | "batch" | "none"; lines: LineAt[]; scene: SceneView | null; side: Side; title: string; none: string; still: At | null; text: { at: TextAt; tag: string } | null }
 /** The callers come this soon, or late: until then nobody sees the code, which would jump once it is known whether there is a call path. */
 const SOON = 250;
 type Part = "left" | "film" | "code";
@@ -29,6 +30,7 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
   const { lines, side } = shows, view = shows.scene?.scene[side] ? shows.scene : null, act = view?.scene[side] ?? null;
   const own = useOwn(view || !shows.scene ? shows.at : null, shows.scene, shows.here), has = !!act || !!own && !isBare(own);
+  const told = useOwnText(shows.text?.at ?? null, shows.text?.tag ?? "");
   const drawn = useMemo(() => JSON.stringify(view?.scene ?? null), [view]), play = usePlay(act, `${view?.key ?? s.key} ${side} ${drawn}`), { shown, toggle, send } = play, callers = useCallers();
   const [line, setLine] = useState<{ topic: number; asked: Target | null; to: Target } | null>(null);              // one that was pressed on the left, until the reader goes on
   const to = line && line.topic === topic && line.asked === asked ? line.to : asked, onLine = useCallback((at: At) => setLine({ topic, asked, to: { id: 0, line: at } }), [topic, asked]);
@@ -76,13 +78,14 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
     };
     return () => { keys.current = null; };
   });
-  const parts: [Part, string][] = [["left", "Explanation"], ...(has ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]], news = !!own?.waits && part !== "film";
+  const parts: [Part, string][] = [["left", "Explanation"], ...(has ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]];
+  const news = { left: !!told?.waits && part !== "left", film: !!own?.waits && part !== "film", code: false };                       // what is new and out of sight
   return (
     <div ref={box} tabIndex={-1} onFocusCapture={(e) => { if (e.target instanceof HTMLTextAreaElement && play.playing) send({ do: "pause" }); }}
       className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}${soon ? " soon" : ""}`}>
       <div className="sl-parts" role="group" aria-label="What the slide shows">
-        {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} aria-label={p === "film" && news ? `${name}, a new one is ready` : undefined} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}{p === "film" && news && <i className="sl-news" aria-hidden />}</button>)}
-        <span className="vh" role="status">{news && "A new animation is ready."}</span>
+        {parts.map(([p, name]) => <button key={p} type="button" aria-pressed={part === p} aria-label={news[p] ? `${name}, a new one is ready` : undefined} onClick={() => { if (p !== "film") send({ do: "pause" }); setPart(p); }}>{name}{news[p] && <i className="sl-news" aria-hidden />}</button>)}
+        <span className="vh" role="status">{[news.left && "A new text is ready.", news.film && "A new animation is ready."].filter(Boolean).join(" ")}</span>
       </div>
       {left(onLine)}
       <div className="sl-right">

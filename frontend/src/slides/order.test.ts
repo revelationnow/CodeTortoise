@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { backOf, nextOf, type Spot, stopsOf } from "./order";
 import type { Slide, SlidesView, TopicView } from "./types";
 
-const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quotes: [], inferred: false, lines: [] });
+const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quotes: [], inferred: false, lines: [], tag: "" });
 const slide = (n: number, short: string, issue: string | null, solution: string | null): Slide => ({
   n, key: `slide-${n}`, title: `Batch ${n}`, short, kind: "fix", changelists: [], files: [], reached: [], scene: null, reviewed_by: [], points: null,
   more: null, issue: issue === null ? null : topic("The issue", issue), solution: solution === null ? null : topic("The solution", solution),

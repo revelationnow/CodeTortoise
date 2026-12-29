@@ -3,7 +3,7 @@ import type { Comment } from "../api";
 import { commentOf, isOpen, mayShow, openIn, spotOf, thingOf, unsentIn, notSent, wishesOn, wishKey } from "./places";
 import type { Slide, SlidesView, TopicView } from "./types";
 
-const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quotes: [], inferred: false, lines: [] });
+const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quotes: [], inferred: false, lines: [], tag: "" });
 const slide = (n: number, issue: TopicView | null, solution: TopicView | null) => ({ n, key: `slide-${n}`, short: `S${n}`, issue, solution }) as Slide;
 const view = { stray: [], batches: [slide(1, topic("The issue", "Lost"), topic("The solution", "Kept")), slide(2, null, null)],
   files: { "src/a.c": { depot: "//d/src/a.c", cls: [], maps: {}, functions: [] } } } as unknown as SlidesView;
@@ -22,11 +22,12 @@ describe("where a comment stands", () => {
   it("nowhere when its line is gone, says something else, or is in no batch", () => {
     expect([at("line", line(4)), at("line", line(3, "new", "x = 7;")), at("line", line(11))]).toEqual([null, null, null]);
   });
-  it("on the topic whose words it keeps, else on the batch's last, where a draft has none", () => {
+  it("on the topic that it names, whatever that says by now, else on the batch's last, where a draft has none", () => {
     const on = (key: string, text: string) => ({ key, title: "t", text });
     expect(at("batch", on("slide-1", "The issue: Lost"))).toEqual([1, 0]);
-    expect(at("batch", on("slide-1", "The issue: Gone"))).toEqual([1, 1]);
-    expect(at("batch", on("slide-1", "The issue: Gone"), true)).toBeNull();
+    expect(at("batch", on("slide-1", "The issue: Gone"))).toEqual([1, 0]);
+    expect(at("batch", on("slide-1", "Why: Gone"))).toEqual([1, 1]);
+    expect(at("batch", on("slide-1", "Why: Gone"), true)).toBeNull();
     expect(at("batch", on("slide-9", "The issue: Lost"))).toBeNull();
   });
   it("nowhere when it is on the review, a file, or a thing of Explore's", () => {

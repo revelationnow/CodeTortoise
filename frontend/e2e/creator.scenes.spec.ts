@@ -209,18 +209,18 @@ test("with no calls left it says so, and the rest works; where none are drawn, n
   await onSolution(page, base);
   await button(page, "More for this animation").click();
   for (const name of ["Change something", "Another idea"]) await expect(own(page).getByRole("menuitem", { name })).toBeDisabled();
-  await expect(own(page).locator(".sl-off")).toHaveText("This review has used its AI calls for changing animations.");
+  await expect(own(page).locator(".sl-off")).toHaveText("This review has used its AI calls for changing animations and texts.");
   await page.keyboard.press("Escape");
   await button(page, "Use this").click();
   await expect(line(page)).toHaveText("Confirmed by you.");
   await page.goto(`${base}/b/2`);
   await expect(button(page, "Animate this point")).toBeDisabled();
-  await expect(line(page)).toHaveText("This review has used its AI calls for changing animations.");
+  await expect(line(page)).toHaveText("This review has used its AI calls for changing animations and texts.");
   await expect(line(page).getByRole("button")).toHaveCount(0);                               // all of it is to be seen
   await shot(page, "none-left");
   await page.goto(`${base}/b/1`);                          // also over the batch's animation
   await page.locator(".sl-items button").nth(1).click();
-  await expect(line(page)).toHaveText("This review has used its AI calls for changing animations.");
+  await expect(line(page)).toHaveText("This review has used its AI calls for changing animations and texts.");
   await shot(page, "none-left-batch");
   await page.goto(`${base}/b/2`);
   Object.assign(set, { left: 20, on: false });

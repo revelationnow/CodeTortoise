@@ -5,6 +5,7 @@ import { Usage } from "../components/AiPill";
 import Prose from "../guided/Prose";
 import { shownLine } from "../guided/anchors";
 import { AskContext, TalkProvider, useFresh, useTalk } from "../guided/talk";
+import type { Waits } from "../guided/Line";
 import { count, spell } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import { useAi } from "../lib/ai";
@@ -24,6 +25,7 @@ import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, type Unsent, unsen
 import SlideView, { type Shows } from "./SlideView";
 import { changedAt, readyElsewhere, rowAt } from "./scenes";
 import { talkOf } from "./talked";
+import { changedTexts, textReady, topicAt } from "./texts";
 import Topics from "./Topics";
 import type { Just } from "./Share";
 import type { Slide, SlidesView } from "./types";
@@ -33,7 +35,7 @@ import "../scenes/scenes.css";
 import "./slides.css";
 
 /** What a review with AI opens on (spec 2026-12-27-issue-then-solution §3): the overview, then a slide for every topic of every batch, each on one
- * screen. `line`: how far a newer explanation is; "quiet": but for an animation that the slide itself offers; "waits": one of the creator's elsewhere.
+ * screen. `line`: how far a newer explanation is; "quiet": but for an animation or a text that the slide itself offers; "waits": one of the creator's elsewhere.
  * `asked`: the reader has just asked for this one, so the focus goes to its headline. */
 export default function SlidesPage(props: { view: SlidesView; line: Above; asked: boolean }) {
   const callers = useLoadCallers(useWs().data.id, props.view);
@@ -47,17 +49,18 @@ export default function SlidesPage(props: { view: SlidesView; line: Above; asked
 const aboutTopic = (b: Box) => (b.kind === "point" ? { about: "this point", more: <p className="muted small">Only you see the question and the answer.</p> }
   : { about: String(b.anchor.text ?? "").split(":")[0].toLowerCase() || "this batch", more: <p className="muted small">Everyone in this review sees the question and the answer.</p> });
 
-export type Above = (quiet: boolean, waits: { text: string; to: string } | null) => ReactNode;
+export type Above = (quiet: boolean, waits: Waits | null) => ReactNode;
 const NO_LINES: Shows["lines"] = [];
 /** What a slide shows beside a topic, or beside one of the creator's points: that one's own scene, where it has one, else its batch's. */
 function showsAt(s: Slide, topic: number, creators: boolean, changing: Changing | null): Shows {
   const p = creators ? s.points?.[topic] : undefined, t = creators ? null : topicsOf(s)[topic] ?? null, title = SETTLING.stopsIn(s)[topic]?.says;
   if (creators) {
     const at = p ? { slide: s.key, point: p.key } : null, own = p?.scene ?? null, scene = at && rowAt(changing?.how ?? null, at, "")?.state === "removed" ? own : own ?? s.scene;
-    return { at, here: own ? "own" : scene ? "batch" : "none", lines: p?.lines ?? NO_LINES, scene, side: "now", title: title ? `${s.short}. ${title}` : s.short, none: "No animation", still: p?.lines[0] ?? null };
+    return { at, here: own ? "own" : scene ? "batch" : "none", lines: p?.lines ?? NO_LINES, scene, side: "now", title: title ? `${s.short}. ${title}` : s.short, none: "No animation", still: p?.lines[0] ?? null, text: null };
   }
+  const which = topicAt(s, topic);
   return { at: s.n === OTHER ? null : { slide: s.key, point: "" }, here: s.scene ? "own" : "none", lines: t?.lines ?? NO_LINES, scene: s.scene, side: t && t !== s.solution ? "before" : "now", title: t ? `${s.short}. ${t.name}: ${t.title}` : s.short,
-    none: s.scene ? "The animation is with the solution" : "No animation", still: null };
+    none: s.scene ? "The animation is with the solution" : "No animation", still: null, text: which && t?.tag ? { at: { slide: s.key, topic: which }, tag: t.tag } : null };
 }
 
 /** With more tabs than this, or where their names don't fit, only the open one has its name; the others are their numbers. */
@@ -74,7 +77,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
   const topic = shows ? shows.topic : slide ? way.topicAt(slide, spot) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
-  const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null, film = (state as { film?: boolean } | null)?.film === true;
+  const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null, { film = false, told = false } = (state ?? {}) as Waits["state"];
   const to = useDraftAt(v, draft, visit, asksFor) ?? asksFor ?? null, jump = useRef<{ top: number; to: string } | null>(null);
   const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.side ? { side: to.side } : {}), ...(to.batch === null ? {} : { batch: to.batch, spot: way.spotOf(stops.find((b) => b.n === to.batch)!, to.topic) }) })), [ws, way, stops]);
   const [shared, setShared] = useState<string | null>(null), just = (state as Just | null)?.shared === true;
@@ -111,7 +114,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
       list.scrollTop = kept.top;
       [...list.querySelectorAll<HTMLAnchorElement>(".sl-comments a")].find((a) => a.getAttribute("href") === kept.to)?.focus({ preventScroll: true });
     } else if (goal.current) { /* the comment that was asked for has it */ }
-    else if (was === "slide" || film) main.current!.querySelector<HTMLElement>(".sl-slide, .sl-overview")?.focus({ preventScroll: true });       // so that Space plays
+    else if (was === "slide" || film || told) main.current!.querySelector<HTMLElement>(".sl-slide, .sl-overview")?.focus({ preventScroll: true });       // so that Space plays
     else if (was && (!now || now === document.body)) (main.current!.querySelector<HTMLElement>(was === "back" ? ".sl-back" : ".sl-next") ?? main.current!.querySelector<HTMLElement>(".sl-next"))?.focus({ preventScroll: true });
     toTab();
   }, [at]);                                                // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,8 +181,11 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
   const by = (e: React.MouseEvent, what: "next" | "back") => { pressed.current = e.detail === 0 ? what : "slide"; };
   const lost = asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : "", changing = useContext(ScenesContext), shown = useMemo(() => slide && showsAt(slide, topic, creators, changing), [slide, topic, creators, changing]);
   const has = !shown?.scene || !!shown.scene.scene[shown.side];                          // whether the slide has a line for its animation
-  const others = changing?.there ? changedAt(v, changing.there) : [], offered = others.length > 0 && has && others.every((x) => x.slide === shown?.at?.slide && x.point === shown.at.point);
-  const ready = readyElsewhere(changing?.how ?? null, v, (has && shown?.at) || null), waiting = ready && { text: ready.text, to: ws.link(place({ kind: "guided", batch: ready.batch, side: ready.at.point ? "points" : "reviewers", spot: ready.at.point || "solution" })) };
+  const others = changing?.there ? changedAt(v, changing.there) : [], words = changing?.there ? changedTexts(v, changing.there) : [];
+  const offered = others.length + words.length > 0 && others.every((x) => has && x.slide === shown?.at?.slide && x.point === shown.at.point) && words.every((x) => x.slide === shown?.text?.at.slide && x.topic === shown.text.at.topic);
+  const ready = readyElsewhere(changing?.how ?? null, v, (has && shown?.at) || null), text = ready ? null : textReady(changing?.how ?? null, v, shown?.text?.at ?? null);              // one at a time
+  const waiting: Waits | null = ready ? { text: ready.text, what: "New animation", to: ws.link(place({ kind: "guided", batch: ready.batch, side: ready.at.point ? "points" : "reviewers", spot: ready.at.point || "solution" })), state: { film: true } }
+    : text && { text: text.text, what: "New text", to: ws.link(place({ kind: "guided", batch: text.batch, side: "reviewers", ...(text.topic === "solution" ? { spot: "solution" } : {}) })), state: { told: true } };
   const onTopic = (i: number, byMouse: boolean) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide!.n, topic: i }); };
   const backs = from ? "Back to Comments" : "Back";
   const nav = (
@@ -213,7 +219,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       </header>
       <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].says}` : ""}` : "Overview"}</p>
-      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.key || slide.n} slide={slide} topic={topic} shows={shown!} nav={nav} keys={keys} to={to} film={film}
+      {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.n} slide={slide} topic={topic} shows={shown!} nav={nav} keys={keys} to={to} film={film}
           left={(onLine) => (creators ? <Points slide={slide} at={topic} read={(x) => read.has(x)} onTopic={onTopic} onLine={onLine} />
             : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} onTopic={onTopic} />)} />
         : creators ? <PointsOverview view={v} to={link} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />

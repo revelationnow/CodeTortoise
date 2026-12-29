@@ -1,0 +1,58 @@
+/** What the creator reads of one of the two texts of a batch, its issue or its solution, and can do with it (spec 2026-12-27-issue-then-solution
+ * §5). Pure. */
+import { SPENT } from "./scenes";
+import type { Scenes, Slide, SlidesView, TextRow, TopicName } from "./types";
+
+/** Which text: of the batch with this slide. */
+export interface TextAt { slide: string; topic: TopicName }
+export const TOPICS: readonly TopicName[] = ["issue", "solution"];
+/** Which of its texts stands at a stop of a slide; null: none does. */
+export const topicAt = (s: Slide, stop: number): TopicName | null => TOPICS.filter((t) => s[t] !== null)[stop] ?? null;
+
+/** "again" opens the box for what is wrong; "show": puts the new one, which waits on the server, in place; "update": the page gets what the server
+ * has. */
+export type TextDo = "again" | "undo" | "show" | "update";
+export const TEXT_NAMES: Record<TextDo, string> = { again: "Write it again…", undo: "Undo", show: "Show it", update: "Update" };
+/** `text` "": there is nothing to say. The rest is as in `Says` of an animation. */
+export interface TextSays { text: string; full: string; first: TextDo[]; menu: TextDo[]; off: string; lives: boolean; waits: boolean }
+
+/** `tag`: of the text on the screen, "" where no model wrote it; `there`: of the one that the page can be updated to, null where a new explanation has
+ * to be opened for it. As with the animations all goes by what is on the screen, and nobody acts on a text that isn't there. */
+export function textSays({ row, how, tag, there, shared }: { row: TextRow | undefined; how: Scenes | null; tag: string; there: string | null; shared: boolean }): TextSays {
+  const off = how?.writes && how.left < how.writing_needs ? SPENT : "";
+  const just = (text: string, first: TextDo[] = [], menu: TextDo[] = [], more: Partial<TextSays> = {}): TextSays => ({ text, full: text, first, menu, off, lives: false, waits: false, ...more });
+  if (!how || !tag) return just("");
+  if (tag !== row?.tag) {
+    if (there === null) return just(`This is the text from before. ${row ? "The present one is in the new explanation." : "There is a new explanation."}`);
+    return just("This text has changed.", row && there === row.tag ? ["update"] : []);
+  }
+  if (row.writing) return just("Writing it again. You can go on meanwhile.", [], [], { lives: true });
+  const menu: TextDo[] = [...(how.writes ? ["again" as const] : []), ...(row.undo ? ["undo" as const] : [])];
+  if (row.ready) return there === null ? just("A new text is ready. It is in the new explanation.", [], menu, { waits: true })        // which has a "Show it" itself
+    : just(`A new text is ready.${shared ? " Reviewers keep this one until you press Show it." : ""}`, ["show"], menu, { waits: true });
+  if (row.why) return just(`${row.short}, so this text stays.`, [], menu, { full: row.why.endsWith("this text stays.") ? row.why : `${row.why} This text stays.` });
+  return just(row.gone, [], menu);
+}
+
+/** How far the text at one place is. A new explanation may give the batch another key: then it goes by what is on the screen. */
+export const textRowAt = (how: Scenes | null, at: TextAt, tag: string): TextRow | undefined => how?.texts.find((r) => r.slide === at.slide && r.topic === at.topic)
+  ?? how?.texts.find((r) => r.topic === at.topic && tag !== "" && r.tag === tag);
+export const textTag = (v: SlidesView, at: TextAt): string => v.batches.find((b) => b.key === at.slide)?.[at.topic]?.tag ?? "";
+
+/** The page with this one text as it is by now. */
+export function withText(shown: SlidesView, next: SlidesView, at: TextAt): SlidesView {
+  const now = next.batches.find((b) => b.key === at.slide)?.[at.topic];
+  return now ? { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) } : shown;
+}
+/** The texts that are others by now. */
+export const changedTexts = (shown: SlidesView, next: SlidesView): TextAt[] => shown.batches.flatMap((b) => TOPICS.map((topic) => ({ slide: b.key, topic })))
+  .filter((at) => { const now = textTag(next, at); return now !== "" && now !== textTag(shown, at); });
+
+/** A new text that waits where the creator isn't, and the batch that they find it in; null: none does. `at`: where they are. */
+export function textReady(how: Scenes | null, v: SlidesView, at: TextAt | null): { text: string; batch: number; topic: TopicName } | null {
+  for (const r of how?.texts ?? []) {
+    const s = r.ready && !(r.slide === at?.slide && r.topic === at.topic) ? v.batches.find((b) => b.key === r.slide) : undefined;
+    if (s) return { text: `Your new text for ${s.short} is ready.`, batch: s.n, topic: r.topic };
+  }
+  return null;
+}

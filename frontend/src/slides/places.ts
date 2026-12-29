@@ -2,19 +2,19 @@
  * the code before, else with the solution. Pure. */
 import type { Comment } from "../api";
 import { mentionsAi, TORTOISE } from "../lib/mention";
-import { cut, type Index, lineOf, shownLine } from "../guided/anchors";
+import { type Index, lineOf, shownLine, topicIn } from "../guided/anchors";
 import { count } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import type { At } from "./moment";
 import { itemAt } from "./points";
 import { type Spot, stopsOf, topicsOf } from "./order";
 import type { Place } from "./scenes";
-import { wordsOf } from "./talked";
+import { type TextAt, TOPICS } from "./texts";
 import type { Slide, SlidesView } from "./types";
 
 const last = (s: Slide) => Math.max(0, topicsOf(s).length - 1);
 
-/** The batch and topic that show a comment; null: none does. `own`: a draft, whose topic has to say what it said when it was begun. */
+/** The batch and topic that show a comment; null: none does. `own`: a draft, whose topic has to be there. */
 export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesView, index: Index, own = false): Spot | null {
   const creators = v.role === "creator";
   if (kind === "point") {
@@ -27,7 +27,7 @@ export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesV
   }
   const s = kind === "batch" ? v.batches.find((b) => b.key === anchor.key) : undefined;
   if (!s) return null;
-  const topic = topicsOf(s).findIndex((t) => cut(wordsOf(t)) === anchor.text);
+  const topic = topicsOf(s).findIndex((t) => t.name === topicIn(anchor.text));
   if (topic < 0 && own) return null;
   return { batch: s.n, topic: topic < 0 ? last(s) : topic, ...(creators ? { side: "reviewers" as const } : {}) };
 }
@@ -44,7 +44,7 @@ export function isOpen(root: Comment, answers: Comment[]): boolean {
 }
 
 /** Something that is written and not sent. `box`: a new comment, which can be drawn where nothing else shows it; `to`: the comment that a reply or
- * an edit is of. `at` null: no batch shows it. `noun`: it is on one of the creator's points, else a comment, or says what an animation should show; `gone`: that isn't asked any more. */
+ * an edit is of. `at` null: no batch shows it. `noun`: it is on one of the creator's points, else a comment, or says what an animation should show or what is wrong with a text; `gone`: that isn't asked any more. */
 export interface Unsent { noun?: "reason" | "sentence" | "wish"; gone?: boolean; key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
 /** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. What stands on the other side is told there. */
 export interface Placed {
@@ -58,14 +58,20 @@ export const unsentIn = (p: Placed, batch: number | null, topic?: number) =>
 
 /** The key of what the creator wishes to see in an animation. */
 export const wishKey = (at: Place): string => `wish:${at.slide}:${at.point}`;
+/** The key of what the creator says is wrong with a text. */
+export const textWishKey = (at: TextAt): string => `wish:${at.slide}:the ${at.topic}`;
 /** The wishes that weren't sent, with what they are about. A batch's animation stands with its solution, on the side that reviewers see, too. */
 export function wishesOn(v: SlidesView, written: { key: string; text: string }[]): Unsent[] {
   const creators = v.role === "creator";
-  return v.batches.flatMap((s) => [undefined, ...(creators ? s.points ?? [] : [])].flatMap((p): Unsent[] => {
+  const texts = v.batches.flatMap((s) => TOPICS.flatMap((topic): Unsent[] => {
+    const { key, text } = written.find((w) => w.key === textWishKey({ slide: s.key, topic })) ?? {}, t = s[topic];
+    return key && text && t ? [{ key, text, noun: "wish", at: { batch: s.n, topic: topicsOf(s).indexOf(t), ...(creators ? { side: "reviewers" as const } : {}) }, kind: "batch", anchor: { key: s.key, text: t.name } }] : [];
+  }));
+  return [...texts, ...v.batches.flatMap((s) => [undefined, ...(creators ? s.points ?? [] : [])].flatMap((p): Unsent[] => {
     const { key, text } = written.find((w) => w.key === wishKey({ slide: s.key, point: p?.key ?? "" })) ?? {};
     return key && text ? [{ key, text, noun: "wish", ...(p ? { at: { batch: s.n, topic: itemAt(s, p.key) }, kind: "point", anchor: { key: p.key, text: p.title } }
       : { at: { batch: s.n, topic: last(s), ...(creators ? { side: "reviewers" as const } : {}) }, kind: "batch", anchor: { key: s.key, text: "The animation" } }) }] : [];
-  }));
+  }))];
 }
 
 /** "1 comment, 2 reasons not sent"; "": nothing is. */

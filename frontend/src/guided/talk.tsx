@@ -9,12 +9,12 @@ import { mentionsAi, TORTOISE } from "../lib/mention";
 import { panelOf, reveal } from "../lib/reveal";
 import { commentOf } from "../slides/places";
 import { useWs } from "../workspace/context";
-import { type Batch, batchAnchor, cut, type Index, lineOf, rowAnchor, rowKey, shownLine, withFiles } from "./anchors";
+import { type Batch, batchAnchor, type Index, lineOf, rowAnchor, rowKey, shownLine, topicIn, withFiles } from "./anchors";
 import { linesOf, wholeFile } from "./diff";
 import type { CodeRow, FileAt, FnAt } from "./types";
 
 /** What a page shows that can be talked about. `base`: every line it has from the start; `changed`: the changed lines of each file, and
- * the first batch that has any; `said`: the words of each batch, by its key, that a comment can stand under. */
+ * the first batch that has any; `said`: the topics of each batch, by its key, that a comment can stand under. */
 export interface Talked {
   files: Record<string, FileAt>; base: Index;
   changed: ReadonlyMap<string, { rows: CodeRow[]; n: number | null }>; said: ReadonlyMap<string, ReadonlySet<string>>;
@@ -86,7 +86,7 @@ export function TalkProvider({ of, children }: { of: Talked; children: ReactNode
   }, [data.comments, files, index]);
   const placeOf = useMemo(() => {
     const known = new Map<string, string | null>();
-    const place = ({ kind, anchor: a }: Box) => (kind === "line" ? shownLine(a, files, index) : kind === "point" ? String(a.key) : `${a.key}|${a.text}`);
+    const place = ({ kind, anchor: a }: Box) => (kind === "line" ? shownLine(a, files, index) : kind === "point" ? String(a.key) : `${a.key}|${topicIn(a.text)}`);
     return (b: Box) => {
       if (!known.has(b.key)) known.set(b.key, place(b));
       return known.get(b.key)!;
@@ -172,7 +172,7 @@ function DraftBox({ box: b }: { box: Box }) {
     settle();
   };
   const turn = (asks: boolean) => { turned.current = true; drafts.turn(b.key, asks); el.current!.querySelector("textarea")!.focus({ preventScroll: true }); }, turned = useRef(false);
-  const under = useContext(AskContext)?.(b), known = b.kind === "batch" && said.get(String(b.anchor.key))?.has(String(b.anchor.text));
+  const under = useContext(AskContext)?.(b), known = b.kind === "batch" && said.get(String(b.anchor.key))?.has(topicIn(b.anchor.text));
   useEffect(() => { drafts.drawn(b.key); if (fresh || turned.current) reveal(el.current!); }, [drafts, b.key, b.asks, fresh]);
   return (
     <div ref={el} className="gd-box" data-box={b.key}>
@@ -186,14 +186,14 @@ function DraftBox({ box: b }: { box: Box }) {
 
 /** Talking about these words of a batch: `ask` opens a comment box that begins with `start` under the button that was pressed, where `Under`
  * stands, and nothing scrolls. `ai`: it is a question to the AI. */
-export const useAsk = (batch: Batch, text: string) => useAskOn("batch", batchAnchor(batch, text), `${batch.key}|${cut(text)}`);
+export const useAsk = (batch: Batch, text: string) => useAskOn("batch", batchAnchor(batch, text), `${batch.key}|${topicIn(text)}`);
 /** The same about one of the creator's points. */
 export const useAskPoint = (batch: Batch, key: string, title: string) => useAskOn("point", { ...batchAnchor(batch, title), key }, key);
 
 function useAskOn(kind: "batch" | "point", anchor: Record<string, unknown>, place: string) {
   const { drafts } = useTalk(), { holder, boxes } = useBoxes(useMemo(() => [place], [place]));
   const ask = (start: string, ai = false) => {
-    const box = drafts.open(kind, anchor, start, holder, document.activeElement as HTMLElement | null, ai);
+    const box = drafts.open(kind, boxes[0]?.anchor ?? anchor, start, holder, document.activeElement as HTMLElement | null, ai);
     const open = [...document.querySelectorAll<HTMLElement>(`[data-asks="${holder}"] .gd-box`)].find((el) => el.dataset.box === box.key);
     open?.querySelector("textarea")?.focus({ preventScroll: true });       // one that was open; a thread above it has a box of its own
   };

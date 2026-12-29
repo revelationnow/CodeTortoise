@@ -5,12 +5,12 @@ import { changedAt, isOff, nameOf, readyElsewhere, rowAt, sceneSays, withScene }
 import type { SceneRow, Scenes, SceneView, SlidesView } from "./types";
 
 const row = (more: Partial<SceneRow> = {}): SceneRow => ({ slide: "s", point: "", key: "k", state: "", by: "", wish: "", undo: false, tag: "t", step: "", drawing: false, ready: "", asked: "", why: "", short: "", ...more });
-const how = (more: Partial<Scenes> = {}): Scenes => ({ on: true, left: 20, needs: 4, of: 20, scenes: [], ...more });
+const how = (more: Partial<Scenes> = {}): Scenes => ({ on: true, left: 20, needs: 4, of: 20, scenes: [], writes: true, writing_needs: 2, texts: [], ...more });
 const at = { how: how(), here: "own", tag: "t", there: "t", point: false, by: "", me: "ana", shared: true } as const;
 const NOT = { here: "none", tag: "", there: "" };          // no animation on the screen
 const all = (r: SceneRow | undefined, more: object = {}) => sceneSays({ ...at, row: r, ...more });
 const says = (r: SceneRow | undefined, more: object = {}) => { const s = all(r, more); return [s.text, s.first.join(), s.menu.join()]; };
-const SPENT = "This review has used its AI calls for changing animations.";
+const SPENT = "This review has used its AI calls for changing animations and texts.";
 
 describe("what the creator reads of an animation, and can do", () => {
   it("goes by what was done with it", () => {

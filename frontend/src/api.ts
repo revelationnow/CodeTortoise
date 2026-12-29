@@ -151,7 +151,7 @@ import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
 import type { FnAt } from "./guided/types";
 import type { Callers } from "./slides/callers";
-import type { About, Became, PointState, Scenes, SlidesView, Told } from "./slides/types";
+import type { About, Became, PointState, Scenes, SlidesView, Told, TopicName } from "./slides/types";
 import type { ReadTicks } from "./reading/plan";
 import type { FileLines, Headline, Mark, Reading } from "./reading/types";
 export type { Headline, Mark, Reading } from "./reading/types";
@@ -246,6 +246,9 @@ export const api = {
   /** Has it drawn again; "": in another way. */
   redrawScene: (id: number, key: string, wish: string) => call<Scenes>("POST", `/api/reviews/${id}/scenes/${key}/redraw`, { wish }),
   animatePoint: (id: number, key: string) => call<Scenes>("POST", `/api/reviews/${id}/points/${key}/scene`),
+  /** The same of a text of a batch, "B1": `tag` is of the text that they looked at, or that is offered to them ("show"). */
+  settleText: (id: number, batch: string, topic: TopicName, what: "show" | "undo", tag: string, step: string) => call<Scenes>("PUT", `/api/reviews/${id}/texts/${batch}/${topic}`, { do: what, tag, step }),
+  rewriteText: (id: number, batch: string, topic: TopicName, wish: string, tag: string) => call<Scenes>("POST", `/api/reviews/${id}/texts/${batch}/${topic}/rewrite`, { wish, tag }),
   /** What the creator answers on a changelist; `point`: the key of the one that asks, else it goes by `about`. `queued`: whether the
    * explanation is made anew with it. */
   giveReason: (id: number, cl: number, answer: { text: string; point?: string; about?: About }) =>

@@ -15,7 +15,7 @@ export const MOST_WISH = 300;
 const NONE = "No animation";
 /** Whether there is no more to say than that there is none. */
 export const isBare = (s: Says): boolean => s.text === NONE && !s.first.length;
-const SPENT = "This review has used its AI calls for changing animations.";
+export const SPENT = "This review has used its AI calls for changing animations and texts.";
 const DRAWS: ReadonlySet<Do> = new Set(["wish", "other", "animate"]);
 export const isOff = (s: Says, d: Do): boolean => s.off !== "" && DRAWS.has(d);
 export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? "Try again" : NAMES[d]);

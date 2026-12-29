@@ -1,0 +1,319 @@
+/** The creator has the issue or the solution of a batch written again, and what of it a reviewer gets (spec 2026-12-27-issue-then-solution §5). The strong
+ * model is a fake one, which gives a text its creator's wish for a title, and refuses it when the wish says "untrue" (backend/tests/scripted_llm.py). */
+import { type Browser, expect, type Page } from "@playwright/test";
+import type { SlidesView } from "../src/slides/types";
+import { login, SCENES, seen } from "./helpers";
+import { fits, moment, next, play, tabs, test, theme } from "./slides.helpers";
+
+test.use({ baseURL: SCENES, viewport: { width: 1280, height: 720 } });
+const FOUR = [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 390, height: 760 }];
+declare const process: { env: Record<string, string | undefined> };
+const SHOTS = process.env.TEXT_SHOTS;                      // a folder for a picture of every state
+const ISSUE = "Every write looked like a success", SOLUTION = "Long writes are refused and counted";
+const WRITING = "Writing it again. You can go on meanwhile.", READY = "A new text is ready.", KEEP = `${READY} Reviewers keep this one until you press Show it.`;
+const UNTRUE = "The code shown says otherwise, so this text stays.", SPENT = "This review has used its AI calls for changing animations and texts.";
+
+const api = (base: string, what = "") => `/api${base.replace("/r/", "/reviews/")}${what}`;
+async function draft(page: Page, share = false): Promise<string> {
+  await login(page);
+  const res = await page.request.post("/api/reviews", { data: { cls: [101, 102, 103, 104, 105], title: "UART overflow", design_context: "" } }), base = `/r/${(await res.json()).id}`;
+  await expect.poll(async () => (await (await page.request.get(api(base))).json()).guided, { timeout: 90_000 }).toMatchObject({ state: "ready", read: true, scenes: "ready" });
+  if (share) expect((await page.request.post(api(base, "/share"))).ok()).toBe(true);
+  return base;
+}
+async function reviewer(browser: Browser): Promise<Page> {
+  const page = await (await browser.newContext({ baseURL: SCENES, viewport: { width: 1280, height: 720 } })).newPage();
+  await login(page, "ana");
+  return page;
+}
+const view = async (page: Page, base: string): Promise<SlidesView> => (await page.request.get(api(base, "/slides"))).json();
+/** The open card, its title, the creator's line in it and its buttons. */
+const card = (page: Page) => page.locator(".sl-topic.open"), title = (page: Page) => card(page).locator("> button b"), line = (page: Page) => card(page).locator(".sl-anew p[role=status]");
+const button = (page: Page, name: string) => card(page).getByRole("button", { name, exact: true }), dots = (page: Page) => button(page, "More for this text");
+const more = async (page: Page, name: string) => { await dots(page).click(); await card(page).getByRole("menuitem", { name, exact: true }).click(); };
+async function again(page: Page, words: string) {
+  await more(page, "Write it again…");
+  await card(page).getByRole("textbox").fill(words);
+  await button(page, "Write it again").click();
+}
+const onIssue = async (page: Page, base: string, side = "?side=reviewers") => { await page.goto(`${base}/b/1${side}`); await expect(title(page)).toHaveText(/./); await seen(page); };
+const onPhone = (page: Page, part: string) => page.locator(".sl-parts button").filter({ hasText: part }).click();
+/** What has the keys: "slide", or the control by its name. */
+const holds = (page: Page) => page.evaluate(() => { const el = document.activeElement!; return el.matches(".sl-slide") ? "slide" : el.getAttribute("aria-label") || el.textContent!.slice(0, 40) || el.tagName; });
+const back = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+
+test("a text is written again as its creator asks, comes when they want it, and can be taken back", async ({ page, browser }) => {
+  const base = await draft(page, true), ana = await reviewer(browser), asked: string[] = [];
+  await onIssue(ana, base, "");
+  await expect(dots(ana)).toHaveCount(0);
+  await button(ana, "Comment").click();
+  await ana.keyboard.type("Half a comment");
+  ana.on("request", (r) => asked.push(new URL(r.url()).pathname));
+  await onIssue(page, base);
+  await expect(card(page).locator(".sl-anew")).toHaveCount(0);
+  await expect(page.locator(".sl-others", { has: page.getByRole("button", { name: "More for this text" }) })).toHaveCount(1);
+  await more(page, "Write it again…");
+  await expect(card(page).getByText("What is wrong with this text?")).toBeVisible();
+  await expect(button(page, "Write it again")).toBeDisabled();
+  await expect(card(page).getByRole("textbox")).toBeFocused();
+  await expect(card(page).getByRole("textbox")).toHaveAttribute("maxlength", "300");
+  await page.keyboard.type("Say it slowly");
+  await button(page, "Write it again").click();
+  await expect(line(page)).toHaveText(WRITING);
+  await expect(dots(page)).toBeDisabled();
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
+  await expect(title(page)).toHaveText(ISSUE);
+  await page.reload();                                     // it waits on the server
+  await expect(line(page)).toHaveText(KEEP);
+  await back(ana);
+  await ana.waitForTimeout(500);
+  await expect(title(ana)).toHaveText(ISSUE);
+  await expect(ana.locator(".gd-state.offer")).toHaveCount(0);
+  await seen(page);
+  await button(page, "Show it").click();
+  await expect(title(page)).toHaveText("Say it slowly");
+  await expect(card(page).locator(".sl-anew")).toHaveCount(0);
+  await expect.poll(() => holds(page)).toBe("slide");
+
+  await back(ana);                                         // who reads and writes there, and is moved by nothing
+  await expect(ana.locator(".gd-state.offer > span")).toHaveText("The explanation has changed.");
+  await expect(title(ana)).toHaveText(ISSUE);
+  await expect(ana.locator(".gd-state.offer button")).toHaveText("Explanation Update");
+  await ana.locator(".gd-state.offer button").click();
+  await expect(title(ana)).toHaveText("Say it slowly");
+  await expect(card(ana).getByRole("textbox")).toHaveValue("Half a comment");
+  await card(ana).locator(".gd-box").getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(card(ana).locator(".gd-said")).toContainText("Half a comment");
+  await expect(ana).toHaveURL(/\/b\/1$/);
+  expect(asked.filter((p) => /scenes|texts/.test(p))).toEqual([]);
+
+  await more(page, "Undo");
+  await expect(title(page)).toHaveText(ISSUE);
+  await onIssue(ana, base, "");
+  await expect(title(ana)).toHaveText(ISSUE);
+  await expect(card(ana).locator(".gd-said")).toContainText("Half a comment");               // which stays with the text it is on
+  const { batches: [{ issue }] } = await view(ana, base);
+  for (const [how, to, data] of [["get", "/scenes", undefined], ["put", "/texts/B1/issue", { do: "undo", tag: issue!.tag }], ["post", "/texts/B1/issue/rewrite", { wish: "Shorter.", tag: issue!.tag }]] as const)
+    expect((await ana.request[how](api(base, to), data && { data })).status(), to).toBe(403);
+});
+
+test("what brings nothing says why, and the wish stands in the box again", async ({ page }) => {
+  const base = await draft(page);
+  await onIssue(page, base);
+  await again(page, "Say something untrue");
+  await expect(line(page)).toHaveText(UNTRUE, { timeout: 30_000 });
+  await expect(title(page)).toHaveText(ISSUE);
+  await more(page, "Write it again…");
+  await expect(card(page).getByRole("textbox")).toHaveValue("Say something untrue");
+  await card(page).getByRole("textbox").fill("Say it in short");
+  await button(page, "Write it again").click();
+  await expect(line(page)).toHaveText(READY, { timeout: 30_000 });                         // nobody else has this review
+  const set = { left: 1, writes: true };
+  await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), ...set } }); });
+  await page.reload();
+  await dots(page).click();
+  await expect(card(page).getByRole("menuitem", { name: "Write it again…" })).toBeDisabled();
+  await expect(card(page).locator(".sl-off")).toHaveText(SPENT);
+  await expect(card(page).locator(".sl-off")).toBeInViewport({ ratio: 1 });
+  if (SHOTS) for (const size of [FOUR[2], FOUR[0]]) { await page.setViewportSize(size); await page.screenshot({ path: `${SHOTS}/${size.width}-spent-light.png` }); }
+  Object.assign(set, { left: 20, writes: false });
+  await page.reload();
+  await expect(line(page)).toHaveText(READY);
+  await expect(dots(page)).toHaveCount(0);
+});
+
+/** Where Play, Back and Next stand; null: not there. */
+const places = (page: Page) => page.evaluate(() => Object.fromEntries([".sl-play", ".sl-back", ".sl-next"].map((s) => {
+  const b = document.querySelector(s)?.getBoundingClientRect();
+  return [s, b && b.width ? [b.x, b.y, b.width, b.height].map((n) => Math.round(n * 100) / 100).join() : null];
+})));
+
+for (const size of FOUR)
+  for (const which of ["issue", "solution"] as const)
+    test(`nothing moves Play, Back or Next and nothing scrolls, whatever is done with the ${which}, at ${size.width}x${size.height}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      const base = await draft(page, true), shots = !!SHOTS && (size.width === 1280 || size.height === 844), was = which === "issue" ? ISSUE : SOLUTION;
+      await onIssue(page, base);
+      if (which === "solution") await next(page).click();
+      await expect(title(page)).toHaveText(was);
+      await expect(dots(page)).toBeVisible();
+      const first = await places(page), acts = await button(page, "Comment").boundingBox();
+      const look = async (name: string, row = true) => {
+        await page.mouse.move(2, 2);
+        expect(await places(page), name).toEqual(first);
+        expect(await fits(page), name).toEqual([]);
+        expect(await page.locator(".sl-left").evaluate((e) => e.scrollHeight - e.clientHeight), `${name}: scrolls`).toBeLessThanOrEqual(0);
+        if (row) expect(await button(page, "Comment").boundingBox(), `${name}: the row of buttons`).toEqual(acts);
+        if (shots) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/${size.width}-${which}-${name}-${t}.png` }); }
+        await theme(page, "light");
+      };
+      const whole = async (name: string) => {                                                // the card is narrow, and cuts what sticks out
+        const [menu, room] = [(await card(page).getByRole("menu").boundingBox())!, (await page.locator(".sl-left").boundingBox())!];
+        expect([menu.x >= room.x, menu.y >= room.y, menu.x + menu.width <= room.x + room.width + 1], `${name}: seen whole`).toEqual([true, true, true]);
+      };
+      await look("before");
+      await dots(page).click(); await look("menu"); await whole("menu"); await page.keyboard.press("Escape");
+      await more(page, "Write it again…"); await look("box", false);
+      await card(page).getByRole("textbox").fill("Say it slowly, and that the caller is the one who loses what was handed over, which this text leaves open"); await look("written", false);
+      await button(page, "Write it again").click(); await expect(line(page)).toHaveText(WRITING); await look("writing");
+      const room = await card(page).boundingBox();
+      await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 }); await look("ready");
+      expect(await card(page).boundingBox()).toEqual(room);
+      await more(page, "Write it again…"); await look("box-again", false); await button(page, "Cancel").click();
+      await seen(page); await button(page, "Show it").click(); await expect(title(page)).toHaveText(/^Say it slowly/);
+      Object.assign(acts!, await button(page, "Comment").boundingBox());                     // the title is another
+      await look("shown");
+      await dots(page).click(); await look("menu-undo"); await whole("menu-undo"); await page.keyboard.press("Escape");
+      await again(page, "Say something untrue"); await expect(line(page)).toHaveText(UNTRUE, { timeout: 30_000 }); await look("failed");
+      await more(page, "Undo"); await expect(title(page)).toHaveText(was);
+    });
+
+test("a text that is ready elsewhere is told, and one press leads to it", async ({ page }) => {
+  const base = await draft(page), offer = page.locator(".gd-state.offer");
+  await onIssue(page, base);
+  await again(page, "Say it slowly");
+  await expect(line(page)).toHaveText(WRITING);
+  await tabs(page).getByRole("link", { name: /Engine/ }).click();
+  await expect(offer.locator("> span")).toHaveText("Your new text for Long writes refused is ready.", { timeout: 30_000 });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/1280-elsewhere-light.png` });
+  await expect(offer.getByRole("link")).toHaveText("New text Go to it");
+  await offer.getByRole("link").click();
+  await expect(line(page)).toHaveText(READY);
+  await expect(offer).toHaveCount(0);
+  await expect.poll(() => holds(page)).toBe("slide");
+  await next(page).click();                                // the other text of the same batch is elsewhere too
+  await expect(offer.locator("> span")).toHaveText("Your new text for Long writes refused is ready.");
+  await page.goto(`${base}/b/1?side=points`);
+  await offer.getByRole("link").click();
+  await expect(line(page)).toHaveText(READY);
+
+  await page.setViewportSize(FOUR[2]);
+  await onPhone(page, "Code");
+  const part = page.locator(".sl-parts button").first();
+  await expect(part.locator(".sl-news")).toBeVisible();
+  await expect(part).toHaveAccessibleName("Explanation, a new one is ready");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/390-out-of-sight-light.png` });
+  await next(page).click();
+  await onPhone(page, "Code");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/390-elsewhere-light.png` });
+  await offer.getByRole("link").click();
+  await expect(button(page, "Show it")).toBeInViewport();
+});
+
+test("the keys go back to where they came from, and a second press after Show it changes nothing", async ({ page }) => {
+  const base = await draft(page);
+  await onIssue(page, base);
+  await more(page, "Write it again…");
+  await button(page, "Cancel").click();
+  await expect.poll(() => holds(page)).toBe("slide");
+  await dots(page).press("Enter");
+  await card(page).getByRole("menuitem", { name: "Write it again…" }).press("Enter");
+  await button(page, "Cancel").press("Enter");
+  await expect.poll(() => holds(page)).toBe("More for this text");
+  for (const [key, mouse] of [["Enter", false], ["Space", false], ["Enter", true]] as const) {
+    const words = `Say it with ${key} ${mouse}`;
+    await again(page, words);
+    await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
+    await seen(page);
+    if (mouse) await button(page, "Show it").click(); else await button(page, "Show it").press(key);
+    await expect(title(page)).toHaveText(words);
+    await expect.poll(() => holds(page)).toBe("slide");
+    await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    await expect(title(page)).toHaveText(words);
+    await more(page, "Undo");
+    await expect(title(page)).toHaveText(ISSUE);
+  }
+});
+
+test("nobody acts on a text that isn't on their screen", async ({ page, context }) => {
+  const base = await draft(page), other = await context.newPage();
+  await onIssue(page, base);
+  await again(page, "Say it first");
+  await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
+  await onIssue(other, base);
+  await seen(other); await button(other, "Show it").click();
+  await expect(title(other)).toHaveText("Say it first");
+  await again(other, "Say it second");
+  await expect(line(other)).toHaveText(READY, { timeout: 30_000 });
+  await seen(page); await button(page, "Show it").click();  // the first one was offered here
+  await expect(line(page)).toHaveText("This text has changed meanwhile. Look at it again.");
+  await expect(title(page)).toHaveText(ISSUE);
+  expect((await view(page, base)).batches[0].issue!.title).toBe("Say it first");
+  await page.reload();
+  await expect(title(page)).toHaveText("Say it first");
+  await expect(line(page)).toHaveText(READY);
+});
+
+test("a new explanation keeps the text, and until it is opened no Show it stands on the card", async ({ page }) => {
+  const base = await draft(page, true), { batches: [, { points }] } = await view(page, base), reason = points!.find((p) => p.cl)!;
+  await onIssue(page, base);
+  await again(page, "Say it anew");
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
+  const given = await page.request.put(api(base, `/reasons/${reason.cl}`), { data: { point: reason.key, about: reason.about, text: "A customer lost data." } });      // for another batch
+  expect(given.ok()).toBe(true);
+  await expect.poll(async () => (await (await page.request.get(api(base))).json()).guided, { timeout: 90_000 }).toMatchObject({ state: "ready", scenes: "ready" });
+  await back(page);
+  await expect(page.locator(".gd-state.offer > span")).toHaveText("A new explanation is ready.");
+  await expect(line(page)).toHaveText(`${READY} It is in the new explanation.`);
+  await expect(page.getByRole("button", { name: "Show it" })).toHaveCount(1);
+  await page.locator(".gd-state.offer button").click();
+  await onIssue(page, base);
+  await expect(line(page)).toHaveText(KEEP);
+});
+
+test("a wish that isn't sent is told wherever drafts are", async ({ page }) => {
+  const base = await draft(page);
+  await onIssue(page, base);
+  await more(page, "Write it again…");
+  await page.keyboard.type("Half a wish");
+  await page.goto(`${base}?side=points#comments`);
+  await expect(page.locator(".sl-comments a", { hasText: "Half a wish" })).toContainText("The issue, Long writes refused");
+  await page.locator(".sl-comments a", { hasText: "Half a wish" }).click();
+  await expect(card(page).getByRole("textbox")).toHaveValue("Half a wish");
+  await expect(card(page).getByRole("textbox")).toBeFocused();
+  await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), left: 1 } }); });
+  await page.reload();                                     // it can't be sent now, and it isn't lost
+  await expect(line(page).locator(".unsent")).toHaveAttribute("title", "1 wish not sent");
+  await expect(line(page)).toContainText(SPENT);
+});
+
+test("the text is held, and the animation goes on as it was", async ({ page }) => {
+  const base = await draft(page);
+  await onIssue(page, base);
+  const { batches: [{ scene }] } = await view(page, base);
+  await moment(page, 2).click();
+  await again(page, "Say it anew");
+  await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
+  await seen(page); await button(page, "Show it").click();
+  await expect(title(page)).toHaveText("Say it anew");
+  await expect(moment(page, 2)).toHaveAttribute("aria-current", "step");                   // the picture stands where it stood
+  await expect(play(page)).toBeVisible();
+  expect((await view(page, base)).batches[0].scene).toEqual(scene);
+});
+
+test("the longest texts have room for the box and for the line, at every size", async ({ page }) => {
+  const base = await draft(page, true), words = (n: number) => "The driver hands every byte of a long write to the port and tells nobody that the queue is full, ".repeat(4).slice(0, n - 1).trimEnd() + ".", set = { ready: "" };
+  await page.route(/\/slides(\?as=reviewer)?$/, async (r) => {
+    const { "if-none-match": _, ...headers } = r.request().headers(), res = await r.fetch({ headers }), j = await res.json() as SlidesView;
+    for (const t of [j.batches[0].issue!, j.batches[0].solution!]) Object.assign(t, { title: words(60), what: words(220), hit: words(220) });
+    await r.fulfill({ response: res, json: j });
+  });
+  await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(), j = await res.json(); for (const t of j.texts) t.ready = set.ready; await r.fulfill({ response: res, json: j }); });
+  const out: string[] = [];
+  for (const size of FOUR)
+    for (const which of ["issue", "solution"]) {
+      await page.setViewportSize(size);
+      set.ready = "n";
+      await onIssue(page, base);
+      if (which === "solution") await next(page).click();
+      await expect(line(page)).toHaveText(KEEP);
+      const look = async (name: string) => { const over = await page.locator(".sl-left").evaluate((e) => e.scrollHeight - e.clientHeight); if (over > 0) out.push(`${size.width}x${size.height} ${which} ${name}: ${over}`); expect(await fits(page)).toEqual([]); };
+      await look("ready");
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-longest-${which}-ready-light.png` });
+      await more(page, "Write it again…");
+      await look("box");
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-longest-${which}-box-light.png` });
+    }
+  expect(out).toEqual([]);
+});

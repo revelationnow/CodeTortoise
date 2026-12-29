@@ -320,8 +320,8 @@ llm:                                # optional; without an AI a review is its ch
                                     #   up to four times that at worst); a re-run starts again at 0; 0: no guided read is written;
                                     #   to do without, set analysis.guided_read: false
     scenes_per_review: 48           # the strong model's calls for animations, in each run of a review (at most 4 for each);
-                                    #   0, or leaving it out: none are drawn, nor drawn again. What the creator asks for has 20
-                                    #   calls of its own for each review, which no setting changes
+                                    #   0, or leaving it out: none are drawn, nor drawn again. What the creator asks for, of
+                                    #   animations and texts, has 20 calls of its own for each review, which no setting changes
   # strong:                         # optional: a second, stronger model; see Guided read. Animations need it
   #   base_url: "https://strong.example.com/v1"
   #   model: "your-strong-model"
@@ -652,6 +652,7 @@ or on Explore with `analysis.without_ai: full`.
 | **Who** | The owner of the review's workspace | Everybody else who signs in |
 | **Before sharing** | Their points, and **What reviewers see** | *Not shared yet*, and whose review it is |
 | **After sharing** | The same, and what reviewers get | The issue, the solution, the code and the comments on them |
+| **The issue and the solution** | Can have them written again | Read what the creator shows |
 | **Animations** | Can confirm, change and remove them | Can play them, and read whether the creator confirmed them |
 | **Explore** | All of it | The code, files, changelists, map and call graph |
 
@@ -681,6 +682,22 @@ can't be shown, and goes on waiting. A page that is open offers what has changed
 did, and a drawing that waits, hold in later runs for as long as the lines that the animation shows are unchanged and its
 batch, or its point, is there.
 
+#### The issue or the solution written again
+
+Where a text of a batch is wrong, its creator presses `⋯` under it, in **What reviewers see**, then **Write it again…**, and
+says in a sentence, of at most 300 characters, what is wrong with it. This needs an `llm.strong`, and no animations. The model
+gets the same code and descriptions as at the first writing, and what it writes goes through the same checks. What the creator
+says is no source: when the code shown says otherwise, or nothing shown says it, the text stays, and the page says why. A
+reason that stands nowhere belongs in **Write the reason**, among the creator's points.
+
+The new text waits until its creator presses **Show it**, as an animation does; until then only the creator is told of it.
+**Undo**, in the `⋯`, brings back the text before, for everybody. Comments on the batch, and who marked it **Looks good**,
+stay. A page that is open offers the new text as an **Update**, on the slide that its reader is on.
+
+A text that was written again, and one that waits, hold in later runs for as long as all changed lines of the batch are the
+same. When one of them changes, or a creator gives a reason for the batch, it is explained anew instead, and its creator reads
+there that their text is gone.
+
 #### The command
 
 The `guided-read` command makes a read without a server, stores it with the review and prints a summary. `--out FILE`
@@ -699,8 +716,10 @@ A read sends the changed code, the code that uses it or lies behind it, the chan
 creator gave, the review's design context and the open checks to the strong model, or to `llm` when that is the only one.
 With both, `llm` is asked when the strong model fails. An animation sends the same for its batch, with the issue and the
 solution or the point that it has to show, and the call paths that lead to the code, to the strong model alone. One that is
-drawn again also sends the present animation and what the creator wished for. Comments made in the review are sent for
-neither, only for an answer of `@tortoise`.
+drawn again also sends the present animation and what the creator wished for. A text that is written again sends the same as
+a read does for its batch, with both of its texts and what the creator said is wrong, to the strong model alone; the check
+of the new text gets the code and that text, and not what the creator said. Comments made in the review are sent for none of
+these, only for an answer of `@tortoise`.
 
 #### How many calls
 
@@ -709,14 +728,17 @@ neither, only for an answer of `@tortoise`.
 | The guided read | One for each batch and 5 more | `llm.budget.read_per_review`: 40 in each run | `analysis.guided_read: false` |
 | Animations | 2 each, at most 4 | `llm.budget.scenes_per_review`: 0 unless set, in each run | `scenes_per_review: 0`, or without `llm.strong` |
 | Animations on request | 2 each, at most 4 | 20 for each review, in all its runs together; no setting | The same |
+| A text written again | 2 at most | The same 20 | Leaving `llm.strong` out |
 | `@tortoise`, **Explain** and the like | 1 each | `llm.budget.per_review` and `per_person_daily` | Leaving `llm` out |
 
-None of these takes from another's allowance. With `guided_read: false` a new review gets neither an explanation nor
-animations, opens on Explore and is open to everybody at once. The reviews that there are lose theirs with their next run,
-and one that was never shared stays closed to others until its creator shares it. A review that still has its explanation
-can have its animations drawn again. With `read_per_review: 0` nothing is sent for an explanation, but a new review is
-still a draft that waits for its creator to share it. No animation is started with fewer than 4 calls left. When fewer than
-4 of the 20 are left, confirming, removing and undoing still work.
+None of these takes from another's allowance, but for the 20 that animations on request and texts share. With
+`guided_read: false` a new review gets neither an explanation nor animations, opens on Explore and is open to everybody at once. The
+reviews that there are lose theirs with their next run, and one that was never shared stays closed to others until its
+creator shares it. A review that still has its explanation can have its animations drawn again and its texts written again.
+With `read_per_review: 0` nothing is sent for an explanation, but a new review is still a draft that waits for its creator
+to share it. No animation is started with fewer than 4 calls left, and no text with fewer than 2; what is being drawn or
+written keeps the calls that it may still need. When too few of the 20 are left, confirming, removing, **Show it** and
+undoing still work.
 
 The guided read has one step for the reasons, one that checks them, one for the batches, one for each batch's issue and
 solution, one that checks what was written, and one for the opening. A step usually takes one call, and two when its answer

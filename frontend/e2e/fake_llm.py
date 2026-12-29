@@ -200,9 +200,9 @@ def rewrite(user: str) -> dict:
 
 
 GUIDED = ("Find out why", "Check each claim", "Group the changes", "Explain the batch",
-          "Check what somebody wrote", "Write the opening of a review")
+          "Check what somebody wrote", "Write the opening of a review", "Write 1 text about the batch")
 DRAWS = ("Draw 1 animated scene that shows", "You drew an animated scene that shows", "THE SCENE TO CHECK:")
-SLOWLY = "slowly"                                          # in what the creator asks of a scene: it takes some seconds
+SLOWLY = "slowly"                                          # in what the creator asks of a scene or a text: it takes some seconds
 UNEXPLAINED = "Leave the engine unexplained."             # in a review's design context: its batch gets no explanation
 
 
@@ -228,6 +228,7 @@ def answer(system: str, user: str) -> dict:
         if UNEXPLAINED in user and read_step(user) == READ_TITLES[-1]:
             return {}
         said = read_answer(system, user)
+        time.sleep(3 if SLOWLY in user and read_step(user) == "rewrite" else 0)
         return of_each_kind(user, said) if KINDS in user and read_step(user) == READ_TITLES[0] else said
     if "REWRITE: write " in user:
         return rewrite(user)

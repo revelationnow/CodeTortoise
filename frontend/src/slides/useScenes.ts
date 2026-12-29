@@ -4,22 +4,23 @@ import type { Guided } from "../guided/useGuided";
 import { pollLoop } from "../lib/poll";
 import { useViewer } from "../viewer";
 import { type Do, type Place, rowAt, sceneSays, type Says, sceneAt } from "./scenes";
+import { type TextAt, type TextDo, textRowAt, textSays, type TextSays, textTag } from "./texts";
 import type { Scenes, SceneView, SlidesView } from "./types";
 import { useOnce } from "./useOnce";
 
-/** The animations of the review for its creator. `there`: the explanation that the page can be updated to; null: there is a new one, which may be of
+/** The animations of the review, and its texts, for its creator. `there`: the explanation that the page can be updated to; null: there is a new one, which may be of
  * other code. `shared`: whether reviewers have the review. */
 export interface Changing { how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; show: Guided["show"]; id: number; shared: boolean }
 export const ScenesContext = createContext<Changing | null>(null);
 
-/** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn. */
+/** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn or written. */
 export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean): Changing | null {
   const [how, tell] = useState<Scenes | null>(null), { latest, load, take, show, offer } = guided;
   const look = useCallback(() => api.scenes(id).then(tell), [id]);
   useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest]);
-  const waits = on && (!how || how.scenes.some((r) => r.drawing));
+  const waits = on && (!how || how.scenes.some((r) => r.drawing) || how.texts.some((r) => r.writing));
   useEffect(() => (waits ? pollLoop(look, 1500) : undefined), [waits, look]);
-  const is = how && JSON.stringify(how.scenes.map((r) => [r.slide, r.point, r.tag, r.state])), was = useRef(is);
+  const is = how && JSON.stringify([how.scenes.map((r) => [r.slide, r.point, r.tag, r.state]), how.texts.map((r) => [r.slide, r.topic, r.tag])]), was = useRef(is);
   useEffect(() => {                                        // something was done in another window
     if (was.current !== null && is !== was.current) load();
     was.current = is;
@@ -46,5 +47,24 @@ export function useOwn(at: Place | null, scene: SceneView | null, here: "own" | 
       return once.run(() => (what === "animate" ? api.animatePoint(id, at.point).then(all.tell) : what === "other" ? api.redrawScene(id, key, "").then(all.tell) : settle(what)), "It could not be done.");
     },
     ask: (wish) => { once.clear(); return api.redrawScene(id, key, wish).then(all.tell); },
+  };
+}
+
+/** The same with a text of a batch. */
+export interface OwnText extends TextSays { at: TextAt; busy: boolean; asked: string; run: (what: Exclude<TextDo, "again">) => Promise<boolean>; ask: (wish: string) => Promise<void> }
+
+/** `at` null: nobody does anything there. `tag`: of the text on the screen. */
+export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
+  const all = useContext(ScenesContext), once = useOnce(`text ${at?.slide} ${at?.topic}`);
+  if (!all || !at) return null;
+  const { id, how, there, take, show, shared } = all, row = textRowAt(how, at, tag), says = textSays({ row, how, tag, there: there && textTag(there, at), shared });
+  const failed = (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; };                     // another window was first
+  return {
+    ...says, text: once.refused || says.text, full: once.refused || says.full, at, busy: once.busy, asked: row?.why ? row.asked : "",
+    run: (what) => {
+      if (what === "update") { once.clear(); show(at); return Promise.resolve(true); }
+      return once.run(() => api.settleText(id, row!.batch, at.topic, what, what === "show" ? row!.ready : tag, row!.step).then(async (how) => { await take(at); all.tell(how); }, failed), "It could not be done.");
+    },
+    ask: (wish) => { once.clear(); return api.rewriteText(id, row!.batch, at.topic, wish, tag).then(all.tell, failed); },
   };
 }

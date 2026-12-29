@@ -4,6 +4,7 @@ import { createContext, useCallback, useEffect, useMemo, useRef, useState } from
 import { api, type As, errorText } from "../api";
 import type { ReviewData } from "../workspace/useReview";
 import { type Place, sameScene, sceneAt, withScene } from "../slides/scenes";
+import { type TextAt, withText } from "../slides/texts";
 import { became, marked, withDone } from "../slides/points";
 import type { Became, SlidesView } from "../slides/types";
 import { type Offer, offerOf, retryFailed } from "./state";
@@ -20,10 +21,10 @@ export interface Guided {
   accept: () => void;
   /** Puts the animations that are offered on the page, whose texts and code are the same. */
   update: () => void;
-  /** The last one that the server gave, for one animation of it: `show` puts it on the page; `take` asks the server first. */
+  /** The last one that the server gave, for one animation or text of it: `show` puts it on the page; `take` asks the server first. */
   latest: SlidesView | null;
-  show: (at: Place) => void;
-  take: (at: Place) => Promise<void>;
+  show: (at: Place | TextAt) => void;
+  take: (at: Place | TextAt) => Promise<void>;
   /** The read that is offered, where another one is on the screen. */
   newer: SlidesView | null;
   /** Counts the presses: another read is another page. */
@@ -39,6 +40,8 @@ export interface Did { point: (b: Became) => void; checks: (keys: string[], on: 
 /** `did` of the page, for what settles something on it. */
 export const DidContext = createContext<Did>({ point: () => { /* no points here */ }, checks: () => { /* nor checks */ } });
 
+const isText = (at: Place | TextAt): at is TextAt => "topic" in at;
+const putIn = (mine: SlidesView, v: SlidesView, at: Place | TextAt) => (isText(at) ? withText(mine, v, at) : withScene(mine, v, at));
 /** The newer explanation than the one on the page, while it is offered. */
 export const NewerContext = createContext<SlidesView | null>(null);
 /** `asked` of the page, for the buttons in its chapters. */
@@ -126,13 +129,13 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
     const both = (edit: (v: SlidesView) => SlidesView) => { setView((v) => v && edit(v)); setLatest((v) => v && edit(v)); have.current.tag = null; load(); };
     return { point: (b) => both((v) => became(v, b)), checks: (keys, on) => both((v) => marked(v, keys, on)) };
   }, [load]);
-  const show = useCallback((at: Place) => { const { latest: v } = now.current; if (v) setView((mine) => mine && offerOf(mine, v) !== "read" ? withScene(mine, v, at) : mine); }, []);
+  const show = useCallback((at: Place | TextAt) => { const { latest: v } = now.current; if (v) setView((mine) => mine && offerOf(mine, v) !== "read" ? putIn(mine, v, at) : mine); }, []);
   /** After the creator did something with it: they see it at once. Of another explanation, whose code may be other code, only that it is gone. */
-  const take = useCallback((at: Place) => api.slides(id, null, as).then((got) => {
+  const take = useCallback((at: Place | TextAt) => api.slides(id, null, as).then((got) => {
     const v = got!.value;
     have.current = { id, tag: got!.tag };
     setLatest(v);
-    setView((mine) => mine && (offerOf(mine, v) !== "read" || !sceneAt(v, at) || sameScene(sceneAt(mine, at), sceneAt(v, at)) ? withScene(mine, v, at) : mine));
+    setView((mine) => mine && (offerOf(mine, v) !== "read" || (!isText(at) && (!sceneAt(v, at) || sameScene(sceneAt(mine, at), sceneAt(v, at)))) ? putIn(mine, v, at) : mine));
   }, () => load()), [id, as, load]);                       // it is done all the same
   const mine = view ?? latest;
   const reading = asReader === "read";

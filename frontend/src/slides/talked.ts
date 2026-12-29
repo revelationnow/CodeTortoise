@@ -1,5 +1,5 @@
 /** What of the slides can be talked about (`Talked` of guided/talk.tsx). Pure. */
-import { cut, rowKey } from "../guided/anchors";
+import { rowKey } from "../guided/anchors";
 import type { Talked } from "../guided/talk";
 import type { CodeRow, FileRow } from "../guided/types";
 import { OTHER, topicsOf } from "./order";
@@ -39,5 +39,5 @@ export function talkOf(v: SlidesView): Talked {
     for (const r of s.reached) add(s.n, r.path, r.rows);
     for (const p of guestsOf(s)) for (const rows of sceneRows(s, p)) add(s.n, p, rows);
   }
-  return { files: v.files, base, changed, said: new Map(v.batches.map((s) => [s.key, new Set(topicsOf(s).map((t) => cut(wordsOf(t))))])) };
+  return { files: v.files, base, changed, said: new Map(v.batches.map((s) => [s.key, new Set(topicsOf(s).map((t) => t.name))])) };
 }

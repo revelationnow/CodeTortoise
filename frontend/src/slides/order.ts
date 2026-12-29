@@ -61,8 +61,9 @@ export function backOf(v: SlidesView, at: Spot): Spot | null {
   return last ? { batch: last.n, topic: stops(last) - 1 } : OVERVIEW;
 }
 
+/** A text that its creator had written again is another one to read. */
 export const READING: Way = {
-  stopsIn: (s) => topicsOf(s).map((t, i) => ({ id: `${s.key}|${i}`, title: t.title, says: `${t.name}: ${t.title}` })),
+  stopsIn: (s) => topicsOf(s).map((t, i) => ({ id: t.tag ? `${t.tag}|${i}` : `${s.key}|${i}`, title: t.title, says: `${t.name}: ${t.title}` })),
   next: nextOf, back: backOf,
   spotOf: (_, topic) => (topic > 0 ? "solution" : undefined),
   topicAt: (s, spot) => (spot === "solution" ? Math.max(0, topicsOf(s).length - 1) : 0),
