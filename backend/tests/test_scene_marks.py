@@ -622,6 +622,30 @@ def test_a_new_read_on_the_same_code_keeps_it_whatever_lines_it_shows(server, li
         assert do == "remove" or _seen(server)["by"] == "owner"
 
 
+@pytest.mark.parametrize("run", [True, False])
+@pytest.mark.parametrize("do", ["use", "remove", "waiting"])
+@pytest.mark.parametrize("lines", ELSEWHERE)
+def test_what_was_stored_without_its_batchs_lines_gets_them_before_its_read_goes(server, lines, do, run):
+    first, *rest = server.store.get_blob(1, SCENES)
+    server.store.put_blob(1, SCENES, [{k: v for k, v in _shows(server, lines, first).items() if k != "own"}, *rest])
+    if do == "waiting":
+        _ok(_redraw(server, "Slower."))
+        [r] = server.store.scene_requests(1).values()
+        assert r["asked"]["own"] == []
+        server.store._exec("UPDATE scene_requests SET drawn=?", (json.dumps(_shows(server, lines, r["drawn"])),))
+    else:
+        _ok(_do(server, do))
+    _none_kept(server)
+    if run:
+        _run_again(server)
+    _read_anew(server, _other)
+    row = _told(server)[""]
+    if do == "waiting":
+        assert _name(server) == "Drawn anew" and row["ready"]
+    else:
+        assert (_name(server), row["state"]) == (("A long write", "used") if do == "use" else (None, "removed"))
+
+
 @pytest.mark.parametrize("gone", [False, True])
 def test_a_redraw_that_meets_a_new_read_waits_at_its_place_there(open_, gone):  # noqa: F811
     svc, held = _held(open_, "THE SCENE TO DRAW AGAIN:")
@@ -665,6 +689,71 @@ def test_a_redraw_that_ends_before_the_new_scenes_are_there_is_not_lost(open_, m
     assert _name(svc) == "Slower."
     _ok(_do(svc, "undo"))
     assert _name(svc) == "A long write"
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_nothing_is_shown_while_there_is_no_read(server, marked):
+    """Its drawing was put in place of nothing, and Undo couldn't bring the first one back."""
+    if marked:
+        _ok(_do(server, "use"))
+    key = _key(server)
+    _ok(_redraw(server, "Slower."))
+    _run_again(server)
+    assert not server.store.has_blob(1, BLOB)
+    _no(_do(server, "show", key), "There is no explanation at the moment. The new animation waits for the next one.")
+    assert server.store.get_blob(1, SCENES) is None
+    _read_anew(server)
+    assert _name(server) == "A long write"
+    _ok(_show(server))
+    assert _name(server) == "Slower."
+    _ok(_do(server, "undo"))
+    assert _name(server) == "A long write" and (_seen(server)["by"] == "owner") == marked
+
+
+def test_nothing_is_shown_while_the_scene_of_its_batch_is_being_made(open_):  # noqa: F811
+    svc = open_(model, scenes_per_review=48)
+    _served(svc)
+    point = _point(svc)["key"]
+    _ok(_redraw(svc, "Slower."))
+    _ok(_animate(svc))
+    key = _told(svc)[""]["key"]
+    _none_kept(svc)
+    held = Held(model, lambda system, user: system in DRAWS)
+    svc.big.answer, svc.runner = held, JobRunner(svc, svc.runner.pool)
+    start(svc.runner, 1, "owner")
+    assert held.reached.wait(30) and state_of(svc, 1).scenes == "making" and _told(svc)[""]["ready"]
+    _no(_do(svc, "show", key), "The animations are still being made. The new one waits until that is done.")
+    assert _told(svc)[""]["ready"] and _seen(svc) is None
+    _ok(_show(svc, point=point))                           # none is being made for this one
+    held.go.set()
+    _idle(svc.runner)
+    assert _name(svc) == "A long write"
+    _ok(_show(svc))
+    assert _name(svc) == "Slower."
+    _ok(_do(svc, "undo"))
+    assert _name(svc) == "A long write"
+
+
+def test_a_request_that_meets_a_new_read_is_for_its_batch_there(server, monkeypatch):
+    """The batches have other names in the new read, so the drawing was offered at another batch and could not be shown."""
+    real, key, n = server.store.ask_scene, _key(server), []
+
+    def late(*args):
+        if not n:
+            n.append(1)
+            names, text = {"B1": "B2", "B2": "B1"}, json.dumps(server.store.get_blob(1, BLOB))
+            for a, b in (("B1", "B@"), ("B2", "B1"), ("B@", "B2")):
+                text = text.replace(f'"{a}"', f'"{b}"')
+            read, scenes = json.loads(text), server.store.get_blob(1, SCENES)
+            server.store.put_blob(1, BLOB, read)
+            server.store.put_blob(1, SCENES, [s | {"batch": names.get(s["batch"], s["batch"])} for s in scenes])
+        return real(*args)
+    monkeypatch.setattr(server.store, "ask_scene", late)
+    _ok(_redraw(server, "Slower.", key))
+    [r] = server.store.scene_requests(1).values()
+    assert (r["state"], r["asked"]["batch"]) == ("ready", "B2")
+    _ok(_do(server, "show", key))
+    assert [s["scene"]["name"] for s in server.store.get_blob(1, SCENES) if s["key"] == key] == ["Slower."]
 
 
 def test_a_redraw_that_ends_while_the_review_has_no_read_waits_for_the_next(open_):  # noqa: F811

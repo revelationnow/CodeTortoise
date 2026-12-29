@@ -20,9 +20,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from codetortoise import linediff
 from codetortoise.cparse import norm_ws
 from codetortoise.guided.answers import on_messages
-from codetortoise.guided.blobs import BLOB, SCENES
+from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import Change, ReadFailed, gathered
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.making import shown, state_of
@@ -38,6 +39,7 @@ from codetortoise.guided.scenes import (
     scenes_on,
     stored_scenes,
     tag_of,
+    wanted,
 )
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.stacks import Stack
@@ -58,6 +60,8 @@ DRAWING = "It is being drawn. Wait until that is done."
 BUSY = "The AI calls that are left are kept for what is being drawn now. Try again when that is done."
 OTHER = "This animation has changed meanwhile. Look at it again."
 OFF = "No animations are drawn here now."
+NO_READ = "There is no explanation at the moment. The new animation waits for the next one."
+MAKING = "The animations are still being made. The new one waits until that is done."
 ENDED = "The server was started again before the drawing was done. Ask for it once more."
 BROKE = "Something went wrong while it was drawn; the server's log says what."
 RERUN = "The review is being run again, so nothing was drawn."
@@ -297,6 +301,43 @@ def carried(drawn: list[ChapterScene], marks: Rows, asked: Rows, read: GuidedRea
     return [*by.values()] or None, out, left
 
 
+def note_lines(store: Store, rid: int) -> None:
+    """Before the read of a review goes: the marks and requests that were stored without their batch's lines (`ChapterScene.own`)
+    get them, for only this read can tell which these are. Whatever goes wrong, what needs the read's place goes on."""
+    def lacks(drawn: dict, key: str) -> bool:
+        return not drawn.get("point") and not drawn.get("own") and key in home
+
+    def change(raw: Any, marks: Rows, asked: Rows) -> tuple[Any, Rows, Rows] | None:
+        home.update({s["key"]: s["batch"] for s in raw or [] if not s.get("point")})
+        home.update({k: r["asked"]["batch"] for k, r in asked.items() if r["asked"].get("batch")})
+        some = {home[k] for rows, what in ((marks, "drawn"), (asked, "asked")) for k, r in rows.items() if lacks(r[what], k)}
+        if not some or (read := shown(store.get_blob(rid, BLOB))) is None:
+            return None
+        texts = _changed_texts(store, rid, {r.path for r in read.runs})
+        own = {b.id: lines_of(read, b, texts) for b in read.batches if b.id in some}
+
+        def noted(r: dict, what: str, key: str) -> dict:
+            return r | {what: r[what] | {"own": own.get(home[key], [])}} if lacks(r[what], key) else r
+        return raw, {k: noted(r, "drawn", k) for k, r in marks.items()}, {k: noted(r, "asked", k) for k, r in asked.items()}
+    home: dict[str, str] = {}
+    try:
+        if store.scene_marks(rid) or store.scene_requests(rid):
+            store.change_scenes(rid, SCENES, change)
+    except Exception:
+        log.exception("the lines that the animations of review %s belong to couldn't be noted", rid)
+
+
+def _changed_texts(store: Store, rid: int, paths: Collection[str]) -> dict[str, tuple[list[str], list[str]]]:
+    """The old and the new lines of changed files, by the path that a read names them by: in the workspace, or in the depot."""
+    out, files = {}, (store.get_blob(rid, "changeset") or {}).get("files", [])
+    for path in paths:
+        same = [f for f in files if path in (f["local"], f["depot"]) or (f["local"] or "").endswith("/" + path)]
+        if same:                                           # all are under one root, so the shortest is the file itself
+            f = min(same, key=lambda f: len(f["local"] or ""))
+            out[path] = linediff.lines(f["before"]), linediff.lines(f["after"])
+    return out
+
+
 # ------------------------------------------------------------------ what the creator does at once
 def _at(scenes: list[ChapterScene], key: str) -> int:
     if (n := next((n for n, s in enumerate(scenes) if s.key == key), None)) is None:
@@ -316,11 +357,16 @@ def act(store: Store, rid: int, key: str, do: Do, user: str, tag: str = "", step
     nothing is changed then."""
     def change(raw: Any, rows: Rows, asked: Rows) -> tuple[list[ChapterScene], Rows, Rows] | None:
         scenes = stored_scenes(raw or [], rid)
-        if do == "show" and key in asked and all(s.key != key for s in scenes):
+        read = shown(store.get_blob(rid, BLOB)) if do == "show" else None
+        if do == "show" and read is None:
+            raise CantDo(NO_READ)
+        if read is not None and key in asked and all(s.key != key for s in scenes):
             a = Asked.model_validate(asked[key]["asked"])
             n = next((n for n, s in enumerate(scenes) if (s.batch, s.point) == (a.batch, a.point)), None)
             if not a.batch:
                 raise NoScene
+            if n is None and _comes(store, rid, read, a):          # Undo has to bring that one back
+                raise CantDo(MAKING)
         else:
             n = _at(scenes, key)
         now = scenes[n] if n is not None else ChapterScene(batch=a.batch, point=a.point, key=key)
@@ -343,6 +389,13 @@ def act(store: Store, rid: int, key: str, do: Do, user: str, tag: str = "", step
         rest = {k: r for k, r in rows.items() if k != here}
         return scenes, rest | ({here: new.row(here)} if new.state else {}), left
     store.change_scenes(rid, SCENES, change)
+
+
+def _comes(store: Store, rid: int, read: GuidedRead, a: Asked) -> bool:
+    """Whether a scene for this place is still being made, with those of its read or of the next."""
+    s = store.get_blob(rid, STATE) or {}
+    return "making" in (s.get("state"), s.get("scenes")) and any(
+        (ch.batch, p.key if p else "") == (a.batch, a.point) for ch, p in wanted(read))
 
 
 def _offered(r: dict | None, tag: str) -> Mark:
@@ -375,6 +428,7 @@ def ask(runner: JobRunner, rid: int, user: str, key: str = "", point: str = "", 
     """Has a scene drawn again (`key`), as `wish` says or, without one, in a different way; or one for a `point` that has none. What
     stands stays, and the new one waits until "Show it". Raises NoScene or CantDo; nothing is asked for then."""
     svc, store = runner.svc, runner.svc.store
+    stamp = store.stamps(rid).get("read")
     if (read := shown(store.get_blob(rid, BLOB))) is None:
         raise NoScene
     scenes = stored_scenes(store.get_blob(rid, SCENES) or [], rid)
@@ -403,7 +457,10 @@ def ask(runner: JobRunner, rid: int, user: str, key: str = "", point: str = "", 
         if left < CALLS * (others + 1):
             raise CantDo(BUSY)
     job, name = secrets.token_hex(8), _asked_at(store.scene_requests(rid), a.batch, a.point) or key or point
-    if not store.ask_scene(rid, name, job, a.model_dump(mode="json"), may):
+    noted = store.ask_scene(rid, name, job, a.model_dump(mode="json"), may, stamp)
+    if noted is None:                                      # its batch may have another name in the read that came
+        return ask(runner, rid, user, key, point, wish)
+    if not noted:
         raise CantDo(DRAWING)
     try:
         runner.submit_ai(rid, user, JOB, key or point, lambda: _work(svc, rid, name, key, point, wish, job))

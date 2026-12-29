@@ -300,6 +300,8 @@ def _run_stages(rid: int, svc: Services, fresh: bool, mode: Mode) -> None:
     drop = [GUIDED_READ, READ_SCENES, READ_CALLERS] + [READ_STATE] * (not waits)
     if store.get_review(rid)["findings_open"]:
         drop.append("file_summaries")          # everybody reads them, and one from before may rest on what becomes the creator's
+    from codetortoise.guided.marking import note_lines  # it imports this module
+    note_lines(store, rid)
     store.start_run(rid, names, drop, {
         "mode": mode,                          # submit_review has said it already; a direct caller has not
         CALLS_FROM: store.last_call()})        # the read of this run has an allowance of its own (R42)

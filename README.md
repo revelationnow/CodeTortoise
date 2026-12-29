@@ -652,7 +652,7 @@ confirmed it. The creator can also have a scene drawn again, as one sentence of 
 another way (**Another idea**), remove it, and undo each of these. A scene for a point is seen by the creator alone; a point
 without one has **Animate this point**. What was drawn on request waits on the server, also over a restart, until its creator
 presses **Show it**: that puts it in place for them and for reviewers at the same moment, and until then only the creator is
-told of it. A page that is open offers what has changed instead of swapping it in. What the creator did, and a drawing that
+told of it. While the review is explained again it can't be shown, and goes on waiting. A page that is open offers what has changed instead of swapping it in. What the creator did, and a drawing that
 waits, hold in later runs for as long as the lines that the scene shows are unchanged and its batch, or its point, is there. Drawing again takes at most 4 calls of the strong model, from an allowance of its
 own: 20 calls for each review, in all its runs together. When fewer than 4 of them are left, confirming, removing and undoing still work.
 

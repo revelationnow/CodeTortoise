@@ -673,11 +673,14 @@ class Store:
         rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))
         return rows[0]["json"] if rows else None
 
-    def ask_scene(self, rid: int, key: str, job: str, asked: dict, may: Callable[[int], None]) -> bool:
+    def ask_scene(self, rid: int, key: str, job: str, asked: dict, may: Callable[[int], None], read: str | None) -> bool | None:
         """Notes that a scene is being drawn for `key`, in place of what was asked for it before; False when one is being drawn
-        already. `asked`: what for. `may` gets how many others are being drawn for the review, and raises when no more may be."""
+        already. None, and nothing is noted: the read isn't the one with the stamp `read` any more, which `asked` names a batch of.
+        `asked`: what for. `may` gets how many others are being drawn for the review, and raises when no more may be."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
+            if self.stamps(rid).get("read") != read:
+                return None
             under_way = [k for k, r in self.scene_requests(rid).items() if r["state"] == "drawing"]
             if key in under_way:
                 return False

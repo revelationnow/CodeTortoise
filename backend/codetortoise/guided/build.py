@@ -375,6 +375,8 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
     by = {f.batch.id: f for f in facts}
     # scenes are of the read they were drawn for, but those that its creator confirmed or changed stay with the lines they show
+    from codetortoise.guided.marking import note_lines  # it imports this module
+    note_lines(svc.store, rid)
     kept = _kept_scenes(rid, read, by)
     kept(None, svc.store.scene_marks(rid), svc.store.scene_requests(rid))            # whole files are gone through here, not below
     svc.store.change_scenes(rid, SCENES, kept, lambda _: {BLOB: read, ASKED: questions(read)}, same_run)
