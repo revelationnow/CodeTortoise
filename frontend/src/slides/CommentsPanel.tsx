@@ -1,7 +1,7 @@
 import { useId, useMemo, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import type { Comment } from "../api";
-import Comments, { startOf } from "../components/Comments";
+import Comments, { answersTo, startOf } from "../components/Comments";
 import { aboutHere } from "../guided/anchors";
 import Prose from "../guided/Prose";
 import { Threads, useTalk } from "../guided/talk";
@@ -72,7 +72,7 @@ export interface From { from: "comments"; draft?: string }
 const guided = (at: Spot, spot?: string) => place({ kind: "guided", ...(at.batch === null ? {} : { batch: at.batch }), ...(spot ? { spot } : {}) });
 
 function Entry({ root: c, view, batch }: { root: Comment; view: SlidesView; batch: number }) {
-  const ws = useWs(), answers = ws.data.comments.filter((x) => x.parent_id === c.id).length;
+  const ws = useWs(), answers = answersTo(c, ws.data.comments).length;
   return (
     <li className={c.resolved ? "done" : undefined}>
       <Link to={ws.link(guided({ batch, topic: 0 }, `comment-${c.id}`))} state={{ from: "comments" } satisfies From}><span><b>{c.author}:</b> {startOf(c.body)}</span>

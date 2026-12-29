@@ -103,7 +103,7 @@ test("an old discussion of a finding is told without what it was on and closed, 
   await page.route("**/api/reviews/*/comments", async (route) => {
     const res = await route.fetch(), one = { id: 9001, review_id: 1, parent_id: null, author: "bob", body: "Can this overflow?", anchor_kind: "hidden", anchor: {},
       created_at: "2026-10-28T10:00:00", edited_at: null, ai_meta: null };
-    await route.fulfill({ response: res, json: [...await res.json(), one, { ...one, id: 9002, parent_id: 9001, author: "demo", body: "No, see above." }] });
+    await route.fulfill({ response: res, json: [...await res.json(), one, { ...one, id: 9002, parent_id: 9001, author: "demo", body: "No, see above." }, { ...one, id: 9003, parent_id: 9001, author: "ana", body: "I thought so." }] });
   });
   await page.goto(`${base}#comments`);
   await expect(page.getByRole("link", { name: "Overview", exact: true })).toBeVisible();                        // no count of what is open beside it
@@ -115,8 +115,31 @@ test("an old discussion of a finding is told without what it was on and closed, 
     await expect(page.getByText("No, see above.")).toBeVisible();
     const thread = page.locator('.thread[data-root="9001"]');
     await expect(thread).toContainText("This discussion is closed, since only the creator sees what it is on.");
-    await expect(thread.getByRole("button", { name: /Reply|Resolve|Reopen/ })).toHaveCount(0);
+    await expect(thread.getByRole("button", { name: /Reply|Resolve|Reopen|edit/ })).toHaveCount(0);           // nor of their own words
+    await expect(thread.getByRole("button", { name: "delete" })).toHaveCount(1);
   }
+});
+
+test("a creator edits only what they wrote since in an old discussion, and Undo brings no question of before", async ({ page }) => {
+  const base = await review(page), comments = `/api${base.replace("/r/", "/reviews/")}/comments`;
+  const key = (await (await page.request.get(comments.replace("comments", "slides"))).json()).batches[0].key, anchor = { key, title: "Uart", text: "Can it overflow?" };
+  for (const body of ["Said before.", "Said since."]) expect((await page.request.post(comments, { data: { body, anchor_kind: "batch", anchor } })).ok()).toBe(true);
+  await page.route("**/api/reviews/*/comments", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const res = await route.fetch(), all = await res.json();
+    await route.fulfill({ response: res, json: all.map((c: { body: string; anchor: object }) => (c.body === "Said before." && !("text" in c.anchor && c.anchor.text === "") ? { ...c, kept: true, undo: { ...c.anchor, text: "" } } : c)) });
+  });
+  await page.goto(`${base}/b/1#solution`);                                         // what no topic says any more is with the last
+  const thread = (text: string) => page.locator(".thread", { hasText: text });
+  await expect(thread("Said since.").getByRole("button", { name: "edit" })).toBeVisible();
+  await expect(thread("Said before.").getByRole("button", { name: "delete" })).toBeVisible();
+  await expect(thread("Said before.").getByRole("button", { name: "edit" })).toHaveCount(0);
+  await thread("Said before.").getByRole("button", { name: "delete" }).click();
+  await expect(thread("Said before.")).toHaveCount(0);
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/comments"));
+  await page.getByRole("status").filter({ hasText: "Comment deleted" }).getByRole("button", { name: "Undo" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ body: "Said before.", anchor_kind: "batch", anchor: { ...anchor, text: "" } });
+  await expect(thread("Said before.")).toBeVisible();
 });
 
 test.describe("a change in parts", () => {

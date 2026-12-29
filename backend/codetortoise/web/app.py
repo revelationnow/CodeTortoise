@@ -237,6 +237,7 @@ def validation_text(errors: list[dict]) -> str:
 
 RERUNNING = "the review is being re-run"
 NO_POINT = "this review has no such point now"
+UNSEEN = "An answer has come that you had not seen."
 
 
 class SignInRequired(Exception):
@@ -1259,7 +1260,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     def comments_of(a: Access) -> list[dict]:
         """The review's comments, those that this session may read."""
         every = settling.with_gone(store, a.rid, store.list_comments(a.rid))
-        return every if a.sees_all else sharing.comments_for_reviewer(every)
+        if a.review["findings_open"]:
+            return every
+        return sharing.comments_for_creator(every) if a.sees_all else sharing.comments_for_reviewer(every)
 
     def as_read(a: Access, c: dict | None) -> dict | None:
         """The comment as this session may read it; None: it can't, which is no other than that there is none."""
@@ -1281,6 +1284,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             if shown["anchor_kind"] == sharing.HIDDEN:
                 raise HTTPException(409, sharing.CLOSED)
             body.anchor_kind, body.anchor = parent["anchor_kind"], parent["anchor"]
+            if not a.review["findings_open"]:              # what the thread is on, without words that are the creator's now
+                body.anchor = told_anchor(store.root_of(parent) or parent)
         elif not sharing.may_begin(body.anchor_kind):
             a.creators()
         c = store.add_comment(rid, a.user, body.body, body.anchor_kind, body.anchor, body.parent_id)
@@ -1333,6 +1338,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             raise HTTPException(403, "only the author can edit")
         if body.resolved is not None and as_read(a, c)["anchor_kind"] == sharing.HIDDEN:
             raise HTTPException(409, sharing.CLOSED)
+        if body.body is not None and not a.review["findings_open"] and sharing.is_kept(c, store.root_of(c)):
+            raise HTTPException(409, sharing.KEPT_FOR_CREATOR if a.is_owner else sharing.KEPT)
         return as_read(a, store.update_comment(cid, body=body.body, resolved=body.resolved))
 
     @app.delete("/api/comments/{cid}")
@@ -1344,14 +1351,17 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             raise HTTPException(403, "only the author or owner can delete")
         seen = {int(n) for n in answers.split(",") if n}
         if not a.sees_all:                                     # one that is kept from them can't stand in their way, nor be told of
+            thread = store.answers_of(c)
             read = {x["id"] for x in comments_of(a)}
-            unread = [x for x in store.list_comments(a.rid) if x["parent_id"] == cid and x["id"] not in read]
+            if any(x["id"] in read - seen for x in thread):    # first, for that is so whatever is kept from them
+                raise HTTPException(409, UNSEEN)
+            unread = [x for x in thread if x["id"] not in read]
             if any(x["author"] != tortoise.AUTHOR for x in unread):          # what a person wrote isn't theirs to lose
                 store.update_comment(cid, body=sharing.WITHDRAWN)
                 return {"ok": True}
             seen |= {x["id"] for x in unread}
         if not store.delete_comment(cid, seen):
-            raise HTTPException(409, "An answer has come that you had not seen.")
+            raise HTTPException(409, UNSEEN)
         return {"ok": True}
 
     # ---- swarm ---------------------------------------------------------------

@@ -106,6 +106,8 @@ def files_at(store: Store, rid: int, root: str, paths: Set[str]) -> dict[str, Fi
                 fn = FnAt(name=n["label"], side=side, first=n["range"][0], last=n["range"][1])
                 if fn not in at.functions:                 # a node may stand on several boards
                     at.functions.append(fn)
+    for at in out.values():                                # as they stand in the file: boards go by risk, untold to reviewers
+        at.functions.sort(key=lambda f: (f.first, f.last, f.side, f.name))
     return {p: out.get(p) or FileAt(depot=p) for p in sorted(paths)}
 
 

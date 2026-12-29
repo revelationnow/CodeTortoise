@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { Comment } from "../api";
-import { Thread } from "./Comments";
+import { answersTo, Thread } from "./Comments";
 
 interface Props {
   /** Root comments, each with what it was about. */
@@ -15,7 +15,7 @@ export default function ListedThreads({ threads, comments, reviewId, onChange }:
   return threads.map(({ root, about }) => (
     <div key={root.id}>
       <p className="cm-about">{about}</p>
-      <Thread root={root} replies={comments.filter((c) => c.parent_id === root.id)} reviewId={reviewId} onChange={onChange} />
+      <Thread root={root} replies={answersTo(root, comments)} reviewId={reviewId} onChange={onChange} />
     </div>
   ));
 }

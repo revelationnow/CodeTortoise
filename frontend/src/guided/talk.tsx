@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { api, type Comment } from "../api";
-import { NewComment, Thread } from "../components/Comments";
+import { answersTo, NewComment, Thread } from "../components/Comments";
 import { type Box, type Drafts, DraftsContext, draftsOf } from "../lib/drafts";
 import { useAi } from "../lib/ai";
 import { useViewer } from "../viewer";
@@ -146,7 +146,7 @@ export function Threads({ roots, boxes }: { roots: Comment[]; boxes: Box[] }) {
     <>
       {roots.map((root) => (
         <div key={root.id} data-comment={root.id} tabIndex={-1} className="gd-said">
-          <Thread root={root} replies={data.comments.filter((c) => c.parent_id === root.id)} reviewId={data.id} onChange={data.loadComments} onSent={sent}
+          <Thread root={root} replies={answersTo(root, data.comments)} reviewId={data.id} onChange={data.loadComments} onSent={sent}
                   asked={asked !== null && data.comments.some((c) => c.id === asked && (c.parent_id ?? c.id) === root.id)} />
         </div>
       ))}

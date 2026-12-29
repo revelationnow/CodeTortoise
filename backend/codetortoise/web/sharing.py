@@ -19,6 +19,8 @@ from codetortoise.store import PUBLIC_KINDS, Store, told_anchor
 CREATOR_ONLY = "Only the review's creator sees this."
 NOT_SHARED = "Not shared yet"
 CLOSED = "This discussion is closed, since only the creator sees what it is on."
+KEPT = "This discussion is closed, so what was written in it stays as it is."
+KEPT_FOR_CREATOR = "Reviewers can read this comment, so it stays as it is. A reply under it is yours alone."
 WITHDRAWN = "Deleted by its author."      # what stays of a reviewer's comment that the creator has answered out of their sight
 HIDDEN = "hidden"                     # the kind of what a thread is on that a reviewer may read and isn't told the place of
 
@@ -144,10 +146,15 @@ def flow_id(path: list[str]) -> str:
     return _id("w", path)
 
 
+def _told(part: dict) -> str:
+    """A part's name for a reviewer: the creator's numbers the parts of a large function by their risk."""
+    return part.get("told") or part["name"]
+
+
 def part_ids(store: Store, rid: int) -> dict[str, str]:
     """A reviewer's id for each part of a split review, by the creator's; none for a review on one board."""
     parts = (store.get_blob(rid, "overview") or {}).get("clusters", [])
-    of = {c["id"]: [c["name"], sorted(c["nodes"])] for c in parts}
+    of = {c["id"]: [_told(c), sorted(c["nodes"])] for c in parts}
     said = [*of.values()]
     for cid in [cid for cid, what in of.items() if said.count(what) > 1]:        # further boards of two functions of one name
         b = store.get_blob(rid, boardstore.PREFIX + cid) or {}
@@ -167,12 +174,12 @@ def _board(a: dict, parts: Mapping[str, str]) -> dict:
     at = a["cluster"]
     return {**a, "flows": [*{tuple(f["path"]): {**f, "id": flow_id(f["path"])} for f in flows}.values()],
             "nodes": [{**n, "home": parts.get(n["home"])} for n in sorted(a["nodes"], key=lambda n: (len(n["id"]), n["id"]))],
-            "cluster": at and {**at, "id": parts.get(at["id"])}}
+            "cluster": at and {**at, "id": parts.get(at["id"]), "name": _told(at)}}
 
 
 def _overview(a: dict, parts: Mapping[str, str]) -> dict:
     links = [{**k, "src": parts.get(k["src"]), "dst": parts.get(k["dst"])} for k in a["links"]]
-    clusters = [{**c, "id": parts.get(c["id"])} for c in a["clusters"]]
+    clusters = [{**c, "id": parts.get(c["id"]), "name": _told(c)} for c in a["clusters"]]
     return {**a, "clusters": sorted(clusters, key=lambda c: (c["name"], c["id"] or "")),
             "links": sorted(links, key=lambda k: (k["src"] or "", k["dst"] or ""))}
 
@@ -207,15 +214,35 @@ def comment_for_reviewer(c: dict, root: dict | None) -> dict | None:
     return for_reviewer("comments", {**c, "anchor_kind": HIDDEN, "anchor": {}})
 
 
-def comments_for_reviewer(comments: list[dict]) -> list[dict]:
-    """Those of a review that a reviewer gets."""
+def _roots(comments: list[dict]) -> Callable[[dict | None], dict | None]:
+    """What tells the comment that begins the thread of one of these; None: it is gone."""
     by = {c["id"]: c for c in comments}
 
     def root(c: dict | None) -> dict | None:
         while c is not None and c["parent_id"] is not None:
             c = by.get(c["parent_id"])
         return c
+    return root
+
+
+def comments_for_reviewer(comments: list[dict]) -> list[dict]:
+    """Those of a review that a reviewer gets."""
+    root = _roots(comments)
     return [r for c in comments if (r := comment_for_reviewer(c, root(c))) is not None]
+
+
+def is_kept(c: dict, root: dict | None) -> bool:
+    """Whether nobody edits this comment of the thread that `root` begins, in a review whose findings are its creator's: it was
+    written while everybody saw what it is on, and reviewers read it. Another text would be something said since."""
+    return c["was_open"] and root is not None and root["anchor_kind"] not in PUBLIC_KINDS
+
+
+def comments_for_creator(comments: list[dict]) -> list[dict]:
+    """All of a review's, as they are. `kept`: it can't be edited; `undo`: what to say that one is on when it is brought back after
+    it was deleted, which makes a new one, that everybody reads."""
+    root = _roots(comments)
+    return [{**c, **({"kept": True} if is_kept(c, root(c)) else {}),
+             **({"undo": told} if (told := told_anchor(c)) != c["anchor"] else {})} for c in comments]
 
 
 def may_begin(kind: str) -> bool:

@@ -15,6 +15,12 @@ export function anchorMatches(c: Comment, kind: AnchorKind, anchor: Record<strin
   return c.anchor_kind === kind && Object.entries(anchor).every(([k, v]) => c.anchor[k] === v);
 }
 
+/** The answers in the thread that `root` begins, and those to them, as they came. */
+export function answersTo(root: Comment, comments: Comment[]): Comment[] {
+  const ids = new Set([root.id]);
+  return comments.filter((c) => c.parent_id !== null && ids.has(c.parent_id) && ids.add(c.id));
+}
+
 /** Fetches the comments again after an action; a promise that rejects says the list did not come back. */
 type Reload = () => void | Promise<unknown>;
 
@@ -76,7 +82,7 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
       {roots.map((root) => (
         <Fragment key={root.id}>
           {about?.(root) && <p className="cm-about">{about(root)}</p>}
-          <Thread root={root} replies={comments.filter((c) => c.parent_id === root.id)} reviewId={reviewId} onChange={onChange} />
+          <Thread root={root} replies={answersTo(root, comments)} reviewId={reviewId} onChange={onChange} />
         </Fragment>
       ))}
       <Composer draft={draft} onSubmit={(body) => post.run(() => api.addComment(reviewId, body, kind, anchor), "The comment could not be posted.")}
@@ -164,7 +170,7 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
   useLayoutEffect(() => {                            // the reader pressed it: the box is in sight, to be written on; shut again, they are where they were
     if (!pressed.current) return;
     pressed.current = false;
-    if (!editing) { edit.current?.focus({ preventScroll: true }); return; }
+    if (!editing) { (edit.current ?? del.current)?.focus({ preventScroll: true }); return; }
     const el = box.current!.querySelector("textarea")!;
     el.focus({ preventScroll: true });
     el.setSelectionRange(el.value.length, el.value.length);
@@ -172,6 +178,7 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
   }, [editing]);
   const ai = c.author === TORTOISE;
   const mine = me?.user === c.author && !ai;
+  const stays = c.kept || c.anchor_kind === "hidden";                            // the server takes no other words for it
   const meta = c.ai_meta;
   const save = () => {
     if (!body.trim()) return;
@@ -206,7 +213,7 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
         {ai && <Logo size={16} />}
         <strong>{c.author}</strong>
         <span className="muted small">{c.created_at.replace("T", " ").slice(0, 16)}{c.edited_at ? " (edited)" : ""}</span>
-        {mine && !editing && <button className="link small" ref={edit} onClick={() => { pressed.current = true; setEditing(true); }}>edit</button>}
+        {mine && !editing && !stays && <button className="link small" ref={edit} onClick={() => { pressed.current = true; setEditing(true); }}>edit</button>}
         {(mine || me?.is_owner) && <button className="link small" ref={del} aria-expanded={question ? asks : undefined} onClick={onDelete}>delete</button>}
       </div>
       {asks && question && <Asks question={question} onDelete={removeAsked} onKeep={keep} />}
@@ -239,7 +246,7 @@ function bringBack(c: Comment, reviewId: number, reload: Reload): { undo: () => 
   const but = (what: string) => () => { throw new Error(`The comment is back, but ${what}.`); };
   return {
     undo: async () => {
-      id ??= (await api.addComment(reviewId, c.body, c.anchor_kind, c.anchor, c.parent_id ?? undefined)).id;
+      id ??= (await api.addComment(reviewId, c.body, c.anchor_kind, c.undo ?? c.anchor, c.parent_id ?? undefined)).id;
       if (!settled) { await api.patchComment(id, { resolved: true }).catch(but("it could not be resolved")); settled = true; }
       await Promise.resolve().then(reload).catch(but("the comments could not be reloaded"));
     },

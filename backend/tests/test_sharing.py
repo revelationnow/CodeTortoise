@@ -30,6 +30,8 @@ from codetortoise.web import sharing
 
 CREATORS = "Only the review's creator sees this."
 CLOSED = "This discussion is closed, since only the creator sees what it is on."
+KEPT = "This discussion is closed, so what was written in it stays as it is."
+KEPT_FOR_CREATOR = "Reviewers can read this comment, so it stays as it is. A reply under it is yours alone."
 OPEN_KEYS = {"path", "local", "label", "description", "depot", "file"}       # what the code and the changelists say themselves
 FIXED = {"source_line", "sign"}                                              # marks go by the one, the other is of a diff
 
@@ -41,7 +43,7 @@ def _planted(x, key="", where=()):
         return {k: _planted(v, k, (*where, key)) for k, v in x.items()}
     if isinstance(x, list):
         return [_planted(v, key, where) for v in x]
-    names = key == "name" and {"layers", "clusters", "cluster", "tree", "files"} & {*where}
+    names = key in ("name", "told") and {"layers", "clusters", "cluster", "tree", "files"} & {*where}
     if not isinstance(x, str) or key in OPEN_KEYS | FIXED or names or "drift" in where or key == "drift":
         return x
     return f"{x} {MARKER}" if " " in x or key in ("title", "what", "effect", "check", "text", "why", "summary", "purpose") else x
@@ -374,8 +376,8 @@ def test_a_thread_of_before_stays_without_what_it_was_on(open_):  # noqa: F811
         assert (r.status_code, r.json()) == (409, {"detail": CLOSED})
     assert (len(svc.llm.prompts), len(svc.store.list_comments(1))) == (asked, n)
     assert svc.store.get_comment(old["id"])["resolved"] is True and svc.store.get_comment(old["id"])["body"] == "Is it so?"
-    r = svc.bob.patch(f"/api/comments/{old['id']}", json={"body": "Is it really so?"})        # their own words stay theirs
-    assert (r.status_code, r.json()["body"], r.json()["anchor"], "resolved" in r.json()) == (200, "Is it really so?", {}, False)
+    r = svc.bob.patch(f"/api/comments/{old['id']}", json={"body": "Is it really so?"})
+    assert (r.status_code, r.json()) == (409, {"detail": KEPT}) and svc.store.get_comment(old["id"])["body"] == "Is it so?"
     # one that they can't see answers as one that isn't there, whatever is done with it
     for cid in (new["id"], ai["id"], since["id"], 9999):
         assert _say(svc.bob, "Hm.", parent=cid).json() == {"detail": "bad parent_id"}
@@ -418,13 +420,103 @@ def test_a_reply_brings_back_no_question_that_is_the_creators_now(open_):  # noq
     assert next(c for c in svc.owner.get("/api/reviews/1/comments").json() if c["id"] == old["id"])["anchor"] == on
 
 
+def _rerun(svc):
+    svc.store.start_run(1, ["ingest"], [], {})
+    svc.store.set_review_status(1, "done")
+
+
+def _before(svc):
+    """A discussion on a finding, of the time when everybody saw those: what bob asked and what the creator answered."""
+    svc.store._exec("UPDATE reviews SET findings_open=1")
+    f = svc.store.list_findings(1)[0]
+    on = {"kind": f.kind, "title": f.title}
+    asked = _say(svc.bob, "Is it so?", "finding", on).json()["id"]
+    return on, asked, _say(svc.owner, "I look at it.", parent=asked).json()["id"]
+
+
+def test_what_was_written_in_a_closed_discussion_stays_as_it_is(open_):  # noqa: F811
+    svc = _server(open_)
+    on, asked, said = _before(svc)
+    line = _say(svc.owner, "Here.", "line", {"path": "//d/x.c", "side": "new", "line": 1}).json()["id"]
+    alone = _say(svc.owner, "And this.", "finding", on).json()["id"]                     # reviewers read it too
+    edit = lambda who, cid, **more: who.patch(f"/api/comments/{cid}", json={"body": f"{MARKER} is real", **more})  # noqa: E731
+    assert svc.owner.patch(f"/api/comments/{said}", json={"body": "I look at it now."}).status_code == 200       # still open
+    _rerun(svc)
+    was = svc.store.list_comments(1)
+    for r, why in ((edit(svc.owner, said), KEPT_FOR_CREATOR), (edit(svc.owner, alone), KEPT_FOR_CREATOR),
+                   (edit(svc.owner, alone, resolved=True), KEPT_FOR_CREATOR), (edit(svc.bob, asked), KEPT)):
+        assert (r.status_code, r.json()) == (409, {"detail": why})
+    assert edit(svc.owner, asked).json() == {"detail": "only the author can edit"}
+    assert svc.store.list_comments(1) == was and MARKER not in svc.bob.get("/api/reviews/1/comments").text
+    since = _say(svc.owner, "It is real.", parent=asked).json()["id"]
+    new = _say(svc.owner, "Mine.", "finding", on).json()["id"]
+    assert [edit(svc.owner, c).status_code for c in (since, new, line)] == [200] * 3
+    assert svc.owner.patch(f"/api/comments/{asked}", json={"resolved": True}).status_code == 200
+    # the page asks no one for an edit that is refused
+    told = {c["id"]: c.get("kept") for c in svc.owner.get("/api/reviews/1/comments").json()}
+    assert told == {asked: True, said: True, alone: True, line: None, since: None, new: None}
+    assert svc.owner.delete(f"/api/comments/{said}").status_code == 200                  # one's own words can go
+
+
+def test_a_comment_brought_back_brings_no_question_of_before(open_):  # noqa: F811
+    svc = _server(open_)
+    svc.store._exec("UPDATE reviews SET findings_open=1")
+    key = svc.owner.get("/api/reviews/1/slides").json()["batches"][0]["key"]
+    on = {"key": key, "title": "Uart", "text": f"{MARKER} can the caller overflow?"}
+    old = [_say(svc.owner, "I looked.", "batch", on).json()["id"],
+           _say(svc.owner, "And here.", "scene", {"key": key, "act": "now", "step": 0, "text": MARKER}).json()["id"]]
+    line = _say(svc.owner, "Here.", "line", {"path": "//d/x.c", "side": "new", "line": 1, "text": "int x;"}).json()["id"]
+    assert not any("undo" in c for c in svc.owner.get("/api/reviews/1/comments").json())
+    _rerun(svc)
+    svc.store.set_cl_swarm(1, 101, {"id": 9, "url": "http://swarm/reviews/9"})
+    rows = {c["id"]: c for c in svc.owner.get("/api/reviews/1/comments").json()}
+    assert rows[old[0]]["anchor"] == on and "undo" not in rows[line]                      # the creator reads on what it was
+    # an answer keeps no copy of it either
+    for who in (svc.owner, svc.bob):
+        assert svc.store.get_comment(_say(who, "Hm.", parent=old[0]).json()["id"])["anchor"] == {**on, "text": ""}
+    for cid in old:
+        c = rows[cid]
+        assert svc.owner.delete(f"/api/comments/{cid}?answers=" + ",".join(
+            str(x["id"]) for x in svc.store.list_comments(1) if x["parent_id"] == cid)).status_code == 200
+        assert c["undo"] == {**c["anchor"], "text": ""}
+        back = _say(svc.owner, c["body"], c["anchor_kind"], c["undo"]).json()              # as the page's Undo does
+        asked = len(svc.llm.prompts)
+        assert MARKER not in _say(svc.bob, "@tortoise why?", parent=back["id"]).text
+        assert len(svc.llm.prompts) > asked and not any(MARKER in p for p in svc.llm.prompts[asked:])
+    assert MARKER not in svc.bob.get("/api/reviews/1/comments").text
+    assert MARKER.lower() not in svc.owner.get("/api/reviews/1/cls/101/swarm/summary").text.lower()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_deleting_tells_a_reviewer_nothing_of_what_the_creator_wrote_there(open_, nested):  # noqa: F811
+    """The answer is the same with and without it, and what the creator wrote is kept wherever in the thread it is."""
+    told = []
+    svc = _server(open_)
+    for wrote in (False, True):
+        _, asked, said = _before(svc)
+        _rerun(svc)
+        since = wrote and _say(svc.owner, "It is real.", parent=said if nested else asked).json()["id"]
+        url = f"/api/comments/{asked}"
+        told.append([(r.status_code, r.json()) for r in (
+            svc.bob.delete(url), svc.bob.get("/api/reviews/1/comments"), svc.bob.delete(f"{url}?answers={said}"),
+            svc.bob.get("/api/reviews/1/comments"), svc.bob.delete(url))])
+        kept = {c["id"]: c["body"] for c in svc.store.list_comments(1)}
+        assert kept == ({asked: "Deleted by its author.", said: "I look at it.", since: "It is real."} if wrote else {})
+        if wrote:
+            assert svc.owner.delete(f"{url}?answers={said}").status_code == 409          # nor is one lost to its creator unseen
+            assert svc.owner.delete(f"{url}?answers={said},{since}").status_code == 200 and svc.store.list_comments(1) == []
+    own = r'"(id|parent_id)": \d+|"created_at": "[^"]*"'
+    first, second = ([(code, re.sub(own, "", json.dumps(x))) for code, x in t] for t in told)
+    assert first == second and [code for code, _ in first] == [409, 200, 200, 200, 404]
+
+
 # ------------------------------------------------------------------ the risk
 PARTS = 4                             # nodes on a board, so that the demo doesn't fit on one
 
 
-def _split(svc, risk=None):
-    """The demo run again, in parts; `risk`: what the rules make of each finding's severity."""
-    svc.cfg.analysis.board_max_nodes = PARTS
+def _split(svc, risk=None, nodes=PARTS):
+    """The demo run again, in parts, or on one board with more `nodes`; `risk`: what the rules make of each finding's severity."""
+    svc.cfg.analysis.board_max_nodes = nodes
     real = pipeline.run_detectors
 
     def found(c):
@@ -437,7 +529,7 @@ def _split(svc, risk=None):
             m.setattr(pipeline, "run_detectors", found)
         run_review(1, svc)
     svc.store.share(1)
-    assert svc.store.has_blob(1, "overview")
+    assert svc.store.has_blob(1, "overview") is (nodes == PARTS)
 
 
 TIMES = ("started_at", "finished_at", "created_at", "made_at")
@@ -449,35 +541,63 @@ def _still(x):
     return [_still(v) for v in x] if isinstance(x, list) else x
 
 
-def _whole(client, parts):
+def _whole(client):
     """All that a page can get of the review, as it comes: the order of things and of their fields too."""
+    ov = client.get("/api/reviews/1/overview")
+    parts = [f"/board?cluster={c['id']}" for c in ov.json()["clusters"]] if ov.is_success else []
     at = ["", "/drift", "/slides", "/callers", "/design-context", "/reading", "/ticks", "/names", "/files", "/ai", "/comments",
-          "/board", "/overview", *(f"/board?cluster={c}" for c in parts)]
+          "/board", "/overview", *parts]
     out = {u: client.get("/api/reviews/1" + u) for u in at}
-    nodes = sorted({n["id"] for c in parts for n in out[f"/board?cluster={c}"].json()["nodes"]})
-    flows = [f["id"] for c in parts for f in out[f"/board?cluster={c}"].json()["flows"]]
+    boards = [out[u].json() for u in parts or ["/board"]]
+    nodes, flows = sorted({n["id"] for b in boards for n in b["nodes"]}), [f["id"] for b in boards for f in b["flows"]]
     more = [f"/{u}" for n in nodes for u in (f"nodes/{n}/neighbours", f"locate?node={n}")] + [f"/locate?flow={f}" for f in flows]
     out |= {u: client.get("/api/reviews/1" + u) for u in more}
-    assert nodes and flows and {r.status_code for u, r in out.items() if u.startswith("/locate") or "cluster=" in u} == {200}
-    return {u: (r.status_code, json.dumps(_still(r.json()))) for u, r in out.items()}
+    assert nodes and flows and {u for u, r in out.items() if not r.is_success} == {"/board" if parts else "/overview"}
+    said = {u: r.json() for u, r in out.items()}
+    for spent in ("used", "by_person"):                    # how many calls were made: each run here adds some to those before it
+        del said["/ai"][spent]
+    return {u: (out[u].status_code, json.dumps(_still(x))) for u, x in said.items()}
 
 
-def test_nothing_that_a_reviewer_gets_follows_the_risk(open_):  # noqa: F811
-    """The same change, whose findings are as grave as they are, all the other way round, and each of another gravity."""
+def _judged(svc):
+    """The AI finds a side effect a hazard that the rules only noted: its finding, the boards and the stories follow."""
+    f = next(f for f in svc.store.list_findings(1) if f.side_effect and f.severity != "high")
+    svc.llm = ScriptedLlm(lambda system, user: {
+        "explanation": "logger_flush drops it.", "verify_steps": ["Check it."], "hypotheses": [], "hazard": True,
+        "reason": "logger_flush assumes that it only grows.", "cites": []}, "small")
+    assert svc.owner.post("/api/reviews/1/explain", json={"kind": "finding", "target": f.id}).status_code == 202
+    assert next(x for x in svc.store.list_findings(1) if x.id == f.id).severity == "high"
+    svc.llm = None
+
+
+@pytest.mark.parametrize("nodes", [PARTS, 30], ids=["in parts", "on one board"])
+def test_nothing_that_a_reviewer_gets_follows_the_risk(open_, nodes):  # noqa: F811
+    """The same change, explained, whose findings are as grave as they are, all the other way round, and each of another gravity;
+    and once the AI has judged one."""
     svc = _server(open_)
-    svc.strong = svc.llm = None
+    svc.llm, big = None, svc.strong
     up = {"high": "info", "medium": "low", "low": "medium", "info": "high"}
     seen, ids = [], []
     for risk in (None, lambda i, f: up[f.severity], lambda i, f: ("info", "high", "medium", "low")[i % 4],
                  lambda i, f: ("high", "low", "info")[i % 3]):
-        _split(svc, risk)
-        parts = [c["id"] for c in svc.bob.get("/api/reviews/1/overview").json()["clusters"]]
-        assert len(parts) > 2
-        seen.append(_whole(svc.bob, parts))
-        ov = svc.owner.get("/api/reviews/1/overview").json()["clusters"]
-        ids.append(([(c["id"], c["name"]) for c in ov], [(f["id"], f["path"]) for c in ov for f in svc.owner.get(
-            f"/api/reviews/1/board?cluster={c['id']}").json()["flows"]]))
-    assert len({str(c) for c, _ in ids}) > 1 and len({str(f) for _, f in ids}) > 1             # the creator's ids do follow it
+        svc.strong = None
+        _split(svc, risk, nodes)
+        svc.strong = big
+        assert svc.owner.post("/api/reviews/1/guided").json()["read"]
+        seen.append(_whole(svc.bob))
+        ov = svc.owner.get("/api/reviews/1/overview")
+        parts = ov.json()["clusters"] if ov.is_success else []
+        if parts:                                          # and each flow and finding is on one part of the creator's
+            total, on = ov.json()["totals"], [i for c in parts for i in c["finding_ids"]]
+            changed = {n for c in parts for n in c["nodes"]}
+            of_changed = [f.id for f in svc.store.list_findings(1) if changed & {*f.nodes}]
+            assert sum(c["flows"] for c in parts) == total["flows"] and sorted(on) == sorted(of_changed) and on
+        ids.append(([(c["id"], c["name"], c["risk"]) for c in parts], [(f["id"], f["path"]) for q in [
+            f"?cluster={c['id']}" for c in parts] or [""] for f in svc.owner.get(f"/api/reviews/1/board{q}").json()["flows"]]))
+    of_parts, of_flows = ({str(x) for x in xs} for xs in zip(*ids, strict=True))
+    assert len(of_flows) > 1 and (nodes != PARTS or len(of_parts) > 1)                            # the creator's do follow it
+    _judged(svc)
+    seen.append(_whole(svc.bob))
     for other in seen[1:]:
         assert other.keys() == seen[0].keys()
         for u, answer in seen[0].items():
@@ -490,7 +610,7 @@ def test_a_reviewers_ids_are_their_own(open_):  # noqa: F811
     svc.strong = svc.llm = None
     _split(svc)
     his, mine = (c.get("/api/reviews/1/overview").json() for c in (svc.bob, svc.owner))
-    new = {next(c["id"] for c in his["clusters"] if (c["name"], c["nodes"]) == (m["name"], m["nodes"])): m["id"]
+    new = {next(c["id"] for c in his["clusters"] if (c["name"], c["nodes"]) == (m["told"], m["nodes"])): m["id"]
            for m in mine["clusters"]}
     assert len(new) == len(mine["clusters"]) and not {*new} & {*new.values()}
     assert {(new[k["src"]], new[k["dst"]], k["calls"], k["fields"]) for k in his["links"]} == {
@@ -498,7 +618,7 @@ def test_a_reviewers_ids_are_their_own(open_):  # noqa: F811
     homes, on = 0, {}
     for cid, was in new.items():
         b, own = (c.get(f"/api/reviews/1/board?cluster={x}").json() for c, x in ((svc.bob, cid), (svc.owner, was)))
-        assert b["cluster"] == {"id": cid, "name": own["cluster"]["name"]}
+        assert b["cluster"] == {"id": cid, "name": own["cluster"]["told"]}
         at = {n["id"]: n["home"] for n in own["nodes"]}
         assert {n["id"]: n["home"] and new[n["home"]] for n in b["nodes"]} == at
         homes += sum(h is not None for h in at.values())

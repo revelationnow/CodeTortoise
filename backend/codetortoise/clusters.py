@@ -27,6 +27,7 @@ class Cluster:
     test: bool = False
     id: str = ""
     name: str = ""
+    told: str = ""                                    # its name for a reviewer, who isn't told of the risk that numbers parts
     findings: list[str] = field(default_factory=list)
     risk: str | None = None
     level: int | None = None
@@ -44,6 +45,8 @@ class _FlowLike:                          # what clustering needs of a flow (boa
     id: str
     path: list[str]
     cause: str | None
+    severity: str
+    findings: list[str]
 
 
 def cluster_change(im: ImpactModel, flows: list[_FlowLike], findings: list[Finding], *,
@@ -207,13 +210,22 @@ def cluster_change(im: ImpactModel, flows: list[_FlowLike], findings: list[Findi
     for c in clusters:
         for m in c.members:
             home.setdefault(m, str(id(c)))
+    # the boards of one function in the order of their riskiest flow (flows come the riskiest first)
+    nth = {f.id: i for i, f in enumerate(flows)}
+    parts_of: dict[str, list[Cluster]] = defaultdict(list)
+    for c in sorted((c for c in clusters if c.part is not None), key=lambda c: min(nth[i] for i in c.flows)):
+        parts_of[c.of].append(c)
     sev = {f.id: f.severity for f in findings if not f.sink}      # a shared sink's finding is listed, never counted
     for f in findings:
         owner = next((c for n in f.nodes for c in clusters if n in c.members), None)
+        if owner and owner.part is not None:                      # listed once: on its riskiest flow's board, or the first
+            boards = parts_of[owner.of]
+            owner = next((c for c in boards if any(f.id in flows[nth[i]].findings for i in c.flows)), boards[0])
         if owner:
             owner.findings.append(f.id)
     for c in clusters:
-        c.risk = max((sev[i] for i in c.findings if i in sev), key=lambda s: SEVERITY_RANK.get(s, 0), default=None)
+        own = [sev[i] for i in c.findings if i in sev] + [flows[nth[i]].severity for i in c.flows if c.part is not None]
+        c.risk = max(own, key=lambda s: SEVERITY_RANK.get(s, 0), default=None)
         levels = Counter(im.nodes[m].layer for m in mem(c) if im.nodes[m].layer is not None)
         c.level = levels.most_common(1)[0][0] if levels else None
         c.also = sorted((lv for lv in levels if lv != c.level), reverse=True)
@@ -221,11 +233,21 @@ def cluster_change(im: ImpactModel, flows: list[_FlowLike], findings: list[Findi
     names = Counter(c.name for c in clusters if c.part is None)
     for c in clusters:
         main = max(mem(c), key=lambda m: (len(flows_of.get(m, [])), -_num(m)))
-        if c.part is not None:
-            c.name += f" · {im.nodes[main].label} ({c.part[0]} of {c.part[1]})"
-        elif names[c.name] > 1:
+        if c.part is not None or names[c.name] > 1:
             c.name += f" · {im.nodes[main].label}"
-    clusters.sort(key=lambda c: (-SEVERITY_RANK.get(c.risk or "", -1), -len(c.flows), -fns(c), c.name))
+        c.told = c.name + (f" ({c.part[0]} of {c.part[1]})" if c.part is not None else "")
+    for boards in parts_of.values():
+        for i, c in enumerate(boards, 1):
+            c.part = (i, len(boards))
+
+    def order(c: Cluster) -> tuple:                          # one function's boards of the same risk stay in their order
+        first = parts_of[c.of][0] if c.part is not None else c
+        return (-SEVERITY_RANK.get(c.risk or "", -1), -len(first.flows), -sum(fns(p) for p in parts_of.get(c.of, [c])), c.name,
+                _num(c.of or ""), c.part or (0, 0))
+    clusters.sort(key=order)
+    for c in clusters:
+        if c.part is not None:
+            c.name += f" ({c.part[0]} of {c.part[1]})"
     rename = {str(id(c)): f"C{i}" for i, c in enumerate(clusters, 1)}
     for i, c in enumerate(clusters, 1):
         c.id = f"C{i}"
@@ -237,7 +259,7 @@ def cluster_change(im: ImpactModel, flows: list[_FlowLike], findings: list[Findi
         for m in c.members:
             by_dir[posixpath.dirname(file_of(m))][c.id] += 1
     shown: dict[str, list[str]] = defaultdict(list)
-    for c in sorted(clusters, key=lambda c: (c.name, sorted(c.required))):
+    for c in sorted(clusters, key=lambda c: (c.told, sorted(c.required))):
         for n in c.required:
             if n not in home:
                 shown[n].append(c.id)
@@ -249,8 +271,8 @@ def cluster_change(im: ImpactModel, flows: list[_FlowLike], findings: list[Findi
 
 def _flow_groups(m: str, flows: list[_FlowLike], required: Callable, max_nodes: int) -> list[Cluster]:
     """One function that doesn't fit on a board: its flows in groups whose nodes fit (the function is home in the
-    first). Its fields don't count here: a board leaves out the fields past its budget. The groups are numbered for all to
-    see, so they are filled in the order of the flows' courses and not of their risk, which each keeps within."""
+    first). Its fields don't count here: a board leaves out the fields past its budget. Reviewers see the groups too, so they are
+    filled in the order of the flows' courses and not of their risk, which each keeps within."""
     groups: list[list[_FlowLike]] = [[]]
     for f in sorted(flows, key=lambda f: f.path):
         if groups[-1] and len(required([m], groups[-1] + [f], fields=False)) > max_nodes:

@@ -109,6 +109,10 @@ export interface Comment {
   ai_meta: AiMeta | null;
   /** Of one on a step of a drawing: the step isn't there any more. */
   gone?: boolean;
+  /** For the creator: it is from before findings were theirs alone, and reviewers read it, so nobody edits it. */
+  kept?: boolean;
+  /** For the creator: what to say it is on when it is brought back; absent: the same as before. */
+  undo?: Record<string, unknown>;
 }
 /** A tortoise reply's state (spec 2026-10-03 §5). */
 export interface AiMeta { pending: boolean; round?: number; of?: number; read: string[]; files: string[]; calls: number; error: string | null }

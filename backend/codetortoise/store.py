@@ -469,6 +469,13 @@ class Store:
             c = self.get_comment(c["parent_id"])
         return c
 
+    def answers_of(self, c: dict) -> list[dict]:
+        """The answers to `c`, and those to them."""
+        under, every = {c["id"]}, self.list_comments(c["review_id"])
+        while more := {x["id"] for x in every if x["parent_id"] in under} - under:
+            under |= more
+        return [x for x in every if x["id"] in under and x["id"] != c["id"]]
+
     def end_pending_ai_replies(self, body: str) -> int:
         """At startup: @tortoise replies left pending by a stopped server get `body` and stop being pending."""
         n = 0
@@ -500,13 +507,14 @@ class Store:
         return self.get_comment(cid)
 
     def delete_comment(self, cid: int, seen: Collection[int] | None = None) -> bool:
-        """Delete a comment with its answers; with `seen` only if it has no others. Returns whether it is gone."""
+        """Delete a comment with its answers, and theirs; with `seen` only if it has no others. Returns whether it is gone."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
-            answers = {r["id"] for r in self._db.execute("SELECT id FROM comments WHERE parent_id=?", (cid,))}
-            if seen is not None and answers - set(seen):
+            under = "WITH RECURSIVE t(id) AS (VALUES(?) UNION SELECT c.id FROM comments c JOIN t ON c.parent_id=t.id) "
+            thread = {r["id"] for r in self._db.execute(under + "SELECT id FROM t", (cid,))}
+            if seen is not None and thread - {cid, *seen}:
                 return False
-            self._db.execute("DELETE FROM comments WHERE id=? OR parent_id=?", (cid, cid))
+            self._db.execute(under + "DELETE FROM comments WHERE id IN (SELECT id FROM t)", (cid,))
         return True
 
     # ---- To check marks (spec 2026-10-07-review-reading §7.4) -------------

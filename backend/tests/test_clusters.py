@@ -30,9 +30,9 @@ class G:
     def edge(self, src, dst, kind="call", status="unchanged"):
         self.im.edges.append(Edge(id=f"E{len(self.im.edges) + 1}", src=src, dst=dst, kind=kind, status=status))
 
-    def flow(self, cause, *path):
+    def flow(self, cause, *path, severity="medium", findings=()):
         f = SimpleNamespace(id=f"FL{len(self.flows) + 1}", path=[*path, cause] if cause not in path else list(path),
-                            cause=cause)
+                            cause=cause, severity=severity, findings=list(findings))
         self.flows.append(f)
         return f
 
@@ -286,3 +286,66 @@ def test_where_a_node_of_several_parts_lives_does_not_follow_the_risk():
         assert next(c for c in res.clusters if fns[risky] in c.members).id == "C1"
         homes.append(next(c.name for c in res.clusters if c.id == res.home[land]))
     assert homes[0] == homes[1]
+
+
+def _hub(order, severities, more=()):
+    """A function with six courses, five nodes to a board. `order`: the courses, the riskiest first; `severities`: theirs, each
+    with a finding of its own; `more`: findings that no course shows."""
+    g = G()
+    hub = g.fn("hub", "a/hub.c")
+    via = [(g.fn(f"top{i}", f"b/t{i}.c", changed=False), g.fn(f"mid{i}", f"b/m{i}.c", changed=False)) for i in range(6)]
+    found = [Finding(id=f"F{n}", kind="contract", severity=s, title=f"t{n}", nodes=[hub], summary="")
+             for n, s in enumerate(severities, 1)] + [
+        Finding(id=f"G{n}", kind="contract", severity=s, title="g", nodes=[hub], summary="") for n, s in enumerate(more, 1)]
+    course = {}
+    for n, (i, s) in enumerate(zip(order, severities, strict=True), 1):
+        course[g.flow(hub, *via[i], severity=s, findings=[f"F{n}"]).id] = i
+    res = g.run(found, max_nodes=5)
+    return res, hub, course, [f.id for f in found]
+
+
+FALLING = ("high", "medium", "low", "low", "info", "info")
+
+
+def test_the_creators_parts_of_a_function_are_numbered_by_the_risk_of_their_own_flows():
+    told = []
+    for order in ([3, 0, 1, 2, 4, 5], [5, 4, 3, 2, 1, 0], [0, 1, 2, 3, 4, 5]):
+        res, hub, course, found = _hub(order, FALLING)
+        assert [(c.id, c.part, c.name) for c in res.clusters] == [
+            (f"C{i}", (i, 3), f"a · hub ({i} of 3)") for i in (1, 2, 3)]
+        first = res.clusters[0]
+        assert first.flows[0] == "FL1" and first.risk == "high" and "F1" in first.findings
+        rank = ["high", "medium", "low", "info"]
+        for c in res.clusters:                                       # each has the risk and the findings of its own flows
+            assert c.risk == FALLING[int(c.flows[0][2:]) - 1] and c.findings == ["F" + f[2:] for f in c.flows]
+        assert [rank.index(c.risk) for c in res.clusters] == sorted(rank.index(c.risk) for c in res.clusters)
+        assert sorted(i for c in res.clusters for i in c.findings) == sorted(found)
+        assert sorted(f for c in res.clusters for f in c.flows) == sorted(course)
+        told.append({c.told: (sorted(course[f] for f in c.flows), sorted(c.required), c.members) for c in res.clusters})
+        assert res.home[hub] == next(c.id for c in res.clusters if c.members)
+    assert told[0] == told[1] == told[2] and {*told[0]} == {f"a · hub ({i} of 3)" for i in (1, 2, 3)}
+
+
+def test_a_finding_of_several_parts_is_listed_once_and_one_without_a_flow_is_not_lost():
+    """What a function does may be one finding with a flow to every caller: each part that shows one has its risk."""
+    g = G()
+    hub = g.fn("hub", "a/hub.c")
+    for i in (5, 4, 3, 2, 1, 0):
+        g.flow(hub, g.fn(f"top{i}", f"b/t{i}.c", changed=False), g.fn(f"mid{i}", f"b/m{i}.c", changed=False),
+               severity="high", findings=["F1"])
+    f = [Finding(id=i, kind="contract", severity=s, title=i, nodes=[hub], summary="", sink=i == "F3")
+         for i, s in (("F1", "high"), ("F2", "low"), ("F3", "high"))]
+    res = g.run(f, max_nodes=5)
+    assert [c.risk for c in res.clusters] == ["high"] * 3 and res.clusters[0].flows[0] == "FL1"
+    assert [c.findings for c in res.clusters] == [["F1", "F2", "F3"], [], []]
+    res, *_ = _hub([3, 0, 1, 2, 4, 5], ["low"] * 6, more=["high"])            # graver than all that its flows show
+    assert [c.risk for c in res.clusters] == ["high", "low", "low"] and "G1" in res.clusters[0].findings
+
+
+def test_parts_of_a_function_stand_in_their_order_past_nine():
+    g = G()
+    hub = g.fn("hub", "a/hub.c")
+    for i in range(12):
+        g.flow(hub, *(g.fn(f"n{i}_{k}", f"b/{i}.c", changed=False) for k in range(2 if i else 1)))
+    parts = [c.part for c in g.run(max_nodes=3).clusters]
+    assert parts == [(i, 12) for i in range(1, 13)]

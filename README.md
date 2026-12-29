@@ -49,7 +49,8 @@ given findings for that, nor discussions that the reviewer can't see. Three thin
 A review that was last run before findings were the creator's shows everybody what it did, until it is run again. From then
 on, reviewers read what people said about a finding as *On something only the creator sees*, without the finding and without
 the AI's answers. Such a discussion is closed for them: they read what was written before that run and nothing written since, and
-can't answer or resolve it. Its creator can go on writing there, for themselves alone.
+can't answer or resolve it. Its creator can go on writing there, for themselves alone. What was written before that run stays as
+it is: nobody can edit it, its creator neither, but everybody can delete their own.
 
 **Explore** turns the CLs into a **review board**: a lensed map of the call graph, by architectural layer or by call
 depth, with numbered **flows** that trace *entry → change → where the side effect lands*. The board covers contract

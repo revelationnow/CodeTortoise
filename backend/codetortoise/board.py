@@ -213,6 +213,7 @@ class About(BaseModel):
 class ClusterRef(BaseModel):
     id: str
     name: str
+    told: str = ""                                    # its name for a reviewer, without the risk (clusters.Cluster)
 
 
 class Board(BaseModel):
@@ -229,6 +230,7 @@ class Board(BaseModel):
 class ClusterInfo(BaseModel):
     id: str
     name: str
+    told: str = ""                                    # as in ClusterRef
     level: int | None = None
     also: list[int] = Field(default_factory=list)
     risk: str | None = None
@@ -873,7 +875,7 @@ def _split(c: BoardContext, a: Analysis) -> BoardSet:
         files = {depots.get(x.local(m)) for m in (cl.members or [cl.of]) if x.local(m)} - {None}   # its own code
         part = about_for(about, files, set(cl.findings), c.findings)
         boards[cl.id] = _render(x, impacts, cf, chosen, depots, hidden=hidden, about=part,
-                                cluster=ClusterRef(id=cl.id, name=cl.name), home=res.home)
+                                cluster=ClusterRef(id=cl.id, name=cl.name, told=cl.told), home=res.home)
     return BoardSet(overview=_overview(x, res, about, depots, flows), clusters=boards, home=res.home)
 
 
@@ -893,7 +895,7 @@ def _overview(x: _Ctx, res, about: About, depots: dict[str, str], flows: list[Fl
     infos = []
     for cl in res.clusters:
         infos.append(ClusterInfo(
-            id=cl.id, name=cl.name, level=cl.level, also=cl.also, risk=cl.risk, test=cl.test,
+            id=cl.id, name=cl.name, told=cl.told, level=cl.level, also=cl.also, risk=cl.risk, test=cl.test,
             files=sorted({depots[x.local(m)] for m in cl.members if x.local(m) in depots}),
             changed=sum(1 for m in cl.members if x.im.nodes[m].kind == "function"), flows=len(cl.flows),
             findings=sum(1 for i in cl.findings if i not in quiet), finding_ids=list(cl.findings),
