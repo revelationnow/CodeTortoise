@@ -98,6 +98,12 @@ export const fits = (page: Page) => page.evaluate(() => {
     }
   return out;
 });
+/** Another size, and the page drawn in it: the window has that size before the page is told of it (`resize`), and until then the page stands as it was
+ * laid out for the one before. Nobody sees that, for it is told and laid out anew before the next frame is drawn. */
+export async function resized(page: Page, size: { width: number; height: number }) {
+  await page.setViewportSize(size);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
 /** The first lit line, or the marked one, stands wholly in the part of the code that can be seen. */
 export const inView = (page: Page, which = "lit") => page.evaluate((which) => {
   const l = document.querySelector(`.gd-line.${which}:not([aria-hidden])`)?.getBoundingClientRect(), box = document.querySelector(".sl-scroll")!.getBoundingClientRect();

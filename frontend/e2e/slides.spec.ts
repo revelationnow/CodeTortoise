@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { Scene } from "../src/scenes/scene";
 import type { Quote, SceneView, SlidesView } from "../src/slides/types";
 import { expectNamed, GUIDED, reviewMenu } from "./helpers";
-import { animated, back, bare, change, code, COMMENTS, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, review, said, SHORTS, SIZES, SLIDES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
+import { animated, back, bare, change, code, COMMENTS, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, resized, review, said, SHORTS, SIZES, SLIDES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
 import { densest, longest, LONG_WRITE } from "./slides.scenes";
 
 /** A review with AI opens on one screen: each batch tells its issue, then its solution, beside its animation, its code and its call stack
@@ -161,7 +161,7 @@ test("every answer of a batch's creators stands in its issue as text, with its n
     first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, kind: "trigger", about: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
       answer(102, "It counts from 1.", "uart: `add` flags\u202e")];
     first.issue!.inferred = false;
-    second.issue = { name: "The issue", title: "What the change's creator says", what: "", hit: "", quotes: [answer(103, "Users asked."), answer(105, "Users asked.")], inferred: false, lines: [] };
+    second.issue = { name: "The issue", title: "What the change's creator says", what: "", hit: "", quotes: [answer(103, "Users asked."), answer(105, "Users asked.")], inferred: false, lines: [], tag: "" };
   });
   await page.goto(`${await review(page)}/b/1`);
   const quotes = page.locator(".sl-topic.open blockquote");
@@ -727,7 +727,7 @@ test("a call stack made high elsewhere leaves the code its lines, at every size"
   await enough("in Full size");
   await page.keyboard.press("Escape");
   await enough("after Full size");
-  await page.setViewportSize(SIZES[0]);
+  await resized(page, SIZES[0]);
   await enough("in a smaller window");
   await page.reload();
   await moment(page, 2).click();
