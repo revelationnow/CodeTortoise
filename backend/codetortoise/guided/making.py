@@ -10,18 +10,18 @@ import json
 import logging
 import secrets
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
 from codetortoise.config import Config
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
-from codetortoise.guided.build import VERSION, ReadFailed, make_read
+from codetortoise.guided.build import VERSION, Progress, ReadFailed, make_read
 from codetortoise.guided.callers import callers
 from codetortoise.guided.drawing import troubles
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import GuidedRead
+from codetortoise.guided.model import GuidedRead, Kind
 from codetortoise.guided.scenes import ChapterScene, make_scenes, scenes_on, stored_scenes, wanted
 from codetortoise.llm.ledger import PIPELINE
 from codetortoise.llm.replies import Asker
@@ -70,6 +70,7 @@ class Making:
     """The read a review's job makes, or goes on with next."""
     svc: Services
     key: str
+    progress: Progress = field(default_factory=Progress)
 
 
 # ------------------------------------------------------------------ the state
@@ -163,6 +164,31 @@ def _some(scenes: list[ChapterScene]) -> bool:
     return any(c.scene is not None and not c.point for c in scenes)
 
 
+class Asked(BaseModel):
+    """A question on why a changelist was made, which its creator can answer before the read is there."""
+    cl: int
+    about: Kind
+    text: str
+    said: str                         # what they answered; "": nothing yet
+
+
+class Told(BaseModel):
+    """How far the read being made is, and what it asks already."""
+    step: Literal["", "reasons", "batches", "chapters", "points", "opening"]
+    done: int
+    of: int
+    asks: list[Asked]
+
+
+def progress(runner: JobRunner, rid: int) -> Told | None:
+    """None: none is being made here. It lives as long as the making, which no restart outlives either."""
+    if (m := runner.pool.reads.get(rid)) is None:
+        return None
+    p, said = m.progress, {(g["cl"], g["kind"]): g["text"] for g in runner.svc.store.reasons_given(rid) if not g["about"]}
+    return Told(step=p.step, done=p.done, of=p.of,
+                asks=[Asked(cl=cl, about=q.about, text=q.text, said=said.get((cl, q.about), "")) for cl, q in p.asks])
+
+
 # ------------------------------------------------------------------ starting one
 def start(runner: JobRunner, rid: int, user: str, anew: bool = False) -> bool:
     """Makes the read of a finished review, and then its scenes, in the AI pool. False when one is being made; `anew`: that one
@@ -175,6 +201,8 @@ def start(runner: JobRunner, rid: int, user: str, anew: bool = False) -> bool:
     mine = Making(runner.svc, secrets.token_hex(8))
     with pool.lock:
         under_way = pool.reads.get(rid)
+        if under_way is not None:                          # what it asks stays while the next one looks for it again
+            mine.progress.asks = under_way.progress.asks
         if not anew and under_way is not None and (s := _stored(store, rid)) is not None and s.key == under_way.key:
             return False
         store.put_blob(rid, STATE, _Stored(state="making", scenes=_drawn(store, rid), key=mine.key))
@@ -244,7 +272,7 @@ def _work(runner: JobRunner, rid: int) -> None:
         with pool.lock:
             m = pool.reads[rid]
         try:
-            _make(m.svc, rid, m.key)
+            _make(m.svc, rid, m.key, m.progress)
         except Exception:
             log.exception("the guided read of review %s broke off", rid)
         _leave_nothing_open(m.svc.store, rid, m.key)
@@ -269,13 +297,13 @@ def _leave_nothing_open(store: Store, rid: int, key: str) -> None:
         log.exception("the state of review %s's guided read couldn't be read", rid)
 
 
-def _make(svc: Services, rid: int, key: str) -> None:
+def _make(svc: Services, rid: int, key: str, now: Progress) -> None:
     store = svc.store
 
     def step(said: str = "") -> None:
         _check(store, rid, key)
     try:
-        read, facts = make_read(svc, rid, say=step)
+        read, facts = make_read(svc, rid, say=step, progress=now)
     except _Overtaken:
         return
     except Exception as e:

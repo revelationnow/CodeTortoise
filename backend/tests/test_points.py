@@ -902,3 +902,63 @@ def test_the_answers_of_a_batch_stand_in_order_and_an_answer_on_a_message_is_no_
     assert ch.told(2).quote == "Desc 3" and ch.reason(2) == "Why: “Said 2”"
     ch.why = [said]
     assert ch.told(2) is None and ch.reason(2) == ""
+
+
+# ------------------------------------------------------------------ while the read is made
+def test_the_creator_is_told_how_far_it_is_and_asked_at_once(open_):  # noqa: F811
+    """The questions on why come with the first step, and what is answered then isn't asked again."""
+    svc = _served(open_(_two()), JobRunner)
+    now = lambda who="owner": getattr(svc, who).get("/api/reviews/1/making")  # noqa: E731
+    assert now().json() is None and now("bob").status_code == 403
+    svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+    first, last = (Held(_two(), lambda system, user, s=s: read_step(user) == s) for s in ("reasons", READ_TITLES[1]))
+    svc.big.answer = first
+    assert svc.owner.post("/api/reviews/1/guided").status_code == 202 and first.reached.wait(60)
+    assert now().json() == {"step": "reasons", "done": 0, "of": 0, "asks": []}
+    svc.big.answer = last
+    first.go.set()
+    assert last.reached.wait(60)
+    told = now().json()
+    assert (told["step"], told["of"], told["done"] < 4) == ("chapters", 4, True)
+    assert [(q["cl"], q["about"], q["said"]) for q in told["asks"]] == [(cl, "trigger", "") for cl in range(101, 106)]
+    assert told["asks"][0]["text"].startswith("What made you change the")
+    r = svc.owner.put("/api/reviews/1/reasons/103", json={"text": ANSWER, "about": "trigger"})
+    assert r.json()["queued"] and [q["said"] for q in now().json()["asks"]] == ["", "", ANSWER, "", ""]            # none is lost
+    last.go.set()
+    _idle(svc.runner)
+    assert now().json() is None
+    assert ("CL 103", False) not in _asks(svc, LOGGER) and (ANSWER, "owner", 103, "") in _quotes(_slides(svc)[LOGGER]["issue"])
+
+
+def test_what_is_asked_early_is_answered_by_its_kind(server):
+    r = server.owner.put("/api/reviews/1/reasons/104", json={"text": "A tester did.", "about": "noticed"})
+    assert (r.json()["kind"], r.json()["about"]) == ("noticed", "")
+    assert [(g["cl"], g["kind"]) for g in server.store.reasons_given(1)] == [(104, "noticed")]
+    assert server.owner.put("/api/reviews/1/reasons/104", json={"text": "x", "about": "whim"}).status_code == 422
+
+
+def test_a_point_says_whose_answer_it_wants_and_what_of(open_):  # noqa: F811
+    svc = _served(open_(_demo({LOGGER: {"disputes": [FIRST]}})))
+    all_ = _slides(svc, "owner")
+    assert sorted((p["cl"], p["about"]) for p in all_[LOGGER]["points"]) == [
+        (103, ""), (103, "trigger"), (104, "trigger"), (105, "trigger")]
+    assert [(p["cl"], p["about"]) for p in all_[READ_TITLES[0]]["points"] if p["kind"] != "reason"] == [(None, "")]
+    r = _answer(svc, 103, "No.", "point-" + "0" * 20)
+    assert (r.status_code, r.json()["detail"]) == (422, "This isn't asked any more.")
+
+
+def test_a_point_that_was_answered_says_so_until_it_is_gone(open_):  # noqa: F811
+    """So that a page that is loaded again while the new texts are written doesn't ask again."""
+    svc = _served(open_(_demo({LOGGER: {"disputes": [FIRST]}})), JobRunner)
+    asks = _asks(svc, LOGGER)
+    held = Held(_demo({LOGGER: {"disputes": [FIRST]}}))
+    svc.big.answer = held
+    for (_, message), key in asks.items():
+        if message:
+            assert _answer(svc, 103, "It counted from 1 then.", key).status_code == 202
+            told = {p["key"]: p for p in _slides(svc, "owner")[LOGGER]["points"]}
+            assert [(p["state"], p["by"], p["said"]) for k, p in told.items() if k != key] == [("open", "", "")] * 3
+            assert (told[key]["state"], told[key]["by"], told[key]["said"]) == ("answered", "owner", "It counted from 1 then.")
+    held.go.set()
+    _idle(svc.runner)
+    assert not any(message for _, message in _asks(svc, LOGGER))

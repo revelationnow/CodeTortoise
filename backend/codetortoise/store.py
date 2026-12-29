@@ -90,7 +90,8 @@ _STAMPED = [                          # the name, the table, and which of its ro
     ("code", "blobs", "({row}.key IN ('board', 'changed_files') OR {row}.key GLOB 'board:*' OR {row}.key GLOB 'changed_file:*')"),
     ("findings", "blobs", "{row}.key = 'reading'"), ("findings", "findings", "1"),
     ("ticks", "read_ticks", "{row}.kind = 'batch'"),       # who reviewed which batch
-    ("marks", "check_marks", "1"), ("marks", "point_marks", "1")]
+    ("marks", "check_marks", "1"), ("marks", "point_marks", "1"),
+    ("marks", "reasons_given", "1")]
 
 
 def _stamping() -> str:

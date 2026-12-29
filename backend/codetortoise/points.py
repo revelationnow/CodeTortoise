@@ -17,7 +17,7 @@ from codetortoise.guided.answers import Question, bare, questions
 from codetortoise.guided.blobs import ASKED, BLOB
 from codetortoise.guided.drawing import _Lines
 from codetortoise.guided.making import shown
-from codetortoise.guided.model import GuidedRead, Point
+from codetortoise.guided.model import GuidedRead, Kind, Point
 from codetortoise.guided.served import slides_answer
 from codetortoise.guided.settling import marks_on, point_marks
 from codetortoise.guided.shapes import FileAt
@@ -114,10 +114,10 @@ def reopen(store: Store, rid: int, key: str) -> Became:
     return Became(key=key, state=stands(rests, None, _marked(store, rid)))
 
 
-def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: str, coming: bool) -> dict:
-    """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: what triggered it. `coming`: as for
-    `settle`; what the read before asked is still known then. An answer to the same question goes. Raises NotOfIt, or NoPoint when
-    there is no read; nothing is changed then."""
+def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: str, coming: bool, kind: Kind = "trigger") -> dict:
+    """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: `kind` of why it was made. `coming`:
+    as for `settle`; what the read before asked is still known then. An answer to the same question goes. Raises NotOfIt, or
+    NoPoint when there is no read; nothing is changed then."""
     read = shown(store.get_blob(rid, BLOB))
     kept = store.get_blob(rid, ASKED) if read is None else None                # None too after a read of an older version,
     if kept is not None and not all("kind" in q for q in kept):                 # or one that didn't tell its questions apart
@@ -127,7 +127,7 @@ def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: st
     asked = [q for q in (questions(read) if read is not None else [Question.model_validate(q) for q in kept or []]) if q.cl == cl]
     before = [g for g in store.reasons_given(rid) if g["cl"] == cl]             # these aren't asked any more
     if key is None:
-        q = next((q for q in asked if q.kind == "trigger"), Question(cl=cl, kind="trigger"))
+        q = next((q for q in asked if q.kind == kind), Question(cl=cl, kind=kind))
     else:
         q = next((q for q in asked if key in q.points), None) or next(
             (Question.model_validate(g) for g in before if key in g["points"]), None)

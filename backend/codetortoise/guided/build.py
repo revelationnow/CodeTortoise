@@ -12,8 +12,9 @@ import logging
 import os
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 
 from codetortoise.board import _Ctx
 from codetortoise.cltext import prompt_text
@@ -26,7 +27,7 @@ from codetortoise.guided.blobs import ASKED, BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.gaps import ask_once, gaps, nobody_says, with_given
 from codetortoise.guided.lookup import Look
-from codetortoise.guided.model import Batch, Chapter, ClReasons, GuidedRead, Reason
+from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, GuidedRead, Reason
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
 from codetortoise.guided.scenes import scenes_on
@@ -227,6 +228,15 @@ def _limit(svc: Services) -> int:
     return int(tokens * 4 * CHUNK_SHARE)
 
 
+@dataclass
+class Progress:
+    """How far a read being made is, for the page of its creator. Whoever wants to know hands one in, and it is kept up to date."""
+    step: Literal["", "reasons", "batches", "chapters", "points", "opening"] = ""          # "": the code is being read
+    done: int = 0                     # chapters written
+    of: int = 0                       # and how many there will be; 0: not known yet
+    asks: list[tuple[int, Ask]] = field(default_factory=list)       # what the creators of the changelists can say already
+
+
 class _Reader:
     """One guided read being made."""
 
@@ -319,20 +329,23 @@ def build_read(svc: Services, rid: int, fresh: bool = False, say: Callable[[str]
     return make_read(svc, rid, fresh, say)[0]
 
 
-def make_read(svc: Services, rid: int, fresh: bool = False,
-              say: Callable[[str], None] = print) -> tuple[GuidedRead, dict[str, ChapterFacts]]:
+def make_read(svc: Services, rid: int, fresh: bool = False, say: Callable[[str], None] = print,
+              progress: Progress | None = None) -> tuple[GuidedRead, dict[str, ChapterFacts]]:
     """`build_read`, with the facts of each batch, by its id, for whoever goes on from there. What `say` raises ends it."""
     if svc.strong is None and svc.llm is None:
         raise ReadFailed("no model is configured (llm, or llm.strong)")
     with alone(svc.store, rid) as mine:
         if not mine:
             raise ReadFailed(f"a guided read of review {rid} is already being made")
-        return _build(svc, rid, fresh, say)
+        return _build(svc, rid, fresh, say, progress or Progress())
 
 
-def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> tuple[GuidedRead, dict[str, ChapterFacts]]:
+def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
+           now: Progress) -> tuple[GuidedRead, dict[str, ChapterFacts]]:
     r = _Reader(svc, rid, fresh, say)
+    now.step = "reasons"
     reasons = r.told("reasons", r.reasons) if r.c.parts else []
+    now.step, now.asks = "batches", [(c.cl, q) for c in reasons if not c.plain for q in c.questions]
     batches = r.told("batches", r.batches)
     if not batches:
         raise ReadFailed(f"review {rid} changes nothing to explain")
@@ -340,12 +353,16 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None]) -> 
     given = svc.store.reasons_given(rid)
     reasons, answers = with_given(reasons, r.c.parts, given), on_messages(given, batches)
     facts = [r.c.facts(b, reasons, paths=scenes_on(svc), answers=answers) for b in batches]
-    done = {f.batch.id: r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
-            for f in sorted(facts, key=lambda f: -f.batch.reach)}
+    now.step, now.of, done = "chapters", len(facts), {}
+    for f in sorted(facts, key=lambda f: -f.batch.reach):
+        done[f.batch.id] = r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
+        now.done += 1
     chapters = [done[b.id] for b in batches]
     ask_once(batches, chapters, r.c.runs)
+    now.step = "points"
     r.told("points", lambda: r.points(chapters, facts))    # before the opening, which rests on them
     settle(batches, chapters, r.c.runs, given)
+    now.step = "opening"
     first = r.told("opening", lambda: r.opening(_opening_facts(r.c, batches, chapters, facts)))
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))
     read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, reasons=reasons,

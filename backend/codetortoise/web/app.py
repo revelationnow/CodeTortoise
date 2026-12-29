@@ -24,6 +24,7 @@ from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
 from codetortoise.guided import making, served, settling
 from codetortoise.guided.callers import callers
+from codetortoise.guided.model import Kind
 from codetortoise.guided.slides import Role
 from codetortoise.health import HealthReport
 from codetortoise.impact import ImpactModel, Node
@@ -118,6 +119,14 @@ class SceneAnchor(BaseModel):
     text: About
 
 
+class PointAnchor(BaseModel):
+    """A comment on a point, for its creator alone; `title`: its batch, `text`: what it says."""
+    model_config = ConfigDict(extra="forbid")
+    key: Annotated[StrictStr, Field(pattern=r"\Apoint-[0-9a-f]{20}(-\d{1,6})?\z")]
+    title: StrictStr = Field(max_length=1000)
+    text: About
+
+
 class LineAnchor(BaseModel):
     """A comment on a line of a file (lib/anchors.ts). It may keep the line's text and, asked at a question's line, the question or
     the words about a place, with their batch's key. `depot` is `path` as the first comments had it."""
@@ -132,7 +141,10 @@ class LineAnchor(BaseModel):
     batch: ChapterKey | None = None
 
 
-ANCHORS: dict[str, type[BaseModel]] = {"batch": BatchAnchor, "scene": SceneAnchor, "line": LineAnchor}
+ANCHORS: dict[str, type[BaseModel]] = {"batch": BatchAnchor, "scene": SceneAnchor, "line": LineAnchor, "point": PointAnchor}
+
+
+Shown = Annotated[Literal["reviewer"] | None, Query(alias="as")]
 
 
 class CommentIn(BaseModel):
@@ -165,7 +177,8 @@ class PointIn(BaseModel):
 
 
 class ReasonIn(BaseModel):
-    point: str | None = None          # the key of the point that it answers; none: what triggered the changelist
+    point: str | None = None          # the key of the point that it answers; none: what is asked before there are any points,
+    about: Kind = "trigger"           # which goes by this
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
@@ -236,6 +249,7 @@ def validation_text(errors: list[dict]) -> str:
 
 
 RERUNNING = "the review is being re-run"
+NOT_ASKED = "This isn't asked any more."
 NO_POINT = "this review has no such point now"
 UNSEEN = "An answer has come that you had not seen."
 
@@ -563,14 +577,20 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return {"queued": True}
 
     @app.get("/api/reviews/{rid}/slides")
-    def get_slides(rid: int, request: Request, a: Access = Depends(in_review)) -> Response:
+    def get_slides(rid: int, request: Request, a: Access = Depends(in_review), as_: Shown = None) -> Response:
         """The review as slides, as whoever asks may see it (a `SlidesView`, guided/slides.py): its creator with their points and
-        open checks, everybody else without. The role comes from the session alone, and nothing in the request can choose it. 404
-        when no read of its last run is stored, or none that this code can show; one that is made anew meanwhile changes nothing
-        until it is there. 304 to a reader who has it already; whether they may have it at all was asked before."""
+        open checks, everybody else without. The role comes from the session alone. All that a request can choose is `as=reviewer`:
+        what a reviewer gets, for a creator who wants to see that. 404 when no read of its last run is stored, or none that this
+        code can show; one that is made anew meanwhile changes nothing until it is there. 304 to a reader who has it already;
+        whether they may have it at all was asked before."""
         state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
-        return sent(served.slides_answer(store, rid, canon(str(a.ws.cfg.workspace.root)), a.role, served.state_notes(state))
+        return sent(served.slides_answer(store, rid, canon(str(a.ws.cfg.workspace.root)), as_ or a.role, served.state_notes(state))
                     if state.read else None, request)
+
+    @app.get("/api/reviews/{rid}/making")
+    def get_making(rid: int, a: Access = Depends(owner_in_review)) -> making.Told | None:
+        """How far the explanation being written is, and which questions of its creator are known; null when none is."""
+        return making.progress(a.ws.runner, rid)
 
     @app.get("/api/reviews/{rid}/callers")
     def get_callers(rid: int, request: Request, a: Access = Depends(in_review)) -> Response:
@@ -650,11 +670,11 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         with reg.guard(a.ws.id):
             a = owner_in_review(in_review(rid, request))
             try:                                     # kept first, so that whatever read comes next has it
-                said = points.answer(store, rid, cl, body.point, a.user, body.text, coming(a))
+                said = points.answer(store, rid, cl, body.point, a.user, body.text, coming(a), body.about)
             except points.NoPoint:
-                raise HTTPException(404, NO_POINT) from None
+                raise HTTPException(404, NOT_ASKED) from None
             except points.NotOfIt:
-                raise HTTPException(422, f"this point asks nothing about CL {cl}") from None
+                raise HTTPException(422, NOT_ASKED) from None
             svc = a.ws.svc
             follows = svc is not None and read_follows(svc.cfg, svc) and store.review_mode(rid) != "changes"
             status = store.get_review(rid)["status"]               # as it is since that was kept: a run may just have ended
@@ -1271,7 +1291,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return sharing.comment_for_reviewer(c, store.root_of(c))
 
     @app.get("/api/reviews/{rid}/comments")
-    def comments(rid: int, a: Access = Depends(in_review)):
+    def comments(rid: int, a: Access = Depends(in_review), as_: Shown = None):
+        """`as=reviewer`: those that a reviewer gets, for the creator who looks at the review as one."""
+        if as_ is not None and not a.review["findings_open"]:
+            return sharing.comments_for_reviewer(settling.with_gone(store, rid, store.list_comments(rid)))
         return comments_of(a)
 
     @app.post("/api/reviews/{rid}/comments")

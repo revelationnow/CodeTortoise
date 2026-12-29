@@ -131,7 +131,7 @@ def _of_creator(store: Store, rid: int, root: str, held: set[str]) -> People:
     """What only the creator's slides are made from. `held`: from `held_by`."""
     r = Reading.model_validate(store.get_blob(rid, "reading") or {})
     return People(points=point_marks(store, rid), marked={k for k, m in marks_on(store, rid, r).items() if not m["changed"]},
-                  unjudged=unjudged(store, rid, root, held),
+                  unjudged=unjudged(store, rid, root, held), given=store.reasons_given(rid),
                   checks={k.key: Also(check=k.key, kind=k.kind, text=k.text, path=k.path, line=k.line, label=label_of(k))
                           for k in r.checks})
 

@@ -31,6 +31,11 @@ def bare(words: str) -> str:
     return " ".join(words.replace("`", "").split())
 
 
+def asks_for(p: Point) -> Kind | Literal[""]:
+    """What a point on a reason asks its creator, as `Question.kind` has it; "" too for any other point."""
+    return _kind(p) if p.kind == "reason" and not p.cites else ""
+
+
 def _kind(p: Point) -> Kind:
     """What of a reason a point asks for, which code words at the end of its title."""
     told = p.title.partition(": ")[2]
@@ -45,6 +50,14 @@ def _message(ch: Chapter, p: Point) -> str:
         d for d in mine if asked.endswith("…") and bare(d.quote).startswith(asked.rstrip("… "))]
     same.sort(key=lambda d: not bare(d.text).startswith(bare(p.what)))           # of long ones that begin alike: what it says of it
     return same[0].quote if same else asked
+
+
+def given_to(ch: Chapter, p: Point, given: Sequence[dict]) -> dict | None:
+    """What was answered to a point that still asks: since its read was made, for one made later doesn't ask again."""
+    if p.kind != "reason" or p.cl is None:
+        return None
+    kind, about = asks_for(p), bare(_message(ch, p)) if p.cites else ""
+    return next((g for g in given if (g["cl"], g["kind"], bare(g["about"])) == (p.cl, kind, about)), None)
 
 
 def _made_of(b: Batch, runs: Sequence[Run]) -> list[str]:

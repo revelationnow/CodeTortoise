@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from codetortoise.guided import shapes
+from codetortoise.guided.answers import asks_for, given_to
 from codetortoise.guided.drawing import (
     _changelists,
     _effect,
@@ -73,7 +74,7 @@ from codetortoise.reading import KIND_LABEL
 from codetortoise.scenes.model import Scene
 
 Role = Literal["creator", "reviewer"]
-PointState = Literal["open", "fixing", "fine", "asked"]
+PointState = Literal["open", "fixing", "fine", "asked", "answered"]
 KEY = "slide-"                        # how a slide's key begins
 ORDER: tuple[PointKind, ...] = ("fix", "check", "reason", "note")
 ANSWERED = "What the change's creator says"                 # the title of an issue that is only that
@@ -101,6 +102,7 @@ class People(BaseModel):
     reviewed: dict[str, list[str]] = Field(default_factory=dict)          # a slide's key -> who marked it "Looks good"
     points: dict[str, PointMark] = Field(default_factory=dict)            # by the point's key
     marked: set[str] = Field(default_factory=set)          # the checks that somebody marked "Looks fine"
+    given: list[dict] = Field(default_factory=list)        # what creators answered (`Store.reasons_given`)
     unjudged: list[UnjudgedRow] = Field(default_factory=list)             # findings no model judged, which no batch's checks hold
     scenes: dict[str, SceneMark] = Field(default_factory=dict)            # by the scene's key
     checks: dict[str, Also] = Field(default_factory=dict)  # the review's open checks in words, by their keys
@@ -165,10 +167,13 @@ class PointView(BaseModel):
     checks: list[str]                 # keys of the open checks it rests on; one of two points stands with the first
     known: list[str]                  # what code knows of its lines, in sentences
     scene: SceneView | None
-    state: PointState                 # "fine" without `by`: each of its checks was marked "Looks fine"
+    state: PointState                 # "fine" without `by`: each of its checks was marked "Looks fine"; "answered": `said` is
+                                      # what its creator answered, and an explanation with that is on its way
     by: str
     said: str
     again: bool
+    cl: int | None                    # of a "reason": the changelist whose creator is asked; None: nobody can answer it
+    about: Kind | Literal[""]         # and what of the reason; "": words of its message that the code contradicts
 
 
 class EffectRow(BaseModel):
@@ -416,7 +421,7 @@ class Own:
             out = [k for k in dict.fromkeys(keys) if k not in taken]
             taken.update(out)
             return out
-        points = [_point(p, lines, left(p.checks), scene, people) for p, lines, scene in self.points]
+        points = [_point(p, lines, left(p.checks), scene, people, given_to(ch, p, people.given)) for p, lines, scene in self.points]
         of_points = set(taken)
         unknown = [UnknownRow(at=f"unknown-{i}", text=s.text, checks=left(s.checks)) for i, s in enumerate(ch.unknown, 1)]
         untested = [a for a in ch.untested if left([a.check])]
@@ -451,7 +456,8 @@ def stands(checks: Iterable[str], mark: PointMark | None, marked: Set[str]) -> P
     return "fine" if (rests := set(checks)) and marked >= rests else "open"
 
 
-def _point(p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene | None, people: People) -> PointView:
+def _point(p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene | None, people: People,
+           answer: dict | None) -> PointView:
     if not lines:
         lines = [LineAt(path=k.path, side="after", line=k.line, says=k.text) for key in p.checks
                  if (k := people.checks.get(key)) and k.path and k.line]
@@ -459,9 +465,13 @@ def _point(p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene
     scene = _scene(drawn, people)
     if scene is not None:
         scene.scene = drawn.scene
+    state, by, said = stands(p.checks, mark, people.marked), mark.user if mark else "", mark.text if mark else ""
+    if answer is not None:
+        state, by, said = "answered", answer["user"], answer["text"]
     return PointView(key=p.key, kind=p.kind, title=p.title, what=p.what, hit=p.hit, ask=p.ask, lines=lines, checks=checks,
-                     known=p.known, scene=scene, state=stands(p.checks, mark, people.marked), by=mark.user if mark else "",
-                     said=mark.text if mark else "", again=bool(mark and mark.again))
+                     known=p.known, scene=scene, state=state, by=by, said=said,
+                     again=bool(mark and mark.again),
+                     cl=p.cl if p.kind == "reason" else None, about=asks_for(p))
 
 
 # ------------------------------------------------------------------ lines and scenes

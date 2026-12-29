@@ -159,7 +159,8 @@ def _calls(svc, cids):
               "fid": ["F1"], "nid": [board["nodes"][0]["id"]], "kind": ["story", "check", "file", "batch"]}
     flow = (board["flows"] or [{"id": "C1"}])[0]["id"]
     query = {"fresh": "true", "cluster": clusters[0], "node": board["nodes"][0]["id"], "flow": flow, "finding": "F1", "limit": "5",
-             "callers": "3", "callees": "3", "path": file, "side": "before", "functions": "true", "call": "1", "answers": ""}
+             "callers": "3", "as": "reviewer", "callees": "3", "path": file, "side": "before", "functions": "true", "call": "1",
+             "answers": ""}
     for r in svc.app.routes:
         if "{rid}" not in r.path and "{cid}" not in r.path:
             continue
@@ -167,7 +168,7 @@ def _calls(svc, cids):
         for part in re.findall(r"\{[^}]+\}", r.path):
             urls = [u.replace(part, quote(str(v))) for u in urls for v in values[part.strip("{}").partition(":")[0]]
                     if ":path" in part or "/" not in str(v)]
-        asks = {q.name: q.field_info.is_required() for q in r.dependant.query_params}
+        asks = {q.alias: q.field_info.is_required() for q in r.dependant.query_params}
         must = {q: query[q] for q in asks if asks[q]}
         for method in sorted(r.methods):
             body = BODIES[method, r.path] if r.body_field is not None else None
@@ -306,6 +307,22 @@ def test_a_route_that_nobody_listed_is_the_creators(open_):  # noqa: F811
 
 
 # ------------------------------------------------------------------ a draft
+def test_a_creator_sees_the_very_bytes_that_a_reviewer_gets(open_):  # noqa: F811
+    """ "See what reviewers see" asks the server for them, so that the two can't differ. Nobody becomes a creator by asking."""
+    svc = _server(open_)
+    key = next(p["key"] for b in svc.owner.get("/api/reviews/1/slides").json()["batches"] for p in b["points"])
+    _say(svc.owner, "Mine alone", "point", {"key": key, "title": "Uart", "text": MARKER})
+    _say(svc.bob, "Why 64?", "line", {"path": "//d/x.c", "side": "new", "line": 1, "question": MARKER})
+    _old_talk(svc)
+    for what in ("slides", "comments"):
+        mine, seen, his = (c.get(f"/api/reviews/1/{what}{q}") for c, q in (
+            (svc.owner, ""), (svc.owner, "?as=reviewer"), (svc.bob, "")))
+        assert seen.content == his.content != mine.content and seen.is_success, what
+        assert svc.bob.get(f"/api/reviews/1/{what}?as=reviewer").content == his.content
+        assert svc.bob.get(f"/api/reviews/1/{what}?as=creator").status_code == 422
+    assert seen.json() and MARKER not in seen.text
+
+
 def test_a_draft_is_its_creators_until_it_is_shared(open_):  # noqa: F811
     svc = _server(open_)
     svc.runner.submit_review = lambda rid, fresh=False: None
@@ -364,7 +381,9 @@ def test_a_thread_of_before_stays_without_what_it_was_on(open_):  # noqa: F811
     since = _say(svc.owner, "It is real, I fix it.", parent=old["id"]).json()        # what is written there now is the creator's
     svc.owner.patch(f"/api/comments/{old['id']}", json={"resolved": True})
     kinds = ["check", "story", "point"]
-    assert [_say(svc.owner, "x", k, on).json()["anchor_kind"] for k in kinds] == kinds
+    at = {"point": {"key": "point-" + "0" * 20, "title": "Uart", "text": MARKER}}
+    assert [_say(svc.owner, "x", k, at.get(k, on)).json()["anchor_kind"] for k in kinds] == kinds
+    assert _say(svc.owner, "x", "point", on).status_code == 422                    # it names no point
     got = svc.bob.get("/api/reviews/1/comments").json()
     assert [(c["id"], c["body"], c["anchor_kind"], c["anchor"], c.get("resolved")) for c in got] == [
         (old["id"], "Is it so?", "hidden", {}, None),              # nor that it is resolved, which says what became of the finding
@@ -702,7 +721,7 @@ SLIDES = {
     "FileRow": "path hunks also", "FnAt": "name side first last", "Fold": "first last text", "Frame": "name path line",
     "Hunk": "cl rows", "Layout": "kind slots cells counts panel", "LineAt": "path side line says", "Mark": "from to n",
     "More": "rows effects unjudged look left_out unknown marked taken_out", "Move": "thing after takes do to",
-    "Passes": "src dst text", "PointView": "key kind title what hit ask lines checks known scene state by said again",
+    "Passes": "src dst text", "PointView": "key kind title what hit ask lines checks known scene state by said again cl about",
     "Quote": "text by cl kind about", "Reached": "label path line changed how rows folds", "Row": "excerpt old new text",
     "Run": "after actor excerpt line thing stack", "Scene": "name pitch layout code before now confirm",
     "SceneView": "scene rows key stacks by",
