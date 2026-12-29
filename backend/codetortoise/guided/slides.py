@@ -55,7 +55,7 @@ from codetortoise.guided.model import (
 )
 from codetortoise.guided.parts import Side
 from codetortoise.guided.places import Place
-from codetortoise.guided.scenes import ChapterScene
+from codetortoise.guided.scenes import ChapterScene, tag_of
 from codetortoise.guided.shapes import (
     NO_PLACE,
     AlsoRows,
@@ -142,6 +142,7 @@ class SceneView(shapes.SceneView):
     key: str
     stacks: list[Stack]               # the call paths its lines name, by id; a line that names none has none known
     by: str = ""                      # who confirmed it; "": a model suggested it, and nobody has
+    tag: str = ""                     # of the drawing, by which its creator says which one they looked at
 
 
 class Reached(BaseModel):
@@ -495,4 +496,5 @@ def _scene(drawn: ChapterScene | None, people: People) -> SceneView | None:
         return None
     s, mark = drawn.scene, people.scenes.get(drawn.key)
     return SceneView(scene=Scene(name=s.name, pitch=s.pitch, layout=s.layout, code=s.code, before=s.before, now=s.now, confirm=[]),
-                     rows=drawn.rows, key=drawn.key, stacks=drawn.stacks, by=mark.user if mark and mark.state == "used" else "")
+                     rows=drawn.rows, key=drawn.key, stacks=drawn.stacks, by=mark.user if mark and mark.state == "used" else "",
+                     tag=tag_of(drawn))

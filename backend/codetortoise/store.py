@@ -16,6 +16,8 @@ from pydantic import BaseModel
 from codetortoise.detectors.base import Finding
 from codetortoise.vcs.model import ClMeta
 
+Rows = dict[str, dict]                # stored rows by their key
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, created_by TEXT,
   created_at TEXT, status TEXT, risk TEXT, workspace_id INTEGER, shared_at TEXT, findings_open INTEGER NOT NULL DEFAULT 0);
@@ -63,7 +65,7 @@ CREATE TABLE IF NOT EXISTS reasons_given(review_id INTEGER, cl INTEGER, kind TEX
 CREATE TABLE IF NOT EXISTS scene_marks(review_id INTEGER, key TEXT, state TEXT, user TEXT, at TEXT, wish TEXT NOT NULL DEFAULT '',
     drawn TEXT, before TEXT, PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS scene_requests(review_id INTEGER, key TEXT, job TEXT, state TEXT, why TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY(review_id, key));
+    asked TEXT NOT NULL DEFAULT '{}', drawn TEXT, PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS read_ticks(review_id INTEGER, user TEXT, kind TEXT, key TEXT, at TEXT,
     PRIMARY KEY(review_id, user, kind, key));
 """
@@ -159,6 +161,10 @@ class Store:
                         ") SELECT review_id, cl, user, at, text") + " FROM reasons_given_before")
                     self._db.execute("DROP TABLE reasons_given_before")
                 self._db.executescript(_stamping())      # its triggers went with the table that was renamed
+            asked = {r[1] for r in self._db.execute("PRAGMA table_info(scene_requests)")}
+            if "asked" not in asked:                 # databases made while a finished drawing didn't wait for its creator
+                self._db.execute("ALTER TABLE scene_requests ADD COLUMN asked TEXT NOT NULL DEFAULT '{}'")
+                self._db.execute("ALTER TABLE scene_requests ADD COLUMN drawn TEXT")
             calls = {r[1] for r in self._db.execute("PRAGMA table_info(llm_calls)")}
             if "model" not in calls:                 # databases made before the request log
                 self._db.execute("ALTER TABLE llm_calls ADD COLUMN model TEXT")
@@ -625,29 +631,25 @@ class Store:
             (rid,))}
 
     def scene_requests(self, rid: int) -> dict[str, dict]:
-        """The drawings that the creator asked for and that are being made ("drawing") or brought nothing ("failed", with `why`), by
-        the key of the scene, or of the point that had none."""
-        return {r["key"]: r for r in self._all(
-            "SELECT key, job, state, why FROM scene_requests WHERE review_id=? ORDER BY key", (rid,))}
+        """The drawings that the creator asked for, by the key of the scene, or of the point that had none: one that is being made
+        ("drawing"), that waits until its creator puts it in place ("ready", with what was `drawn`), or that brought nothing
+        ("failed", with `why`). `asked`: what for."""
+        return {r["key"]: r | {"asked": json.loads(r["asked"]), "drawn": json.loads(r["drawn"] or "null")} for r in self._all(
+            "SELECT key, job, state, why, asked, drawn FROM scene_requests WHERE review_id=? ORDER BY key", (rid,))}
 
-    def change_scenes(self, rid: int, blob: str, change: Callable[[Any, dict[str, dict]], tuple[Any, dict[str, dict]] | None],
-                      puts: Callable[[Any], dict[str, Any]] = lambda scenes: {}, check: Callable[[], None] | None = None,
-                      ends: tuple[str, str] | None = None) -> bool:
-        """In one transaction: the scenes of the review, which the blob `blob` holds, and the creator's marks on them, as `change`
-        makes them from what they are now (None and no marks: there are none), and the blobs that `puts` makes from the new scenes.
-        None from `change` leaves everything as it is. `check`: as in `put_blob_if`. `ends`: the request, by its key and job, that
-        this is the result of: nothing is written if it isn't under way any more. Whether anything was."""
+    def change_scenes(self, rid: int, blob: str, change: Callable[[Any, Rows, Rows], tuple[Any, Rows, Rows] | None],
+                      puts: Callable[[Any], dict[str, Any]] = lambda scenes: {}, check: Callable[[], None] | None = None) -> None:
+        """In one transaction: the scenes of the review, which the blob `blob` holds, the creator's marks on them and what they
+        asked for, as `change` makes these from what they are now (None: there are no scenes), and the blobs that `puts` makes from
+        the new scenes. None from `change` leaves everything as it is. `check`: as in `put_blob_if`."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             if check is not None:
                 check()
-            if ends is not None and not self._db.execute("DELETE FROM scene_requests WHERE review_id=? AND key=? AND job=? AND "
-                                                         "state='drawing'", (rid, *ends)).rowcount:
-                return False
-            had = self.scene_marks(rid)
-            if (made := change(self.get_blob(rid, blob), had)) is None:
-                return False
-            scenes, marks = made
+            had, asked = self.scene_marks(rid), self.scene_requests(rid)
+            if (made := change(self.get_blob(rid, blob), had, asked)) is None:
+                return
+            scenes, marks, requests = made
             rows = [(rid, k, _dump(v)) for k, v in puts(scenes).items()]
             if scenes is None:
                 self._db.execute("DELETE FROM blobs WHERE review_id=? AND key=?", (rid, blob))
@@ -660,23 +662,39 @@ class Store:
                 "INSERT OR REPLACE INTO scene_marks(review_id, key, state, user, at, wish, drawn, before) VALUES(?,?,?,?,?,?,?,?)",
                 [(rid, k, *(m[f] for f in ("state", "user", "at", "wish")), _dump(m["drawn"]), _dump(m["before"]))
                  for k, m in marks.items() if m != had.get(k)])
-            return True
+            self._db.executemany("DELETE FROM scene_requests WHERE review_id=? AND key=?",
+                                 [(rid, k) for k in asked.keys() - requests.keys()])
+            self._db.executemany(
+                "UPDATE scene_requests SET state=?, why=?, asked=?, drawn=? WHERE review_id=? AND key=?",
+                [(r["state"], r["why"], _dump(r["asked"]), r["drawn"] and _dump(r["drawn"]), rid, k)
+                 for k, r in requests.items() if r != asked[k]])
 
     def _raw(self, rid: int, key: str) -> str | None:
         rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))
         return rows[0]["json"] if rows else None
 
-    def ask_scene(self, rid: int, key: str, job: str, may: Callable[[int], None]) -> bool:
-        """Notes that a scene is being drawn for `key`; False when one is already. `may` gets how many others are being drawn for
-        the review, and raises when no more may be."""
+    def ask_scene(self, rid: int, key: str, job: str, asked: dict, may: Callable[[int], None]) -> bool:
+        """Notes that a scene is being drawn for `key`, in place of what was asked for it before; False when one is being drawn
+        already. `asked`: what for. `may` gets how many others are being drawn for the review, and raises when no more may be."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             under_way = [k for k, r in self.scene_requests(rid).items() if r["state"] == "drawing"]
             if key in under_way:
                 return False
             may(len(under_way))
-            self._db.execute("INSERT OR REPLACE INTO scene_requests(review_id, key, job, state) VALUES(?,?,?,'drawing')",
-                             (rid, key, job))
+            self._db.execute("INSERT OR REPLACE INTO scene_requests(review_id, key, job, state, asked) VALUES(?,?,?,'drawing',?)",
+                             (rid, key, job, _dump(asked)))
+            return True
+
+    def keep_scene(self, rid: int, key: str, job: str, drawn: Any, read: str | None) -> bool:
+        """What a request brought waits for its creator, unless the request has ended already. False, and nothing is kept: the read
+        isn't the one with the stamp `read` any more, which gave `drawn` the numbers of its lines."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if self.stamps(rid).get("read") != read:
+                return False
+            self._db.execute("UPDATE scene_requests SET state='ready', drawn=? WHERE review_id=? AND key=? AND job=? AND "
+                             "state='drawing'", (_dump(drawn), rid, key, job))
             return True
 
     def end_scene(self, rid: int, key: str, job: str, why: str) -> None:
@@ -685,12 +703,8 @@ class Store:
                    (why, rid, key, job))
 
     def end_all_scenes(self, why: str) -> int:
-        """At startup: what was being drawn is lost with the queue of the server that stopped."""
+        """At startup: what was being drawn is lost with the queue of the server that stopped. What was drawn goes on waiting."""
         return self._exec("UPDATE scene_requests SET state='failed', why=? WHERE state='drawing'", (why,)).rowcount
-
-    def forget_scene_requests(self, rid: int, key: str | None = None) -> None:
-        """The one of this key, or all, unless it is under way."""
-        self._exec("DELETE FROM scene_requests WHERE review_id=? AND state='failed' AND key=COALESCE(?, key)", (rid, key))
 
     def _look_fine(self, rid: int, point: str, user: str, lines: dict[str, str]) -> None:
         """Mark these checks for a point, but not one that is marked already, unless its line of code has changed since."""

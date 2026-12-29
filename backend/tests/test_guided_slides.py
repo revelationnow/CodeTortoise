@@ -276,7 +276,7 @@ def test_the_fields_a_reviewer_gets_are_known(demo):
     known = set("""role headline systems passes batches files stray notes does src dst n title short changelists reached issue
         solution reviewed_by points more cl part elsewhere author_text hunks also rows mark marks from how changed folds first last
         what hit quotes by about inferred lines side says""".split())
-    scene = set("""key scene stacks by name pitch layout code before now confirm kind slots cells counts panel id col row path old
+    scene = set("""key scene stacks by tag name pitch layout code before now confirm kind slots cells counts panel id col row path old
         new things steps label look at ends shown text takes source moves runs values thing after do to actor excerpt line stack
         value""".split())
     looks = {"plain", "main", "new", "good", "bad", "waiting", "faded"}

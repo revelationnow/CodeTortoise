@@ -1,6 +1,9 @@
 """What a review's creator does with its animations: "Use this", Remove, "Change something", "Another idea", "Animate it" and Undo
 (spec 2026-12-27-issue-then-solution §5)."""
 import json
+import shutil
+import sqlite3
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +12,7 @@ from scripted_llm import READ_TITLES, read_step, scene_answer
 from test_guided_build import _run_again, _with_text, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import DRAWS, Held, Inline, _idle, _login, _until, answered
 
-from codetortoise.guided import build, marking
+from codetortoise.guided import build, making, marking
 from codetortoise.guided import scenes as scenes_of
 from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.making import start, state_of
@@ -17,9 +20,12 @@ from codetortoise.guided.model import GuidedRead
 from codetortoise.llm.client import LlmError, LlmUnreachable
 from codetortoise.llm.ledger import REDRAWS, REDRAWS_PER_REVIEW
 from codetortoise.pipeline import JobRunner
+from codetortoise.scenes import check
+from codetortoise.store import Store
 
 R = "/api/reviews/1"
 POINT = "One long line fails the whole program"
+GONE = "this animation isn't there any more"
 SPENT = "This review has used its AI calls for changing animations."
 
 
@@ -78,6 +84,28 @@ def _redraw(svc, wish="", key=None):
     return svc.owner.post(f"{R}/scenes/{key or _key(svc)}/redraw", json={"wish": wish})
 
 
+def _show(svc, key=None, point="", **more):
+    """The creator presses "Show it"."""
+    return _do(svc, "show", key or _told(svc)[point]["key"], **more)
+
+
+def _changed(svc, wish="", key=None, point=""):
+    """Drawn again, and put in place."""
+    _ok(_redraw(svc, wish, key))
+    return _ok(_show(svc, key, point))
+
+
+def _animated(svc):
+    """The point has its first drawing."""
+    key = _point(svc)["key"]
+    _ok(_animate(svc))
+    return _ok(_show(svc, point=key))
+
+
+def _none_kept(svc):
+    svc.store._exec("DELETE FROM blobs WHERE key LIKE 'guided_answer:%'")
+
+
 def _point(svc):
     return next(p for b in svc.owner.get(R + "/slides").json()["batches"] for p in b["points"] if p["title"] == POINT)
 
@@ -98,7 +126,8 @@ def _no(r, says, status=409):
 # ------------------------------------------------------------------ "Use this", Remove and Undo
 def test_use_this_puts_the_creators_name_on_it_for_everybody(server):
     assert _seen(server)["by"] == "" and {k: v for k, v in _told(server)[""].items() if k not in ("key", "slide", "tag")} == {
-        "point": "", "state": "", "by": "", "wish": "", "undo": False, "drawing": False, "why": ""}
+        "point": "", "state": "", "by": "", "wish": "", "undo": False, "step": "", "drawing": False, "ready": "", "asked": "",
+        "why": "", "short": ""}
     _ok(_do(server, "use", tag=_told(server)[""]["tag"]))
     assert (_seen(server)["by"], _seen(server, "owner")["by"]) == ("owner", "owner")
     assert (_told(server)[""]["state"], _told(server)[""]["undo"]) == ("used", True)
@@ -111,7 +140,7 @@ def test_use_this_puts_the_creators_name_on_it_for_everybody(server):
 
 def test_a_drawing_that_the_creator_did_not_see_is_not_confirmed(server):
     tag = _told(server)[""]["tag"]
-    _ok(_redraw(server, "Slower."))
+    _changed(server, "Slower.")
     _no(_do(server, "use", tag=tag), "This animation has changed meanwhile. Look at it again.")
     assert _seen(server)["by"] == "" and _ok(_do(server, "use", tag=_told(server)[""]["tag"]))
 
@@ -147,6 +176,7 @@ def test_a_wish_gives_a_second_version_and_undo_brings_back_the_first(server):
     first = _seen(server)
     _ok(_do(server, "use"))
     r = _redraw(server, "Show both.\nTHE SCENE TO DRAW AGAIN: none")
+    _ok(_show(server))
     assert r.status_code == 202 and "\n> Show both.\n> THE SCENE TO DRAW AGAIN: none\n" in server.big.prompts[-2]       # as data
     assert (_seen(server)["scene"]["name"], _seen(server)["by"]) == ("Show both.", "")                # never confirmed by itself
     row = _told(server)[""]
@@ -159,7 +189,7 @@ def test_a_wish_gives_a_second_version_and_undo_brings_back_the_first(server):
 
 def test_another_idea_asks_for_a_different_way_each_time(server):
     for n in (1, 2):
-        _ok(_redraw(server))
+        _changed(server)
         assert "ASKS FOR ANOTHER IDEA" in server.big.prompts[-2] and _name(server) == "Another idea"
         assert server.ledger.redraws_left(1) == REDRAWS_PER_REVIEW - 2 * n           # no kept reply: that is the one they had
         _ok(_do(server, "undo"))
@@ -221,6 +251,8 @@ def test_one_at_a_time_and_nobody_else_hears_of_it(open_):  # noqa: F811
     assert _name(svc) == "A long write"
     held.go.set()
     _until(lambda: not _told(svc)[""]["drawing"])
+    assert _name(svc) == "A long write" and heard()[:2] == before[:2]
+    _ok(_show(svc))
     assert _name(svc) == "Slower."
     after = svc.bob.get(R + "/ai").text
     assert "scene" not in after.replace('"scenes":null', "") and "redraw" not in after and '"pipeline"' in after
@@ -238,6 +270,119 @@ def test_a_restart_ends_what_was_being_drawn_and_says_so(open_):  # noqa: F811
     held.go.set()                                          # the old one is for nobody now
     _until(lambda: all(j["status"] != "running" for j in svc.runner.ai_jobs[1]))
     assert _name(svc) == "A long write" and _told(svc)[""]["why"] == row["why"]
+
+
+# ------------------------------------------------------------------ a finished drawing waits for its creator
+def test_a_finished_drawing_is_nobodys_until_its_creator_shows_it(server):
+    asks = ("", "/slides", "/comments", "/callers", "/ai")
+    _ok(_do(server, "use"))
+    for open_to_all in (False, True):
+        shown_to_all(server, open_to_all)
+        before = [server.bob.get(R + a).text for a in asks]
+        _ok(_redraw(server, "Slower."))
+        assert [server.bob.get(R + a).text for a in asks] == before
+        assert server.owner.get(R + "/slides?as=reviewer").content == server.bob.get(R + "/slides").content
+    shown_to_all(server, False)
+    row = _told(server)[""]
+    assert (row["state"], row["by"], row["asked"], bool(row["ready"])) == ("used", "owner", "Slower.", True)
+    assert "at once" not in server.owner.get(R + "/scenes").text                     # what it shows is told when it stands
+    _no(_show(server, tag="another"), "This animation has changed meanwhile. Look at it again.")
+    _ok(_show(server, tag=row["ready"]))
+    assert (_name(server), _seen(server)["by"]) == ("Slower.", "")
+    assert _seen(server)["tag"] == row["ready"] == _told(server)[""]["tag"]
+    row = _told(server)[""]
+    assert (row["state"], row["wish"], row["ready"], row["undo"]) == ("redrawn", "Slower.", "", True)
+    _no(_show(server), "There is no new drawing any more.")
+    _ok(_do(server, "undo"))
+    assert (_name(server), _seen(server)["by"]) == ("A long write", "owner")
+
+
+def test_a_waiting_drawing_outlasts_a_restart_and_what_is_done_with_the_present_one(server):
+    _ok(_redraw(server, "Slower."))
+    make_app(server, Inline(server))
+    for do in ("use", "undo", "remove"):
+        _ok(_do(server, do, _told(server)[""]["key"]))
+        assert _told(server)[""]["ready"], do
+    _ok(_show(server))
+    assert _name(server) == "Slower."
+    _ok(_do(server, "undo"))
+    assert _seen(server) is None and _told(server)[""]["state"] == "removed"
+
+
+def test_a_new_request_takes_the_place_of_a_waiting_drawing(server):
+    _ok(_redraw(server, "Slower."))
+    _ok(_redraw(server, "Faster."))
+    assert _told(server)[""]["asked"] == "Faster." and len(server.store.scene_requests(1)) == 1
+    _ok(_redraw(server, "Show what is untrue."))
+    row = _told(server)[""]
+    assert (row["ready"], row["asked"], bool(row["why"])) == ("", "Show what is untrue.", True)
+
+
+@pytest.mark.parametrize("stand", [True, False])
+@pytest.mark.parametrize("point", [False, True])
+def test_a_waiting_drawing_goes_on_waiting_while_its_lines_stand(server, point, stand):
+    at = _point(server)["key"] if point else ""
+    _ok(_animate(server) if point else _redraw(server, "Slower."))
+    server.cfg.llm.budget.scenes_per_review = 0
+    # a line that the drawing shows; one that the point itself rests on would end the point
+    _other_code(server, lambda text: "/* one more */\n" + text if stand else text.replace("    int i;\n", "    int i = 0;\n"))
+    _read_anew(server)
+    row = _told(server)[at]
+    if stand:
+        assert row["ready"]
+        _ok(_show(server, point=at))
+        assert (_point(server)["scene"] if point else _seen(server))["rows"][0]["new"] == 14
+    else:
+        assert (row["ready"], row["why"], row["short"]) == (
+            "", "The code was changed, so the new drawing isn't right any more.", "The code was changed")
+        _no(_show(server, at or "scene-" + "0" * 20), "There is no new drawing any more." if point else GONE, 409 if point else 404)
+
+
+def test_undo_takes_back_only_the_step_that_was_seen(server):
+    """A second window took back what its user never saw."""
+    first = _told(server)[""]
+    _ok(_do(server, "use", tag=first["tag"], step=first["step"]))
+    used = _told(server)[""]
+    _ok(_do(server, "remove", tag=used["tag"], step=used["step"]))
+    for tag in ("", used["tag"]):
+        _no(_do(server, "undo", used["key"], tag=tag, step=used["step"]),
+            "This animation has changed meanwhile. Look at it again.")
+    assert _told(server)[""]["state"] == "removed"
+    _ok(_do(server, "undo", used["key"], step=_told(server)[""]["step"]))
+    assert _told(server)[""] == used
+
+
+def test_a_failure_is_also_told_in_short(server):
+    _ok(_redraw(server, "Show what is untrue."))
+    row = _told(server)[""]
+    assert row["short"] == "The new drawing was wrong" and row["asked"] == "Show what is untrue."
+    assert all(len(short) <= 40 and not short.endswith(".") for short in marking.SHORT.values())
+
+
+def test_a_database_without_the_tables_gets_them(server, tmp_path):
+    """One of before this, and one of its first version, whose requests had no drawing."""
+    server.store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    for table in (None, "CREATE TABLE scene_requests(review_id INTEGER, key TEXT, job TEXT, state TEXT, why TEXT NOT NULL "
+                        "DEFAULT '', PRIMARY KEY(review_id, key))"):
+        path = tmp_path / f"{bool(table)}.db"
+        shutil.copy(server.store.path, path)
+        db = sqlite3.connect(path)
+        for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='scene_marks'").fetchall():
+            db.execute(f"DROP TRIGGER {t}")
+        db.execute("DROP TABLE scene_marks")
+        db.execute("DROP TABLE scene_requests")
+        if table:
+            db.execute(table)
+            db.execute("INSERT INTO scene_requests VALUES(1, 'k', 'j', 'drawing', '')")
+        db.commit()
+        db.close()
+        store = Store(path)
+        assert marking.after_restart(store) == bool(table) and store.scene_marks(1) == {}
+        key, was = store.get_blob(1, SCENES)[0]["key"], store.stamps(1).get("scenes")
+        marking.act(store, 1, key, "use", "owner")
+        assert store.scene_marks(1)[key]["state"] == "used" and store.stamps(1)["scenes"] != was
+        assert marking.told(None, store, 1, 20).scenes[0].state == "used"
+        store._db.close()
 
 
 # ------------------------------------------------------------------ the calls
@@ -269,7 +414,9 @@ def test_with_fewer_than_four_calls_left_nothing_is_asked_and_the_rest_works(ser
     for r in (_redraw(server, "Faster."), _animate(server, point)):
         _no(r, SPENT)
     assert len(server.big.prompts) == asked and server.ledger.scenes_left(1) == left > 4
-    assert _ok(_do(server, "use")) and _ok(_do(server, "remove")) and _ok(_do(server, "undo")) and _ok(_do(server, "undo"))
+    for do in ("use", "remove", "undo", "undo", "show"):
+        _ok(_do(server, do, _told(server)[""]["key"]))
+    assert _name(server) == "Slower."
 
 
 def test_a_drawing_under_way_keeps_its_calls(open_):  # noqa: F811
@@ -309,7 +456,7 @@ def _other(system, user):
                                           (None, "", "Drawn anew")])
 def test_a_new_read_with_the_same_lines_keeps_what_the_creator_did(server, do, by, name):
     if do == "wish":
-        _ok(_redraw(server, "Slower."))
+        _changed(server, "Slower.")
     elif do:
         _ok(_do(server, do))
     _run_again(server)
@@ -327,7 +474,7 @@ def _other_code(svc, edit):
 
 @pytest.mark.parametrize("do", ["use", "remove", "wish"])
 def test_a_line_of_it_that_changes_ends_what_the_creator_did(server, do):
-    _ok(_redraw(server, "Slower.") if do == "wish" else _do(server, do))
+    _changed(server, "Slower.") if do == "wish" else _ok(_do(server, do))
     server.cfg.llm.budget.scenes_per_review = 0            # the model of this test draws the code as it was
     _other_code(server, lambda text: text.replace("return -2;", "return -3;"))
     _read_anew(server)
@@ -346,7 +493,7 @@ def test_a_line_that_only_one_of_the_two_drawings_shows_ends_it_too(server, wide
     _read_anew(server, with_head)
     first = [12, 24] if wider == "the first" else [13, 24]
     assert _seen(server)["scene"]["code"][0]["new"] == first
-    _ok(_redraw(server, "Slower."))
+    _changed(server, "Slower.")
     assert _name(server) == "Slower." and _seen(server)["scene"]["code"][0]["new"] == ([12, 24] if first[0] == 13 else [13, 24])
     server.cfg.llm.budget.scenes_per_review = 0
     _other_code(server, lambda text: text.replace("const char *buf, int len)\n{", "const char *buf, int len)\n{ /* checked */"))
@@ -354,8 +501,30 @@ def test_a_line_that_only_one_of_the_two_drawings_shows_ends_it_too(server, wide
     assert _seen(server) is None and server.store.scene_marks(1) == {}
 
 
+def test_the_store_is_free_while_the_lines_are_looked_for(server, monkeypatch):
+    """Every other request waited while whole files were gone through."""
+    _ok(_do(server, "use"))
+    real, free = marking._moved, []
+
+    def moved(*args):
+        def look():
+            if server.store._lock.acquire(timeout=0.2):
+                server.store._lock.release()
+                free.append(True)
+            else:
+                free.append(False)
+        t = threading.Thread(target=look)
+        t.start()
+        t.join()
+        return real(*args)
+    monkeypatch.setattr(marking, "_moved", moved)
+    _other_code(server, lambda text: "/* one more */\n" + text)
+    _read_anew(server)
+    assert free and all(free) and _seen(server)["by"] == "owner"
+
+
 def test_lines_that_only_moved_keep_it_with_their_new_numbers(server):
-    _ok(_redraw(server, "Slower."))
+    _changed(server, "Slower.")
     _ok(_do(server, "use"))
     first = _seen(server)
     server.cfg.llm.budget.scenes_per_review = 0
@@ -383,24 +552,78 @@ def test_a_batch_with_a_scene_of_its_creators_is_not_drawn_again(server):
     assert len([p for p in server.big.prompts[asked:] if "THE SCENE TO CHECK:" in p]) == 0 and _name(server) == "A long write"
 
 
-def test_what_was_done_waits_while_its_lines_are_in_several_batches(server):
+def _facts(svc):
+    read, c = GuidedRead.model_validate(svc.store.get_blob(1, BLOB)), build.gathered(svc, 1)
+    return read, {b.id: c.facts(b, read.reasons, paths=True) for b in read.batches}
+
+
+def test_what_was_done_goes_with_the_batch_that_has_most_of_its_lines(server):
     _ok(_do(server, "use"))
-    [row] = server.store.scene_marks(1).values()
-    read = GuidedRead.model_validate(server.store.get_blob(1, BLOB))
-    c = build.gathered(server, 1)
-    facts = {b.id: c.facts(b, read.reasons, paths=True) for b in read.batches}
-    split, n = read.model_copy(deep=True), 0
-    for r in split.runs:
-        if r.path == "driver/uart.c":
-            r.part, n = f"P9{n % 2}", n + 1
-    split.batches[0].parts, split.batches[1].parts = ["P90"], ["P91"]
-    assert marking.carried([], {row["key"]: row}, split, facts) == (None, {row["key"]: row})
-    [stands], left = marking.carried([], {row["key"]: row}, read, facts)
-    assert (stands.batch, stands.scene.name, [*left]) == ("B1", "A long write", [row["key"]])
+    [row], (read, facts) = server.store.scene_marks(1).values(), _facts(server)
+    shown = {("before" if r["new"] is None else "after", r["old"] or r["new"]) for r in row["drawn"]["rows"]
+             if (r["old"] is None) != (r["new"] is None)}
+    for most in (0, 1):
+        split = read.model_copy(deep=True)
+        runs = sorted((r for r in split.runs if r.path == "driver/uart.c"),
+                      key=lambda r: sum((r.side, n) in shown for n in range(r.first, r.last + 1)))
+        for r in runs:
+            r.part = f"P9{most if r is runs[-1] else 1 - most}"
+        split.batches[0].parts, split.batches[1].parts = ["P90"], ["P91"]
+        [stands], left, _ = marking.carried([], {row["key"]: row}, {}, split, marking.Placer(facts))
+        assert (stands.batch, stands.scene.name, [*left]) == (split.batches[most].id, "A long write", [row["key"]])
+    for r in split.runs:                                   # no batch has any of them: it waits, and is no other batch's
+        r.part = "P99"
+    assert marking.carried([], {row["key"]: row}, {}, split, marking.Placer(facts))[:2] == (None, {row["key"]: row})
+
+
+# lines of its batch and of another's, or none that the change wrote
+ELSEWHERE = {"of another batch, too": [("driver/uart.c", [14, 16], [14, 24]), ("service/logger.c", None, [24, 25])],
+             "none that was changed": [("service/logger.c", [12, 15], [13, 16])]}
+
+
+def _shows(svc, lines, raw, key="scene-elsewhere"):
+    """A stored drawing, as if it showed these lines."""
+    s, texts = scenes_of.ChapterScene.model_validate(raw), {}
+    for f in _facts(svc)[1].values():
+        texts |= f.texts
+    bare = {a: act and act.model_copy(update={"steps": [x.model_copy(update={"runs": []}) for x in act.steps]})
+            for a, act in (("before", s.scene.before), ("now", s.scene.now))}
+    code = [type(s.scene.code[0])(path=p, old=old, new=new) for p, old, new in ELSEWHERE[lines]]
+    s.scene = s.scene.model_copy(update={"code": code, **bare})
+    s.rows = check.rows(s.scene, check.Files({p: t[0] for p, t in texts.items()}, {p: t[1] for p, t in texts.items()}, {}))
+    return s.model_dump(mode="json") | {"key": key}
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("do", ["use", "remove", "waiting"])
+@pytest.mark.parametrize("lines", ELSEWHERE)
+def test_a_new_read_on_the_same_code_keeps_it_whatever_lines_it_shows(server, lines, do, on):
+    first, *rest = server.store.get_blob(1, SCENES)
+    server.store.put_blob(1, SCENES, [_shows(server, lines, first), *rest])
+    if do == "waiting":
+        _ok(_redraw(server, "Slower."))
+        [r] = server.store.scene_requests(1).values()
+        server.store._exec("UPDATE scene_requests SET drawn=?", (json.dumps(_shows(server, lines, r["drawn"])),))
+    else:
+        _ok(_do(server, do))
+    _none_kept(server)
+    if not on:
+        server.cfg.llm.budget.scenes_per_review = 0
+    for _ in range(2):                                     # and the run after that
+        _run_again(server)
+        _read_anew(server, _other)
+    row = _told(server)[""]
+    if do == "waiting":
+        assert _name(server) == ("Drawn anew" if on else None) and row["ready"]
+        _ok(_show(server))
+        assert _name(server) == "Slower."
+    else:
+        assert (_name(server), row["state"]) == (("A long write", "used") if do == "use" else (None, "removed"))
+        assert do == "remove" or _seen(server)["by"] == "owner"
 
 
 @pytest.mark.parametrize("gone", [False, True])
-def test_a_redraw_that_meets_a_new_read_goes_to_the_scene_with_that_key_or_nowhere(open_, gone):  # noqa: F811
+def test_a_redraw_that_meets_a_new_read_waits_at_its_place_there(open_, gone):  # noqa: F811
     svc, held = _held(open_, "THE SCENE TO DRAW AGAIN:")
     _redraw(svc, "Slower.")
     assert held.reached.wait(30)
@@ -409,11 +632,52 @@ def test_a_redraw_that_meets_a_new_read_goes_to_the_scene_with_that_key_or_nowhe
     start(svc.runner, 1, "owner", anew=True)
     _idle(svc.runner)
     read = svc.store.get_blob(1, BLOB)
-    assert _name(svc) == (None if gone else "A long write")
+    assert _name(svc) == (None if gone else "A long write") and _told(svc)[""]["drawing"]
     held.go.set()
     _until(lambda: all(j["status"] != "running" for j in svc.runner.ai_jobs[1]))
-    assert _name(svc) == (None if gone else "Slower.") and svc.store.get_blob(1, BLOB) == read
-    assert svc.store.scene_requests(1) == {}
+    assert _name(svc) == (None if gone else "A long write") and _told(svc)[""]["ready"]
+    _ok(_show(svc))
+    assert _name(svc) == "Slower." and svc.store.get_blob(1, BLOB) == read and svc.store.scene_requests(1) == {}
+
+
+def test_a_redraw_that_ends_before_the_new_scenes_are_there_is_not_lost(open_, monkeypatch):  # noqa: F811
+    """Its calls were spent, and nobody heard of it."""
+    svc, held = _held(open_, "THE SCENE TO DRAW AGAIN:")
+    _redraw(svc, "Slower.")
+    assert held.reached.wait(30)
+    _none_kept(svc)
+    at, go, real = threading.Event(), threading.Event(), making.make_scenes
+
+    def slow(*args):
+        at.set()
+        go.wait(30)
+        return real(*args)
+    monkeypatch.setattr(making, "make_scenes", slow)
+    start(svc.runner, 1, "owner", anew=True)
+    assert at.wait(60)
+    held.go.set()
+    _until(lambda: all(r["state"] != "drawing" for r in svc.store.scene_requests(1).values()))
+    assert _told(svc)[""]["ready"]
+    go.set()
+    _idle(svc.runner)
+    assert _name(svc) == "A long write" and _told(svc)[""]["ready"]
+    _ok(_show(svc))
+    assert _name(svc) == "Slower."
+    _ok(_do(svc, "undo"))
+    assert _name(svc) == "A long write"
+
+
+def test_a_redraw_that_ends_while_the_review_has_no_read_waits_for_the_next(open_):  # noqa: F811
+    """It said that the code was changed, which it wasn't."""
+    svc, held = _held(open_, "THE SCENE TO DRAW AGAIN:")
+    _redraw(svc, "Slower.")
+    assert held.reached.wait(30)
+    _run_again(svc)
+    assert not svc.store.has_blob(1, BLOB)
+    held.go.set()
+    _until(lambda: all(j["status"] != "running" for j in svc.runner.ai_jobs[1]))
+    _read_anew(svc)
+    assert (_told(svc)[""]["why"], _name(svc)) == ("", "A long write") and _told(svc)[""]["ready"]
 
 
 def test_a_redraw_that_meets_another_run_has_the_lines_as_they_are_then(open_):  # noqa: F811
@@ -428,6 +692,7 @@ def test_a_redraw_that_meets_another_run_has_the_lines_as_they_are_then(open_): 
     assert _name(svc) == "A long write"
     held.go.set()
     _until(lambda: all(j["status"] != "running" for j in svc.runner.ai_jobs[1]))
+    _ok(_show(svc))
     assert _name(svc) == "Slower." and _seen(svc)["rows"][0]["new"] == rows[0]["new"] + 1
 
 
@@ -451,6 +716,10 @@ def test_a_point_is_animated_for_its_creator_alone(server):
     before = [server.bob.get(R + a).text for a in ("", "/slides", "/ai")]
     assert _point(server)["scene"] is None
     assert _animate(server).status_code == 202
+    key = _point(server)["key"]
+    assert _point(server)["scene"] is None and _told(server)[key]["ready"]                # it waits, too
+    assert [server.bob.get(R + a).text for a in ("", "/slides", "/ai")] == before
+    _ok(_show(server, point=key))
     scene = _point(server)["scene"]
     assert scene["scene"]["name"] == "A long write" and scene["scene"]["before"] is None and scene["by"] == ""
     assert [server.bob.get(R + a).text for a in ("", "/slides", "/ai")] == before
@@ -458,7 +727,7 @@ def test_a_point_is_animated_for_its_creator_alone(server):
     assert (row["key"], row["state"], row["undo"], row["wish"]) == (scene["key"], "redrawn", False, "")
     _no(_animate(server), "This point has an animation.")
     _no(_do(server, "use", scene["key"]), "Only you see this animation, so there is nothing to confirm.")
-    _ok(_redraw(server, "Slower.", scene["key"]))
+    _changed(server, "Slower.", scene["key"])
     assert _point(server)["scene"]["scene"]["name"] == "Slower."
     _ok(_do(server, "remove", scene["key"]))
     assert _point(server)["scene"] is None
@@ -470,7 +739,7 @@ def test_a_point_is_animated_for_its_creator_alone(server):
 
 
 def test_a_points_animation_stays_with_it_and_goes_with_it(server):
-    _ok(_animate(server))
+    _animated(server)
     scene = _point(server)["scene"]
     _run_again(server)
     _read_anew(server)

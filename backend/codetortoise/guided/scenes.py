@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from codetortoise.cparse import norm_ws
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Chapter, GuidedRead, Point
+from codetortoise.guided.model import Batch, Chapter, GuidedRead, Point
 from codetortoise.guided.stacks import Stack
 from codetortoise.llm.ledger import REDRAWS
 from codetortoise.llm.replies import Asker
@@ -23,6 +24,7 @@ from codetortoise.services import Services
 
 log = logging.getLogger(__name__)
 CALLS = 4                             # what a scene may cost: fewer would leave a drawing that nobody checked
+MOST_OWN = 300                        # lines that a scene keeps of its batch
 NO_ISSUE = "What was wrong before could not be confirmed, so there is nothing for Before to show."
 NO_CALLS = "This review has used its AI calls for changing animations."
 NO_TEXT = "No text of this change could be confirmed, so there is nothing to show."
@@ -38,6 +40,7 @@ class ChapterScene(BaseModel):
     stacks: list[Stack] = Field(default_factory=list)      # the call paths that its lines name
     none_because: str = ""            # why there is none; "" when there is one, or when none could be kept: see `notes`
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way, and which drawings were left out
+    own: list[str] = Field(default_factory=list)           # its batch's changed lines (`lines_of`), by which that is found again
 
 
 def scenes_on(svc: Services) -> bool:
@@ -61,7 +64,10 @@ def make_scenes(asker: Asker, read: GuidedRead, facts: dict[str, ChapterFacts],
     for chapter, point in wanted(read):
         step()
         if (chapter.batch, _name(point)) not in but:
-            out.append(draw(asker, facts[chapter.batch], chapter, point))
+            about = facts[chapter.batch]
+            out.append(draw(asker, about, chapter, point))
+            if point is None:
+                out[-1].own = lines_of(read, about.batch, about.texts)
     return out
 
 
@@ -85,7 +91,32 @@ def redraw(asker: Asker, facts: ChapterFacts, chapter: Chapter, scene: ChapterSc
         return ChapterScene(batch=scene.batch, point=scene.point, key=scene.key, notes=[f"scene of {scene.batch}: {lost}"])
     about = Subject(facts, chapter, point)
     new = _kept(asker, about, lambda: checked(asker, about, was=scene.scene, wish=wish))
-    return new.model_copy(update={"key": scene.key})
+    return new.model_copy(update={"key": scene.key, "own": scene.own})
+
+
+def line_id(path: str, side: str, text: str) -> str:
+    """Of a line of code, wherever in its file it is."""
+    return hashlib.sha256(repr((path, side, norm_ws(text))).encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def lines_of(read: GuidedRead, batch: Batch, texts: Mapping[str, tuple[list[str], list[str]]]) -> list[str]:
+    """The lines that a batch changes, by `line_id`, or as many of them as tell it from others. `texts`: by path, the old and the
+    new lines."""
+    out: dict[str, None] = {}
+    for r in read.runs:
+        if r.part in batch.parts and r.path in texts:
+            for text in texts[r.path][r.side == "after"][r.first - 1:r.last]:
+                if text.strip():
+                    out[line_id(r.path, r.side, text)] = None
+                if len(out) >= MOST_OWN:
+                    return [*out]
+    return [*out]
+
+
+def tag_of(s: ChapterScene) -> str:
+    """Of a drawing, by what everybody gets of it: another one has another."""
+    told = s.scene.model_dump_json(exclude={"confirm"}) if s.scene else ""
+    return hashlib.sha256(told.encode("utf-8", "replace")).hexdigest()[:16] if told else ""
 
 
 def stored_scenes(raw: list[Any], rid: int) -> list[ChapterScene]:

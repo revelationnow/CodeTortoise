@@ -27,7 +27,7 @@ from codetortoise.llm.ledger import PIPELINE
 from codetortoise.llm.replies import Asker
 from codetortoise.pipeline import JobRunner, read_follows
 from codetortoise.services import Services
-from codetortoise.store import Store
+from codetortoise.store import Rows, Store
 
 log = logging.getLogger(__name__)
 RESTARTED = "interrupted by a restart"
@@ -329,7 +329,7 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
           lacks: str) -> None:
     """The scenes of the read just stored; whatever goes wrong, it stays ready. `lacks`: what is missing from the read, which goes
     before what became of its scenes."""
-    from codetortoise.guided.marking import carried  # it imports this module
+    from codetortoise.guided.marking import Placer, carried  # it imports this module
     store, asker = svc.store, Asker(svc.strong, svc.ledger, rid, store=svc.store)
 
     lost = f"{OF_SCENES} couldn't be stored; the server's log says why"
@@ -350,15 +350,18 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
         _put(store, rid, _Stored(state="ready", why=lacks or f"{OF_SCENES}: {type(e).__name__}: {e}"[:300], key=key))
         return
 
-    def with_creators(raw: Any, marks: dict[str, dict]) -> tuple[list[ChapterScene] | None, dict[str, dict]]:
+    placer = Placer(facts)
+
+    def with_creators(raw: Any, marks: Rows, asked: Rows) -> tuple[list[ChapterScene] | None, Rows, Rows]:
         all_ = {(s.batch, s.point): s for s in (*drawn, *stored_scenes(raw or [], rid))}        # what they did meanwhile stands
-        return carried([*all_.values()], marks, read, facts)
+        return carried([*all_.values()], marks, asked, read, placer)
 
     def done(scenes: list[ChapterScene] | None) -> dict[str, Any]:
         some = _some(scenes or [])
         why = lacks or (f"{OF_SCENES}: {asker.stopped}" if asker.stopped and not some else "")
         return {STATE: _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)}
     try:
+        with_creators(store.get_blob(rid, SCENES), store.scene_marks(rid), store.scene_requests(rid))      # out of the store's lock
         store.change_scenes(rid, SCENES, with_creators, done, same_read)
         return
     except _Overtaken:

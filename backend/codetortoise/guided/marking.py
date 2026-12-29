@@ -1,17 +1,20 @@
 """What the creator of a review does with its animations (spec 2026-12-27-issue-then-solution §5): "Use this", Remove, "Change
-something", "Another idea", "Animate it", and Undo. All of it is for the creator alone. What others get of it is the version that
-stands, and the name of whoever confirmed that.
+something", "Another idea", "Animate this point", "Show it", and Undo. All of it is for the creator alone. What others get of it is
+the version that stands, and the name of whoever confirmed that.
 
 The version that stands is always the one among the review's scenes (`blobs.SCENES`), so whoever shows, counts or comments on
 them needs to know nothing of this. A mark (`Store.scene_marks`) keeps what was done, with that version and with the mark before
 it, which Undo brings back. It goes by the scene's key, and holds in a read made anew while the lines of the key and of the drawing
-are in the code as they were."""
+are in the code as they were.
+
+What is drawn on request changes nothing by itself. It waits with its request (`Store.scene_requests`), over restarts and reads
+made anew as marks do, until "Show it" puts it in place for everybody at once."""
 from __future__ import annotations
 
-import hashlib
 import logging
 import secrets
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -20,12 +23,22 @@ from pydantic import BaseModel, Field
 from codetortoise.cparse import norm_ws
 from codetortoise.guided.answers import on_messages
 from codetortoise.guided.blobs import BLOB, SCENES
-from codetortoise.guided.build import Change, ReadFailed, _ready, gathered
-from codetortoise.guided.callers import callers
+from codetortoise.guided.build import Change, ReadFailed, gathered
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.making import shown, state_of
-from codetortoise.guided.model import GuidedRead
-from codetortoise.guided.scenes import CALLS, NO_CALLS, ChapterScene, draw, redraw, scenes_on, stored_scenes
+from codetortoise.guided.model import Batch, GuidedRead
+from codetortoise.guided.scenes import (
+    CALLS,
+    NO_CALLS,
+    ChapterScene,
+    draw,
+    line_id,
+    lines_of,
+    redraw,
+    scenes_on,
+    stored_scenes,
+    tag_of,
+)
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.stacks import Stack
 from codetortoise.llm.ledger import REDRAWS_PER_REVIEW
@@ -34,10 +47,10 @@ from codetortoise.pipeline import JobRunner
 from codetortoise.scenes import check
 from codetortoise.scenes.model import Act, Scene
 from codetortoise.services import Services
-from codetortoise.store import Store
+from codetortoise.store import Rows, Store
 
 log = logging.getLogger(__name__)
-Do = Literal["use", "remove", "undo"]
+Do = Literal["use", "remove", "undo", "show"]
 MOST_WISH = 300                       # characters of what the creator wants to see changed
 JOB = "scene"                         # the kind of its jobs, which only the creator is told of
 
@@ -48,6 +61,20 @@ OFF = "No animations are drawn here now."
 ENDED = "The server was started again before the drawing was done. Ask for it once more."
 BROKE = "Something went wrong while it was drawn; the server's log says what."
 RERUN = "The review is being run again, so nothing was drawn."
+GONE = "The code was changed, so the new drawing isn't right any more."
+LOST = "What it was asked for is gone."
+DOWN = "The AI can't be reached."
+SAME = "The AI drew the same again."
+UNTRUE = "The AI found no true way to show that."
+NOTHING = "The AI found nothing here that an animation would show."
+UNUSABLE = "The AI gave no answer that can be used."
+WRONG = "The new drawing was not right when it was checked."
+# what each says at the start of a sentence, where there is no more room
+SHORT = {ENDED: "The server was started again", BROKE: "Something went wrong", RERUN: "The review is being run again",
+         GONE: "The code was changed", LOST: "What it was asked for is gone", DOWN: "The AI can't be reached",
+         SAME: "The AI drew the same again", UNTRUE: "The AI found no true way to show that",
+         NOTHING: "The AI found nothing to show", UNUSABLE: "The AI gave no usable answer", WRONG: "The new drawing was wrong",
+         NO_CALLS: "No AI calls are left for this"}
 
 
 class NoScene(Exception):
@@ -76,7 +103,16 @@ class Mark(BaseModel):
         return {"key": key, **self.model_dump(mode="json")}
 
 
-def _marks(raw: Mapping[str, dict]) -> dict[str, Mark]:
+class Asked(BaseModel):
+    """What a drawing was asked for. `batch` "": the one it belongs to isn't known in this read."""
+    batch: str = ""
+    point: str = ""
+    user: str = ""
+    wish: str = ""                    # "": another idea, or a first drawing
+    own: list[str] = Field(default_factory=list)           # as `ChapterScene.own`
+
+
+def _marks(raw: Rows) -> dict[str, Mark]:
     """The stored marks, the last made first. One that this code can't read is none."""
     out = {}
     for key, r in raw.items():
@@ -89,7 +125,6 @@ def _marks(raw: Mapping[str, dict]) -> dict[str, Mark]:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")          # so that the last one is known
-
 
 
 # ------------------------------------------------------------------ in a read made anew
@@ -146,13 +181,53 @@ def _says(r: check.Row) -> tuple:
     return r.excerpt, r.old is not None, r.new is not None, r.text
 
 
-def _in_code(m: Mark, files: check.Files) -> Mark | None:
+class Placer:
+    """Where drawings are in the code of a read. What it found it keeps: whoever asks before they take the store's lock is answered
+    at once under it."""
+
+    def __init__(self, facts: Mapping[str, ChapterFacts]):
+        self._files = check.Files({}, {}, {})              # all that chapters show, as they are now, with the call paths
+        for f in facts.values():
+            for path, (old, new) in f.texts.items():
+                self._files.old[path], self._files.new[path] = old, new
+            self._files.stacks += f.stacks
+        self._moved: dict[str, ChapterScene | None] = {}
+        self._own: dict[str, list[str]] = {}
+
+    def moved(self, s: ChapterScene) -> ChapterScene | None:
+        """As `_moved`."""
+        of = s.model_dump_json()
+        if of not in self._moved:
+            self._moved[of] = _moved(s, self._files)
+        return self._moved[of]
+
+    def own(self, read: GuidedRead, b: Batch) -> list[str]:
+        """As `ChapterScene.own`."""
+        if b.id not in self._own:
+            old, new = self._files.old, self._files.new
+            self._own[b.id] = lines_of(read, b, {p: (old[p], new[p]) for p in old})
+        return self._own[b.id]
+
+    def home(self, read: GuidedRead, own: Collection[str], *drawn: ChapterScene) -> str | None:
+        """The batch that drawings belong to, whose changed lines were `own`: the one with most of those that they show, then with
+        most of all. What else they show is another's, or nobody changed it. None: no batch has any of them."""
+        on = {(r.path, r.side, n): r.part for r in read.runs for n in range(r.first, r.last + 1)}
+        parts, ours = Counter[str | None](), {*own}
+        for s in drawn:
+            for r in s.rows if s.scene else ():
+                path, side = s.scene.code[r.excerpt].path, "before" if r.new is None else "after"
+                if (r.old is None) != (r.new is None) and (not ours or line_id(path, side, r.text) in ours):
+                    parts[on.get((path, side, r.old or r.new))] += 1
+        found = [(sum(parts[p] for p in {*b.parts}), len(ours & {*self.own(read, b)}), b.id) for b in read.batches]
+        best = max(found, key=lambda f: f[:2], default=(0, 0, ""))                   # of equals the first
+        return best[2] if any(best[:2]) else None
+
+
+def _in_code(m: Mark, placer: Placer) -> Mark | None:
     """A mark with its drawings where their lines are now. None: it holds no longer, for a line of the drawing that stands, or of
     the first, whose key it goes by, was changed. An older version between them just can't be gone back to then."""
-    chain: list[Mark] = [m]
-    while chain[-1].before is not None:
-        chain.append(chain[-1].before)
-    drawn = [_moved(x.drawn, files) for x in chain]
+    chain = _chain(m)
+    drawn = [placer.moved(x.drawn) for x in chain]
     if drawn[0] is None or drawn[-1] is None:
         return None
     out: Mark | None = None
@@ -162,122 +237,162 @@ def _in_code(m: Mark, files: check.Files) -> Mark | None:
     return out
 
 
-def _files(facts: Iterable[ChapterFacts]) -> check.Files:
-    """All the files that chapters show, as they are now, with the call paths."""
-    out = check.Files({}, {}, {})
-    for f in facts:
-        for path, (old, new) in f.texts.items():
-            out.old[path], out.new[path] = old, new
-        out.stacks += f.stacks
+def _chain(m: Mark) -> list[Mark]:
+    """A mark and those before it, down to the first."""
+    out = [m]
+    while out[-1].before is not None:
+        out.append(out[-1].before)
     return out
 
 
-def _home(s: ChapterScene, read: GuidedRead) -> str | None:
-    """The batch that has all the changed lines which a scene shows."""
-    on = {(r.path, r.side, n): r.part for r in read.runs for n in range(r.first, r.last + 1)}
-    parts = {on.get((s.scene.code[r.excerpt].path, "before" if r.new is None else "after", r.old or r.new))
-             for r in s.rows if (r.old is None) != (r.new is None)} if s.scene else set()
-    homes = [b.id for b in read.batches if parts <= {*b.parts}]
-    return homes[0] if parts and homes else None
-
-
-def carried(drawn: list[ChapterScene], marks: dict[str, dict], read: GuidedRead,
-            facts: dict[str, ChapterFacts]) -> tuple[list[ChapterScene] | None, dict[str, dict]]:
+def carried(drawn: list[ChapterScene], marks: Rows, asked: Rows, read: GuidedRead,
+            placer: Placer) -> tuple[list[ChapterScene] | None, Rows, Rows]:
     """The scenes of a read, `drawn` for it, with what its creator did with those of the reads before: a version of theirs that
-    still holds stands in the place of what was drawn. And the marks that are left. One on a point goes with the point, but a batch
-    that couldn't be explained says nothing of its points."""
-    if not marks:
-        return drawn or None, marks
+    still holds stands in the place of what was drawn. And the marks that are left, and what they asked for. What is on a point
+    goes with the point, but a batch that couldn't be explained says nothing of its points."""
+    if not marks and not asked:
+        return drawn or None, marks, asked
     by, keyed = {(s.batch, s.point): s for s in drawn}, {s.key: (s.batch, s.point) for s in drawn}
     points, whole = {p.key: ch.batch for ch in read.chapters for p in ch.points}, all(ch.source != "none" for ch in read.chapters)
-    files, out, taken = _files(facts.values()), {}, set()
+    batches, out, taken = {b.id: b for b in read.batches}, {}, set()
     for key, m in _marks(marks).items():
         point = m.drawn.point
         if point and point not in points:
             if not whole:
                 out[key] = marks[key]
             continue
-        if (now := _in_code(m, files)) is None:
+        if (now := _in_code(m, placer)) is None:
             continue
         if point:
             slot = points[point], point
         elif (slot := keyed.get(key)) is None:
-            first = now
-            while first.before is not None:
-                first = first.before
-            slot = (home, "") if (home := _home(first.drawn, read) or _home(now.drawn, read)) else None
+            home = placer.home(read, now.drawn.own, _chain(now)[-1].drawn, now.drawn)
+            slot = (home, "") if home else None
         if slot in taken:
             continue
-        out[key] = now.row(key)
-        if slot is not None:                               # else its lines are now in several batches: it waits
+        if slot is not None:                               # else its batch isn't in this read: it waits
             taken.add(slot)
-            by[slot] = now.stands(slot[0], key)
-    return [*by.values()] or None, out
+            if not point:
+                now.drawn = now.drawn.model_copy(update={"own": placer.own(read, batches[slot[0]])})
+            by[slot], keyed[key] = now.stands(slot[0], key), slot
+        out[key] = now.row(key)
+    left = {}
+    for key, r in asked.items():
+        a = Asked.model_validate(r["asked"])
+        if r["state"] == "failed" or a.point and a.point not in points:
+            if r["state"] != "ready" or not whole:
+                left[key] = r
+            continue
+        if r["state"] == "ready":
+            now = placer.moved(ChapterScene.model_validate(r["drawn"]))
+            r = r | ({"drawn": now.model_dump(mode="json")} if now else {"state": "failed", "why": GONE, "drawn": None})
+        else:
+            now = None
+        if a.point:
+            a.batch = points[a.point]
+        else:
+            a.batch = keyed[key][0] if key in keyed else placer.home(read, a.own, *([now] if now else [])) or ""
+            a.own = placer.own(read, batches[a.batch]) if a.batch else a.own
+        left[key] = r | {"asked": a.model_dump(mode="json")}
+    return [*by.values()] or None, out, left
 
 
 # ------------------------------------------------------------------ what the creator does at once
-def _tag(s: ChapterScene) -> str:
-    """Of a drawing: another one has another."""
-    return hashlib.sha256(s.scene.model_dump_json().encode("utf-8", "replace")).hexdigest()[:16] if s.scene else ""
-
-
 def _at(scenes: list[ChapterScene], key: str) -> int:
     if (n := next((n for n, s in enumerate(scenes) if s.key == key), None)) is None:
         raise NoScene
     return n
 
 
-def act(store: Store, rid: int, key: str, do: Do, user: str, tag: str = "") -> None:
-    """Confirms a scene, removes it, or takes back what was done with it last. `tag`: of the drawing that they looked at; "": they
-    don't say. What is done already changes nothing. Raises NoScene or CantDo; nothing is changed then."""
-    def change(raw: Any, rows: dict[str, dict]) -> tuple[list[ChapterScene], dict[str, dict]] | None:
+def _asked_at(asked: Rows, batch: str, point: str) -> str | None:
+    """The key of what was asked for in this place."""
+    return next((k for k, r in asked.items() if (r["asked"].get("batch"), r["asked"].get("point")) == (batch, point)), None)
+
+
+def act(store: Store, rid: int, key: str, do: Do, user: str, tag: str = "", step: str | None = None) -> None:
+    """Confirms a scene, removes it, takes back what was done with it last, or puts what was drawn since in its place. `key`: of the
+    scene, or of the request where there is none. `tag`: of the drawing that they looked at or were offered; "": they don't say.
+    `step`: what was done last, as `SceneRow.step` told them. What is done already changes nothing. Raises NoScene or CantDo;
+    nothing is changed then."""
+    def change(raw: Any, rows: Rows, asked: Rows) -> tuple[list[ChapterScene], Rows, Rows] | None:
         scenes = stored_scenes(raw or [], rid)
-        n = _at(scenes, key)
-        now, m = scenes[n], _marks({k: r for k, r in rows.items() if k == key}).get(key)
-        done = m.state if m is not None else ""
+        if do == "show" and key in asked and all(s.key != key for s in scenes):
+            a = Asked.model_validate(asked[key]["asked"])
+            n = next((n for n, s in enumerate(scenes) if (s.batch, s.point) == (a.batch, a.point)), None)
+            if not a.batch:
+                raise NoScene
+        else:
+            n = _at(scenes, key)
+        now = scenes[n] if n is not None else ChapterScene(batch=a.batch, point=a.point, key=key)
+        m = _marks({k: r for k, r in rows.items() if k == now.key}).get(now.key)
+        done, waits = m.state if m is not None else "", _asked_at(asked, now.batch, now.point)
         if done == {"use": "used", "remove": "removed"}.get(do):
             return None
-        if any(r["state"] == "drawing" for k, r in store.scene_requests(rid).items() if k in (key, now.point)):
+        if waits is not None and asked[waits]["state"] == "drawing":
             raise CantDo(DRAWING)
-        if do == "undo":
-            if m is None or m.before is None:
-                raise CantDo("There is nothing to take back.")
-            new = m.before
-        elif done == "removed" or now.scene is None:
-            raise CantDo("There is no animation. Undo its removal first." if done else "There is no animation.")
-        elif do == "use" and now.point:
-            raise CantDo("Only you see this animation, so there is nothing to confirm.")
-        elif tag and tag != _tag(now):
-            raise CantDo(OTHER)
+        left = {k: r for k, r in asked.items() if k != waits or r["state"] == "ready" and do != "show"}
+        if do == "show":
+            new = _offered(asked.get(waits or ""), tag)
+            if m is not None or now.scene is not None:
+                new.before = m or Mark(state="", drawn=now)
+            here = now.key if new.before is not None else new.drawn.key
         else:
-            new = Mark(state="used" if do == "use" else "removed", user=user, at=_now(), drawn=now,
-                       before=m or Mark(state="", drawn=now))
-        scenes[n] = new.stands(now.batch, key)
-        rest = {k: r for k, r in rows.items() if k != key}
-        return scenes, rest | ({key: new.row(key)} if new.state else {})
+            new, here = _done(do, now, m, user, tag, step), key
+        stands = new.stands(now.batch, here)
+        scenes = [*scenes, stands] if n is None else [*scenes[:n], stands, *scenes[n + 1:]]
+        rest = {k: r for k, r in rows.items() if k != here}
+        return scenes, rest | ({here: new.row(here)} if new.state else {}), left
     store.change_scenes(rid, SCENES, change)
-    store.forget_scene_requests(rid, key)
+
+
+def _offered(r: dict | None, tag: str) -> Mark:
+    """What waits to be put in place."""
+    if r is None or r["state"] != "ready":
+        raise CantDo("There is no new drawing any more.")
+    a, drawn = Asked.model_validate(r["asked"]), ChapterScene.model_validate(r["drawn"])
+    if tag and tag != tag_of(drawn):
+        raise CantDo(OTHER)
+    return Mark(state="redrawn", user=a.user, at=_now(), wish=a.wish, drawn=drawn.model_copy(update={"own": a.own}))
+
+
+def _done(do: Do, now: ChapterScene, m: Mark | None, user: str, tag: str, step: str | None) -> Mark:
+    """What "Use this", Remove or Undo makes of the scene that stands."""
+    if tag and tag != tag_of(now) or step is not None and step != (m.at if m is not None else ""):
+        raise CantDo(OTHER)
+    if do == "undo":
+        if m is None or m.before is None:
+            raise CantDo("There is nothing to take back.")
+        return m.before
+    if now.scene is None:
+        raise CantDo("There is no animation. Undo its removal first." if m is not None else "There is no animation.")
+    if do == "use" and now.point:
+        raise CantDo("Only you see this animation, so there is nothing to confirm.")
+    return Mark(state="used" if do == "use" else "removed", user=user, at=_now(), drawn=now, before=m or Mark(state="", drawn=now))
 
 
 # ------------------------------------------------------------------ drawn as the creator asks, in the background
 def ask(runner: JobRunner, rid: int, user: str, key: str = "", point: str = "", wish: str = "") -> None:
     """Has a scene drawn again (`key`), as `wish` says or, without one, in a different way; or one for a `point` that has none. What
-    stands stays until the new one is there. Raises NoScene or CantDo; nothing is asked for then."""
+    stands stays, and the new one waits until "Show it". Raises NoScene or CantDo; nothing is asked for then."""
     svc, store = runner.svc, runner.svc.store
     if (read := shown(store.get_blob(rid, BLOB))) is None:
         raise NoScene
     scenes = stored_scenes(store.get_blob(rid, SCENES) or [], rid)
     if point:
-        p = next((p for ch in read.chapters for p in ch.points if p.key == point), None)
+        batch, p = next(((ch.batch, p) for ch in read.chapters for p in ch.points if p.key == point), ("", None))
         if p is None:
             raise NoScene
+        a = Asked(batch=batch, point=point, user=user)
         had = next((s for s in scenes if s.point == point), None)
         if had is not None and (had.scene is not None or had.key in store.scene_marks(rid)):
             raise CantDo("This point has an animation." if had.scene else "You removed its animation. Undo that first.")
         if p.kind == "fix" and state_of(svc, rid).scenes == "making":
             raise CantDo("The animations are still being made. This point gets one too.")
-    elif scenes[_at(scenes, key)].scene is None:
-        raise CantDo("There is no animation to change.")
+    else:
+        now = scenes[_at(scenes, key)]
+        if now.scene is None:
+            raise CantDo("There is no animation to change.")
+        a = Asked(batch=now.batch, point=now.point, user=user, wish=wish, own=now.own)
     if not scenes_on(svc):
         raise CantDo(OFF)
 
@@ -287,13 +402,13 @@ def ask(runner: JobRunner, rid: int, user: str, key: str = "", point: str = "", 
             raise CantDo(NO_CALLS)
         if left < CALLS * (others + 1):
             raise CantDo(BUSY)
-    job = secrets.token_hex(8)
-    if not store.ask_scene(rid, key or point, job, may):
+    job, name = secrets.token_hex(8), _asked_at(store.scene_requests(rid), a.batch, a.point) or key or point
+    if not store.ask_scene(rid, name, job, a.model_dump(mode="json"), may):
         raise CantDo(DRAWING)
     try:
-        runner.submit_ai(rid, user, JOB, key or point, lambda: _work(svc, rid, user, key, point, wish, job))
+        runner.submit_ai(rid, user, JOB, key or point, lambda: _work(svc, rid, name, key, point, wish, job))
     except Exception:
-        store.end_scene(rid, key or point, job, BROKE)
+        store.end_scene(rid, name, job, BROKE)
         raise
 
 
@@ -302,24 +417,17 @@ def after_restart(store: Store) -> int:
     return store.end_all_scenes(ENDED)
 
 
-def _work(svc: Services, rid: int, user: str, key: str, point: str, wish: str, job: str) -> None:
+def _work(svc: Services, rid: int, name: str, key: str, point: str, wish: str, job: str) -> None:
+    """`name`: the key of the request."""
     why = BROKE
     try:
-        why = _draw(svc, rid, user, key, point, wish, job)
+        why = _draw(svc, rid, name, key, point, wish, job)
     except ReadFailed:
         why = RERUN
     except Exception:
         log.exception("a scene that the creator of review %s asked for", rid)
     finally:                                               # nobody waits for it any longer
-        svc.store.end_scene(rid, key or point, job, why)
-    try:                                                   # so that the page has them at once
-        callers(svc, rid)
-    except Exception:
-        log.exception("who calls the functions of review %s couldn't be kept", rid)
-
-
-class _RunAgain(Exception):
-    """The code was read anew since the drawing was begun."""
+        svc.store.end_scene(rid, name, job, why)
 
 
 def _facts(c: Change, svc: Services, rid: int, read: GuidedRead, batch: str) -> ChapterFacts:
@@ -339,13 +447,13 @@ def _slot(read: GuidedRead | None, raw: Any, rid: int, key: str, point: str) -> 
     return (had.batch, had) if had else None
 
 
-def _draw(svc: Services, rid: int, user: str, key: str, point: str, wish: str, job: str) -> str:
-    """Draws it and puts it in its place; why that brought nothing, "" when it did, or when nobody has the place any more."""
+def _draw(svc: Services, rid: int, name: str, key: str, point: str, wish: str, job: str) -> str:
+    """Draws it and keeps it for its creator; why that brought nothing, "" when it did."""
     store = svc.store
-    c = gathered(svc, rid)
+    stamp, c = store.stamps(rid).get("read"), gathered(svc, rid)
     read = shown(store.get_blob(rid, BLOB))
     if (at := _slot(read, store.get_blob(rid, SCENES), rid, key, point)) is None:
-        return "What it was asked for is gone."
+        return LOST
     batch, had = at
     chapter, facts = next(ch for ch in read.chapters if ch.batch == batch), _facts(c, svc, rid, read, batch)
     # a kept reply would be the same drawing again
@@ -354,50 +462,32 @@ def _draw(svc: Services, rid: int, user: str, key: str, point: str, wish: str, j
         else redraw(asker, facts, chapter, had, wish)
     if new.scene is None:
         return _why(asker, new)
-
-    def change(raw: Any, rows: dict[str, dict]) -> tuple[list[ChapterScene], dict[str, dict]] | None:
-        if _ready(svc, rid) != c.ran:
-            raise _RunAgain
-        at = _slot(shown(store.get_blob(rid, BLOB)), raw, rid, key, point)
-        if at is None or point and at[1] is not None and at[1].scene is not None:
-            return None
-        batch, had = at
-        mark = Mark(state="redrawn", user=user, at=_now(), wish=wish, drawn=new)
-        if had is not None and not point:
-            mark.before = _marks({k: r for k, r in rows.items() if k == key}).get(key) or Mark(state="", drawn=had)
-        scenes = [s for s in stored_scenes(raw or [], rid) if s is not had and (not point or s.point != point) and s.key != key]
-        rest = {k: r for k, r in rows.items() if k != new.key and (not point or r["drawn"]["point"] != point)}
-        return [*scenes, mark.stands(batch, new.key)], {new.key: mark.row(new.key), **rest}
-    while True:
-        try:
-            store.change_scenes(rid, SCENES, change, ends=(key or point, job))
-            return ""
-        except _RunAgain:                                  # the numbers of its lines are of the run before
+    while not store.keep_scene(rid, name, job, new, stamp):          # the numbers of its lines are of the read before
+        stamp = store.stamps(rid).get("read")
+        if (read := shown(store.get_blob(rid, BLOB))) is not None:   # without one the next finds them (`carried`)
             c = gathered(svc, rid)
-            read = shown(store.get_blob(rid, BLOB))
-            at = _slot(read, store.get_blob(rid, SCENES), rid, key, point)
-            moved = _moved(new, _files([_facts(c, svc, rid, read, at[0])])) if at else None
-            if moved is None:
-                return "The code was changed meanwhile, so the new drawing isn't right any more."
+            if (moved := Placer({b.id: _facts(c, svc, rid, read, b.id) for b in read.batches}).moved(new)) is None:
+                return GONE
             new = moved
+    return ""
 
 
 def _why(asker: Asker, new: ChapterScene) -> str:
     """Why nothing new came, in the words of code: a model's notes aren't checked."""
     said = " ".join(new.notes)
     if asker.down:
-        return "The AI can't be reached."
+        return DOWN
     if asker.refused:
         return NO_CALLS
     if "came back unchanged" in said:
-        return "The AI drew the same again."
+        return SAME
     if "was given up" in said:
-        return "The AI found no true way to show that."
+        return UNTRUE
     if new.none_because:
-        return "The AI found nothing here that an animation would show."
+        return NOTHING
     if asker.unanswered:
-        return "The AI gave no answer that can be used."
-    return "The new drawing was not right when it was checked."
+        return UNUSABLE
+    return WRONG
 
 
 # ------------------------------------------------------------------ what the creator's page is told
@@ -405,14 +495,18 @@ class SceneRow(BaseModel):
     """How far the animation of one batch, or of one point, is."""
     slide: str                        # the key of its batch's slide
     point: str = ""                   # the key of the point; "": the batch
-    key: str = ""                     # of the scene; "": there is none
+    key: str = ""                     # of the scene, or of the new drawing where there is none; "": there is neither
     state: Literal["", "used", "removed", "redrawn"] = ""
     by: str = ""
     wish: str = ""                    # what was asked for in the version that stands
     undo: bool = False                # whether something can be taken back
     tag: str = ""                     # of the drawing that stands
+    step: str = ""                    # what was done last, which Undo names; "": nothing
     drawing: bool = False             # another is being drawn, or a first one
-    why: str = ""                     # why the last one that was asked for brought nothing
+    ready: str = ""                   # the tag of a new drawing that waits for "Show it"
+    asked: str = ""                   # the wish of the last one that was asked for, until it stands
+    why: str = ""                     # why that one brought nothing
+    short: str = ""                   # the same as the start of a sentence
 
 
 class Scenes(BaseModel):
@@ -434,15 +528,17 @@ def told(svc: Services | None, store: Store, rid: int, left: int) -> Scenes:
     marks, asked = store.scene_marks(rid), store.scene_requests(rid)
 
     def row(batch: str, point: str, s: ChapterScene | None) -> SceneRow:
-        m, r = marks.get(s.key) if s else None, asked.get(s.key if s else "") or asked.get(point)
-        return SceneRow(slide=slide[batch], point=point, key=s.key if s and (s.scene or m) else "", tag=_tag(s) if s else "",
-                        **({"state": m["state"], "by": m["user"], "wish": m["wish"], "undo": m["before"] is not None} if m else {}),
-                        drawing=bool(r) and r["state"] == "drawing", why=r["why"] if r else "")
+        m, name = marks.get(s.key) if s else None, _asked_at(asked, batch, point)
+        r = asked.get(name or "") or {"state": "", "why": "", "asked": {}}
+        ready = tag_of(ChapterScene.model_validate(r["drawn"])) if r["state"] == "ready" else ""
+        return SceneRow(slide=slide[batch], point=point, key=s.key if s and (s.scene or m) else name if ready else "",
+                        tag=tag_of(s) if s else "", drawing=r["state"] == "drawing", ready=ready, asked=r["asked"].get("wish", ""),
+                        why=r["why"], short=SHORT.get(r["why"], r["why"].rstrip(".")), **(
+                            {"state": m["state"], "by": m["user"], "wish": m["wish"], "undo": m["before"] is not None,
+                             "step": m["at"]} if m else {}))
     scenes = {(s.batch, s.point): s for s in stored_scenes(found.get(SCENES) or [], rid) if s.batch in slide}
     for ch in (ch for ch in read.chapters if ch.batch in slide):
         for p in ("", *(p.key for p in ch.points)):
-            if (s := scenes.get((ch.batch, p))) is not None or p in asked:
+            if (s := scenes.get((ch.batch, p))) is not None or _asked_at(asked, ch.batch, p) is not None:
                 out.scenes.append(row(ch.batch, p, s))
     return out
-
-

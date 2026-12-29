@@ -726,7 +726,7 @@ SLIDES = {
     "Passes": "src dst text", "PointView": "key kind title what hit ask lines checks known scene state by said again cl about",
     "Quote": "text by cl kind about", "Reached": "label path line changed how rows folds", "Row": "excerpt old new text",
     "Run": "after actor excerpt line thing stack", "Scene": "name pitch layout code before now confirm",
-    "SceneView": "scene rows key stacks by",
+    "SceneView": "scene rows key stacks by tag",
     "Slide": "n key title short kind changelists files reached issue solution scene reviewed_by points more",
     "Slot": "id name col row", "Stack": "id side goes_on included_by frames", "Step": "text takes source moves runs values",
     "SystemRow": "name does batches", "TakenOut": "of text why", "Thing": "id kind label look at ends shown",

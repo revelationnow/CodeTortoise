@@ -186,7 +186,8 @@ class ReasonIn(BaseModel):
 
 class SceneIn(BaseModel):
     do: marking.Do
-    tag: str = Field(default="", max_length=64)            # of the drawing they looked at, as `get_scenes` tells it
+    tag: str = Field(default="", max_length=64)            # of the drawing they looked at or were offered, as `get_scenes` tells it
+    step: str | None = Field(default=None, max_length=64)  # what was done last, as that tells it
 
 
 class WishIn(BaseModel):
@@ -692,9 +693,9 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.put("/api/reviews/{rid}/scenes/{key}")
     def mark_scene(rid: int, key: str, body: SceneIn, a: Access = Depends(owner_in_review)) -> marking.Scenes:
-        """ "Use this", Remove, or Undo of whatever was done with it last."""
+        """ "Use this", Remove, "Show it" of what was drawn since, or Undo of whatever was done with it last."""
         with refused():
-            marking.act(store, rid, key, body.do, a.user, body.tag)
+            marking.act(store, rid, key, body.do, a.user, body.tag, body.step)
         return scenes_told(a)
 
     def drawn_anew(rid: int, request: Request, a: Access, **what: str) -> marking.Scenes:
@@ -710,7 +711,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.post("/api/reviews/{rid}/scenes/{key}/redraw", status_code=202)
     def redraw_scene(rid: int, key: str, body: WishIn, request: Request, a: Access = Depends(owner_in_review)) -> marking.Scenes:
-        """Draw an animation again, as its creator wishes or in a different way. What stands stays until the new one is there."""
+        """Draw an animation again, as its creator wishes or in a different way. What stands stays until they show the new one."""
         return drawn_anew(rid, request, a, key=key, wish=body.wish)
 
     @app.post("/api/reviews/{rid}/points/{key}/scene", status_code=202)

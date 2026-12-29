@@ -52,7 +52,7 @@ from codetortoise.reading import Check, Reading, StoryReading, rel_path
 from codetortoise.running import alone
 from codetortoise.sequence import FileLines
 from codetortoise.services import Services
-from codetortoise.store import Store
+from codetortoise.store import Rows, Store
 from codetortoise.stories import StoryDetail, StorySet
 
 log = logging.getLogger(__name__)
@@ -352,7 +352,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     # what their creators were asked for joins them only here, so that neither the reasons nor the batches are asked about again
     given = svc.store.reasons_given(rid)
     reasons, answers = with_given(reasons, r.c.parts, given), on_messages(given, batches)
-    draws = scenes_on(svc) or bool(svc.store.scene_marks(rid))
+    draws = scenes_on(svc) or bool(svc.store.scene_marks(rid) or svc.store.scene_requests(rid))
     facts = [r.c.facts(b, reasons, paths=draws, answers=answers) for b in batches]
     now.step, now.of, done = "chapters", len(facts), {}
     for f in sorted(facts, key=lambda f: -f.batch.reach):
@@ -375,22 +375,27 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
     by = {f.batch.id: f for f in facts}
     # scenes are of the read they were drawn for, but those that its creator confirmed or changed stay with the lines they show
-    svc.store.change_scenes(rid, SCENES, lambda _, marks: _scenes_kept(rid, marks, read, by),
-                            lambda _: {BLOB: read, ASKED: questions(read)}, same_run)
-    svc.store.forget_scene_requests(rid)
+    kept = _kept_scenes(rid, read, by)
+    kept(None, svc.store.scene_marks(rid), svc.store.scene_requests(rid))            # whole files are gone through here, not below
+    svc.store.change_scenes(rid, SCENES, kept, lambda _: {BLOB: read, ASKED: questions(read)}, same_run)
     _drop_marks(svc.store, rid)
     _carry_over(svc.store, rid, read)
     return read, by
 
 
-def _scenes_kept(rid: int, marks: dict[str, dict], read: GuidedRead, facts: dict[str, ChapterFacts]) -> tuple[Any, dict[str, dict]]:
-    """What the creator did with the scenes of the last read, in this one. The read stands without this."""
-    from codetortoise.guided.marking import carried  # it imports this module
-    try:
-        return carried([], marks, read, facts)
-    except Exception:
-        log.exception("what became of the animations of review %s couldn't be carried over", rid)
-        return None, marks
+def _kept_scenes(rid: int, read: GuidedRead, facts: dict[str, ChapterFacts]) -> Callable[[Any, Rows, Rows], tuple[Any, Rows, Rows]]:
+    """What the creator did with the scenes of the last read, and asked for there, in this one. The read stands without this."""
+    from codetortoise.guided.marking import Placer, carried  # it imports this module
+    placer = Placer(facts)
+
+    def kept(_: Any, marks: Rows, asked: Rows) -> tuple[Any, Rows, Rows]:
+        asked = {k: r for k, r in asked.items() if r["state"] != "failed"}           # said of the read that is gone
+        try:
+            return carried([], marks, asked, read, placer)
+        except Exception:
+            log.exception("what became of the animations of review %s couldn't be carried over", rid)
+            return None, marks, asked
+    return kept
 
 
 def _drop_marks(store: Store, rid: int) -> None:
