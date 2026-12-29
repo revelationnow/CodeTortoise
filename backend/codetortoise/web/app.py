@@ -582,10 +582,13 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     def get_review(rid: int, a: Access = Depends(in_review)):
         """The review, what its run was asked for, its CLs and stages, its workspace, and who the session is inside it
         (§8). The workspace comes with whether a run would analyse the review now (`ai`) and has a model (`model`).
-        `guided`: how far its guided read is (guided/making.py); why something of it failed, to the owner alone."""
+        `guided`: how far its guided read is (guided/making.py); why something of it failed, and which animations are `missing`,
+        to the owner alone."""
+        state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
+        lacks = {"missing": making.missing(store, rid, a.ws.cfg, a.ws.svc, state)} if a.is_owner else {}
         return a.told("review", {
             "review": a.review, "mode": store.review_mode(rid), "cls": store.list_cls(rid), "stages": store.list_stages(rid),
-            "guided": making.state_in(store, rid, a.ws.cfg, a.ws.svc).told(a.is_owner).model_dump(),
+            "guided": {**state.told(a.is_owner).model_dump(), **{k: m and m.model_dump() for k, m in lacks.items()}},
             "workspace": {**ws_ref(a.ws), "ai": a.ws.ai, "model": a.ws.model}, "viewer": {"user": a.user, "is_owner": a.is_owner}})
 
     @app.post("/api/reviews/{rid}/share")
@@ -661,6 +664,19 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             if not making.start(a.ws.runner, rid, a.user):
                 raise HTTPException(409, "the explanation is being written; try again when it is done")
         return making.state_of(svc, rid).told(a.is_owner)
+
+    @app.post("/api/reviews/{rid}/missing-scenes", status_code=202)
+    def draw_missing(rid: int, request: Request, a: Access = Depends(owner_in_review)):
+        """Draw the animations that are missing, and leave those that are there as they are."""
+        reg.settle(a.ws)                             # waited for without its guard, as a re-run is
+        with reg.guard(a.ws.id):
+            a = owner_in_review(in_review(rid, request))
+            bundle(a.ws, wait=False)
+            if a.review["status"] not in TERMINAL or a.ws.runner.run_waits(rid):
+                raise HTTPException(409, RERUNNING)
+            if why := making.draw_missing(a.ws.runner, rid, a.user):
+                raise HTTPException(409, why)
+        return {"queued": True}
 
     # ---- the creator's points (spec 2026-12-27-issue-then-solution §5); their slides show what became of each ---------------
     def coming(a: Access) -> bool:

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { api, type MissingScenes } from "../api";
 import type { ReadTicks } from "../reading/plan";
 import type { Guided } from "../guided/useGuided";
 import { pollLoop } from "../lib/poll";
@@ -11,13 +11,13 @@ import { useOnce } from "./useOnce";
 
 /** The animations of the review, and its texts, for its creator. `there`: the explanation that the page can be updated to; null: there is a new one, which may be of
  * other code. `shared`: whether reviewers have the review. */
-export interface Changing { how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; show: Guided["show"]; id: number; shared: boolean }
+export interface Changing { how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
 export const ScenesContext = createContext<Changing | null>(null);
 
 /** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn or written; and when somebody may have
  * approved a batch: the creator (`ticks`, their own), or others while they were away, for
  * which `ticks` are fetched again at their return. The slides don't say when who had approved it before does so again. */
-export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, ticks: ReadTicks | null): Changing | null {
+export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, ticks: ReadTicks | null, missing: MissingScenes | null, drawMissing: () => Promise<unknown>): Changing | null {
   const [how, setHow] = useState<Scenes | null>(null), asked = useRef(0), { latest, load, take, show, offer } = guided;
   const tell = useCallback((how: Scenes) => { asked.current++; setHow(how); }, []);
   const look = useCallback(() => { const n = ++asked.current; return api.scenes(id).then((how) => { if (n === asked.current) setHow(how); }); }, [id]);       // an answer that was overtaken is old
@@ -30,7 +30,7 @@ export function useScenes(id: number, guided: Guided, on: boolean, shared: boole
     was.current = is;
   }, [is, load]);
   const there = offer === "read" ? null : latest;
-  return useMemo(() => (on ? { how, there, tell, take, show, id, shared } : null), [on, how, there, tell, take, show, id, shared]);
+  return useMemo(() => (on ? { how, there, tell, take, show, id, shared, missing, drawMissing } : null), [on, how, there, tell, take, show, id, shared, missing, drawMissing]);
 }
 
 /** What the creator can do with the animation at one place of the page. `asked`: what they wished for when it brought nothing. */
@@ -40,15 +40,16 @@ export interface Own extends Says { at: Place; busy: boolean; key: string; asked
 export function useOwn(at: Place | null, scene: SceneView | null, here: "own" | "batch" | "none"): Own | null {
   const all = useContext(ScenesContext), me = useViewer()?.user ?? "", place = at ?? { slide: "", point: "" }, once = useOnce(`scene ${place.slide} ${place.point}`);
   if (!all || !at) return null;
-  const { id, how, there, take, show, shared } = all, row = rowAt(how, at, (here === "own" && scene?.key) || ""), tag = (here === "own" && scene?.tag) || "", key = row?.key ?? "", step = row?.step ?? "";
-  const says = sceneSays({ row, how, here, tag, there: there && (sceneAt(there, at)?.tag ?? ""), point: at.point !== "", by: scene?.by ?? "", me, shared });
+  const { id, how, there, take, show, shared, missing } = all, row = rowAt(how, at, (here === "own" && scene?.key) || ""), tag = (here === "own" && scene?.tag) || "", key = row?.key ?? "", step = row?.step ?? "";
+  const says = sceneSays({ row, how, here, tag, there: there && (sceneAt(there, at)?.tag ?? ""), point: at.point !== "", by: scene?.by ?? "", me, shared,
+    lacks: missing?.at.some((x) => x.point === at.point && (at.point !== "" || x.slide === at.slide)) ? missing : null });
   const settle = (what: "use" | "remove" | "undo" | "show") => api.settleScene(id, key, what, what === "show" ? row!.ready : tag, step).then(async (how) => { await take(at); all.tell(how); },
     (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; });           // another window was first
   return {
     ...says, text: once.refused || says.text, full: once.refused || says.full, at, key, busy: once.busy, asked: row?.why ? row.asked : "",
     run: (what) => {
       if (what === "update") { once.clear(); show(at); return Promise.resolve(true); }
-      return once.run(() => (what === "animate" ? api.animatePoint(id, at.point).then(all.tell) : what === "other" ? api.redrawScene(id, key, "").then(all.tell) : settle(what)), "It could not be done.");
+      return once.run(() => (what === "missing" ? all.drawMissing() : what === "animate" ? api.animatePoint(id, at.point).then(all.tell) : what === "other" ? api.redrawScene(id, key, "").then(all.tell) : settle(what)), "It could not be done.");
     },
     ask: (wish) => { once.clear(); return api.redrawScene(id, key, wish).then(all.tell); },
   };

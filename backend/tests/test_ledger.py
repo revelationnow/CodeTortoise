@@ -305,7 +305,7 @@ def test_an_old_database_gains_the_model_column(tmp_path):
     db.commit()
     db.close()
     store = Store(tmp_path / "t.db")
-    assert "model" in {r["name"] for r in store._all("PRAGMA table_info(llm_calls)")}
+    assert {"model", "unwritten"} <= {r["name"] for r in store._all("PRAGMA table_info(llm_calls)")}
 
 
 def test_the_log_is_exported_as_one_json_file_per_request_and_one_line_each(tmp_path):
@@ -347,3 +347,25 @@ def test_a_counted_ledger_knows_its_own_calls(tmp_path):
     with pytest.raises(Refused):
         mine.call(_llm(), rid, None, "read_chapter", "B3", _ask)
     assert mine.spent() == (2, (2 * one[1][0], 2 * one[1][1]))
+
+
+def test_a_call_that_the_service_refuses_takes_none_of_the_creators_and_still_counts_where_money_is_limited(tmp_path):
+    """Failed calls count, for they may have cost tokens. Only of the creator's 20 it is known which didn't."""
+    ledger, _, rid = _ledger(tmp_path, scenes_per_review=9)
+    for purpose in ("redraw_scene", "draw_point", "rewrite_text", "draw_scenes"):
+        with pytest.raises(LlmError):
+            ledger.call(_llm(fail=True), rid, "bob", purpose, "B1", _ask)
+    assert ledger.redraws_left(rid) == 20 and ledger.scenes_left(rid) == 8
+
+    asked = []
+
+    def refused_later(req):                                # the first answer has to be repaired, and that is refused
+        asked.append(req)
+        return httpx.Response(429 if len(asked) > 1 else 200, json={
+            "choices": [{"message": {"content": "{}"}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}})
+    llm = LlmClient("http://llm/v1", "k", "m", transport=httpx.MockTransport(refused_later), sleep=lambda s: None)
+    with pytest.raises(LlmError):
+        ledger.call(llm, rid, "bob", "redraw_scene", "B1", _ask)
+    with pytest.raises(LlmError):
+        ledger.call(_llm(), rid, "bob", "redraw_scene", "B1", lambda llm: (_ for _ in ()).throw(LlmError("half an answer")))
+    assert ledger.redraws_left(rid) == 18

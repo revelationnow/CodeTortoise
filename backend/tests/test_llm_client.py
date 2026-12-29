@@ -13,7 +13,7 @@ import pytest
 from pydantic import BaseModel
 
 from codetortoise.config import LlmBudget
-from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
+from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmRefused, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger
 from codetortoise.llm.replies import Call, _key
 from codetortoise.llm.tiers import failure_text
@@ -675,3 +675,32 @@ def test_an_empty_key_is_no_key(server):
         with pytest.raises(LlmError):
             LlmClient(f"http://127.0.0.1:{server.server_port}", " \n", "m", api=api, retries=0).chat("s", "u")
     assert seen == [(None, None)] * 2
+
+
+@pytest.mark.parametrize("status, error, kind", [
+    (401, {"type": "authentication_error"}, "key"), (403, {"type": "permission_error"}, "key"),
+    (402, {"type": "billing_error"}, "credit"), (404, {"type": "not_found_error"}, "model"),
+    (400, {"type": "invalid_request_error", "message": "prompt is too long"}, "request"),
+    (400, {"type": "invalid_request_error", "message": "Your credit balance is too low to use the API."}, "credit"),
+    (429, {"type": "rate_limit_error"}, "busy"),
+    (429, {"type": "rate_limit_error", "details": {"error_code": "enforced_spend_limit_reached"}}, "credit"),
+    (429, {"code": "insufficient_quota", "message": "You exceeded your current quota."}, "credit"),
+    (529, {"type": "overloaded_error"}, "overloaded"), (503, {}, "overloaded"), (500, {}, "down"), (502, None, "down")])
+def test_what_a_refusal_means(status, error, kind):
+    text = "<html>" if error is None else json.dumps({"error": error})
+    llm = client(lambda r: httpx.Response(status, text=text))
+    with pytest.raises(LlmError, match=f"LLM HTTP {status}") as e:
+        llm.chat("s", "u")
+    assert (e.value.kind, e.value.unwritten) == (kind, True)
+    assert isinstance(e.value, LlmUnreachable if status in (429, 500, 502, 503, 529) else LlmRefused)
+
+
+@pytest.mark.parametrize("fails, unwritten", [
+    (httpx.ConnectError, True), (httpx.ConnectTimeout, True), (httpx.ReadTimeout, False), (httpx.ReadError, False)])
+def test_only_what_never_reached_the_model_is_known_to_be_unwritten(fails, unwritten):
+    def handler(req):
+        raise fails("no", request=req)
+    for once in (False, True):
+        with pytest.raises(LlmError) as e:
+            client(handler).complete_json("s", "u", Out, once=once)
+        assert e.value.unwritten is unwritten

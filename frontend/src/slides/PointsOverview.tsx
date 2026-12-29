@@ -7,6 +7,7 @@ import { useWs } from "../workspace/context";
 import { at as place } from "../workspace/address";
 import CommentsPanel from "./CommentsPanel";
 import { toDraft } from "./draft";
+import Missing from "./Missing";
 import { type Spot, topicsOf } from "./order";
 import { Map } from "./Overview";
 import { notSent, type Placed, unsentIn } from "./places";
@@ -59,7 +60,7 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
                 </li>);
             })}
           </ol>}
-        {!comments && <div className="sl-post sl-foot"><Share lands />{shared !== null && <p className="muted">Shared with reviewers on {dayOf(shared)}.</p>}</div>}
+        {!comments && <div className="sl-post sl-foot"><Missing /><Share lands />{shared !== null && <p className="muted">Shared with reviewers on {dayOf(shared)}.</p>}</div>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}

@@ -9,11 +9,12 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
 from codetortoise.guided.blobs import REPLIES
-from codetortoise.llm.client import LlmClient, LlmInvalid, LlmTruncated, LlmUnreachable
+from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable, Refusal
 from codetortoise.llm.ledger import Ledger, Refused
 from codetortoise.llm.tiers import TiersFailed, Tried, failure_text, try_tiers
 from codetortoise.store import Store
@@ -53,6 +54,7 @@ class Asker:
         self.down = False                                  # the first model couldn't be reached: it is asked no more
         self.stopped = ""                                  # why nothing more is asked
         self.refused = 0                                   # how many calls weren't made for that
+        self.trouble: Refusal | Literal["", "calls"] = ""  # why the last `once` call got no answer; "calls": none is left
         self.unanswered: list[str] = []                    # the names of those `once` calls that brought nothing usable
 
     def kept[A: BaseModel](self, call: Call[A], text: str) -> A | None:
@@ -163,13 +165,17 @@ class Asker:
         client = model.with_start(model.cap)
         try:
             if self.ledger is None:
-                return send(client)
-            return self.ledger.call(client, self.rid, None, self.purpose or call.purpose, call.target, send)
+                got = send(client)
+            else:
+                got = self.ledger.call(client, self.rid, None, self.purpose or call.purpose, call.target, send)
+            self.trouble = ""
+            return got
         except Refused as e:
-            self.stopped = f"AI budget: {e.reason}"
+            self.stopped, self.trouble = f"AI budget: {e.reason}", "calls"
             self.refused += 1
             raise
-        except LlmUnreachable:
-            if model is self.first:
+        except LlmError as e:
+            self.trouble = e.kind or ""
+            if isinstance(e, LlmUnreachable) and model is self.first:
                 self._unreachable()
             raise

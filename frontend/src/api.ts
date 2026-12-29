@@ -54,7 +54,11 @@ export interface ClRow { review_id: number; cl: number; status: string; user: st
  * says; it goes first. `kept`: that one is from before, a later try failed. `why`: why, or what is missing; "" for all but the review's owner. */
 export interface GuidedState {
   state: "off" | "old" | "waiting" | "making" | "ready" | "failed"; why: string; scenes: "none" | "making" | "ready"; read: boolean; kept: boolean;
+  missing?: MissingScenes | null;
 }
+/** The animations that couldn't be made, for the review's creator alone. `at`: where they belong; `can`: they can be asked for now; `drawing`:
+ * they are being made. */
+export interface MissingScenes { at: { slide: string; point: string }[]; why: string; can: boolean; drawing: boolean }
 /** A review, its CLs and stages, its workspace, and who the session is inside it: its sign-in on the review's server
  * (spec 2026-10-31 §8). `mode` "changes": it read its changelists only, and has no analysis (spec 2026-12-24-guided-read). */
 export interface ReviewDetail {
@@ -245,6 +249,8 @@ export const api = {
   settleScene: (id: number, key: string, what: "use" | "remove" | "undo" | "show", tag: string, step: string) => call<Scenes>("PUT", `/api/reviews/${id}/scenes/${key}`, { do: what, tag, step }),
   /** Has it drawn again; "": in another way. */
   redrawScene: (id: number, key: string, wish: string) => call<Scenes>("POST", `/api/reviews/${id}/scenes/${key}/redraw`, { wish }),
+  /** Has those drawn that are missing, and no others. */
+  drawMissing: (id: number) => call("POST", `/api/reviews/${id}/missing-scenes`),
   animatePoint: (id: number, key: string) => call<Scenes>("POST", `/api/reviews/${id}/points/${key}/scene`),
   /** The same of a text of a batch, "B1": `tag` is of the text that they looked at, or that is offered to them ("show"). */
   settleText: (id: number, batch: string, topic: TopicName, what: "show" | "undo", tag: string, step: string) => call<Scenes>("PUT", `/api/reviews/${id}/texts/${batch}/${topic}`, { do: what, tag, step }),

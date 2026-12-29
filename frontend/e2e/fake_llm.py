@@ -220,6 +220,21 @@ def of_each_kind(user: str, said: dict) -> dict:
     return {**said, "points": [fix, check, note]}
 
 
+AWAY = re.compile(r"Away with (\d+) after (\d+): (\w+)\.")  # in it too: that many animations are begun, then all are refused until POST /back
+REFUSED = re.compile(r"refused with (\d+)")                # in what the creator asks: the service refuses it so
+begun: dict[str, int] = {}                                 # by the name in AWAY
+
+
+def refusal(user: str) -> int:
+    """The status that the service refuses this with, 0: it answers."""
+    if m := REFUSED.search(user):
+        return int(m[1])
+    if DRAWS[0] in user and (m := AWAY.search(user)):
+        begun[m[3]] = begun.get(m[3], 0) + 1
+        return int(m[1]) if begun[m[3]] > int(m[2]) else 0
+    return 0
+
+
 def answer(system: str, user: str) -> dict:
     if any(x in user for x in DRAWS):                           # the animated scenes (serve-scenes.sh)
         time.sleep(3 if SLOWLY in user else 0)
@@ -275,9 +290,9 @@ def answer(system: str, user: str) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, obj: dict) -> None:
+    def _send(self, obj: dict, status: int = 200) -> None:
         body = json.dumps(obj).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -300,7 +315,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send({"comment": {"id": len(POSTED)}})
             return
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/back":
+            begun[req["name"]] = -1000
+            self._send({})
+            return
         msgs = req["messages"]
+        if status := refusal(msgs[-1]["content"]):
+            self._send({"error": {"type": "an_error", "message": "Words of the service on account 4711"}}, status)
+            return
         content = json.dumps(answer(msgs[0]["content"], msgs[-1]["content"]))
         limit = req.get("max_tokens") or req.get("max_completion_tokens")
         if limit and limit < 2000:     # spec 2026-10-08-llm-robustness §9: a limit this low cuts the reply off

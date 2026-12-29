@@ -129,6 +129,9 @@ export function useReview(id: number) {
   const early = !!ingest && INGESTED.has(ingest.status) && !TERMINAL.has(status ?? "");
   useEffect(() => { if (early) loadDetail(); }, [early, loadDetail]);
 
+  /** Has the animations drawn that are missing. The review then says that they are being drawn, or, when that is refused, what there is. */
+  const drawMissing = useCallback(() => api.drawMissing(id).then(loadDetail, async (e) => { await loadDetail(); throw e; }), [id, loadDetail]);
+
   // the guided read is made after the run, which no stream tells of: the review is asked for until it is there or has failed.
   // A look that fails is skipped until the next, so that it takes no draft away; one refused for good is the last.
   const [refused, setRefused] = useState(false);
@@ -198,10 +201,10 @@ export function useReview(id: number) {
   // stories or findings, also when it had them until a run made them the creator's
   return useMemo(() => ({ id, detail, seesAll: all, board, overview, stories: all ? stories : null, findings: (all && findings) || NONE, findingsLoaded: !all || findings !== undefined,
                          files, comments, commentsLoaded, names, reading: all ? reading : null, stacked: reading ?? null, marks, ticks, about, reload, error, signIn, draftOf,
-                         ready, designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks,
+                         ready, designing, awaitDesign, ai, story, openExplore, look, drawMissing, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks,
                          loadTicks, tick }),
                  [id, detail, all, board, overview, stories, findings, files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, error, signIn, draftOf, ready,
-                  designing, awaitDesign, ai, story, openExplore, look, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks, loadTicks,
+                  designing, awaitDesign, ai, story, openExplore, look, drawMissing, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks, loadTicks,
                   tick]);
 }
 

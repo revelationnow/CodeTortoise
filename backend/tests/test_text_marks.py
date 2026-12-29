@@ -16,7 +16,7 @@ from test_scene_marks import _no, _ok, _other_code, _read_anew, _redraw, _served
 from codetortoise.guided import making, rewriting
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.model import GuidedRead
-from codetortoise.llm.client import LlmError, LlmUnreachable
+from codetortoise.llm.client import LlmError, LlmRefused, LlmUnreachable
 from codetortoise.llm.ledger import REDRAWS
 from codetortoise.pipeline import JobRunner
 from codetortoise.store import Store
@@ -226,6 +226,9 @@ def _with(**changes):
     (lambda user, out: {}, "The AI gave no answer that can be used."),
     (lambda user, out: LlmError("half an answer"), "The AI gave no answer that can be used."),
     (lambda user, out: LlmUnreachable("down"), "The AI can't be reached."),
+    (lambda user, out: LlmUnreachable("LLM HTTP 529", "overloaded"), "The AI was overloaded: try again later."),
+    (lambda user, out: LlmRefused(402, "for sk-1"),
+     "The AI account was out of credit or at its limit: ask whoever runs this server."),
     (lambda user, out: 1 / 0, "The AI gave no answer that can be used."),
 ])
 def test_what_is_not_so_is_not_written(server, answer, why):
@@ -234,7 +237,7 @@ def test_what_is_not_so_is_not_written(server, answer, why):
     _ok(_ask(server, "It is wrong."))
     row = _row(server)
     assert (row["why"], row["ready"], row["writing"], row["asked"]) == (why, "", False, "It is wrong.")
-    assert len(row["short"]) <= 45 and not row["short"].endswith(".") and bool(row["short"]) == (why != UNKNOWN)
+    assert len(row["short"]) <= 45 and not row["short"].endswith(".") and bool(row["short"]) == (why != UNKNOWN and ":" not in why)
     assert server.bob.get(R + "/slides").content == before
 
 

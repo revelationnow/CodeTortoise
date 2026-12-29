@@ -3,6 +3,7 @@ import re
 import sqlite3
 import threading
 import time
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -407,7 +408,7 @@ def test_a_run_that_a_restart_stopped_can_be_run_again(open_, when, said):  # no
     runner, owner, seen = _restarted(svc)
     got = seen()
     stages = {s["name"]: (s["status"], s["message"]) for s in got["stages"]}
-    assert got["guided"] == {"state": "failed", "why": LOST, "scenes": "none", "read": False, "kept": False}
+    assert got["guided"] == {"state": "failed", "why": LOST, "scenes": "none", "read": False, "kept": False, "missing": None}
     assert not {"pending", "running"} & {status for status, _ in stages.values()}
     if when == "queued":                                   # what the run before made is all there
         assert got["review"]["status"] == "degraded" and stages["finalize"][0] == "degraded"
@@ -418,7 +419,7 @@ def test_a_run_that_a_restart_stopped_can_be_run_again(open_, when, said):  # no
     assert owner.post("/api/reviews/1/rerun").status_code == 200
     runner._run(*runner._q.get_nowait())
     _idle(runner)
-    assert seen()["guided"] == MADE.model_dump() and seen()["review"]["status"] == "degraded"
+    assert seen()["guided"] == MADE.model_dump() | {"missing": None} and seen()["review"]["status"] == "degraded"
 
 
 def test_a_first_run_lost_with_the_queue_is_told(fx, tmp_path):
@@ -463,7 +464,7 @@ def test_a_review_cut_off_twice_is_not_taken_for_whole(open_, at):  # noqa: F811
     assert owner.post("/api/reviews/1/rerun").status_code == 200
     runner._run(*runner._q.get_nowait())
     _idle(runner)
-    assert seen()["guided"] == MADE.model_dump() and seen()["review"]["status"] == "degraded"
+    assert seen()["guided"] == MADE.model_dump() | {"missing": None} and seen()["review"]["status"] == "degraded"
 
 
 def test_a_run_that_breaks_twice_is_not_taken_for_whole(open_, monkeypatch):  # noqa: F811
@@ -776,10 +777,12 @@ def test_why_something_could_not_be_written_is_told_to_the_owner_alone(open_, st
         assert owner.post("/api/reviews/1/guided").status_code == 202
     svc.store.put_blob(1, "guided_state", {"state": state, "why": why, "key": "k"})
     told = {"state": state, "why": why, "scenes": "none", "read": read, "kept": kept}
+    missing = None if not why.startswith("the animated scenes") else \
+        {"at": ANY, "why": "No animations are drawn here now.", "can": False, "drawing": False}
     r = guest.get("/api/reviews/1")
     assert "unreachable" not in r.text
     assert r.json()["guided"] == told | {"why": ""}
-    assert owner.get("/api/reviews/1").json()["guided"] == told
+    assert owner.get("/api/reviews/1").json()["guided"] == told | {"missing": missing}
     assert "unreachable" not in guest.get("/api/reviews/1/slides").text
 
 

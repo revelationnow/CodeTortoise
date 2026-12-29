@@ -1016,6 +1016,7 @@ class JobRunner:
 
     @staticmethod
     def _run_ai(job: dict, fn: Callable[[], None]) -> None:
+        from codetortoise.llm.client import in_plain_words
         from codetortoise.llm.ledger import Refused
         from codetortoise.llm.ondemand import Changed, Unchecked
         try:
@@ -1026,7 +1027,7 @@ class JobRunner:
         except (Unchecked, Changed) as e:
             job["status"], job["error"] = "failed", str(e)
         except Exception as e:  # shown to whoever asked
-            job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}"[:300]
+            job["status"], job["error"] = "failed", in_plain_words(e) or f"{type(e).__name__}: {e}"[:300]
             log.warning("AI job %s failed: %s", job, e)
 
     def start(self) -> None:

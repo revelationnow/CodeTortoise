@@ -27,11 +27,12 @@ from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.build import ReadFailed, _limit, gathered
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.making import shown
-from codetortoise.guided.marking import BUSY, DOWN, UNUSABLE, CantDo, NoScene, Placer, _changed_texts, calls_kept
+from codetortoise.guided.marking import BUSY, DOWN, CantDo, NoScene, Placer, _changed_texts, calls_kept
 from codetortoise.guided.model import Batch, Chapter, First, GuidedRead, Snippet, Topic
 from codetortoise.guided.scenes import NO_CALLS, lines_of
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.slides import text_tag
+from codetortoise.llm.client import REFUSED, UNUSABLE
 from codetortoise.llm.ledger import REWRITE_CALLS as CALLS
 from codetortoise.llm.replies import Asker
 from codetortoise.llm.rewrite import PURPOSE, TopicName, WhyNot, write_again
@@ -60,7 +61,8 @@ WRONG = "The new text was not right when it was checked, so this text stays."
 SAME = "The AI wrote the same again."
 WHY: dict[WhyNot, str] = {"untrue": UNTRUE, "unknown": UNKNOWN, "problem": PROBLEM, "wrong": WRONG, "none": UNUSABLE, "same": SAME}
 # what each says at the start of a sentence, where there is no more room; "": it is read whole
-SHORT = {ENDED: "The server was started again", BROKE: "Something went wrong", RERUN: "The review is being run again",
+SHORT = dict.fromkeys(REFUSED.values(), "") | {
+         ENDED: "The server was started again", BROKE: "Something went wrong", RERUN: "The review is being run again",
          LOST: "Its batch is gone", UNTRUE: "The code shown says otherwise", UNKNOWN: "",
          PROBLEM: "That is about a problem in the new code", WRONG: "The new text was wrong", SAME: "The AI wrote the same again",
          DOWN: "The AI can't be reached", UNUSABLE: "The AI gave no usable answer", NO_CALLS: "No AI calls are left for this"}
@@ -387,6 +389,8 @@ def _write(svc: Services, rid: int, job: str) -> str:
     asker = Asker(svc.strong, svc.ledger, rid, store=store, fresh=True, purpose=PURPOSE)
     new, lost, why = write_again(asker, facts, chapter, r.topic, r.wish, _limit(svc))
     if new is None:
+        if asker.trouble in REFUSED:
+            return REFUSED[asker.trouble]
         return DOWN if asker.down else NO_CALLS if asker.refused else WHY[why]
     made = _version(new, lost, facts, _named(facts))
     while not _keep(store, rid, job, at, made):            # the ids of its facts are of the read before

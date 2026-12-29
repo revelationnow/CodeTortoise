@@ -14,6 +14,7 @@ from codetortoise.cparse import norm_ws
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Batch, Chapter, GuidedRead, Point
 from codetortoise.guided.stacks import Stack
+from codetortoise.llm.client import REFUSED, UNREACHED, UNUSABLE
 from codetortoise.llm.ledger import REDRAWS
 from codetortoise.llm.replies import Asker
 from codetortoise.llm.scene_judge import Drawn, checked
@@ -28,6 +29,12 @@ MOST_OWN = 300                        # lines that a scene keeps of its batch
 NO_ISSUE = "What was wrong before could not be confirmed, so there is nothing for Before to show."
 NO_CALLS = "This review has used its AI calls for changing animations and texts."
 TOO_FEW = "Not enough AI calls are left for changing an animation."                # but for a text, which needs fewer
+LASTING = ("key", "credit", "model")  # those that would meet each further call too
+OFF = "No animations are drawn here now."
+# why an animation is missing, by `ChapterScene.missing`
+MISSING = REFUSED | {"down": UNREACHED, "calls": "This run of the review has used its AI calls for animations.",
+                     "unusable": UNUSABLE, "broke": "Something went wrong; the server's log says what.",
+                     "restart": "The server was started again meanwhile."}
 NO_TEXT = "No text of this change could be confirmed, so there is nothing to show."
 
 
@@ -40,6 +47,7 @@ class ChapterScene(BaseModel):
     rows: list[check.Row] = Field(default_factory=list)    # its code as a diff
     stacks: list[Stack] = Field(default_factory=list)      # the call paths that its lines name
     none_because: str = ""            # why there is none; "" when there is one, or when none could be kept: see `notes`
+    missing: str = ""                 # why there is none though nobody found that there should be none: a key of MISSING
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way, and which drawings were left out
     own: list[str] = Field(default_factory=list)           # its batch's changed lines (`lines_of`), by which that is found again
 
@@ -141,9 +149,11 @@ def _kept(asker: Asker, about: Subject, work: Callable[[], Drawn]) -> ChapterSce
             if asker.ledger.redraws_left(asker.rid) < CALLS:
                 asker.stopped = NO_CALLS.rstrip(".")
         elif asker.ledger.scenes_left(asker.rid) < CALLS:
-            n = asker.ledger.limits.scenes_per_review
+            n, asker.trouble = asker.ledger.limits.scenes_per_review, "calls"
             asker.stopped = f"this run of the review has fewer than {CALLS} of its {n} AI calls for scenes left"
-    refused = asker.refused
+    refused, unanswered = asker.refused, len(asker.unanswered)
+    if not asker.stopped:                                  # else that is why
+        asker.trouble = ""
     try:
         drawn = work()
         out.scene, out.none_because, out.notes = drawn.scene, drawn.none_because, drawn.notes
@@ -151,11 +161,15 @@ def _kept(asker: Asker, about: Subject, work: Callable[[], Drawn]) -> ChapterSce
             out.key, out.rows = _key(about, out.scene), check.rows(out.scene, about.files)
             named = {r.stack for act in (out.scene.before, out.scene.now) if act for s in act.steps for r in s.runs}
             out.stacks = [s for s in about.files.stacks if s.id in named]
-        elif asker.refused > refused and asker.stopped:    # nobody was asked, so nobody can say more
-            out.none_because = f"{asker.stopped[0].upper()}{asker.stopped[1:]}."
+        elif not out.none_because and len(asker.unanswered) > unanswered:
+            out.missing = asker.trouble or "unusable"
+            if asker.refused > refused and asker.stopped:  # nobody was asked, so nobody can say more
+                out.none_because = f"{asker.stopped[0].upper()}{asker.stopped[1:]}."
+        if asker.trouble in LASTING and not asker.stopped:
+            asker.stopped = f"{asker.first.model} can't be asked"
     except Exception as e:  # it costs this scene, and nothing else
         log.exception("the %s", about.name)
-        out.scene, out.rows, out.stacks = None, [], []
+        out.scene, out.rows, out.stacks, out.missing = None, [], [], "broke"
         out.notes = [*out.notes, f"{about.name}: {type(e).__name__}: {e}"[:300]]
     return out
 

@@ -6,7 +6,8 @@ import pytest
 from helpers import make_app, make_services
 from test_web import InlineRunner, login
 
-from codetortoise.llm.client import LlmClient
+from codetortoise.llm.client import LlmClient, LlmError, LlmRefused, LlmUnreachable
+from codetortoise.pipeline import JobRunner
 
 UART = "//fixture/driver/uart.c"
 
@@ -235,6 +236,25 @@ def test_a_bad_anchor_ends_the_answer_instead_of_leaving_it_pending(world):
     assert _ask(bob, rid, "@tortoise what changed?", anchor=bad, parent=q["id"])["id"]
     [r] = _reply_to(bob, rid, q["id"])
     assert r["ai_meta"]["pending"] is False and r["body"].startswith("I couldn't answer:")
+
+
+@pytest.mark.parametrize("error, says", [
+    (LlmRefused(401, "Words of the service"), "The AI's key wasn't accepted: ask whoever runs this server."),
+    (LlmUnreachable("LLM HTTP 529", "overloaded"), "The AI was overloaded: try again later."),
+    (LlmError("unexpected LLM response: Words of the service"), "The AI gave no answer that can be used.")])
+def test_everybody_reads_why_there_is_no_answer_and_nothing_of_the_service(world, monkeypatch, error, says):
+    svc, app, rid = world(Script({}))
+    bob = login(app, "bob")
+
+    def fails(*args):
+        raise error
+    monkeypatch.setattr(svc.ledger, "call", fails)
+    asked = _ask(bob, rid, "@tortoise what changed?")
+    [r] = _reply_to(bob, rid, asked["id"])
+    assert (r["body"], r["ai_meta"]["error"]) == (f"I couldn't answer: {says}", says)
+    job = {"error": None}
+    JobRunner._run_ai(job, fails)
+    assert job == {"status": "failed", "error": says}
 
 
 def test_a_file_outside_the_workspace_is_skipped_not_fatal(world):

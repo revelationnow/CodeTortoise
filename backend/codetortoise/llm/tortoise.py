@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from codetortoise import boardstore
 from codetortoise.board import Board, Flow
 from codetortoise.llm.brief_context import brief_context
+from codetortoise.llm.client import in_plain_words
 from codetortoise.llm.ledger import Refused
 from codetortoise.llm.ondemand import context_for
 from codetortoise.llm.storyboard import STYLE, AiContext, _facts_for_nodes, _finding_text, budget
@@ -419,7 +420,8 @@ def answer(svc: Services, rid: int, user: str, question: dict, reply_id: int) ->
         _done(svc, reply_id, meta, reader, f"I couldn't answer: {e.reason}.", e.reason)
         return
     except Exception as e:  # the model failed: say so in the thread
-        _done(svc, reply_id, meta, reader, f"I couldn't answer: {e}", str(e)[:300])
+        why = in_plain_words(e) or str(e)
+        _done(svc, reply_id, meta, reader, f"I couldn't answer: {why}", why[:300])
         return
     _done(svc, reply_id, meta, reader, text, None)
 

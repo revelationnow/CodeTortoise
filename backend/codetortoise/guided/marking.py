@@ -31,6 +31,7 @@ from codetortoise.guided.model import Batch, GuidedRead
 from codetortoise.guided.scenes import (
     CALLS,
     NO_CALLS,
+    OFF,
     TOO_FEW,
     ChapterScene,
     draw,
@@ -44,6 +45,7 @@ from codetortoise.guided.scenes import (
 )
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.stacks import Stack
+from codetortoise.llm.client import REFUSED, UNUSABLE
 from codetortoise.llm.ledger import REDRAWS_PER_REVIEW, REWRITE_CALLS
 from codetortoise.llm.replies import Asker
 from codetortoise.pipeline import JobRunner
@@ -60,7 +62,6 @@ JOB = "scene"                         # the kind of its jobs, which only the cre
 DRAWING = "It is being drawn. Wait until that is done."
 BUSY = "The AI calls that are left are kept for what the AI is doing now. Try again when that is done."
 OTHER = "This animation has changed meanwhile. Look at it again."
-OFF = "No animations are drawn here now."
 NO_READ = "There is no explanation at the moment. The new animation waits for the next one."
 MAKING = "The animations are still being made. The new one waits until that is done."
 ENDED = "The server was started again before the drawing was done. Ask for it once more."
@@ -72,10 +73,10 @@ DOWN = "The AI can't be reached."
 SAME = "The AI drew the same again."
 UNTRUE = "The AI found no true way to show that."
 NOTHING = "The AI found nothing here that an animation would show."
-UNUSABLE = "The AI gave no answer that can be used."
 WRONG = "The new drawing was not right when it was checked."
-# what each says at the start of a sentence, where there is no more room
-SHORT = {ENDED: "The server was started again", BROKE: "Something went wrong", RERUN: "The review is being run again",
+# what each says at the start of a sentence, where there is no more room; "": it is read whole
+SHORT = dict.fromkeys(REFUSED.values(), "") | {
+         ENDED: "The server was started again", BROKE: "Something went wrong", RERUN: "The review is being run again",
          GONE: "The code was changed", LOST: "What it was asked for is gone", DOWN: "The AI can't be reached",
          SAME: "The AI drew the same again", UNTRUE: "The AI found no true way to show that",
          NOTHING: "The AI found nothing to show", UNUSABLE: "The AI gave no usable answer", WRONG: "The new drawing was wrong",
@@ -557,6 +558,8 @@ def _draw(svc: Services, rid: int, name: str, key: str, point: str, wish: str, j
 def _why(asker: Asker, new: ChapterScene) -> str:
     """Why nothing new came, in the words of code: a model's notes aren't checked."""
     said = " ".join(new.notes)
+    if asker.trouble in REFUSED:
+        return REFUSED[asker.trouble]
     if asker.down:
         return DOWN
     if asker.refused:

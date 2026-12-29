@@ -24,6 +24,21 @@ describe("what the creator reads of an animation, and can do", () => {
     expect(says(row({ state: "removed", undo: true, tag: "" }), NOT)).toEqual(["You removed the animation.", "undo", ""]);
     expect(says(undefined, NOT)).toEqual(["No animation", "", ""]);
   });
+  it("tells of one that is missing why, with the way to have it drawn, and of no other", () => {
+    const lacks = { at: [], why: "The AI couldn't be reached.", can: true, drawing: false }, no = { ...NOT, lacks };
+    expect(says(undefined, no)).toEqual(["This animation is missing. The AI couldn't be reached.", "missing", ""]);
+    expect(says(undefined, { ...no, lacks: { ...lacks, why: "" } })[0]).toBe("This animation is missing.");
+    expect(says(undefined, { ...no, lacks: { ...lacks, can: false } })).toEqual(["This animation is missing. The AI couldn't be reached.", "", ""]);
+    expect(says(undefined, { ...no, lacks: { ...lacks, can: false, drawing: true } })).toEqual(["This animation is being drawn. You can go on meanwhile.", "", ""]);
+    expect(says(undefined, { ...no, here: "batch", point: true })).toEqual(["The animation of this point is missing. The AI couldn't be reached.", "missing", ""]);
+    expect(says(undefined, { ...no, here: "batch", point: true, lacks: { ...lacks, can: false } })[1]).toBe("animate");         // which has calls of its own
+    expect(says(row(), { lacks })[0]).not.toContain("missing");
+    expect(says(row({ tag: "", key: "", why: "It is wrong." }), { ...no, point: true }).slice(0, 2)).toEqual(["It is wrong.", "animate"]);
+  });
+  it("reads a refusal whole, which has no short form", () => {
+    const s = all(row({ why: "The AI was overloaded: try again later." }));
+    expect([s.text, s.full]).toEqual(["The AI was overloaded: try again later. This one stays.", "The AI was overloaded: try again later. This one stays. You haven't confirmed it."]);
+  });
   it("offers nothing while it is drawn, and gives a sign of life", () => {
     expect(says(row({ drawing: true }))).toEqual(["Drawing it again. You can go on meanwhile.", "", ""]);
     expect(says(row({ drawing: true, key: "", tag: "" }), { ...NOT, point: true })).toEqual(["Drawing it. You can go on meanwhile.", "", ""]);

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -17,13 +18,13 @@ from pydantic import BaseModel, ValidationError
 
 from codetortoise.config import Config
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
-from codetortoise.guided.build import VERSION, Progress, ReadFailed, make_read
+from codetortoise.guided.build import VERSION, Progress, ReadFailed, gathered, make_read
 from codetortoise.guided.callers import callers
 from codetortoise.guided.drawing import troubles
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import GuidedRead, Kind
-from codetortoise.guided.scenes import ChapterScene, make_scenes, scenes_on, stored_scenes, wanted
-from codetortoise.llm.ledger import PIPELINE
+from codetortoise.guided.scenes import CALLS, MISSING, OFF, ChapterScene, make_scenes, scenes_on, stored_scenes, wanted
+from codetortoise.llm.ledger import PIPELINE, Ledger
 from codetortoise.llm.replies import Asker
 from codetortoise.pipeline import JobRunner, read_follows
 from codetortoise.services import Services
@@ -57,8 +58,24 @@ class State(_Told):
         return self if owner else self.model_copy(update={"why": ""})
 
 
+class Place(BaseModel):
+    """Where an animation belongs."""
+    slide: str                        # the key of its batch's slide
+    point: str = ""                   # the key of the point; "": the batch
+
+
+class Missing(BaseModel):
+    """The animations that couldn't be made, for the review's creator alone. One that the model declined, that was wrong, or
+    that they removed isn't missing."""
+    at: list[Place]
+    why: str                          # in the words of code
+    can: bool                         # whether they can be asked for now
+    drawing: bool = False             # they are being made
+
+
 class _Stored(_Told):
     key: str = ""                     # of the making it tells of; "": of none
+    lost: str = ""                    # why nothing is stored of scenes that were to be drawn, as a key of MISSING; "": it is
 
 
 class _Overtaken(Exception):
@@ -71,6 +88,7 @@ class Making:
     svc: Services
     key: str
     progress: Progress = field(default_factory=Progress)
+    missing: bool = False             # only the animations that its read lacks
 
 
 # ------------------------------------------------------------------ the state
@@ -153,7 +171,7 @@ def _ended(store: Store, rid: int, key: str, why: str) -> _Stored:
     """What is left when a making ends without a new read: the read and scenes made before it for the same run, if any."""
     if not has_read(store, rid):
         return _Stored(state="failed", why=why, key=key)
-    return _Stored(state="ready", why=why, scenes=_drawn(store, rid), key=key)
+    return _Stored(state="ready", why=why, scenes=_drawn(store, rid), key=key, lost=_lost(_stored(store, rid)))
 
 
 def _drawn(store: Store, rid: int) -> Literal["none", "ready"]:
@@ -168,6 +186,86 @@ def _drawn(store: Store, rid: int) -> Literal["none", "ready"]:
 def _some(scenes: list[ChapterScene]) -> bool:
     """Whether a chapter has a scene. One for a point is its creator's alone, and a state is told to everybody."""
     return any(c.scene is not None and not c.point for c in scenes)
+
+
+# ------------------------------------------------------------------ the animations that are missing
+_lacks: dict[tuple, dict[tuple[str, str], str]] = {}       # as `_known`: by the stamp and `_lost`, `_lacking`
+
+
+def _lost(s: _Stored | None) -> str:
+    """What became of all the scenes that nothing is stored of, as a key of MISSING; "": nothing went wrong with them."""
+    if s is None or s.lost or not s.why.startswith(OF_SCENES):
+        return s.lost if s is not None else ""
+    return "restart" if s.why.endswith(RESTARTED) else "broke"                                # stored before `lost` was
+
+
+def _lacking(read: GuidedRead, scenes: list[ChapterScene], lost: str) -> dict[tuple[str, str], str]:
+    """The batch and the point ("": the batch's own) of each animation that is missing, and why, as a key of MISSING."""
+    there = {(s.batch, s.point): s.missing for s in scenes}
+    all_ = [(ch.batch, p.key if p else "") for ch, p in wanted(read)]
+    return {at: kind for at in all_ if (kind := there.get(at, lost))}
+
+
+def _unasked(store: Store, rid: int, lacks: dict[tuple[str, str], str]) -> dict[tuple[str, str], str]:
+    """Without the points whose animation their creator has asked for by itself."""
+    asked = {r["asked"].get("point") for r in store.scene_requests(rid).values() if r["state"] in ("drawing", "ready")}
+    return {at: kind for at, kind in lacks.items() if not at[1] or at[1] not in asked}
+
+
+def missing(store: Store, rid: int, cfg: Config, svc: Services | None, state: State) -> Missing | None:
+    """None: no animation is missing, or a new read comes. `svc`, `state`: as of `state_in`."""
+    if state.state != "ready" or not state.read:
+        return None
+    lost = _lost(_stored(store, rid))
+    key = str(store.path), rid, store.stamps(rid).get("read"), lost
+    if (some := _lacks.get(key)) is None:
+        if len(_lacks) >= KNOWN:
+            _lacks.clear()
+        found = store.get_blobs(rid, [BLOB, SCENES])
+        read = shown(found.get(BLOB))
+        some = _lacks[key] = _lacking(read, stored_scenes(found.get(SCENES) or [], rid), lost) if read is not None else {}
+    if not some:
+        return None
+    if not (some := _unasked(store, rid, some)):
+        return None
+    from codetortoise.guided.settling import kept_in  # it imports this module
+    if (read := shown(store.get_blob(rid, BLOB))) is None:
+        return None
+    slide = dict(zip((b.id for b in read.batches), kept_in(store, rid), strict=False))         # both in the order of the page
+    at = [Place(slide=slide[batch], point=point) for batch, point in some if batch in slide]
+    if state.scenes == "making":
+        return Missing(at=at, why="", can=False, drawing=True) if at else None
+    on = scenes_on(svc) if svc is not None else cfg.llm.strong is not None and cfg.llm.budget.scenes_per_review >= CALLS
+    left = on and Ledger(store, cfg.llm.budget).scenes_left(rid) >= CALLS
+    [(kind, _)] = Counter(some.values()).most_common(1)
+    # one that failed for want of calls has no reason any more once there are some
+    why = OFF if not on else MISSING["calls"] if not left else "" if kind == "calls" else MISSING[kind]
+    return Missing(at=at, why=why, can=left) if at else None
+
+
+def draw_missing(runner: JobRunner, rid: int, user: str) -> str:
+    """Has the animations drawn that are missing, and nothing else, in the background. "" when that was started, else why not."""
+    svc, store, pool = runner.svc, runner.svc.store, runner.pool
+    mine = Making(svc, secrets.token_hex(8), missing=True)
+    with pool.lock:
+        if rid in pool.reads:
+            return "The animations are being drawn. Wait until that is done."
+        if (m := missing(store, rid, svc.cfg, svc, state_of(svc, rid))) is None:
+            return "No animation is missing any more."
+        if not m.can:
+            return m.why or "The animations are being drawn. Wait until that is done."
+        s = _stored(store, rid)
+        was = s if s is not None and s.state == "ready" else _Stored(state="ready")
+        store.put_blob(rid, STATE, was.model_copy(update={"scenes": "making", "key": mine.key}))
+        pool.reads[rid] = mine
+    try:
+        runner.submit_ai(rid, user, "guided", "animations", lambda: _work(runner, rid))
+    except Exception:
+        with pool.lock:
+            pool.reads.pop(rid, None)
+        _put(store, rid, was.model_copy(update={"scenes": _drawn(store, rid), "key": mine.key}))
+        raise
+    return ""
 
 
 class Asked(BaseModel):
@@ -188,7 +286,7 @@ class Told(BaseModel):
 
 def progress(runner: JobRunner, rid: int) -> Told | None:
     """None: none is being made here. It lives as long as the making, which no restart outlives either."""
-    if (m := runner.pool.reads.get(rid)) is None:
+    if (m := runner.pool.reads.get(rid)) is None or m.missing:
         return None
     p, said = m.progress, {(g["cl"], g["kind"]): g["text"] for g in runner.svc.store.reasons_given(rid) if not g["about"]}
     return Told(step=p.step, done=p.done, of=p.of,
@@ -211,7 +309,8 @@ def start(runner: JobRunner, rid: int, user: str, anew: bool = False) -> bool:
             mine.progress.asks = under_way.progress.asks
         if not anew and under_way is not None and (s := _stored(store, rid)) is not None and s.key == under_way.key:
             return False
-        store.put_blob(rid, STATE, _Stored(state="making", scenes=_drawn(store, rid), key=mine.key))
+        lost = _lost(_stored(store, rid))
+        store.put_blob(rid, STATE, _Stored(state="making", scenes=_drawn(store, rid), key=mine.key, lost=lost))
         pool.reads[rid] = mine
     if under_way is not None:                              # its job was overtaken, and goes on with this one
         return True
@@ -263,7 +362,7 @@ def after_restart(store: Store, lost: Collection[int] = ()) -> int:
         if s.state in ("waiting", "making"):
             store.put_blob(rid, STATE, _ended(store, rid, "", RESTARTED))
         elif s.scenes == "making":
-            store.put_blob(rid, STATE, _Stored(state="ready", why=s.why or f"{OF_SCENES}: {RESTARTED}"))
+            store.put_blob(rid, STATE, _Stored(state="ready", why=s.why or f"{OF_SCENES}: {RESTARTED}", lost=s.lost or "restart"))
         else:
             continue
         n += 1
@@ -278,7 +377,10 @@ def _work(runner: JobRunner, rid: int) -> None:
         with pool.lock:
             m = pool.reads[rid]
         try:
-            _make(m.svc, rid, m.key, m.progress)
+            if m.missing:
+                _make_missing(m.svc, rid, m.key)
+            else:
+                _make(m.svc, rid, m.key, m.progress)
         except Exception:
             log.exception("the guided read of review %s broke off", rid)
         _leave_nothing_open(m.svc.store, rid, m.key)
@@ -298,7 +400,12 @@ def _leave_nothing_open(store: Store, rid: int, key: str) -> None:
     try:
         s = _stored(store, rid)
         if s is not None and s.key == key and "making" in (s.state, s.scenes):
-            _put(store, rid, _ended(store, rid, key, "it broke off; the server's log says why"))
+            broke = "it broke off; the server's log says why"
+            if s.state == "making":
+                _put(store, rid, _ended(store, rid, key, broke))
+            else:
+                _put(store, rid, s.model_copy(update={"why": s.why or f"{OF_SCENES}: {broke}", "scenes": _drawn(store, rid),
+                                                      "lost": s.lost or "broke"}))
     except Exception:
         log.exception("the state of review %s's guided read couldn't be read", rid)
 
@@ -348,7 +455,7 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
         return
     except Exception as e:
         log.exception("the scenes of review %s failed", rid)
-        _put(store, rid, _Stored(state="ready", why=lacks or f"{OF_SCENES}: {type(e).__name__}: {e}"[:300], key=key))
+        _put(store, rid, _Stored(state="ready", why=lacks or f"{OF_SCENES}: {type(e).__name__}: {e}"[:300], key=key, lost="broke"))
         return
 
     placer = Placer(facts)
@@ -369,4 +476,48 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
         pass
     except Exception:
         log.exception("the scenes of review %s couldn't be stored", rid)
-    _put(store, rid, _Stored(state="ready", why=lacks or lost, key=key))
+    _put(store, rid, _Stored(state="ready", why=lacks or lost, key=key, lost="broke"))
+
+
+def _make_missing(svc: Services, rid: int, key: str) -> None:
+    """The scenes that the stored read lacks, each at its place. What is there stays, also what its creator did meanwhile; a reply
+    that is kept isn't asked for again."""
+    from codetortoise.guided.marking import _facts  # it imports this module
+    from codetortoise.guided.rewriting import but_texts  # so does it
+    store = svc.store
+
+    def step() -> None:
+        _check(store, rid, key)
+    c, raw = gathered(svc, rid), store.get_blob(rid, BLOB)
+    if (read := shown(raw)) is None:
+        return
+    was = _stored(store, rid)
+    lacks = _lacking(read, stored_scenes(store.get_blob(rid, SCENES) or [], rid), _lost(was))
+    lacks = _unasked(store, rid, lacks)
+    facts = {batch: _facts(c, svc, rid, read, batch) for batch in {batch for batch, _ in lacks}}
+    but = {(ch.batch, p.key if p else "") for ch, p in wanted(read)} - lacks.keys()
+    try:
+        drawn = make_scenes(Asker(svc.strong, svc.ledger, rid, store=store), read, facts, step, but)
+    except _Overtaken:
+        return
+
+    def put_in(raw_scenes: Any, marks: Rows, asked: Rows) -> tuple[list[ChapterScene] | None, Rows, Rows]:
+        all_ = {(s.batch, s.point): s for s in stored_scenes(raw_scenes or [], rid)}
+        for s in drawn:
+            if (there := all_.get((s.batch, s.point))) is None or there.missing:
+                all_[s.batch, s.point] = s
+        return [*all_.values()] or None, marks, asked
+
+    def done(scenes: list[ChapterScene] | None) -> dict[str, Any]:
+        why = was.why if was is not None and not was.why.startswith(OF_SCENES) else ""
+        some = _some(scenes or [])
+        return {STATE: _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)}
+
+    def same_read() -> None:
+        step()
+        if but_texts(store.get_blob(rid, BLOB)) != but_texts(raw):                          # the command line made it
+            raise _Overtaken
+    try:
+        store.change_scenes(rid, SCENES, put_in, done, same_read)
+    except _Overtaken:
+        return

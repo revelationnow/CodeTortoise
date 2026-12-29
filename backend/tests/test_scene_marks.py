@@ -17,7 +17,7 @@ from codetortoise.guided import scenes as scenes_of
 from codetortoise.guided.blobs import BLOB, SCENES
 from codetortoise.guided.making import start, state_of
 from codetortoise.guided.model import GuidedRead
-from codetortoise.llm.client import LlmError, LlmUnreachable
+from codetortoise.llm.client import LlmError, LlmRefused, LlmUnreachable
 from codetortoise.llm.ledger import REDRAWS, REDRAWS_PER_REVIEW
 from codetortoise.pipeline import JobRunner
 from codetortoise.scenes import check
@@ -214,6 +214,8 @@ def test_another_idea_asks_for_a_different_way_each_time(server):
 @pytest.mark.parametrize("answer, why", [
     (lambda user: {"changed": "The code forbids it.", "scene": None}, "The AI found no true way to show that."),
     (lambda user: LlmUnreachable("down"), "The AI can't be reached."),
+    (lambda user: LlmUnreachable("LLM HTTP 429", "busy"), "The AI got too many requests: try again later."),
+    (lambda user: LlmRefused(401, "for sk-1"), "The AI's key wasn't accepted: ask whoever runs this server."),
     (lambda user: LlmError("half an answer"), "The AI gave no answer that can be used."),
     (lambda user: {"changed": "", "scene": scene_answer("" + READ_TITLES[0])["scene"]}, "The AI drew the same again."),
     (lambda user: 1 / 0, "The new drawing was not right when it was checked."),

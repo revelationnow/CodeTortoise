@@ -311,7 +311,7 @@ llm:                                # optional; without an AI a review is its ch
   concurrency: 4                    # parallel LLM calls
   upfront_flows: 3                  # flow narratives written when a review runs; the rest on demand (Explain)
   upfront_side_effects: 36          # new field writes the AI judges when a review runs (12 a call); red only if a hazard
-  budget:                           # AI calls (failed calls count; refused ones cost nothing)
+  budget:                           # AI calls (failed calls count; those that a limit here refuses cost nothing)
     per_review: 200                 # per review, everyone and the pipeline together; the owner can raise it
     per_person_daily: 100           # calls one person can trigger per day (UTC), across reviews
     per_mention: 10                 # rounds one @tortoise answer may take (the answer is 1 call); owners change it per review
@@ -674,6 +674,11 @@ Reviewers read under a batch's animation *Suggested by AI. Not confirmed by the 
 - **Remove**: there is none any more, for reviewers neither.
 - **Undo**: takes back what was done last.
 
+Where the model's service couldn't be reached or refused, some animations are missing. The creator's overview, and the slide of
+each, say so and why. **Draw what is missing** has only those drawn, from the calls that the run has left for animations; without
+enough of them, or with animations turned off, there is no button. One that the model declined isn't missing. Reviewers read
+nothing of it.
+
 An animation for a point is seen by the creator alone. A point without one has **Animate this point**.
 
 What was drawn on request waits until its creator presses **Show it**, also over a restart. That puts it in place for them
@@ -734,7 +739,8 @@ these, only for an answer of `@tortoise`.
 | A text written again | 2 at most | The same 20 | Leaving `llm.strong` out |
 | `@tortoise`, **Explain** and the like | 1 each | `llm.budget.per_review` and `per_person_daily` | Leaving `llm` out |
 
-None of these takes from another's allowance, but for the 20 that animations on request and texts share. With
+None of these takes from another's allowance, but for the 20 that animations on request and texts share. A failed call counts,
+since it may have cost tokens; only of those 20 a call that the model's service refused before the model wrote anything doesn't. With
 `guided_read: false` a new review gets neither an explanation nor animations, opens on Explore and is open to everybody at once. The
 reviews that there are lose theirs with their next run, and one that was never shared stays closed to others until its
 creator shares it. A review that still has its explanation can have its animations drawn again and its texts written again.

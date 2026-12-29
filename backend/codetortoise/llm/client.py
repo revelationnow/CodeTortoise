@@ -33,12 +33,44 @@ DEFAULT_BASE = 8192                   # the doubling base when no limit is confi
 DEFAULT_CAP = 32768
 
 
+# why the model's service answers nothing. "key": it doesn't accept the key; "credit": the account has none, or is at its limit;
+# "model": it doesn't know the model; "busy": too many requests; "overloaded"; "request": it refuses this one; "down": it can't be
+# reached, or fails
+Refusal = Literal["key", "credit", "model", "busy", "overloaded", "request", "down"]
+
+
+# what people read of that, in the words of code: a service's own may hold anything
+REFUSED: dict[str, str] = {
+    "key": "The AI's key wasn't accepted: ask whoever runs this server.",
+    "credit": "The AI account was out of credit or at its limit: ask whoever runs this server.",
+    "model": "The AI's service didn't know the model: ask whoever runs this server.",
+    "busy": "The AI got too many requests: try again later.",
+    "overloaded": "The AI was overloaded: try again later.",
+    "request": "The AI's service refused the request: ask whoever runs this server."}
+UNREACHED = "The AI couldn't be reached."
+UNUSABLE = "The AI gave no answer that can be used."
+_UNEXPECTED = "unexpected LLM response: "
+
+
 class LlmError(RuntimeError):
-    pass
+    kind: Refusal | None = None       # None: it isn't the service that refused
+    unwritten = False                 # whether it is known that the model wrote nothing, so that nobody pays
 
 
 class LlmUnreachable(LlmError):
     """Every attempt failed to reach the endpoint or got a server error: later calls this run will fare no better."""
+
+    def __init__(self, text: str = "", kind: Refusal = "down", unwritten: bool = True):
+        super().__init__(text)
+        self.kind, self.unwritten = kind, unwritten
+
+
+class LlmRefused(LlmError):
+    """The service answered with an error that another try won't mend."""
+
+    def __init__(self, status: int, text: str):
+        super().__init__(f"LLM HTTP {status}: {text[:600]}")
+        self.kind, self.unwritten = refusal(status, text), True
 
 
 class LlmLimitRejected(LlmError):
@@ -63,6 +95,35 @@ class LlmInvalid(LlmError):
     def __init__(self, text: str):
         super().__init__("LLM returned invalid JSON")
         self.text = text
+
+
+def in_plain_words(e: Exception) -> str:
+    """What everybody may read of a call that failed; "": `e` isn't in a service's words."""
+    if isinstance(e, LlmError) and e.kind:
+        return REFUSED.get(e.kind, UNREACHED)
+    return UNUSABLE if isinstance(e, LlmError) and str(e).startswith(_UNEXPECTED) else ""
+
+
+_NO_CREDIT = {"billing_error", "insufficient_quota", "enforced_spend_limit_reached", "billing_hard_limit_reached"}
+_SAYS_NO_CREDIT = re.compile(r"credit balance|usage limits|spend(?:ing)? limit|exceeded your current quota|"
+                             r"insufficient (?:credit|quota|fund)", re.IGNORECASE)
+
+
+def refusal(status: int, text: str) -> Refusal:
+    """What an error answer of a service means. The codes tell more than the status does; some say only in words that an account
+    is at its limit."""
+    try:
+        e = json.loads(text)["error"]
+        details = e.get("details")
+        codes = {str(e.get("type")), str(e.get("code")), str(details.get("error_code") if isinstance(details, dict) else "")}
+        said = str(e.get("message") or "")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        codes, said = set(), text
+    if status == 402 or codes & _NO_CREDIT or status in (400, 403, 429) and _SAYS_NO_CREDIT.search(said):
+        return "credit"
+    if status in (503, 529) or "overloaded_error" in codes:
+        return "overloaded"
+    return {401: "key", 403: "key", 404: "model", 429: "busy"}.get(status, "down" if status >= 500 else "request")
 
 
 def _escaped(c: str) -> str:
@@ -218,7 +279,7 @@ class LlmClient:
               repair: bool = False, once: bool = False, images: Sequence[bytes] = ()) -> str:
         coded = [base64.b64encode(i).decode() for i in images]
         marks = [f"<image, {len(i)} bytes>" for i in images]           # what the log keeps in their place
-        last = ""
+        last, kind, unwritten = "", "down", True
         attempt = steps = 0                       # a step-down (format, limit field) costs no attempt
         while attempt <= self.retries:
             rf = self._response_format(schema)
@@ -228,7 +289,8 @@ class LlmClient:
             try:
                 r = self._http.post(_PATHS[self.api], json=body)
             except httpx.HTTPError as e:
-                last = self._hidden(str(e))
+                last, kind = self._hidden(str(e)), "down"
+                unwritten = unwritten and isinstance(e, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout)
                 if rec is not None:
                     rec.update(elapsed_ms=int((time.monotonic() - t0) * 1000), error=f"{type(e).__name__}: {last}")
                 if once and isinstance(e, httpx.ReadTimeout | httpx.ReadError | httpx.RemoteProtocolError):
@@ -255,7 +317,7 @@ class LlmClient:
                     if r.status_code == 400 and limit and limit > (self._own or DEFAULT_BASE):
                         raise LlmLimitRejected(limit, said)
                     if r.status_code >= 400:
-                        raise LlmError(f"LLM HTTP {r.status_code}: {said[:600]}")
+                        raise LlmRefused(r.status_code, said)
                     try:
                         # JSON is UTF-8, whatever the headers say
                         data = json.loads(self._hidden(r.content.decode("utf-8-sig", "replace")))
@@ -264,7 +326,7 @@ class LlmClient:
                         refused = self.api == "messages" and stop == "refusal"
                         text = "" if refused else self._text(data)
                     except (KeyError, IndexError, ValueError, TypeError, AttributeError) as e:
-                        raise LlmError(f"unexpected LLM response: {said[:300]}") from e
+                        raise LlmError(f"{_UNEXPECTED}{said[:300]}") from e
                     if rec is not None:
                         rec.update(stop_reason=stop, truncated=cut, prompt_tokens=tokens[0] if tokens else None,
                                    completion_tokens=tokens[1] if tokens else None)
@@ -273,11 +335,12 @@ class LlmClient:
                     if cut:
                         raise LlmTruncated(self._sent(body), tokens[1] if tokens else None, text)
                     return text
-                last = f"LLM HTTP {r.status_code}"
+                last, kind = f"LLM HTTP {r.status_code}", refusal(r.status_code, said)
+                unwritten = unwritten and r.status_code != 504       # it gave up waiting for what the model may have written
             if attempt < self.retries:
                 self._sleep(2 ** attempt)
             attempt += 1
-        raise LlmUnreachable(f"LLM request failed after {self.retries + 1} attempts: {last}")
+        raise LlmUnreachable(f"LLM request failed after {self.retries + 1} attempts: {last}", kind, unwritten)
 
     def _count(self, data: dict) -> tuple[int, int] | None:
         """Adds the reply's reported tokens to this thread's usage; returns them (prompt, completion), or None."""

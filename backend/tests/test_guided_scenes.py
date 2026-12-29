@@ -66,6 +66,7 @@ def test_each_batch_that_repairs_adds_or_changes_gets_one_the_widest_reach_first
     out = make_scenes(asker(llm), read, facts)
     assert [c.batch for c in out] == ["B2", "B3", "B6", "B1"]                  # B4 has no text to draw, and B5 only cleans up
     assert llm.asked() == ["B2", "B2", "B3", "B6", "B6", "B1", "B1"]
+    assert not any(c.missing for c in out)
     assert [(c.scene is not None, c.none_because) for c in out] == [(True, ""), (False, "It changes a name."), (True, ""),
                                                                     (True, "")]
 
@@ -88,6 +89,7 @@ def test_none_starts_with_fewer_than_four_calls_left(asker):
     assert llm.asked() == ["B1", "B1", "B2", "B2"]
     assert [(c.batch, c.point, bool(c.scene)) for c in out] == [("B1", "", True), ("B2", "", True), ("B3", "", False),
                                                                 ("B1", "point-1", False)]
+    assert [c.missing for c in out] == ["", "", "calls", "calls"]
     for c in out[2:]:
         assert c.none_because == "This run of the review has fewer than 4 of its 6 AI calls for scenes left."
 
@@ -97,7 +99,7 @@ def test_a_scene_costs_four_calls_at_most_and_the_next_run_has_its_own(asker):
     work = [drew(idea("One")), says(["B2"]), again(redone("1st")), says(["B2"])]
     a = asker(_model({"B1": work}), scenes_per_review=4)
     [c] = make_scenes(a, read, facts)
-    assert c.scene is None and c.none_because == "" and len(a.first.prompts) == 4 and a.ledger.scenes_left(a.rid) == 0
+    assert c.scene is None and c.none_because == c.missing == "" and len(a.first.prompts) == 4 and a.ledger.scenes_left(a.rid) == 0
     a.ledger.store.start_run(a.rid, ["ingest"], [], {CALLS_FROM: a.ledger.store.last_call()})
     assert a.ledger.scenes_left(a.rid) == 4
 

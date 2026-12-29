@@ -1,8 +1,10 @@
 """The AI call ledger (spec 2026-10-03 §2): every call is reserved against the limits, recorded, and finished.
 
 Limits are in calls. A reservation checks the review's budget and the person's daily limit and records the call in
-one step under the store's lock, so concurrent requests can't overrun a budget. Failed calls count; refused ones are
-recorded but cost nothing. The pipeline (user None) doesn't count against anyone's daily limit.
+one step under the store's lock, so concurrent requests can't overrun a budget. Failed calls count, for they may have cost
+tokens; refused ones are recorded but cost nothing. Of the calls that a review's creator asks for (`REDRAWS`) those that the
+model's service refused before the model wrote anything (`unwritten`) don't count either. The pipeline
+(user None) doesn't count against anyone's daily limit.
 """
 from __future__ import annotations
 
@@ -100,7 +102,7 @@ class Ledger:
 
     def redraws_left(self, rid: int) -> int:
         """How many more calls the review's creator may have made for changes to its animations and texts."""
-        return max(0, REDRAWS_PER_REVIEW - self._count(rid, f"IN {_sql(REDRAWS)}"))
+        return max(0, REDRAWS_PER_REVIEW - self._count(rid, f"IN {_sql(REDRAWS)} AND NOT unwritten"))
 
     def _count(self, rid: int, purposes: str, after: int = 0) -> int:
         """`after`: only calls newer than this one."""
@@ -151,10 +153,12 @@ class Ledger:
                 raise Refused(reason)
             return int(cur.lastrowid)
 
-    def finish(self, call_id: int, outcome: str, usage: tuple[int, int] | None = None, error: str | None = None) -> None:
+    def finish(self, call_id: int, outcome: str, usage: tuple[int, int] | None = None, error: str | None = None,
+               unwritten: bool = False) -> None:
+        """`unwritten`: it failed before the model wrote anything."""
         p, c = usage if usage else (None, None)
-        self.store._exec("UPDATE llm_calls SET finished_at=?, outcome=?, prompt_tokens=?, completion_tokens=?, error=? "
-                         "WHERE id=?", (_now(), outcome, p, c, error, call_id))
+        self.store._exec("UPDATE llm_calls SET finished_at=?, outcome=?, prompt_tokens=?, completion_tokens=?, error=?, "
+                         "unwritten=? WHERE id=?", (_now(), outcome, p, c, error, unwritten, call_id))
 
     def call(self, llm: LlmClient, rid: int | None, user: str | None, purpose: str, target: str,
              fn: Callable[[LlmClient], T]) -> T:
@@ -166,7 +170,8 @@ class Ledger:
         try:
             out = fn(llm)
         except Exception as e:
-            self.finish(call_id, "failed", llm.take_usage(), f"{type(e).__name__}: {e}"[:500])
+            used = llm.take_usage()                        # one call may be several requests, of which the last was refused
+            self.finish(call_id, "failed", used, f"{type(e).__name__}: {e}"[:500], used is None and getattr(e, "unwritten", False))
             self._log(call_id, rid, llm.take_log(), failed=True)
             raise
         except KeyboardInterrupt:                          # it may have cost tokens, and must not read as running for good

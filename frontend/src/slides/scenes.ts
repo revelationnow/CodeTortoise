@@ -1,12 +1,13 @@
 /** What the creator reads of an animation, and can do with it (spec 2026-12-27-issue-then-solution §5). Pure. */
+import type { MissingScenes } from "../api";
 import type { SceneRow, Scenes, SceneView, SlidesView } from "./types";
 
 /** Which animation: of a batch, by the key of its slide, or of one of its points. */
 export interface Place { slide: string; point: string }
 /** "wish": Change something; "other": Another idea; "show": puts the new one, which waits on the server, in place; "update": the page gets what the
  * server has. */
-export type Do = "use" | "remove" | "undo" | "wish" | "other" | "animate" | "show" | "update";
-export const NAMES: Record<Do, string> = { use: "Use this", remove: "Remove", undo: "Undo", wish: "Change something", other: "Another idea", animate: "Animate this point", show: "Show it", update: "Update" };
+export type Do = "use" | "remove" | "undo" | "wish" | "other" | "animate" | "missing" | "show" | "update";
+export const NAMES: Record<Do, string> = { use: "Use this", remove: "Remove", undo: "Undo", wish: "Change something", other: "Another idea", animate: "Animate this point", missing: "Draw what is missing", show: "Show it", update: "Update" };
 /** `first`: what has a button; `menu`: what is behind the ⋯; `off`: why those that need the model can't be pressed, "": they can; `full`: the
  * text where it needn't be short; `lives`: something is being done; `again`: it was tried before; `waits`: a new one is ready, or the first. */
 export interface Says { text: string; full: string; first: Do[]; menu: Do[]; off: string; lives: boolean; again: boolean; waits: boolean }
@@ -24,9 +25,9 @@ export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? 
 /** `here`: what is on the screen: its own animation, its batch's in place of a point's, or none. `tag`: of its own, "" where that has none; `there`:
  * of the one that the page can be updated to, null where a new explanation has to be opened for it. What the creator reads and can do goes by the
  * one on the screen, and they do nothing with one that isn't there. `how` null: the server hasn't told yet. `by`: who confirmed what is on
- * the screen; `shared`: whether reviewers have the review. */
-export function sceneSays({ row, how, here, tag, there, point, by, me, shared }:
-  { row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; tag: string; there: string | null; point: boolean; by: string; me: string; shared: boolean }): Says {
+ * the screen; `shared`: whether reviewers have the review; `lacks`: set where this one couldn't be made. */
+export function sceneSays({ row, how, here, tag, there, point, by, me, shared, lacks = null }:
+  { lacks?: MissingScenes | null; row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; tag: string; there: string | null; point: boolean; by: string; me: string; shared: boolean }): Says {
   const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? (how.writes && how.left >= how.writing_needs ? TOO_FEW : SPENT) : "", present = row?.tag ?? "";
   const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, waits: false, ...more });
   const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. Reviewers read that you haven't confirmed it.";
@@ -48,10 +49,17 @@ export function sceneSays({ row, how, here, tag, there, point, by, me, shared }:
     return just(text, ["show"], others, { waits: true });
   }
   if (row?.state === "removed") return just("You removed the animation.", ["undo"]);
+  if (!own && lacks && !row?.why) {
+    const its = here === "batch" ? "The animation of this point" : "This animation";
+    if (lacks.drawing) return just(`${its} is being drawn. You can go on meanwhile.`, [], [], { lives: true });
+    const text = `${its} is missing. ${lacks.why}`.trim();
+    return lacks.can ? just(text, ["missing"]) : point && model ? just(off || text, ["animate"]) : just(text);
+  }
   if (!own) return !point || !model ? just(row?.why || none) : just(off || row?.why || none, ["animate"], [], { again: !!row?.why });
   if (!row?.key) return just(by ? confirmed(by) : plain);
   if (row.why) {
     const stands = used ? confirmed(row.by) : point ? "Only you see it." : "You haven't confirmed it.";
+    if (!row.short) return just(`${row.why} This one stays.`, first, [...menu, ...undo], { full: `${row.why} This one stays. ${stands}` });
     return just(`${row.short}, so this one stays. ${stands}`, first, [...menu, ...undo], { full: `${row.why} This one stays. ${stands}` });
   }
   const text = used ? confirmed(row.by) : !redrawn ? plain : row.wish ? `Changed as you asked: ${row.wish}` : "This is another idea, as you asked.";

@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS swarm_posts(review_id INTEGER, cl INTEGER, kind TEXT,
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, json TEXT);
 CREATE TABLE IF NOT EXISTS llm_calls(id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER, user TEXT, purpose TEXT,
   target TEXT, started_at TEXT, finished_at TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, outcome TEXT,
-  error TEXT);
+  error TEXT, unwritten INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ix_llm_calls_review ON llm_calls(review_id);
 CREATE INDEX IF NOT EXISTS ix_llm_calls_user ON llm_calls(user, started_at);
 CREATE TABLE IF NOT EXISTS llm_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, call_id INTEGER NOT NULL,
@@ -169,6 +169,8 @@ class Store:
             calls = {r[1] for r in self._db.execute("PRAGMA table_info(llm_calls)")}
             if "model" not in calls:                 # databases made before the request log
                 self._db.execute("ALTER TABLE llm_calls ADD COLUMN model TEXT")
+            if "unwritten" not in calls:             # databases made while a call that the service refused counted like any other
+                self._db.execute("ALTER TABLE llm_calls ADD COLUMN unwritten INTEGER NOT NULL DEFAULT 0")
             reviews = {r[1] for r in self._db.execute("PRAGMA table_info(reviews)")}
             if "workspace_id" not in reviews:        # databases made before workspaces (spec 2026-10-31 §12)
                 self._db.execute("ALTER TABLE reviews ADD COLUMN workspace_id INTEGER")
