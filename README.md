@@ -22,7 +22,7 @@ posts your question as a comment that `@tortoise` answers below it. A comment no
 review can read it there, and nothing is sent to anyone or to Swarm. **Comments** on the overview lists all of them, also
 those whose place is gone. **Looks good** marks a batch as reviewed by you, and everybody sees by whom. On the overview
 the owner has **Post review to Swarm**, which shows the text first (the headline, the batches they reviewed, their open
-comments and a link) and posts it to the changelist's Swarm review. What the analysis wants checked is in Explore.
+comments and a link) and posts it to the changelist's Swarm review. What the analysis wants checked goes to the creator alone.
 
 The explanation is written after the analysis. Until it is there, the same address shows the Changes page, and says when
 the explanation is ready; the page never swaps while you read. **Changes** and **Explore all code** in the `⋯` menu lead
@@ -317,9 +317,15 @@ llm:                                # optional; without an AI a review is its ch
     per_mention: 10                 # rounds one @tortoise answer may take (the answer is 1 call); owners change it per review
     tier1_per_review: 40            # the strong model's calls for the analysis, per review, in all its runs together
     read_per_review: 40             # calls for the guided read, by either model, in each run of a review (one per batch and 5 more,
-                                    #   up to four times that at worst); a re-run starts again at 0; 0: no guided read is written
-    scenes_per_review: 48           # the strong model's calls for animated scenes, in each run of a review (at most 4 for each
-                                    #   scene); 0, or leaving it out: none are drawn, nor drawn again
+                                    #   up to four times that at worst); a re-run starts again at 0; 0: no guided read is written;
+                                    #   to do without, set analysis.guided_read: false
+    scenes_per_review: 48           # the strong model's calls for animations, in each run of a review (at most 4 for each);
+                                    #   0, or leaving it out: none are drawn, nor drawn again. What the creator asks for has 20
+                                    #   calls of its own for each review, which no setting changes
+  # strong:                         # optional: a second, stronger model; see Guided read. Animations need it
+  #   base_url: "https://strong.example.com/v1"
+  #   model: "your-strong-model"
+  #   key_env: TORTOISE_STRONG_KEY  # name of the environment variable holding its key
 auth:
   mode: p4                          # sign in with Perforce credentials ("dev" accepts any name: demos only)
 analysis:
@@ -336,7 +342,7 @@ analysis:
   walk_depth: 2                     # unchanged calls a walk-through shows either side of a changed function
   max_walks: 6                      # walk-throughs per review
   design: true                      # false: no design overview (no walk-throughs, no condition fold)
-  guided_read: true                 # false: no guided read (nor animated scenes) after a review's analysis; it opens on Explore
+  guided_read: true                 # false: no guided read (nor animations) after a review's analysis; it opens on Explore
   without_ai: changes               # full: with no AI configured, still run the analysis (built-in text, no AI's)
 ```
 
@@ -630,31 +636,52 @@ limits and today's total.
 
 ### Guided read
 
-The guided read is the page a review with AI opens with: its changes grouped into batches that each serve one purpose, a
-chapter for each batch, and an opening for the whole. Each reason stands with the exact words of the changelist's
-description, or of a comment in the code, that it rests on. What the description leaves open (what triggered the change,
-or who noticed) the chapter says too, with what the change's creator would be asked.
+The guided read is the page a review with AI opens with: its changes grouped into batches that each serve one purpose, the
+issue and the solution of each batch, and an opening for the whole. Each reason stands with the exact words of the
+changelist's description, or of a comment in the code, that it rests on. What the description leaves open (what triggered
+the change, or who noticed) the change's creator is asked; until they answer, reviewers read that no reason was given.
 
-The server makes one in the background after each run of a review with AI. `analysis.guided_read: false` turns that off:
-nothing more is sent for it, and from their next run reviews open on Explore. When it fails, or a batch gets no
-explanation, the page says so and the owner can **Try again**. Without a model there is none, and a review opens on its
-Changes page, or on Explore with `analysis.without_ai: full`.
+The server makes one in the background after each run of a review with AI. When it fails, or a batch gets no explanation,
+the page says so and the owner can **Try again**. Without a model there is none, and a review opens on its Changes page,
+or on Explore with `analysis.without_ai: full`.
 
-**Animated scenes** are off unless `llm.budget.scenes_per_review` has a number. With one,
-`llm.strong` draws them after each guided read: one scene for each batch that repairs, adds or changes something, those
-that reach furthest first, and then one for each point that the change's creator has to fix. A second call checks each
-scene against the code, and one that is wrong goes back once, so a scene takes at most 4 calls. None is started with
-fewer than 4 left, and each run of the review starts counting anew. They are stored with the review, and their calls are
-counted apart from all others.
+#### Its two sides
 
-Reviewers read under a batch's scene that AI suggested it, until the change's creator presses **Use this**; then it says who
-confirmed it. The creator can also have a scene drawn again, as one sentence of theirs says (**Change something**) or in
-another way (**Another idea**), remove it, and undo each of these. A scene for a point is seen by the creator alone; a point
-without one has **Animate this point**. What was drawn on request waits on the server, also over a restart, until its creator
-presses **Show it**: that puts it in place for them and for reviewers at the same moment, and until then only the creator is
-told of it. While the review is explained again it can't be shown, and goes on waiting. A page that is open offers what has changed instead of swapping it in. What the creator did, and a drawing that
-waits, hold in later runs for as long as the lines that the scene shows are unchanged and its batch, or its point, is there. Drawing again takes at most 4 calls of the strong model, from an allowance of its
-own: 20 calls for each review, in all its runs together. When fewer than 4 of them are left, confirming, removing and undoing still work.
+| | The creator | A reviewer |
+|---|---|---|
+| **Who** | The owner of the review's workspace | Everybody else who signs in |
+| **Before sharing** | Their points, and **What reviewers see** | *Not shared yet*, and whose review it is |
+| **After sharing** | The same, and what reviewers get | The issue, the solution, the code and the comments on them |
+| **Animations** | Can confirm, change and remove them | Can play them, and read whether the creator confirmed them |
+| **Explore** | All of it | The code, files, changelists, map and call graph |
+
+**Share with reviewers** works at any time, also while the explanation is being written or when it failed. A review that gets
+no explanation is open to everybody from the start.
+
+#### Animations
+
+They are off unless `llm.budget.scenes_per_review` is at least 4 and there is an `llm.strong`. That model then draws them
+after each guided read: one for each batch that repairs, adds or changes something, those that reach furthest first, and
+then one for each point that the creator has to fix. A second call checks each against the code, and one that is wrong goes
+back once. They are stored with the review.
+
+Reviewers read under a batch's animation *Suggested by AI. Not confirmed by the creator.* until its creator presses
+**Use this**; then it says who confirmed it. Beside that, or in its `⋯`, the creator has:
+
+- **Change something**: it is drawn again as they say, in at most 300 characters.
+- **Another idea**: it is drawn again in another way.
+- **Remove**: there is none any more, for reviewers neither.
+- **Undo**: takes back what was done last.
+
+An animation for a point is seen by the creator alone. A point without one has **Animate this point**.
+
+What was drawn on request waits until its creator presses **Show it**, also over a restart. That puts it in place for them
+and for reviewers at the same moment; until then only the creator is told of it. While the review is explained again it
+can't be shown, and goes on waiting. A page that is open offers what has changed instead of swapping it in. What the creator
+did, and a drawing that waits, hold in later runs for as long as the lines that the animation shows are unchanged and its
+batch, or its point, is there.
+
+#### The command
 
 The `guided-read` command makes a read without a server, stores it with the review and prints a summary. `--out FILE`
 writes it as one HTML file, to read on any device, a phone too, and to judge: each chapter ends with Right, Thin or
@@ -666,14 +693,35 @@ uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --dr
 uv run --project backend codetortoise guided-read --config tortoise.yaml 12 --out read.html
 ```
 
-A read sends the changed code, the code that uses it or lies behind it, the changelists' descriptions, the review's
-design context and the open checks to the strong model, or to `llm` when that is the only one. With both, `llm` is asked
-when the strong model fails. Comments made in the review aren't sent.
+#### What is sent
 
-There is one step for the reasons, one that checks them, one for the batches, one for each batch's chapter, and one for
-the opening. A step usually takes one call, and two when its answer has to be put right or completed. At worst it takes
-four: the strong model, the strong model again from the start, then `llm`, and one more for the same reason (three with
-only one model). So a change in 6 batches takes 10 calls, or 40 at worst. One real change of four changelists, in seven
+A read sends the changed code, the code that uses it or lies behind it, the changelists' descriptions, the reasons that the
+creator gave, the review's design context and the open checks to the strong model, or to `llm` when that is the only one.
+With both, `llm` is asked when the strong model fails. An animation sends the same for its batch, with the issue and the
+solution or the point that it has to show, and the call paths that lead to the code, to the strong model alone. One that is
+drawn again also sends the present animation and what the creator wished for. Comments made in the review are sent for
+neither, only for an answer of `@tortoise`.
+
+#### How many calls
+
+| For | Calls | Allowance | Off with |
+|---|---|---|---|
+| The guided read | One for each batch and 5 more | `llm.budget.read_per_review`: 40 in each run | `analysis.guided_read: false` |
+| Animations | 2 each, at most 4 | `llm.budget.scenes_per_review`: 0 unless set, in each run | `scenes_per_review: 0`, or without `llm.strong` |
+| Animations on request | 2 each, at most 4 | 20 for each review, in all its runs together; no setting | The same |
+| `@tortoise`, **Explain** and the like | 1 each | `llm.budget.per_review` and `per_person_daily` | Leaving `llm` out |
+
+None of these takes from another's allowance. With `guided_read: false` reviews get neither an explanation nor
+animations from their next run on, and open on Explore, for everybody at once. One that has an explanation keeps it until
+then, and its creator can still have its animations drawn again. With `read_per_review: 0` nothing is sent for an
+explanation, but a new review is still a draft that waits for its creator to share it. No animation is started with fewer than 4 calls left. When fewer than 4 of the
+20 are left, confirming, removing and undoing still work.
+
+The guided read has one step for the reasons, one that checks them, one for the batches, one for each batch's issue and
+solution, one that checks what was written, and one for the opening. A step usually takes one call, and two when its answer
+has to be put right or completed; in a large change the checks can take more. At worst a step takes four: the strong model,
+the strong model again from the start, then `llm`, and one more for the same reason (three with only one model). So a change
+in 6 batches takes 11 calls, or all 40 at worst. With an earlier version, one real change of four changelists, in seven
 batches, took 22 calls, about 490,000 tokens in and 39,000 out, and about four minutes after the analysis; `--dry-run`
 estimates what a change of yours sends.
 
