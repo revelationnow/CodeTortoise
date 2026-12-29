@@ -655,7 +655,7 @@ def test_only_an_answer_that_says_overloaded_costs_nothing(status, cost, tmp_pat
 def test_ctrl_c_ends_the_calls_of_the_running_change(lab, capsys):
     def interrupt(user):
         os.kill(os.getpid(), signal.SIGINT)     # as from a terminal: to the process, not to this thread
-        time_to_stop.wait(5)                                # the main thread has said stop before this reply is there
+        time_to_stop.wait(60)                              # the main thread has said stop before this reply is there
         return _told()
     time_to_stop, stop = threading.Event(), trial.Budget.stop
 
@@ -663,12 +663,15 @@ def test_ctrl_c_ends_the_calls_of_the_running_change(lab, capsys):
         stop(self, why)
         time_to_stop.set()
     trial.Budget.stop = told
+    # a shell that starts the tests with "&" has them ignore Ctrl-C, and Python leaves it so
+    was = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         sender, asked = scripted(chapter=interrupt)
         with pytest.raises(SystemExit) as e:
             lab(sender)
     finally:
         trial.Budget.stop = stop
+        signal.signal(signal.SIGINT, was)
     assert e.value.code == 130 and asked == [("chapter", False)]
     assert lab.costs()[-1]["how"] == "reported" and "by hand" in lab.data()["items"][0]["status"]
     sender, asked = scripted()
