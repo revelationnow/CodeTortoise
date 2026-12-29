@@ -42,10 +42,12 @@ def _key(model: str, call: Call, text: str) -> str:
 class Asker:
     """The models of one read, asked in turn. `llm` None: `weak` does it all. Only the replies of the model asked first are
     used again, so that a better model is never passed over for what a weaker one said. `store` None: none is kept.
-    `fresh`: none is used again, and new ones take their place."""
+    `fresh`: none is used again, and new ones take their place. `purpose`: what the calls are for in the ledger, whatever the
+    calls say themselves."""
 
     def __init__(self, llm: LlmClient | None, ledger: Ledger | None = None, rid: int | None = None,
-                 weak: LlmClient | None = None, store: Store | None = None, fresh: bool = False):
+                 weak: LlmClient | None = None, store: Store | None = None, fresh: bool = False, purpose: str = ""):
+        self.purpose = purpose
         self.first, self.fallback = (llm, weak) if llm is not None else (weak, None)
         self.ledger, self.rid, self.store, self.fresh = ledger, rid, store, fresh
         self.down = False                                  # the first model couldn't be reached: it is asked no more
@@ -70,8 +72,8 @@ class Asker:
         """`cut`: why the reply isn't whole."""
         if self.store is not None:
             self.store.put_blob(self.rid, _key(client.model, call, text),
-                                {"purpose": call.purpose, "model": client.model, "reply": out.model_dump(mode="json")}
-                                | ({"cut": cut} if cut else {}))
+                                {"purpose": self.purpose or call.purpose, "model": client.model,
+                                 "reply": out.model_dump(mode="json")} | ({"cut": cut} if cut else {}))
         return out
 
     def _unreachable(self) -> None:
@@ -92,8 +94,8 @@ class Asker:
             self.refused += 1
             raise Refused(self.stopped)
         try:
-            tried = try_tiers(self.ledger, self.rid, call.purpose, call.target, lambda c: (c, self._send(c, call, text)),
-                              self.first, self.fallback, skip_strong=self.down)
+            tried = try_tiers(self.ledger, self.rid, self.purpose or call.purpose, call.target,
+                              lambda c: (c, self._send(c, call, text)), self.first, self.fallback, skip_strong=self.down)
         except Refused as e:
             self.stopped = f"AI budget: {e.reason}"
             self.refused += 1
@@ -122,7 +124,7 @@ class Asker:
         try:
             if self.ledger is None:
                 return self._send(client, call, text)
-            return self.ledger.call(client, self.rid, None, call.purpose, f"{call.target} (again)",
+            return self.ledger.call(client, self.rid, None, self.purpose or call.purpose, f"{call.target} (again)",
                                     lambda c: self._send(c, call, text))
         except Refused as e:
             self.stopped = f"AI budget: {e.reason}"
@@ -162,7 +164,7 @@ class Asker:
         try:
             if self.ledger is None:
                 return send(client)
-            return self.ledger.call(client, self.rid, None, call.purpose, call.target, send)
+            return self.ledger.call(client, self.rid, None, self.purpose or call.purpose, call.target, send)
         except Refused as e:
             self.stopped = f"AI budget: {e.reason}"
             self.refused += 1

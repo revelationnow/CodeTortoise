@@ -319,7 +319,7 @@ llm:                                # optional; without an AI a review is its ch
     read_per_review: 40             # calls for the guided read, by either model, in each run of a review (one per batch and 5 more,
                                     #   up to four times that at worst); a re-run starts again at 0; 0: no guided read is written
     scenes_per_review: 48           # the strong model's calls for animated scenes, in each run of a review (at most 4 for each
-                                    #   scene; no page shows them yet); 0, or leaving it out: none are drawn
+                                    #   scene); 0, or leaving it out: none are drawn, nor drawn again
 auth:
   mode: p4                          # sign in with Perforce credentials ("dev" accepts any name: demos only)
 analysis:
@@ -644,9 +644,16 @@ Changes page, or on Explore with `analysis.without_ai: full`.
 `llm.strong` draws them after each guided read: one scene for each batch that repairs, adds or changes something, those
 that reach furthest first, and then one for each point that the change's creator has to fix. A second call checks each
 scene against the code, and one that is wrong goes back once, so a scene takes at most 4 calls. None is started with
-fewer than 4 left, and each run of the review starts counting anew. The page shows those of the batches; those for a point
-aren't shown yet. They are stored with the review, and their calls are
+fewer than 4 left, and each run of the review starts counting anew. They are stored with the review, and their calls are
 counted apart from all others.
+
+Reviewers read under a batch's scene that AI suggested it, until the change's creator presses **Use this**; then it says who
+confirmed it. The creator can also have a scene drawn again, as one sentence of theirs says (**Change something**) or in
+another way (**Another idea**), remove it, and undo each of these. A scene for a point is seen by the creator alone; a point
+without one has **Animate it**. The scene there is stays until the new one is drawn and has passed the same checks, and a
+page that is open offers the new one instead of swapping it in. What the creator did holds in later runs for as long as the
+lines that the scene shows are unchanged. Drawing again takes at most 4 calls of the strong model, from an allowance of its
+own: 20 calls for each review, in all its runs together. When fewer than 4 of them are left, confirming, removing and undoing still work.
 
 The `guided-read` command makes a read without a server, stores it with the review and prints a summary. `--out FILE`
 writes it as one HTML file, to read on any device, a phone too, and to judge: each chapter ends with Right, Thin or

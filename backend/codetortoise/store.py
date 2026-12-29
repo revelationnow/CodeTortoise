@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS point_marks(review_id INTEGER, key TEXT, state TEXT, 
 CREATE TABLE IF NOT EXISTS reasons_given(review_id INTEGER, cl INTEGER, kind TEXT NOT NULL DEFAULT 'trigger',
     about TEXT NOT NULL DEFAULT '', user TEXT, at TEXT, text TEXT, points TEXT NOT NULL DEFAULT '[]',
     places TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, cl, kind, about));
+CREATE TABLE IF NOT EXISTS scene_marks(review_id INTEGER, key TEXT, state TEXT, user TEXT, at TEXT, wish TEXT NOT NULL DEFAULT '',
+    drawn TEXT, before TEXT, PRIMARY KEY(review_id, key));
+CREATE TABLE IF NOT EXISTS scene_requests(review_id INTEGER, key TEXT, job TEXT, state TEXT, why TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS read_ticks(review_id INTEGER, user TEXT, kind TEXT, key TEXT, at TEXT,
     PRIMARY KEY(review_id, user, kind, key));
 """
@@ -91,7 +95,7 @@ _STAMPED = [                          # the name, the table, and which of its ro
     ("findings", "blobs", "{row}.key = 'reading'"), ("findings", "findings", "1"),
     ("ticks", "read_ticks", "{row}.kind = 'batch'"),       # who reviewed which batch
     ("marks", "check_marks", "1"), ("marks", "point_marks", "1"),
-    ("marks", "reasons_given", "1")]
+    ("marks", "reasons_given", "1"), ("scenes", "scene_marks", "1")]
 
 
 def _stamping() -> str:
@@ -611,6 +615,82 @@ class Store:
         """Of points that are gone. The marks of their checks stay: these are open checks that look fine to somebody."""
         with self._lock, self._db:
             self._db.executemany("DELETE FROM point_marks WHERE review_id=? AND key=?", [(rid, k) for k in keys])
+
+    # ---- what the creator did with the animations (guided/marking.py) ------
+    def scene_marks(self, rid: int) -> dict[str, dict]:
+        """By the scene's key. `drawn` is the version that stands now, or stood before it was removed, `before` the mark before this
+        one: both as JSON."""
+        return {r["key"]: r | {"drawn": json.loads(r["drawn"]), "before": json.loads(r["before"])} for r in self._all(
+            "SELECT key, state, user, at, wish, drawn, before FROM scene_marks WHERE review_id=? ORDER BY at DESC, rowid DESC",
+            (rid,))}
+
+    def scene_requests(self, rid: int) -> dict[str, dict]:
+        """The drawings that the creator asked for and that are being made ("drawing") or brought nothing ("failed", with `why`), by
+        the key of the scene, or of the point that had none."""
+        return {r["key"]: r for r in self._all(
+            "SELECT key, job, state, why FROM scene_requests WHERE review_id=? ORDER BY key", (rid,))}
+
+    def change_scenes(self, rid: int, blob: str, change: Callable[[Any, dict[str, dict]], tuple[Any, dict[str, dict]] | None],
+                      puts: Callable[[Any], dict[str, Any]] = lambda scenes: {}, check: Callable[[], None] | None = None,
+                      ends: tuple[str, str] | None = None) -> bool:
+        """In one transaction: the scenes of the review, which the blob `blob` holds, and the creator's marks on them, as `change`
+        makes them from what they are now (None and no marks: there are none), and the blobs that `puts` makes from the new scenes.
+        None from `change` leaves everything as it is. `check`: as in `put_blob_if`. `ends`: the request, by its key and job, that
+        this is the result of: nothing is written if it isn't under way any more. Whether anything was."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if check is not None:
+                check()
+            if ends is not None and not self._db.execute("DELETE FROM scene_requests WHERE review_id=? AND key=? AND job=? AND "
+                                                         "state='drawing'", (rid, *ends)).rowcount:
+                return False
+            had = self.scene_marks(rid)
+            if (made := change(self.get_blob(rid, blob), had)) is None:
+                return False
+            scenes, marks = made
+            rows = [(rid, k, _dump(v)) for k, v in puts(scenes).items()]
+            if scenes is None:
+                self._db.execute("DELETE FROM blobs WHERE review_id=? AND key=?", (rid, blob))
+            elif (now := _dump(scenes)) != self._raw(rid, blob):
+                rows.append((rid, blob, now))
+            self._db.executemany("INSERT OR REPLACE INTO blobs(review_id, key, json) VALUES(?,?,?)", rows)
+            self._db.executemany("DELETE FROM scene_marks WHERE review_id=? AND key=?",
+                                 [(rid, k) for k in had.keys() - marks.keys()])
+            self._db.executemany(
+                "INSERT OR REPLACE INTO scene_marks(review_id, key, state, user, at, wish, drawn, before) VALUES(?,?,?,?,?,?,?,?)",
+                [(rid, k, *(m[f] for f in ("state", "user", "at", "wish")), _dump(m["drawn"]), _dump(m["before"]))
+                 for k, m in marks.items() if m != had.get(k)])
+            return True
+
+    def _raw(self, rid: int, key: str) -> str | None:
+        rows = self._all("SELECT json FROM blobs WHERE review_id=? AND key=?", (rid, key))
+        return rows[0]["json"] if rows else None
+
+    def ask_scene(self, rid: int, key: str, job: str, may: Callable[[int], None]) -> bool:
+        """Notes that a scene is being drawn for `key`; False when one is already. `may` gets how many others are being drawn for
+        the review, and raises when no more may be."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            under_way = [k for k, r in self.scene_requests(rid).items() if r["state"] == "drawing"]
+            if key in under_way:
+                return False
+            may(len(under_way))
+            self._db.execute("INSERT OR REPLACE INTO scene_requests(review_id, key, job, state) VALUES(?,?,?,'drawing')",
+                             (rid, key, job))
+            return True
+
+    def end_scene(self, rid: int, key: str, job: str, why: str) -> None:
+        """The request brought nothing, unless it has ended already."""
+        self._exec("UPDATE scene_requests SET state='failed', why=? WHERE review_id=? AND key=? AND job=? AND state='drawing'",
+                   (why, rid, key, job))
+
+    def end_all_scenes(self, why: str) -> int:
+        """At startup: what was being drawn is lost with the queue of the server that stopped."""
+        return self._exec("UPDATE scene_requests SET state='failed', why=? WHERE state='drawing'", (why,)).rowcount
+
+    def forget_scene_requests(self, rid: int, key: str | None = None) -> None:
+        """The one of this key, or all, unless it is under way."""
+        self._exec("DELETE FROM scene_requests WHERE review_id=? AND state='failed' AND key=COALESCE(?, key)", (rid, key))
 
     def _look_fine(self, rid: int, point: str, user: str, lines: dict[str, str]) -> None:
         """Mark these checks for a point, but not one that is marked already, unless its line of code has changed since."""

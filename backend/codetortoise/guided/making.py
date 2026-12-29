@@ -89,6 +89,7 @@ def shown(raw: Any) -> GuidedRead | None:
 
 
 _known: dict[tuple, bool] = {}         # by the review and the stamp of its read: whether it can be shown. A page asks often
+_scenes: dict[tuple, bool] = {}        # so too whether one of its batches has a scene
 
 
 def has_read(store: Store, rid: int) -> bool:
@@ -120,7 +121,7 @@ def state_in(store: Store, rid: int, cfg: Config, svc: Services | None) -> State
         return State(state="ready", read=True)
     if s is None or s.state == "ready" and not read:       # also while a run goes on: nobody said that a read follows it
         return State(state="old")
-    scenes = "none" if s.scenes == "ready" and not (read and store.has_blob(rid, SCENES)) else s.scenes
+    scenes = s.scenes if s.scenes == "making" else _drawn(store, rid) if read else "none"      # one may be removed since
     kept = read and s.state == "ready" and bool(s.why) and not s.why.startswith((PARTLY, OF_SCENES))
     return State(state=s.state, why=s.why, scenes=scenes, read=read, kept=kept)
 
@@ -156,7 +157,12 @@ def _ended(store: Store, rid: int, key: str, why: str) -> _Stored:
 
 
 def _drawn(store: Store, rid: int) -> Literal["none", "ready"]:
-    return "ready" if _some(stored_scenes(store.get_blob(rid, SCENES) or [], rid)) else "none"
+    key = str(store.path), rid, store.stamps(rid).get("read")
+    if (some := _scenes.get(key)) is None:
+        if len(_scenes) >= KNOWN:
+            _scenes.clear()
+        some = _scenes[key] = _some(stored_scenes(store.get_blob(rid, SCENES) or [], rid))
+    return "ready" if some else "none"
 
 
 def _some(scenes: list[ChapterScene]) -> bool:
@@ -323,25 +329,40 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
           lacks: str) -> None:
     """The scenes of the read just stored; whatever goes wrong, it stays ready. `lacks`: what is missing from the read, which goes
     before what became of its scenes."""
+    from codetortoise.guided.marking import carried  # it imports this module
     store, asker = svc.store, Asker(svc.strong, svc.ledger, rid, store=svc.store)
 
     lost = f"{OF_SCENES} couldn't be stored; the server's log says why"
 
     def same_read() -> None:
         nonlocal lost
+        _check(store, rid, key)
         if store.get_blob(rid, BLOB) != json.loads(read.model_dump_json()):          # the command line made it
             lost = f"{OF_SCENES}: another read was stored meanwhile"
             raise _Overtaken
     try:
-        drawn = make_scenes(asker, read, facts, step)
+        there = stored_scenes(store.get_blob(rid, SCENES) or [], rid)                # its creator's, of an earlier read
+        drawn = make_scenes(asker, read, facts, step, {(s.batch, s.point) for s in there})
     except _Overtaken:
         return
     except Exception as e:
         log.exception("the scenes of review %s failed", rid)
         _put(store, rid, _Stored(state="ready", why=lacks or f"{OF_SCENES}: {type(e).__name__}: {e}"[:300], key=key))
         return
-    some = _some(drawn)
-    why = lacks or (f"{OF_SCENES}: {asker.stopped}" if asker.stopped and not some else "")
-    done = _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)
-    if not _put(store, rid, done, {SCENES: drawn}, same_read):
-        _put(store, rid, _Stored(state="ready", why=lacks or lost, key=key))
+
+    def with_creators(raw: Any, marks: dict[str, dict]) -> tuple[list[ChapterScene] | None, dict[str, dict]]:
+        all_ = {(s.batch, s.point): s for s in (*drawn, *stored_scenes(raw or [], rid))}        # what they did meanwhile stands
+        return carried([*all_.values()], marks, read, facts)
+
+    def done(scenes: list[ChapterScene] | None) -> dict[str, Any]:
+        some = _some(scenes or [])
+        why = lacks or (f"{OF_SCENES}: {asker.stopped}" if asker.stopped and not some else "")
+        return {STATE: _Stored(state="ready", why=why, scenes="ready" if some else "none", key=key)}
+    try:
+        store.change_scenes(rid, SCENES, with_creators, done, same_read)
+        return
+    except _Overtaken:
+        pass
+    except Exception:
+        log.exception("the scenes of review %s couldn't be stored", rid)
+    _put(store, rid, _Stored(state="ready", why=lacks or lost, key=key))

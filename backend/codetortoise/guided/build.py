@@ -14,7 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from codetortoise.board import _Ctx
 from codetortoise.cltext import prompt_text
@@ -352,7 +352,8 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     # what their creators were asked for joins them only here, so that neither the reasons nor the batches are asked about again
     given = svc.store.reasons_given(rid)
     reasons, answers = with_given(reasons, r.c.parts, given), on_messages(given, batches)
-    facts = [r.c.facts(b, reasons, paths=scenes_on(svc), answers=answers) for b in batches]
+    draws = scenes_on(svc) or bool(svc.store.scene_marks(rid))
+    facts = [r.c.facts(b, reasons, paths=draws, answers=answers) for b in batches]
     now.step, now.of, done = "chapters", len(facts), {}
     for f in sorted(facts, key=lambda f: -f.batch.reach):
         done[f.batch.id] = r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
@@ -372,11 +373,24 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     def same_run() -> None:
         if _ready(svc, rid) != r.c.ran:
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
-    # scenes are of the read they were drawn for
-    svc.store.replace_blobs(rid, [SCENES], [], {BLOB: read, ASKED: questions(read)}, same_run)
+    by = {f.batch.id: f for f in facts}
+    # scenes are of the read they were drawn for, but those that its creator confirmed or changed stay with the lines they show
+    svc.store.change_scenes(rid, SCENES, lambda _, marks: _scenes_kept(rid, marks, read, by),
+                            lambda _: {BLOB: read, ASKED: questions(read)}, same_run)
+    svc.store.forget_scene_requests(rid)
     _drop_marks(svc.store, rid)
     _carry_over(svc.store, rid, read)
-    return read, {f.batch.id: f for f in facts}
+    return read, by
+
+
+def _scenes_kept(rid: int, marks: dict[str, dict], read: GuidedRead, facts: dict[str, ChapterFacts]) -> tuple[Any, dict[str, dict]]:
+    """What the creator did with the scenes of the last read, in this one. The read stands without this."""
+    from codetortoise.guided.marking import carried  # it imports this module
+    try:
+        return carried([], marks, read, facts)
+    except Exception:
+        log.exception("what became of the animations of review %s couldn't be carried over", rid)
+        return None, marks
 
 
 def _drop_marks(store: Store, rid: int) -> None:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts a CodeTortoise whose reviews are followed by a guided read (spec 2026-12-24-guided-read), written by the fake model of
-# fake_llm.py. No animated scenes: the page doesn't show them yet. Its Swarm is the same script's.
+# fake_llm.py. No animated scenes: serve-scenes.sh has them. Its Swarm is the same script's.
 set -euo pipefail
 DIR=$(mktemp -d)
 CMD=${TORTOISE_CMD:-"uv run --project ../backend codetortoise"}

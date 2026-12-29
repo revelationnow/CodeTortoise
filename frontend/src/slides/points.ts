@@ -2,6 +2,7 @@
  * And what is still to be settled of them. Pure. */
 import { count } from "../guided/text";
 import type { Next, Spot, Way } from "./order";
+import { sameScene } from "./scenes";
 import type { More, Point, PointKind, Slide, SlidesView } from "./types";
 
 /** One stop of a batch: a point, or `more`: the places that no point holds. */
@@ -119,7 +120,9 @@ export const hasAnswer = (v: SlidesView, p: Pick<Point, "cl" | "said">): boolean
 export function withDone(shown: SlidesView, next: SlidesView): SlidesView {
   const did = new Map(allPoints(next).map((p) => [p.key, p])), marks = new Set(next.batches.flatMap((b) => b.more?.marked ?? []));
   const more = new Map(next.batches.flatMap((b) => b.more?.unjudged ?? []).map((u) => [u.finding, u.state])), known = new Set(next.batches.flatMap((b) => (b.more ? placesOf(b.more).flatMap((p) => p.keys) : [])));
+  const drawn = new Map(next.batches.map((b) => [b.key, b.scene]));
   return each(shown, (s) => ({ ...s,
+    scene: s.scene && sameScene(s.scene, drawn.get(s.key)) ? { ...s.scene, by: drawn.get(s.key)!.by } : s.scene,          // of another drawing it says nothing
     points: s.points && s.points.map((p) => { const d = did.get(p.key); return d ? { ...p, state: d.state, by: d.by, said: d.said, again: d.again } : p; }),
     more: s.more && { ...s.more, unjudged: s.more.unjudged.map((u) => ({ ...u, state: more.get(u.finding) ?? u.state })),
       marked: [...new Set([...s.more.marked.filter((k) => !known.has(k)), ...placesOf(s.more).flatMap((p) => p.keys).filter((k) => marks.has(k))])] } }));

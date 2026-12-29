@@ -151,7 +151,7 @@ import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
 import type { FnAt } from "./guided/types";
 import type { Callers } from "./slides/callers";
-import type { About, Became, PointState, SlidesView, Told } from "./slides/types";
+import type { About, Became, PointState, Scenes, SlidesView, Told } from "./slides/types";
 import type { ReadTicks } from "./reading/plan";
 import type { FileLines, Headline, Mark, Reading } from "./reading/types";
 export type { Headline, Mark, Reading } from "./reading/types";
@@ -239,6 +239,13 @@ export const api = {
   settlePoint: (id: number, key: string, state: Extract<PointState, "fixing" | "fine" | "asked">, text = "") =>
     call<Became>("PUT", `/api/reviews/${id}/points/${key}`, { state, text }),
   reopenPoint: (id: number, key: string) => call<Became>("DELETE", `/api/reviews/${id}/points/${key}`),
+  /** The animations as their creator can change them. The others answer the same. */
+  scenes: (id: number) => call<Scenes>("GET", `/api/reviews/${id}/scenes`),
+  /** `tag`: of the drawing that they looked at. */
+  settleScene: (id: number, key: string, what: "use" | "remove" | "undo", tag: string) => call<Scenes>("PUT", `/api/reviews/${id}/scenes/${key}`, { do: what, tag }),
+  /** Has it drawn again; "": in another way. */
+  redrawScene: (id: number, key: string, wish: string) => call<Scenes>("POST", `/api/reviews/${id}/scenes/${key}/redraw`, { wish }),
+  animatePoint: (id: number, key: string) => call<Scenes>("POST", `/api/reviews/${id}/points/${key}/scene`),
   /** What the creator answers on a changelist; `point`: the key of the one that asks, else it goes by `about`. `queued`: whether the
    * explanation is made anew with it. */
   giveReason: (id: number, cl: number, answer: { text: string; point?: string; about?: About }) =>

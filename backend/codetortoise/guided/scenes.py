@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from codetortoise.guided.facts import ChapterFacts
 from codetortoise.guided.model import Chapter, GuidedRead, Point
 from codetortoise.guided.stacks import Stack
+from codetortoise.llm.ledger import REDRAWS
 from codetortoise.llm.replies import Asker
 from codetortoise.llm.scene_judge import Drawn, checked
 from codetortoise.llm.scene_prompt import Subject
@@ -23,6 +24,7 @@ from codetortoise.services import Services
 log = logging.getLogger(__name__)
 CALLS = 4                             # what a scene may cost: fewer would leave a drawing that nobody checked
 NO_ISSUE = "What was wrong before could not be confirmed, so there is nothing for Before to show."
+NO_CALLS = "This review has used its AI calls for changing animations."
 NO_TEXT = "No text of this change could be confirmed, so there is nothing to show."
 
 
@@ -52,12 +54,14 @@ def wanted(read: GuidedRead) -> list[tuple[Chapter, Point | None]]:
 
 
 def make_scenes(asker: Asker, read: GuidedRead, facts: dict[str, ChapterFacts],
-                step: Callable[[], None] = lambda: None) -> list[ChapterScene]:
-    """The scenes of a read. `step` is called before each; what it raises ends the work."""
+                step: Callable[[], None] = lambda: None, but: Collection[tuple[str, str]] = ()) -> list[ChapterScene]:
+    """The scenes of a read. `step` is called before each; what it raises ends the work. `but`: a batch and a point ("" for the
+    batch itself) that have one already."""
     out = []
     for chapter, point in wanted(read):
         step()
-        out.append(draw(asker, facts[chapter.batch], chapter, point))
+        if (chapter.batch, _name(point)) not in but:
+            out.append(draw(asker, facts[chapter.batch], chapter, point))
     return out
 
 
@@ -98,9 +102,13 @@ def stored_scenes(raw: list[Any], rid: int) -> list[ChapterScene]:
 def _kept(asker: Asker, about: Subject, work: Callable[[], Drawn]) -> ChapterScene:
     """What the work gives, with all that belongs to it."""
     out = ChapterScene(batch=about.chapter.batch, point=_name(about.point), key=_key(about, None))
-    if asker.ledger is not None and not asker.stopped and asker.ledger.scenes_left(asker.rid) < CALLS:
-        n = asker.ledger.limits.scenes_per_review
-        asker.stopped = f"this run of the review has fewer than {CALLS} of its {n} AI calls for scenes left"
+    if asker.ledger is not None and not asker.stopped:
+        if asker.purpose in REDRAWS:
+            if asker.ledger.redraws_left(asker.rid) < CALLS:
+                asker.stopped = NO_CALLS.rstrip(".")
+        elif asker.ledger.scenes_left(asker.rid) < CALLS:
+            n = asker.ledger.limits.scenes_per_review
+            asker.stopped = f"this run of the review has fewer than {CALLS} of its {n} AI calls for scenes left"
     refused = asker.refused
     try:
         drawn = work()

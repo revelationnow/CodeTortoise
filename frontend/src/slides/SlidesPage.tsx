@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { keys as stored, load, save } from "../board/prefs";
 import { Usage } from "../components/AiPill";
@@ -22,17 +22,20 @@ import { isOpen, isSettled, placesSaid, SETTLING, worstOf } from "./points";
 import PointsOverview from "./PointsOverview";
 import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, type Unsent, unsentIn } from "./places";
 import SlideView, { type Shows } from "./SlideView";
+import { changedAt, rowAt } from "./scenes";
 import { talkOf } from "./talked";
 import Topics from "./Topics";
 import type { Just } from "./Share";
 import type { Slide, SlidesView } from "./types";
 import { useEdges } from "./useEdges";
+import { type Changing, ScenesContext } from "./useScenes";
 import "../scenes/scenes.css";
 import "./slides.css";
 
 /** What a review with AI opens on (spec 2026-12-27-issue-then-solution §3): the overview, then a slide for every topic of every batch, each on one
- * screen. `line`: how far a newer explanation is. `asked`: the reader has just asked for this one, so the focus goes to its headline. */
-export default function SlidesPage(props: { view: SlidesView; line: ReactNode; asked: boolean }) {
+ * screen. `line`: how far a newer explanation is; "quiet": but for an animation that the slide itself offers.
+ * `asked`: the reader has just asked for this one, so the focus goes to its headline. */
+export default function SlidesPage(props: { view: SlidesView; line: (quiet: boolean) => ReactNode; asked: boolean }) {
   const callers = useLoadCallers(useWs().data.id, props.view);
   return (
     <TalkProvider of={useMemo(() => talkOf(props.view), [props.view])}>
@@ -46,10 +49,13 @@ const aboutTopic = (b: Box) => (b.kind === "point" ? { about: "this point", more
 
 const NO_LINES: Shows["lines"] = [];
 /** What a slide shows beside a topic, or beside one of the creator's points: that one's own scene, where it has one, else its batch's. */
-function showsAt(s: Slide, topic: number, creators: boolean): Shows {
+function showsAt(s: Slide, topic: number, creators: boolean, changing: Changing | null): Shows {
   const p = creators ? s.points?.[topic] : undefined, t = creators ? null : topicsOf(s)[topic] ?? null, title = SETTLING.stopsIn(s)[topic]?.says;
-  if (creators) return { lines: p?.lines ?? NO_LINES, scene: p?.scene ?? s.scene, side: "now", title: title ? `${s.short}. ${title}` : s.short, none: "No animation", still: p?.lines[0] ?? null };
-  return { lines: t?.lines ?? NO_LINES, scene: s.scene, side: t && t !== s.solution ? "before" : "now", title: t ? `${s.short}. ${t.name}: ${t.title}` : s.short,
+  if (creators) {
+    const at = p ? { slide: s.key, point: p.key } : null, own = p?.scene ?? null, scene = at && rowAt(changing?.how ?? null, at)?.state === "removed" ? own : own ?? s.scene;
+    return { at, here: own ? "own" : scene ? "batch" : "none", lines: p?.lines ?? NO_LINES, scene, side: "now", title: title ? `${s.short}. ${title}` : s.short, none: "No animation", still: p?.lines[0] ?? null };
+  }
+  return { at: s.n === OTHER ? null : { slide: s.key, point: "" }, here: s.scene ? "own" : "none", lines: t?.lines ?? NO_LINES, scene: s.scene, side: t && t !== s.solution ? "before" : "now", title: t ? `${s.short}. ${t.name}: ${t.title}` : s.short,
     none: s.scene ? "The animation is with the solution" : "No animation", still: null };
 }
 
@@ -58,7 +64,7 @@ const MANY = 8;
 /** Where a key belongs to what has the focus. */
 const typing = (el: Element | null) => !!el?.closest("input, textarea, select, [contenteditable=true], [role=menu], [role=dialog]");
 
-function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; asked: boolean }) {
+function Page({ view: v, line, asked }: { view: SlidesView; line: (quiet: boolean) => ReactNode; asked: boolean }) {
   const ws = useWs(), navigate = useNavigate(), ai = useAi(), { data, addr } = ws, ticks = data.ticks?.batches;
   const spot = addr.place.kind === "guided" ? addr.place.spot : undefined, asksFor = useAsked(v, commentOf(spot)), shows = asksFor?.at;
   const batch = shows ? shows.batch : asksFor || addr.place.kind !== "guided" ? null : addr.place.batch ?? null, placed = usePlaced(v);
@@ -169,7 +175,8 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
   const named = useShortcutsOn(), says = next && `${next.first}${next.first.includes(":") ? "," : ":"} ${next.second}`;
   /** Pressed with the keyboard, a control keeps the focus; the mouse leaves it to the slide. */
   const by = (e: React.MouseEvent, what: "next" | "back") => { pressed.current = e.detail === 0 ? what : "slide"; };
-  const lost = asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : "", shown = useMemo(() => slide && showsAt(slide, topic, creators), [slide, topic, creators]);
+  const lost = asksFor && !asksFor.id ? "There is no such comment in this review." : batch !== null ? `There is no batch ${batch} here.` : "", changing = useContext(ScenesContext), shown = useMemo(() => slide && showsAt(slide, topic, creators, changing), [slide, topic, creators, changing]);
+  const others = changing?.there ? changedAt(v, changing.there) : [], offered = others.length > 0 && (!shown?.scene || !!shown.scene.scene[shown.side]) && others.every((x) => x.slide === shown?.at?.slide && x.point === shown.at.point);
   const onTopic = (i: number, byMouse: boolean) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide!.n, topic: i }); };
   const backs = from ? "Back to Comments" : "Back";
   const nav = (
@@ -197,7 +204,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: ReactNode; ask
         </nav>
         {ws.side && <Link className="sl-btn sl-side" to={link({ batch: at.batch, topic: 0, side: creators ? "reviewers" : "points" })} state={{ side: true }} ref={sided ? (el) => { if (el && !document.activeElement?.closest("main")) el.focus({ preventScroll: true }); } : undefined}
           title={creators ? "The review as the server gives it to a reviewer" : "What you settle, which no reviewer sees"}>{creators ? <>What reviewers see</> : <>Your points</>}</Link>}
-        {line}
+        {line(offered)}
         {!data.ready && <span className="muted">{data.detail!.review.status}</span>}
         <ReviewMenu under={under} slides />
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}

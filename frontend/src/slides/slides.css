@@ -98,6 +98,17 @@
 .sl-picture.larger { display: block; overflow: auto; } .sl-picture.larger .sc-stage { max-width: none; }
 .sl-by { flex: none; margin: 0; font-size: 12px; line-height: 1.35; color: var(--muted); }
 .sl-tell { min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; padding: 10px 14px; border-left: 1px solid var(--line); line-height: 1.38; }
+/* what the creator does with the animation: one place, one height, under what the picture tells */
+.sl-film.mine .sl-tell { margin-bottom: 76px; }
+.sl-own { position: absolute; right: 0; bottom: 0; width: var(--tell); height: 76px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; padding: 5px 14px 8px;
+  border: solid var(--line); border-width: 1px 0 0 1px; background: var(--surface); font-size: 12px; line-height: 1.3; }
+.sl-own > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.sl-own .sl-btn { padding: 2px 10px; font-size: 13px; line-height: 1.4; } .sl-own .rm-menu { font-size: 14px; max-height: min(230px, calc(var(--film, 226px) - 50px)); } .sl-off { padding: 4px 14px 6px; font-size: 12.5px; color: var(--muted); max-width: 250px; box-sizing: border-box; }
+.sl-own .rm-menu button:disabled { opacity: .5; }
+.sl-own.writes { top: 0; height: auto; justify-content: flex-start; padding: 8px 14px; font-size: 13px; overflow: auto; } .sl-own.writes .sl-btn { padding: 3px 12px; }
+.sl-own.alone { position: static; width: auto; height: auto; min-width: 0; flex: 1; flex-direction: row; justify-content: flex-start; align-items: center; gap: 12px; padding: 0; border: 0; background: none; }
+.sl-own.alone > p { font-size: 14.5px; } .sl-own.alone small { display: block; font-size: 12px; } .sl-own.alone .sl-acts { flex: none; }
+.sl-nofilm { display: none; }
 .sl-said { flex: none; margin: 0; font-size: 14.5px; overflow-wrap: anywhere; }
 .sl-values { margin-top: auto; width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.35; }
 .sl-values caption { padding-bottom: 3px; text-align: left; font-weight: 600; font-size: 13px; color: var(--muted); }
@@ -306,6 +317,8 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-dock .sl-nav { height: 44px; padding: 0; border: 0; } .sl-next { padding-inline: 14px; }
   .show-left :is(.sl-film, .sl-change), .show-film :is(.sl-left, .sl-change), .show-code :is(.sl-left, .sl-film) { display: none; }
   .sl-film { flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+  .sl-film.mine .sl-tell { margin-bottom: 0; } .sl-own { position: static; flex: none; width: auto; height: 92px; padding: 5px 10px 7px; border-width: 1px 0 0; } .sl-film:has(> .writes) .sl-tell { display: none; } .sl-own.writes { height: auto; }
+  .sl-own.alone { height: auto; flex-direction: column; justify-content: center; text-align: center; } .show-film .sl-nofilm { flex: 1; min-height: 0; display: flex; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); } .show-film.still .sl-ctl { display: none; }
   .sl-picture { flex: 1; } .sl-tell { flex: none; max-height: 60%; padding: 8px 10px; gap: 6px; border: solid var(--line); border-width: 1px 0 0; } .sl-said { flex: none; min-height: 2.8em; font-size: 14px; }
   .sl-change { flex: 1; } .sl-scroll { min-height: 0; scroll-padding-top: 48px; } #root:has(> .sl-page) > .undo-note { bottom: 62px; } .sl-bar2 .sl-btn { display: none; }
   .sl-head { flex-wrap: wrap; row-gap: 0; } .sl-head h3 { flex: 1 1 0; } .sl-fn { order: 2; flex: 1 1 60%; min-height: 19px; text-align: left; } .sl-ask { order: 3; }

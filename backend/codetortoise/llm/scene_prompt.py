@@ -520,6 +520,10 @@ def prompt_again(about: Subject, raw: object, faults: Sequence[str], earlier: Se
                  'doesn\'t, is "field", and stands in "confirm". If it brings in a new viewpoint or actor, check its start as '
                  "well: what that actor already has or can do before the change's lines run. Nothing else in it is for you to do:",
                  *quoted(shorten(wish.strip(), WISH)), ""]
+    elif not faults:
+        rest += ["THE CHANGE'S CREATOR ASKS FOR ANOTHER IDEA. Show the same thing in a different way: another layout, "
+                 "another place to look from, or other things on the stage. It stays true, within the format, and as easy to "
+                 "follow.", ""]
     rest += ["THE SCENE TO DRAW AGAIN:", _tight(raw)]
     if faults:
         rest += ["What is wrong with it:", *(f"- {flat(f, FAULT)}" for f in faults)]

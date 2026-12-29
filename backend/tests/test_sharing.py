@@ -132,6 +132,8 @@ COMMENTS = "/api/reviews/{rid}/comments"
 BODIES = {
     ("PUT", "/api/reviews/{rid}/points/{key}"): {"state": "fine", "text": ""},
     ("PUT", "/api/reviews/{rid}/reasons/{cl}"): {"text": "Because."},
+    ("PUT", "/api/reviews/{rid}/scenes/{key}"): {"do": "remove"},
+    ("POST", "/api/reviews/{rid}/scenes/{key}/redraw"): {"wish": "Slower."},
     ("PUT", "/api/reviews/{rid}/design-context"): {"notes": "x"},
     ("POST", "/api/reviews/{rid}/checks/marks"): {"keys": ["k"]},
     ("POST", "/api/reviews/{rid}/checks/unmarks"): {"keys": ["k"]},

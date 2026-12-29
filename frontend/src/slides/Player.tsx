@@ -6,8 +6,11 @@ import { Picture, type Side } from "../scenes/Picture";
 import { type Act, SOURCE } from "../scenes/scene";
 import { reckon } from "../scenes/words";
 import { valuesAt } from "./moment";
+import SceneLine from "./SceneLine";
+import { isBare } from "./scenes";
 import type { SceneView } from "./types";
 import type { Play } from "./usePlay";
+import type { Own } from "./useScenes";
 
 const AS_WORKED_OUT = "Worked out from the code, not recorded from a run";
 
@@ -30,8 +33,13 @@ function tells(act: Act, wide: number): number {
   return 38 + Math.max(...act.steps.map((s) => lines(s.text, 14.5, wide))) * 20 + rows;
 }
 
+/** How much of that column the creator's line takes. */
+const OWN = 76;
+/** With it the picture is seldom as low as it might be: this much less than the highest leaves seven lines of code in the smallest window. */
+const KEPT = 6;
+
 /** The room of a scene's picture, chosen before it is drawn and the same for all its moments and both its acts: as high as its words need. */
-function useRoom(view: SceneView | null) {
+function useRoom(view: SceneView | null, own: boolean) {
   const film = useRef<HTMLDivElement>(null), [of, setOf] = useState<{ width: number; tell: number; high: number } | null>(null);
   useLayoutEffect(() => {
     const el = film.current;
@@ -50,16 +58,17 @@ function useRoom(view: SceneView | null) {
   const room = useMemo(() => {
     if (!view || !of) return null;
     const acts = [view.scene.before, view.scene.now].filter((a): a is Act => !!a), [, least, most] = HEIGHTS.find(([from]) => of.high >= from)!;
-    const need = Math.ceil(Math.max(...acts.map((a) => tells(a, of.tell - 28))));
-    return { ...roomFor(view.scene.layout, acts, of.width, Math.max(least, Math.min(most, need)), most), width: of.width };
-  }, [view, of]);
+    const need = Math.ceil(Math.max(...acts.map((a) => tells(a, of.tell - 28)))) + (own ? OWN : 0);
+    return { ...roomFor(view.scene.layout, acts, of.width, Math.max(least, Math.min(own ? most - KEPT : most, need)), most), width: of.width };
+  }, [view, of, own]);
   return { film, room };
 }
 
 /** What stands above the code: the controls of the animation, the way on, and below them the picture with what it tells. `none`: said where
- * there is no animation; `nav`: Back and Next, which have one place on every slide. */
-export default function Player({ view, side, play, none, nav }: { view: SceneView | null; side: Side; play: Play; none: string; nav: ReactNode }) {
-  const act = view?.scene[side], { shown, send, toggle } = play, { film, room } = useRoom(view), keys = useShortcutsOn();
+ * there is no animation; `nav`: Back and Next, which have one place on every slide;
+ * `own`: what its creator can do with the animation, or where there is none. */
+export default function Player({ view, side, play, none, nav, own }: { view: SceneView | null; side: Side; play: Play; none: string; nav: ReactNode; own: Own | null }) {
+  const act = view?.scene[side], { shown, send, toggle } = play, { film, room } = useRoom(view, !!own), keys = useShortcutsOn();
   const larger = room && room.size < READABLE ? READABLE / room.size : 1;
   const steps = act?.steps ?? [], last = steps.length - 1, at = shown?.step ?? 0;
   return (
@@ -75,24 +84,26 @@ export default function Player({ view, side, play, none, nav }: { view: SceneVie
               </div>
               <button type="button" className="sl-btn sl-play" title={`${play.playing ? "Pause" : "Play"} the animation${keys ? " (Space)" : ""}`} onClick={toggle}>{play.playing ? "Pause" : at === last && play.still ? "Replay" : "Play"}</button>
             </>
-          ) : <span className="sl-none">{none}</span>}
+          ) : own ? <SceneLine own={own} bar /> : <span className="sl-none">{none}</span>}
         </div>
         {nav}
       </div>
       {act && shown && (
-        <div className="sl-film" ref={film} style={room ? { "--film": `${room.height + 1}px` } as CSSProperties : undefined}>
+        <div className={`sl-film${own ? " mine" : ""}`} ref={film} style={room ? { "--film": `${room.height + 1}px` } as CSSProperties : undefined}>
           <div className={`sl-picture${larger > 1 ? " larger" : ""}`} title="Click to play or pause" onClick={toggle}>
             <Picture scene={view.scene} side={side} t={shown.t} step={play.still ? at : undefined} aspect={ASPECT} drawn={room?.plan}
               style={larger > 1 ? { width: `${larger * 100}%`, height: `${larger * 100}%` } : undefined} />
           </div>
           <div className="sl-tell" tabIndex={-1}>
             <p className="sl-said" aria-live="polite" title={SOURCE[steps[at].source]}><Prose text={steps[at].text} /></p>
-            <p className="sl-by">{view.by ? `Confirmed by ${view.by}.` : "Suggested by AI. Not confirmed by the creator."}</p>
+            {!own && <p className="sl-by">{view.by ? `Confirmed by ${view.by}.` : "Suggested by AI. Not confirmed by the creator."}</p>}
             <Values rows={valuesAt(act, at, shown.told, shown.t)} />
           </div>
+          {own && <SceneLine key={`${own.at.slide} ${own.at.point}`} own={own} />}
           <ol className="vh">{steps.map((s, i) => <li key={i}><Prose text={s.text} /></li>)}</ol>
         </div>
       )}
+      {!act && own && !isBare(own) && <div className="sl-nofilm"><SceneLine own={own} bar /></div>}
     </section>
   );
 }

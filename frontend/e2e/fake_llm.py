@@ -2,12 +2,18 @@
 import json
 import re
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "tests"))
-from scripted_llm import READ_TITLES, read_answer, read_step  # noqa: E402  (the demo's guided read, as the backend's tests have it)
+from scripted_llm import (  # noqa: E402  (the demo's guided read, as the backend's tests have it)
+    READ_TITLES,
+    read_answer,
+    read_step,
+    scene_answer,
+)
 
 POSTED: list[dict] = []     # what was sent to the Swarm
 CITES = [f"N{i}" for i in range(1, 80)] + [f"F{i}" for i in range(1, 20)]
@@ -195,6 +201,8 @@ def rewrite(user: str) -> dict:
 
 GUIDED = ("Find out why", "Check each claim", "Group the changes", "Explain the batch",
           "Check what somebody wrote", "Write the opening of a review")
+DRAWS = ("Draw 1 animated scene that shows", "You drew an animated scene that shows", "THE SCENE TO CHECK:")
+SLOWLY = "slowly"                                          # in what the creator asks of a scene: it takes some seconds
 UNEXPLAINED = "Leave the engine unexplained."             # in a review's design context: its batch gets no explanation
 
 
@@ -213,6 +221,9 @@ def of_each_kind(user: str, said: dict) -> dict:
 
 
 def answer(system: str, user: str) -> dict:
+    if any(x in user for x in DRAWS):                           # the animated scenes (serve-scenes.sh)
+        time.sleep(3 if SLOWLY in user else 0)
+        return scene_answer(user)
     if user.startswith(GUIDED):                            # the guided read (spec 2026-12-24-guided-read §7)
         if UNEXPLAINED in user and read_step(user) == READ_TITLES[-1]:
             return {}

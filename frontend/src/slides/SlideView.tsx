@@ -8,12 +8,15 @@ import { OTHER } from "./order";
 import Player from "./Player";
 import { anyPath, reachAt } from "./reach";
 import type { LineAt, SceneView, Slide } from "./types";
+import { isBare, type Place } from "./scenes";
 import { usePlay } from "./usePlay";
+import { useOwn } from "./useScenes";
 
 /** What one stop of a batch shows beside its text: the lines it speaks of, and of its scene the act that belongs to it. `title`: for the panel of the
- * code alone in the window; `none`: what stands where there is no animation; `still`: the line whose function the call stack is of then, null: the one
+ * code alone in the window; `none`: what stands where there is no animation; `at`: the place whose animation its
+ * creator can change, `here`: whose the one that is shown is; `still`: the line whose function the call stack is of then, null: the one
  * that is read. */
-export interface Shows { lines: LineAt[]; scene: SceneView | null; side: Side; title: string; none: string; still: At | null }
+export interface Shows { at: Place | null; here: "own" | "batch" | "none"; lines: LineAt[]; scene: SceneView | null; side: Side; title: string; none: string; still: At | null }
 /** The callers come this soon, or late: until then nobody sees the code, which would jump once it is known whether there is a call path. */
 const SOON = 250;
 type Part = "left" | "film" | "code";
@@ -25,7 +28,8 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
   { slide: Slide; topic: number; shows: Shows; left: (onLine: (at: At) => void) => ReactNode; nav: ReactNode; to: Target | null;
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
   const { lines, side } = shows, view = shows.scene?.scene[side] ? shows.scene : null, act = view?.scene[side] ?? null;
-  const play = usePlay(act, `${view?.key ?? s.key} ${side}`), { shown, toggle, send } = play, callers = useCallers();
+  const own = useOwn(view || !shows.scene ? shows.at : null, shows.scene, shows.here), has = !!act || !!own && !isBare(own);
+  const drawn = useMemo(() => JSON.stringify(view?.scene ?? null), [view]), play = usePlay(act, `${view?.key ?? s.key} ${side} ${drawn}`), { shown, toggle, send } = play, callers = useCallers();
   const [line, setLine] = useState<{ topic: number; asked: Target | null; to: Target } | null>(null);              // one that was pressed on the left, until the reader goes on
   const to = line && line.topic === topic && line.asked === asked ? line.to : asked, onLine = useCallback((at: At) => setLine({ topic, asked, to: { id: 0, line: at } }), [topic, asked]);
   const [full, setFull] = useState(false), opens: Part = to?.line || s.n === OTHER ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to });
@@ -72,7 +76,7 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
     };
     return () => { keys.current = null; };
   });
-  const parts: [Part, string][] = [["left", "Explanation"], ...(act ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]];
+  const parts: [Part, string][] = [["left", "Explanation"], ...(has ? [["film", "Animation"] as [Part, string]] : []), ["code", "Code"]];
   return (
     <div ref={box} tabIndex={-1} onFocusCapture={(e) => { if (e.target instanceof HTMLTextAreaElement && play.playing) send({ do: "pause" }); }}
       className={`sl-slide show-${part}${full ? " full" : ""}${act ? "" : " still"}${soon ? " soon" : ""}`}>
@@ -81,7 +85,7 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
       </div>
       {left(onLine)}
       <div className="sl-right">
-        <Player view={view} side={side} play={play} nav={nav} none={shows.none} />
+        <Player view={view} side={side} play={play} nav={nav} none={shows.none} own={own} />
         <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} still={act ? undefined : shows.still} full={full} onFull={onFull} to={to} comment={comment}
           title={shows.title} />
       </div>

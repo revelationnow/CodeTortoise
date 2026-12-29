@@ -6,7 +6,8 @@ import json
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -22,7 +23,7 @@ from codetortoise.config import program_settings
 from codetortoise.design_context import BLOB as CONTEXT_BLOB
 from codetortoise.design_context import CAP as CONTEXT_CAP
 from codetortoise.design_context import DesignContext, LinkRefused, context_text, load_context, over_cap, read_link
-from codetortoise.guided import making, served, settling
+from codetortoise.guided import making, marking, served, settling
 from codetortoise.guided.callers import callers
 from codetortoise.guided.model import Kind
 from codetortoise.guided.slides import Role
@@ -31,6 +32,7 @@ from codetortoise.impact import ImpactModel, Node
 from codetortoise.init_config import scan
 from codetortoise.llm import ondemand, request_log, tortoise
 from codetortoise.llm.design import MAX_INSTRUCTION
+from codetortoise.llm.ledger import REDRAWS
 from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
 from codetortoise.pipeline import end_design_reruns, end_lost_runs, read_follows
@@ -182,6 +184,15 @@ class ReasonIn(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
+class SceneIn(BaseModel):
+    do: marking.Do
+    tag: str = Field(default="", max_length=64)            # of the drawing they looked at, as `get_scenes` tells it
+
+
+class WishIn(BaseModel):
+    wish: Annotated[str, StringConstraints(strip_whitespace=True, max_length=marking.MOST_WISH)] = ""     # "": another idea
+
+
 class SwarmPostIn(BaseModel):
     text: str                         # this and the next as `swarm_summary` gave them to the owner: nothing they didn't see is
     swarm: int | str                  # sent, nor to a Swarm review they didn't see
@@ -325,6 +336,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     lost = end_lost_runs(store)                # reviews left queued or running, so that they can be run again
     end_design_reruns(store)                   # a design re-run the stopped queue held (final review I3)
     making.after_restart(store, lost)          # and the guided reads that waited or were being made
+    marking.after_restart(store)               # and the animations its creators asked for
     reg.ledger.fail_running()
     reg.ledger.prune()                         # logged requests past llm.request_log_days
 
@@ -659,6 +671,52 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             return points.reopen(store, rid, key)
         except points.NoPoint:
             raise HTTPException(404, NO_POINT) from None
+
+    # ---- the creator's animations (guided/marking.py); the slides show the version that stands -----------------------------
+    def scenes_told(a: Access) -> marking.Scenes:
+        return marking.told(a.ws.svc, store, a.rid, reg.ledger.redraws_left(a.rid))
+
+    @contextmanager
+    def refused() -> Iterator[None]:
+        try:
+            yield
+        except marking.NoScene:
+            raise HTTPException(404, "this animation isn't there any more") from None
+        except marking.CantDo as e:
+            raise HTTPException(409, str(e)) from None
+
+    @app.get("/api/reviews/{rid}/scenes")
+    def get_scenes(rid: int, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+        """What the creator did with each animation, what is being drawn for them, and the AI calls that are left for that."""
+        return scenes_told(a)
+
+    @app.put("/api/reviews/{rid}/scenes/{key}")
+    def mark_scene(rid: int, key: str, body: SceneIn, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+        """ "Use this", Remove, or Undo of whatever was done with it last."""
+        with refused():
+            marking.act(store, rid, key, body.do, a.user, body.tag)
+        return scenes_told(a)
+
+    def drawn_anew(rid: int, request: Request, a: Access, **what: str) -> marking.Scenes:
+        reg.settle(a.ws)                             # waited for without its guard, as a re-run is
+        with reg.guard(a.ws.id):
+            a = owner_in_review(in_review(rid, request))
+            bundle(a.ws, wait=False)
+            if a.review["status"] not in TERMINAL or a.ws.runner.run_waits(rid):
+                raise HTTPException(409, RERUNNING)
+            with refused():
+                marking.ask(a.ws.runner, rid, a.user, **what)
+        return scenes_told(a)
+
+    @app.post("/api/reviews/{rid}/scenes/{key}/redraw", status_code=202)
+    def redraw_scene(rid: int, key: str, body: WishIn, request: Request, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+        """Draw an animation again, as its creator wishes or in a different way. What stands stays until the new one is there."""
+        return drawn_anew(rid, request, a, key=key, wish=body.wish)
+
+    @app.post("/api/reviews/{rid}/points/{key}/scene", status_code=202)
+    def draw_point(rid: int, key: str, request: Request, a: Access = Depends(owner_in_review)) -> marking.Scenes:
+        """Draw an animation for a point that has none."""
+        return drawn_anew(rid, request, a, point=key)
 
     @app.put("/api/reviews/{rid}/reasons/{cl}", status_code=202)
     def give_reason(rid: int, cl: int, body: ReasonIn, request: Request, a: Access = Depends(owner_in_review)):
@@ -1235,8 +1293,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         reg.settle(a.ws)                               # right after a start: what its bundle has, once built
         svc, cfg, ledger = a.ws.svc, a.ws.cfg, reg.ledger
         b = cfg.llm.budget
-        u = ledger.usage(rid)
+        u = ledger.usage(rid, () if a.is_owner else REDRAWS)       # what the creator has drawn, nobody else is told
         u.pop("calls", None)                           # polled while work is pending; the list is /ai/calls
+        if not a.is_owner:
+            del u["redraws"]
         strong = cfg.llm.strong.model if svc is not None and svc.strong is not None and cfg.llm.strong else None
         return a.told("ai", {**u, "llm": svc is not None and svc.llm is not None, "strong": strong,
                 "me_today": ledger.person_today(a.user), "me_limit": b.per_person_daily,
@@ -1245,7 +1305,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     def ai_jobs(a: Access) -> list[dict]:
         """The review's, without those that answer in a thread that they can't see."""
-        jobs = reg.pool.jobs.get(a.rid, [])
+        jobs = [j for j in reg.pool.jobs.get(a.rid, []) if a.is_owner or j["kind"] != marking.JOB]
         if a.sees_all or not any(j["kind"] == "mention" for j in jobs):
             return jobs
         seen = {str(c["id"]) for c in comments_of(a)}

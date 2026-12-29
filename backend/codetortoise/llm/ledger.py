@@ -27,6 +27,10 @@ TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design")
 READ = ("read_reasons", "check_reasons", "read_batches", "read_chapter", "check_points", "read_opening")
 # animated scenes: another of their own, so that they never take a call from the chapters (spec 2026-12-25-animated-scenes §7)
 SCENES = ("draw_scenes", "check_scenes")
+# scenes that the review's creator asks for, each with its check: for all runs of a review together (spec
+# 2026-12-27-issue-then-solution §5)
+REDRAWS = ("redraw_scene", "draw_point")
+REDRAWS_PER_REVIEW = 20
 
 
 def _sql(purposes: tuple[str, ...]) -> str:
@@ -68,7 +72,7 @@ class Ledger:
 
     def used(self, rid: int) -> int:
         """Tier-2 calls on the review: everyone's and the pipeline's, not the strong model's or the guided read's."""
-        return self._count(rid, f"NOT IN {_sql(TIER1 + READ + SCENES)}")
+        return self._count(rid, f"NOT IN {_sql(TIER1 + READ + SCENES + REDRAWS)}")
 
     def tier1_used(self, rid: int) -> int:
         return self._count(rid, f"IN {_sql(TIER1)}")
@@ -92,6 +96,10 @@ class Ledger:
 
     def _scenes_used(self, rid: int) -> int:
         return self._count(rid, f"IN {_sql(SCENES)}", self._run_from(rid))
+
+    def redraws_left(self, rid: int) -> int:
+        """How many more calls the scenes may take that the review's creator asks for."""
+        return max(0, REDRAWS_PER_REVIEW - self._count(rid, f"IN {_sql(REDRAWS)}"))
 
     def _count(self, rid: int, purposes: str, after: int = 0) -> int:
         """`after`: only calls newer than this one."""
@@ -117,6 +125,9 @@ class Ledger:
         if rid is not None and purpose in SCENES:
             n = self.limits.scenes_per_review
             return f"this run of the review has used its {n} AI calls for scenes" if not self.scenes_left(rid) else None
+        if rid is not None and purpose in REDRAWS:
+            n = REDRAWS_PER_REVIEW
+            return f"this review has used its {n} AI calls for changing animations" if not self.redraws_left(rid) else None
         if rid is not None:
             budget = self.budget(rid)
             if self.used(rid) >= budget:
@@ -183,18 +194,21 @@ class Ledger:
         return self.store._all("SELECT COUNT(*) AS n FROM llm_calls WHERE review_id IS NULL AND outcome != 'refused'"
                                )[0]["n"]
 
-    def usage(self, rid: int) -> dict:
+    def usage(self, rid: int, but: tuple[str, ...] = ()) -> dict:
+        """`but`: without a trace of the calls for these purposes."""
         calls = self.store._all("SELECT id, user, purpose, target, model, started_at, finished_at, prompt_tokens, "
                                 "completion_tokens, outcome, error, (SELECT COUNT(*) FROM llm_requests r "
                                 "WHERE r.call_id = llm_calls.id) AS requests FROM llm_calls WHERE review_id=? "
                                 "ORDER BY id", (rid,))
+        calls = [c for c in calls if c["purpose"] not in but]
         counted = [c for c in calls if c["outcome"] != "refused"]
         tier1 = [c for c in counted if c["purpose"] in TIER1]
-        scenes, read = ([c for c in counted if c["purpose"] in some] for some in (SCENES, READ))
+        scenes, read = ([c for c in counted if c["purpose"] in some] for some in (SCENES + REDRAWS, READ))
         return {"used": len(counted) - len(tier1) - len(scenes) - len(read), "budget": self.budget(rid),
                 "tier1": {"used": len(tier1), "budget": self.limits.tier1_per_review},
                 "read": {"used": self.read_used(rid), "budget": self.limits.read_per_review},      # of the last run
                 "scenes": {"used": self._scenes_used(rid), "budget": self.limits.scenes_per_review},       # of the last run
+                "redraws": {"used": REDRAWS_PER_REVIEW - self.redraws_left(rid), "budget": REDRAWS_PER_REVIEW},
                 "by_person": dict(Counter(c["user"] for c in counted)),
                 "by_purpose": dict(Counter(c["purpose"] for c in counted)), "calls": calls}
 

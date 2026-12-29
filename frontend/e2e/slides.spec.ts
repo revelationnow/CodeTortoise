@@ -254,7 +254,7 @@ test("a scene plays only when it is asked to: by its button, by a click on the p
 
 test("the values stand beside the picture as they are at the moment, with what changed", async ({ page }) => {
   await slides(page, animated);
-  await page.goto(`${await review(page)}/b/1#solution`);
+  await page.goto(`${await review(page, "guest")}/b/1#solution`);
   const rows = page.getByRole("table", { name: "Variables, with example values" }).getByRole("row");
   await expect(rows).toHaveText(["len100", "errors0", "result–"]);
   await moment(page, 2).click();
@@ -427,11 +427,11 @@ test("the call stack is never blank: the first path before anything ran, the las
   await expect(items).toHaveText(["mainmain.c:11", "→logger_writelogger.c:13", "→uart_senduart.c:14"]);
   await expect(stack(page)).toHaveClass(/dim/);
   await moment(page, 2).click();
-  await expect(items).toHaveText(["logger_writelogger.c:12 or logger_flushlogger.c:21", "→uart_senduart.c:15"]);
+  await expect(items).toHaveText(["known callers:logger_writelogger.c:12 or logger_flushlogger.c:21", "→uart_senduart.c:15"]);
   await expect(stack(page)).not.toHaveClass(/dim/);
   await moment(page, 3).click();
   await expect(when(page)).toHaveText("last ran");
-  await expect(items).toHaveText(["logger_writelogger.c:12 or logger_flushlogger.c:21", "→uart_senduart.c:15"]);
+  await expect(items).toHaveText(["known callers:logger_writelogger.c:12 or logger_flushlogger.c:21", "→uart_senduart.c:15"]);
   await expect(stack(page)).toHaveClass(/dim/);
   expect(await high()).toBe(was);                                                // nothing jumps while it plays
   await next(page).click();
@@ -685,7 +685,7 @@ test("on a phone the call stack is as high at every moment", async ({ page }) =>
 
 test("the call stack is made higher or lower with the mouse and with the keys, and stays so", async ({ page }) => {
   await slides(page, animated);
-  await page.goto(`${await review(page)}/b/1`);
+  await page.goto(`${await review(page, "guest")}/b/1`);
   await moment(page, 2).click();
   const bar = page.getByRole("separator", { name: "Height of the call stack" }), high = async () => Math.round((await stack(page).boundingBox())!.height);
   const was = await high(), at = (await bar.boundingBox())!;
@@ -938,12 +938,13 @@ for (const size of DESKTOP)
     expect((await box(page.locator(".sl-picture"))).height).toBeGreaterThan(200);
   });
 
-test("the words of a picture are large enough to read in a small window, and the code keeps seven lines", async ({ page }) => {
+for (const [who, words] of [["guest", "Suggested by AI. Not confirmed by the creator."], ["demo", "Suggested by AI. You haven't confirmed it."]])
+ test(`the words of a picture are large enough to read in a small window, and the code keeps seven lines, for ${who}`, async ({ page }) => {
   test.setTimeout(240_000);
   const scenes = readdirSync(SAMPLES).filter((f) => f.endsWith(".json")).map((f) => [f, JSON.parse(readFileSync(SAMPLES + f, "utf8")).scene as Scene] as const);
   let scene: SceneView = LONG_WRITE;
   await slides(page, (v) => { v.batches[0].scene = scene; });
-  const base = await review(page);
+  const base = await review(page, who);
   for (const [name, view] of [["the densest", densest()], ["the longest", longest()], ["long write", LONG_WRITE], ...scenes.map(([f, s]) => [f, { scene: s, rows: [], key: f, stacks: [], by: "" }] as const)] as const) {
     scene = view as SceneView;
     await page.goto("about:blank");                                              // the same address again would not be loaded again
@@ -960,8 +961,8 @@ test("the words of a picture are large enough to read in a small window, and the
     expect(high, name).toBeLessThanOrEqual(290);
     expect(await linesSeen(page), name).toBeGreaterThanOrEqual(7);
     expect(await fits(page), name).toEqual([]);
-    expect(await page.locator(".sl-tell").evaluate((e) => e.scrollHeight - e.clientHeight), name).toBeLessThanOrEqual(0);
-    await expect(page.locator(".sl-tell")).toContainText("Suggested by AI. Not confirmed by the creator.");
+    if (who === "guest") expect(await page.locator(".sl-tell").evaluate((e) => e.scrollHeight - e.clientHeight), name).toBeLessThanOrEqual(0);
+    await expect(page.locator(".sl-film")).toContainText(words);
   }
 });
 

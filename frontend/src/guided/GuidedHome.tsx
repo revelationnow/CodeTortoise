@@ -7,6 +7,7 @@ import Line from "./Line";
 import SlidesPage from "../slides/SlidesPage";
 import Making from "../slides/Making";
 import Share from "../slides/Share";
+import { ScenesContext, useScenes } from "../slides/useScenes";
 import { Asked, DidContext, type Guided, NewerContext } from "./useGuided";
 import "./guided.css";
 
@@ -15,12 +16,13 @@ import "./guided.css";
 export default function GuidedHome({ guided }: { guided: Guided }) {
   const ws = useWs(), navigate = useNavigate(), { guided: { state }, mode } = ws.data.detail!, ai = ws.home === "guided";
   const rerun = useAct() === "rerun" && state === "failed";                   // the line above holds it then
-  const line = ai && <Line guided={guided} onShow={() => { guided.accept(); navigate(ws.link(at({ kind: "guided" })), { replace: true }); }} />;
+  const line = (quiet: boolean) => ai && <Line guided={guided} quiet={quiet} onShow={() => { guided.accept(); navigate(ws.link(at({ kind: "guided" })), { replace: true }); }} />;
+  const scenes = useScenes(ws.data.id, guided, ai && ws.side !== null && !!guided.view);
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
-    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.newer}>
+    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.newer}><ScenesContext.Provider value={scenes}>
       {guided.view ? <SlidesPage key={`${ws.side} ${guided.shown}`} view={guided.view} line={line} asked={guided.shown > 0} />
-        : <ChangesPage data={ws.data} above={<>{line}{ai ? <Making /> : <div className="sl-alone"><Share room /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
-    </NewerContext.Provider></DidContext.Provider></Asked.Provider>
+        : <ChangesPage data={ws.data} above={<>{line(false)}{ai ? <Making /> : <div className="sl-alone"><Share room /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
+    </ScenesContext.Provider></NewerContext.Provider></DidContext.Provider></Asked.Provider>
   );
 }

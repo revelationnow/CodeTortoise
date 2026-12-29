@@ -165,7 +165,8 @@ def read_answer(system: str, user: str) -> dict:
                             "what": "`main` returns the error count.",
                             "hit": "Any refused write makes the exit status nonzero.",
                             "ask": "Should one long log line make the whole program exit with an error?",
-                            "cites": [counted], "checks": [one(r"^(K\d+) \| Not judged")], "places": [at["main"]]}],
+                            "cites": [counted], "checks": re.findall(r"^(K\d+) \| Not judged", user, re.M)[:1],
+                            "places": [at["main"]]}],
                 "connections": [
                     {"cause": refused, "place": at["logger_write"], "verdict": "copes", "checks": [],
                      "text": "This branch could not run before. Now a long line is dropped whole and counted."},
@@ -196,3 +197,54 @@ def read_answer(system: str, user: str) -> dict:
             "passes": [{"src": part["app"], "dst": part["service"], "text": "sets it up"},
                        {"src": part["service"], "dst": part["driver"], "text": "sends bytes"},
                        {"src": part["driver"], "dst": part["hal"], "text": "sets a register"}]}
+
+
+# ------------------------------------------------------------------ the animated scenes of the first batch (spec 2026-12-27 §6)
+def _box(id_: str, at: str, label: str, **more) -> dict:
+    return {"id": id_, "kind": "box", "at": at, "label": label, **more}
+
+
+def uart_scene(name: str = "A long write", point: bool = False) -> dict:
+    """A true scene of the first batch, on the lines of `uart_send` in both versions. One of a `point` has no Before."""
+    before = {"things": [_box("msg", "caller", "100 bytes"), _box("ok", "driver", "0: fine", shown=False)], "steps": [
+        {"text": "A caller hands 100 bytes to the driver.", "takes": 1.5, "source": "illustration",
+         "values": [{"name": "len", "value": "100", "code": "len", "source": "illustration"}]},
+        {"text": "The driver sends every byte, however many there are.", "takes": 1.5, "source": "code",
+         "moves": [{"thing": "msg", "do": "go", "to": "driver"}], "runs": [{"line": 14}, {"line": 15, "after": 0.7}]},
+        {"text": "The caller hears that all went well.", "takes": 1.5, "source": "code",
+         "moves": [{"thing": "ok", "do": "appear"}, {"thing": "ok", "do": "go", "to": "caller", "after": 0.7}],
+         "runs": [{"line": 16}]}]}
+    now = {"things": [_box("msg", "caller", "100 bytes"), _box("no", "driver", "-2: refused", look="bad", shown=False)], "steps": [
+        {"text": "The same caller hands over 100 bytes.", "takes": 1.5, "source": "illustration",
+         "values": [{"name": "len", "value": "100", "code": "len", "source": "illustration"}]},
+        {"text": "100 is more than 64, so the driver counts an error.", "takes": 1.5, "source": "code",
+         "moves": [{"thing": "msg", "do": "go", "to": "driver"}], "runs": [{"line": 16}, {"line": 17, "after": 0.7}]},
+        {"text": "It sends nothing and returns -2.", "takes": 1.5, "source": "code",
+         "moves": [{"thing": "no", "do": "appear"}, {"thing": "no", "do": "go", "to": "caller", "after": 0.7}],
+         "runs": [{"line": 18}]}]}
+    return {"name": name, "pitch": "Follow 100 bytes to the driver.",
+            "layout": {"kind": "places", "slots": [{"id": "caller", "name": "Caller", "col": 0, "row": 0},
+                                                   {"id": "driver", "name": "Driver", "col": 2, "row": 0}]},
+            "code": [{"path": "driver/uart.c", "old": [13, 16], "new": [13, 24]}],
+            "before": None if point else before, "now": now, "confirm": ["Whether anybody writes 100 bytes."]}
+
+
+def scene_answer(user: str) -> dict:
+    """The scenes of a guided read: one for its first batch and for each point of it, none for the others. Drawn again it has the
+    wish as its name; a wish for something untrue is drawn with a line that is none of the code. A second look finds all right."""
+    import re
+    if "THE SCENE TO CHECK:" in user:
+        ids = re.findall(r"^ *(W|Q\d+|[BN]L|[BN]\d+(?:\.V\d+)?) \| ", user, re.M)
+        return {"verdicts": [{"id": i, "why": "The lines say so.", "right": True} for i in ids],
+                "shows": {"why": "", "before": True, "now": True}}
+    if READ_TITLES[0] not in user:
+        return {"none_because": "It changes a number.", "scene": None}
+    point = "WHAT STILL GOES WRONG" in user
+    if "THE SCENE TO DRAW AGAIN:" not in user:
+        return {"none_because": "", "scene": uart_scene(point=point)}
+    wish = re.search(r"WHAT THE CHANGE'S CREATOR WANTS[^>]*\n> (.*)", user)
+    scene = uart_scene(wish[1][:60] if wish else "Another idea", point)
+    scene["now"]["steps"][0]["text"] = "The same caller hands over 100 bytes at once."
+    if wish and "untrue" in wish[1]:
+        scene["now"]["steps"][1]["runs"][0]["line"] = 99
+    return {"changed": "It is another picture.", "scene": scene}

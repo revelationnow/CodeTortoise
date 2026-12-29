@@ -17,8 +17,10 @@ export default defineConfig({
     { command: "bash e2e/serve-sinks.sh", url: "http://127.0.0.1:8794/api/me", timeout: 120_000, reuseExistingServer: false },
     // one server, two workspaces (e2e/multi-workspace.spec.ts): the fixture as the seed, a second copy to add in the UI
     { command: "bash e2e/serve-multi.sh", url: "http://127.0.0.1:8793/api/me", timeout: 120_000, reuseExistingServer: false },
-    // a model and a guided read after each run (e2e/slides.*.spec.ts): the only one with `guided_read`
+    // a model and a guided read after each run (e2e/slides.*.spec.ts): `guided_read` without animated scenes
     { command: "bash e2e/serve-guided.sh", url: "http://127.0.0.1:8791/api/me", timeout: 120_000, reuseExistingServer: false },
+    // the same with a strong model that draws scenes (e2e/creator.scenes.spec.ts)
+    { command: "bash e2e/serve-scenes.sh", url: "http://127.0.0.1:8790/api/me", timeout: 120_000, reuseExistingServer: false },
     // no model (e2e/changes-page.spec.ts): a review is its changes and comments
     { command: "bash e2e/serve-plain.sh", url: "http://127.0.0.1:8792/api/me", timeout: 120_000, reuseExistingServer: false },
   ],

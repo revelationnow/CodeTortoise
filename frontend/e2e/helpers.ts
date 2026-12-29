@@ -28,7 +28,7 @@ export const MULTI = "http://127.0.0.1:8793";
 /** The fixture with no model (e2e/serve-plain.sh): a review is its changes and comments. */
 export const PLAIN = "http://127.0.0.1:8792";
 /** The fixture whose reviews open as a guided read, by the fake model (e2e/serve-guided.sh). */
-export const GUIDED = "http://127.0.0.1:8791";
+export const GUIDED = "http://127.0.0.1:8791", SCENES = "http://127.0.0.1:8790";
 
 /** Until a button that has just come where another was pressed takes a press (src/lib/Press.tsx): a person needs as long to read it. */
 export const seen = (page: Page) => page.waitForTimeout(450);

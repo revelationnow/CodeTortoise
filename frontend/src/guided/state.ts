@@ -1,6 +1,7 @@
 /** Which page a review opens on, and what it says of the explanation being made (spec 2026-12-24-guided-read §3). Pure. */
 import type { GuidedState, ReviewDetail } from "../api";
 import type { Home } from "../workspace/address";
+import { changedAt, sceneAt } from "../slides/scenes";
 import type { SlidesView } from "../slides/types";
 
 /** What the review's own address opens: the guided read's page, which is the Changes page while there is no read. */
@@ -53,10 +54,11 @@ export function stateLine(g: GuidedState, { owner, failed, shown, same = false }
 }
 
 /** What a page that never swaps under its reader offers to show. */
-export type Offer = "read" | "scenes";
+export type Offer = "read" | "scenes" | "changed";
 export const OFFERED: Record<Offer, { first: string; again: string }> = {
   read: { first: "The explanation is ready.", again: "A new explanation is ready." },
   scenes: { first: "The explanation is ready.", again: "The animations are ready." },
+  changed: { first: "The explanation is ready.", again: "The animations have changed." },
 };
 
 /** What people do while the page is open, which is shown without a word (`useGuided`): what became of a finding or a point, by whom and in what
@@ -69,5 +71,6 @@ const TOLD = "notes";
 export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | null {
   const bare = (v: SlidesView, scenes: boolean) => JSON.stringify(v, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") ? undefined : x));
   if (!shown || bare(shown, false) !== bare(next, false)) return "read";
-  return bare(shown, true) !== bare(next, true) ? "scenes" : null;
+  if (bare(shown, true) === bare(next, true)) return null;
+  return changedAt(shown, next).some((at) => sceneAt(shown, at)) ? "changed" : "scenes";
 }

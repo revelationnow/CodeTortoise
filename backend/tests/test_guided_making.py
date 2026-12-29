@@ -220,12 +220,12 @@ def test_a_run_that_ends_meanwhile_leads_to_a_second_read(open_, at):  # noqa: F
     start(runner, 1, "owner")
     assert held.reached.wait(60)
     stored = []
-    real = svc.store.replace_blobs
+    change = svc.store.change_scenes
 
-    def watched(rid, keys, prefixes, puts, check=None):
-        real(rid, keys, prefixes, puts, check)
-        stored.extend(k for k in puts if k in ("guided_read", "guided_scenes"))
-    svc.store.replace_blobs = watched
+    def changed(rid, blob, *args, **kw):                   # both are stored by it, the read first
+        change(rid, blob, *args, **kw)
+        stored.append(next(k for k in ("guided_scenes", "guided_read") if svc.store.has_blob(rid, k)))
+    svc.store.change_scenes = changed
     _run(runner)
     assert state_of(svc, 1) == MAKING and not svc.store.has_blob(1, "guided_read")
     assert len(runner.ai_jobs[1]) == 1 and stored == []     # the job that was overtaken goes on with the new one
@@ -266,7 +266,7 @@ def test_a_restart_ends_what_was_waiting_or_being_made(open_, monkeypatch):  # n
     assert start(Inline(svc), 1, "owner") and state_of(svc, 1) == READY and after_restart(svc.store) == 0
     svc.store.put_blob(1, "guided_state", {"state": "making", "key": "k"})    # a second try: the first read still stands
     assert after_restart(svc.store) == 1 and state_of(svc, 1) == READY.model_copy(update={"why": lost.why, "kept": True})
-    svc.store.put_blob(1, "guided_state", {"state": "ready", "scenes": "making", "key": "k"})
+    svc.store.replace_blobs(1, ["guided_scenes"], [], {"guided_state": {"state": "ready", "scenes": "making", "key": "k"}})
     assert after_restart(svc.store) == 1
     assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: interrupted by a restart"})
 
@@ -693,9 +693,9 @@ def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatc
     assert not svc.store.has_blob(1, "guided_scenes") and state_of(svc, 1) == MADE
     real = making.make_scenes
 
-    def meanwhile(asker, read, facts, step):
+    def meanwhile(asker, read, *rest):
         svc.store.put_blob(1, "guided_read", read.model_copy(update={"headline": "Another"}))
-        return real(asker, read, facts, step)
+        return real(asker, read, *rest)
     monkeypatch.setattr(making, "make_scenes", meanwhile)
     start(Inline(svc), 1, "owner")
     assert not svc.store.has_blob(1, "guided_scenes")
@@ -705,13 +705,14 @@ def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatc
 def test_scenes_that_cannot_be_stored_say_so(open_, monkeypatch):  # noqa: F811
     svc = open_(answered, **SCENES)
     _drawn(monkeypatch)
-    real = svc.store.replace_blobs
 
-    def fails(rid, keys, prefixes, puts, check=None):
-        if "guided_scenes" in puts:
+    change = svc.store.change_scenes
+
+    def fails(rid, *args, **kw):
+        if svc.store.has_blob(rid, "guided_read"):         # the read was stored by it before
             raise OSError("the disk is full")
-        real(rid, keys, prefixes, puts, check)
-    svc.store.replace_blobs = fails
+        return change(rid, *args, **kw)
+    svc.store.change_scenes = fails
     start(Inline(svc), 1, "owner")
     assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes couldn't be stored; the server's log says why"})
 

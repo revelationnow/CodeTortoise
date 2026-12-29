@@ -3,6 +3,7 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type As, errorText } from "../api";
 import type { ReviewData } from "../workspace/useReview";
+import { type Place, sameScene, sceneAt, withScene } from "../slides/scenes";
 import { became, marked, withDone } from "../slides/points";
 import type { Became, SlidesView } from "../slides/types";
 import { type Offer, offerOf, retryFailed } from "./state";
@@ -17,6 +18,10 @@ export interface Guided {
   /** What can be shown instead, on a press (`accept`). */
   offer: Offer | null;
   accept: () => void;
+  /** The last one that the server gave, for one animation of it: `show` puts it on the page; `take` asks the server first. */
+  latest: SlidesView | null;
+  show: (at: Place) => void;
+  take: (at: Place) => Promise<void>;
   /** The read that is offered, where another one is on the screen. */
   newer: SlidesView | null;
   /** Counts the presses: another read is another page. */
@@ -118,9 +123,17 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
     const both = (edit: (v: SlidesView) => SlidesView) => { setView((v) => v && edit(v)); setLatest((v) => v && edit(v)); have.current.tag = null; load(); };
     return { point: (b) => both((v) => became(v, b)), checks: (keys, on) => both((v) => marked(v, keys, on)) };
   }, [load]);
+  const show = useCallback((at: Place) => { const { latest: v } = now.current; if (v) setView((mine) => mine && offerOf(mine, v) !== "read" ? withScene(mine, v, at) : mine); }, []);
+  /** After the creator did something with it: they see it at once. Of another explanation, whose code may be other code, only that it is gone. */
+  const take = useCallback((at: Place) => api.slides(id, null, as).then((got) => {
+    const v = got!.value;
+    have.current = { id, tag: got!.tag };
+    setLatest(v);
+    setView((mine) => mine && (offerOf(mine, v) !== "read" || !sceneAt(v, at) || sameScene(sceneAt(mine, at), sceneAt(v, at)) ? withScene(mine, v, at) : mine));
+  }, () => load()), [id, as, load]);                       // it is done all the same
   const mine = view ?? latest;
   const reading = asReader === "read";
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
            offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
-           newer: reading && newer === "read" ? latest : null, load, accept, shown, same, asked, did };
+           newer: reading && newer === "read" ? latest : null, latest, show, take, load, accept, shown, same, asked, did };
 }

@@ -84,7 +84,7 @@ class LlmBudget(BaseModel):
     tier1_per_review: int = 40     # strong-model calls per review, all runs: stories, merge and risk passes (spec 2026-10-05 §9)
     read_per_review: int = 40      # calls for the guided read, of whichever model, in each run of a review (spec 2026-12-24 §7)
     # strong-model calls for animated scenes, in each run of a review, at most 4 a scene (spec 2026-12-27-issue-then-solution §5);
-    # 0: none, as no page shows them yet
+    # 0: none, and none can be drawn again
     scenes_per_review: int = 0
 
 
