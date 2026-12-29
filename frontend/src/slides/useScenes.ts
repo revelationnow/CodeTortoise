@@ -12,12 +12,11 @@ import { useOnce } from "./useOnce";
 export interface Changing { how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; show: Guided["show"]; id: number; shared: boolean }
 export const ScenesContext = createContext<Changing | null>(null);
 
-/** Asks how far they are when the page opens, when another explanation or its animations come (`stage`: how far these are), and while one is being
- * drawn. */
-export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, stage: string): Changing | null {
+/** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn. */
+export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean): Changing | null {
   const [how, tell] = useState<Scenes | null>(null), { latest, load, take, show, offer } = guided;
   const look = useCallback(() => api.scenes(id).then(tell), [id]);
-  useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest, stage]);
+  useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest]);
   const waits = on && (!how || how.scenes.some((r) => r.drawing));
   useEffect(() => (waits ? pollLoop(look, 1500) : undefined), [waits, look]);
   const is = how && JSON.stringify(how.scenes.map((r) => [r.slide, r.point, r.tag, r.state])), was = useRef(is);
