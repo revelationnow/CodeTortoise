@@ -43,6 +43,26 @@ test("a review is a draft until its creator shares it", async ({ page }) => {
   await expect(page.locator("main")).toContainText(title);
 });
 
+test("who signs in from the link to a draft reads at once that it isn't shared, and gets it once it is, by coming back or by a reload", async ({ page, browser }) => {
+  await login(page);
+  for (const again of ["comes back", "reloads"] as const) {
+    const { id } = await (await page.request.post("/api/reviews", { data: { cls: [101], title: `Followed ${again}`, design_context: "" } })).json();
+    const theirs = await browser.newContext({ baseURL: GUIDED }), ana = await theirs.newPage(), closed = ana.getByRole("heading", { name: "Not shared yet" });
+    await ana.goto(`/r/${id}`);
+    await ana.getByLabel("P4 user").fill("ana");
+    await ana.getByRole("button", { name: "Sign in" }).click();
+    await expect(closed).toBeVisible();
+    await expect(ana.getByLabel("P4 user")).toHaveCount(0);
+    await ana.evaluate(() => window.dispatchEvent(new Event("focus")));                    // nothing is shared yet
+    await expect(closed).toBeVisible();
+    expect((await page.request.post(`/api/reviews/${id}/share`)).ok()).toBe(true);
+    if (again === "reloads") await ana.reload(); else await ana.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(ana.locator("main")).toContainText(`Followed ${again}`);
+    await expect(closed).toHaveCount(0);
+    await theirs.close();
+  }
+});
+
 test("a reviewer's Explore is the code of the change, and says nothing of what was found", async ({ page }) => {
   const mine = await review(page), id = mine.split("/").at(-1);
   const found = await (await page.request.get(`/api/reviews/${id}/findings`)).json() as { title: string }[];

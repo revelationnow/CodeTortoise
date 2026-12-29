@@ -46,8 +46,16 @@ export function useReview(id: number) {
     else if (e instanceof ApiError && e.status === 403 && (e.body as { creator?: string } | null)?.creator) setDraftOf((e.body as { creator: string }).creator);
     else setError(errorText(e, "The review could not be loaded."));
   }, []);
+  /** One answer takes the place of another: who signs in at the form may get "Not shared yet", or an error, and no form any more. */
   const loadDetail = useCallback(() => api.review(id).then((d) => { setSignIn(null); setDraftOf(null); setGone(false); setDetail(d); return d; })
-    .catch(fail), [id, fail]);
+    .catch((e) => { setSignIn(null); setDraftOf(null); fail(e); }), [id, fail]);
+  const closed = draftOf !== null;
+  useEffect(() => {                                        // it may be shared by now; a look that finds no answer leaves the page as it is
+    if (!closed) return;
+    const back = () => { api.review(id).then(loadDetail, (e) => { if (e instanceof ApiError && [401, 404].includes(e.status)) void loadDetail(); }); };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [closed, id, loadDetail]);
   const loadComments = useCallback(() => api.comments(id).then((c) => { setComments(c); setCommentsLoaded(true); }), [id]);
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);
