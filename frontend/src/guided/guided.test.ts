@@ -106,6 +106,10 @@ describe("the offer of a newer read", () => {
     expect(offerOf(view("a"), view("a", { scene: { key: "s" } }))).toBe("scenes");
     expect(offerOf(view("a"), view("b", { scene: { key: "s" } }))).toBe("read");
   });
+  it("isn't made for what the server says of the making: while a new one is written, the old one is all there is", () => {
+    expect(offerOf(view("a", { notes: [] }), view("a", { notes: ["A new explanation is being written."] }))).toBeNull();
+    expect(offerOf(view("a", { notes: [] }), view("b", { notes: ["A new explanation is being written."] }))).toBe("read");
+  });
   it("isn't made for what people do meanwhile", () => {
     const own = (state: string, title = "p") => ({ points: [{ title, state, by: "", said: "", again: false }], more: { unjudged: [{ state }], marked: [state] } });
     expect(offerOf(view("a"), view("a", { reviewed_by: ["ana"] }))).toBeNull();

@@ -62,10 +62,12 @@ export const OFFERED: Record<Offer, { first: string; again: string }> = {
 /** What people do while the page is open, which is shown without a word (`useGuided`): what became of a finding or a point, by whom and in what
  * words, which checks look fine, who reviewed a batch, who confirmed something. */
 const DONE = new Set(["state", "reviewed_by", "by", "said", "again", "marked"]);
+/** What the server says of the making. It changes while the old explanation is still all there is, and no page shows it. */
+const TOLD = "notes";
 
 /** What `next` has that the slides on the screen (null: none yet) don't; null: nothing worth a word. */
 export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | null {
-  const bare = (v: SlidesView, scenes: boolean) => JSON.stringify(v, (k, x) => (DONE.has(k) || (!scenes && k === "scene") ? undefined : x));
+  const bare = (v: SlidesView, scenes: boolean) => JSON.stringify(v, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") ? undefined : x));
   if (!shown || bare(shown, false) !== bare(next, false)) return "read";
   return bare(shown, true) !== bare(next, true) ? "scenes" : null;
 }
