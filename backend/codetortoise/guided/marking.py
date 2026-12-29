@@ -304,38 +304,56 @@ def carried(drawn: list[ChapterScene], marks: Rows, asked: Rows, read: GuidedRea
 def note_lines(store: Store, rid: int) -> None:
     """Before the read of a review goes: the marks and requests that were stored without their batch's lines (`ChapterScene.own`)
     get them, for only this read can tell which these are. Whatever goes wrong, what needs the read's place goes on."""
-    def lacks(drawn: dict, key: str) -> bool:
-        return not drawn.get("point") and not drawn.get("own") and key in home
-
-    def change(raw: Any, marks: Rows, asked: Rows) -> tuple[Any, Rows, Rows] | None:
-        home.update({s["key"]: s["batch"] for s in raw or [] if not s.get("point")})
-        home.update({k: r["asked"]["batch"] for k, r in asked.items() if r["asked"].get("batch")})
-        some = {home[k] for rows, what in ((marks, "drawn"), (asked, "asked")) for k, r in rows.items() if lacks(r[what], k)}
-        if not some or (read := shown(store.get_blob(rid, BLOB))) is None:
-            return None
-        texts = _changed_texts(store, rid, {r.path for r in read.runs})
-        own = {b.id: lines_of(read, b, texts) for b in read.batches if b.id in some}
-
-        def noted(r: dict, what: str, key: str) -> dict:
-            return r | {what: r[what] | {"own": own.get(home[key], [])}} if lacks(r[what], key) else r
-        return raw, {k: noted(r, "drawn", k) for k, r in marks.items()}, {k: noted(r, "asked", k) for k, r in asked.items()}
-    home: dict[str, str] = {}
     try:
         if store.scene_marks(rid) or store.scene_requests(rid):
-            store.change_scenes(rid, SCENES, change)
+            while not _note_lines(store, rid):             # something came between
+                pass
     except Exception:
         log.exception("the lines that the animations of review %s belong to couldn't be noted", rid)
 
 
+def _note_lines(store: Store, rid: int) -> bool:
+    """The lines are worked out before the store is taken, which every request needs, and filled in under it. False, and nothing is
+    noted: by then the read, or what was done with its scenes, isn't what they were worked out from."""
+    def lacking(raw: Any, marks: Rows, asked: Rows) -> dict[str, str]:
+        """The batches of those without lines, by the key."""
+        home = {s["key"]: s["batch"] for s in raw or [] if not s.get("point")}
+        home |= {k: r["asked"]["batch"] for k, r in asked.items() if r["asked"].get("batch")}
+        return {k: home[k] for rows, what in ((marks, "drawn"), (asked, "asked")) for k, r in rows.items()
+                if k in home and lacks(r[what])}
+
+    def lacks(drawn: dict) -> bool:
+        return not drawn.get("point") and not drawn.get("own")
+
+    def change(raw: Any, marks: Rows, asked: Rows) -> tuple[Any, Rows, Rows] | None:
+        some = lacking(raw, marks, asked)
+        if store.stamps(rid).get("read") != stamp or {*some.values()} - own.keys():
+            return None
+
+        def noted(rows: Rows, what: str) -> Rows:
+            return {k: r | {what: r[what] | {"own": own[some[k]]}} if k in some and lacks(r[what]) else r for k, r in rows.items()}
+        done.append(True)
+        return raw, noted(marks, "drawn"), noted(asked, "asked")
+    stamp, read, done = store.stamps(rid).get("read"), shown(store.get_blob(rid, BLOB)), []
+    some = {*lacking(store.get_blob(rid, SCENES), store.scene_marks(rid), store.scene_requests(rid)).values()}
+    if read is None or not some:
+        return True
+    texts = _changed_texts(store, rid, {r.path for r in read.runs})
+    own = dict.fromkeys(some, []) | {b.id: lines_of(read, b, texts) for b in read.batches if b.id in some}
+    store.change_scenes(rid, SCENES, change)
+    return bool(done)
+
+
 def _changed_texts(store: Store, rid: int, paths: Collection[str]) -> dict[str, tuple[list[str], list[str]]]:
     """The old and the new lines of changed files, by the path that a read names them by: in the workspace, or in the depot."""
-    out, files = {}, (store.get_blob(rid, "changeset") or {}).get("files", [])
-    for path in paths:
-        same = [f for f in files if path in (f["local"], f["depot"]) or (f["local"] or "").endswith("/" + path)]
-        if same:                                           # all are under one root, so the shortest is the file itself
-            f = min(same, key=lambda f: len(f["local"] or ""))
-            out[path] = linediff.lines(f["before"]), linediff.lines(f["after"])
-    return out
+    paths, by = {*paths}, {}
+    for f in (store.get_blob(rid, "changeset") or {}).get("files", []):
+        local, depot = f["local"] or "", f["depot"]
+        ends = (local[n + 1:] for n, c in enumerate(local) if c == "/")
+        for path in paths & {local, depot, *ends}:         # all are under one root, so the shortest is the file itself
+            if path not in by or len(local) < by[path][0]:
+                by[path] = len(local), f
+    return {path: (linediff.lines(f["before"]), linediff.lines(f["after"])) for path, (_, f) in by.items()}
 
 
 # ------------------------------------------------------------------ what the creator does at once

@@ -114,9 +114,11 @@ def lines_of(read: GuidedRead, batch: Batch, texts: Mapping[str, tuple[list[str]
 
 
 def tag_of(s: ChapterScene) -> str:
-    """Of a drawing, by what everybody gets of it: another one has another."""
-    told = s.scene.model_dump_json(exclude={"confirm"}) if s.scene else ""
-    return hashlib.sha256(told.encode("utf-8", "replace")).hexdigest()[:16] if told else ""
+    """Of a drawing, by what everybody gets of it, the code beside it included: another one has another."""
+    if s.scene is None:
+        return ""
+    told = s.scene.model_dump_json(exclude={"confirm"}) + "".join(r.model_dump_json() for r in s.rows)
+    return hashlib.sha256(told.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def stored_scenes(raw: list[Any], rid: int) -> list[ChapterScene]:

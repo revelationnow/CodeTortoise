@@ -145,6 +145,21 @@ def test_a_drawing_that_the_creator_did_not_see_is_not_confirmed(server):
     assert _seen(server)["by"] == "" and _ok(_do(server, "use", tag=_told(server)[""]["tag"]))
 
 
+def test_the_same_picture_over_other_code_is_not_confirmed_unseen(server):
+    """A line that the batch didn't write was changed, and the model drew the same: the page had the old line beside it."""
+    was, old = _told(server)[""], _seen(server)
+    first, *rest = server.store.get_blob(1, SCENES)
+    n = next(n for n, r in enumerate(first["rows"]) if r["old"] is not None and r["new"] is not None)
+    first["rows"][n]["text"] += " /* other */"
+    server.store.put_blob(1, SCENES, [first, *rest])
+    now = _seen(server)
+    assert now["scene"] == old["scene"] and now["rows"] != old["rows"]
+    assert now["tag"] == _told(server)[""]["tag"] != old["tag"] == was["tag"]
+    for do in ("use", "remove"):
+        _no(_do(server, do, tag=old["tag"], step=was["step"]), "This animation has changed meanwhile. Look at it again.")
+    assert _seen(server)["by"] == "" and _ok(_do(server, "use", tag=now["tag"]))
+
+
 def test_a_removed_animation_is_none_to_a_reviewer_and_comes_back(server):
     before, key = _seen(server), _key(server)
     said = {"key": server.bob.get(R + "/slides").json()["batches"][0]["key"], "act": "now", "step": 1,
@@ -501,21 +516,27 @@ def test_a_line_that_only_one_of_the_two_drawings_shows_ends_it_too(server, wide
     assert _seen(server) is None and server.store.scene_marks(1) == {}
 
 
+def _free(store):
+    """Whether another thread can use the store now."""
+    got = []
+
+    def look():
+        if store._lock.acquire(timeout=0.2):
+            store._lock.release()
+            got.append(True)
+    t = threading.Thread(target=look)
+    t.start()
+    t.join()
+    return bool(got)
+
+
 def test_the_store_is_free_while_the_lines_are_looked_for(server, monkeypatch):
     """Every other request waited while whole files were gone through."""
     _ok(_do(server, "use"))
     real, free = marking._moved, []
 
     def moved(*args):
-        def look():
-            if server.store._lock.acquire(timeout=0.2):
-                server.store._lock.release()
-                free.append(True)
-            else:
-                free.append(False)
-        t = threading.Thread(target=look)
-        t.start()
-        t.join()
+        free.append(_free(server.store))
         return real(*args)
     monkeypatch.setattr(marking, "_moved", moved)
     _other_code(server, lambda text: "/* one more */\n" + text)
@@ -644,6 +665,96 @@ def test_what_was_stored_without_its_batchs_lines_gets_them_before_its_read_goes
         assert _name(server) == "Drawn anew" and row["ready"]
     else:
         assert (_name(server), row["state"]) == (("A long write", "used") if do == "use" else (None, "removed"))
+
+
+def _without_lines(svc):
+    """The first animation is confirmed, as it was stored before its batch's lines were kept with it."""
+    first, *rest = svc.store.get_blob(1, SCENES)
+    svc.store.put_blob(1, SCENES, [{k: v for k, v in first.items() if k != "own"}, *rest])
+    _ok(_do(svc, "use"))
+
+
+def _noted(svc):
+    [m] = svc.store.scene_marks(1).values()
+    return m["drawn"].get("own")
+
+
+def test_the_store_is_free_while_the_lines_of_a_batch_are_worked_out(server, monkeypatch):
+    """Every other request waited while all the files of a change were gone through."""
+    _without_lines(server)
+    free = []
+
+    def watched(real):
+        def call(*args):
+            free.append(_free(server.store))
+            return real(*args)
+        return call
+    monkeypatch.setattr(marking, "_changed_texts", watched(marking._changed_texts))
+    monkeypatch.setattr(marking, "lines_of", watched(marking.lines_of))
+    marking.note_lines(server.store, 1)
+    assert free == [True, True] and _noted(server)
+
+
+def test_lines_worked_out_from_a_read_that_went_are_not_noted(server, monkeypatch):
+    """The batches of the next read can have the same names, and other lines."""
+    _without_lines(server)
+    real, read, came = marking._changed_texts, server.store.get_blob(1, BLOB), []
+
+    def meanwhile(*args):
+        out = real(*args)
+        if not came:
+            first, second, *_ = other = [dict(b) for b in read["batches"]]
+            first["parts"], second["parts"] = second["parts"], first["parts"]
+            came.append(server.store.put_blob(1, BLOB, read | {"batches": other}))
+        return out
+    monkeypatch.setattr(marking, "_changed_texts", meanwhile)
+    marking.note_lines(server.store, 1)
+    now, facts = _facts(server)
+    texts = {p: t for f in facts.values() for p, t in f.texts.items()}
+    was = GuidedRead.model_validate(read)
+    assert _noted(server) == scenes_of.lines_of(now, now.batches[0], texts) != scenes_of.lines_of(was, was.batches[0], texts)
+
+
+def test_what_is_confirmed_while_the_lines_are_worked_out_gets_its_own_too(server, monkeypatch):
+    _without_lines(server)
+    marks, real = server.store.scene_marks(1), marking._changed_texts
+    raw = [{k: v for k, v in s.items() if k != "own"} for s in server.store.get_blob(1, SCENES)]
+    second = raw[0] | {"batch": "B2", "key": "scene-second"}
+    server.store.put_blob(1, SCENES, [raw[0], second])
+
+    def meanwhile(*args):
+        if len(server.store.scene_marks(1)) == len(marks):
+            marking.act(server.store, 1, "scene-second", "use", "owner")
+        return real(*args)
+    monkeypatch.setattr(marking, "_changed_texts", meanwhile)
+    marking.note_lines(server.store, 1)
+    own = {k: m["drawn"]["own"] for k, m in server.store.scene_marks(1).items()}
+    assert len(own) == 2 and all(own.values()) and own[raw[0]["key"]] != own["scene-second"]
+
+
+def test_changed_files_are_found_by_the_path_that_a_read_names():
+    """In one go: with every path held against every file, 3,000 files took seconds."""
+    asked = []
+
+    class File(dict):
+        def __getitem__(self, k):
+            asked.append(k)
+            return super().__getitem__(k)
+
+    def file(local, depot, text):
+        return File(local=local, depot=depot, before=text, after=text + "\nmore")
+    files = [file("/w/lib/a.c", "//d/lib/a.c", "deeper"), file("/w/a.c", "//d/a.c", "a"), file(None, "//d/gone.c", "gone"),
+             file("/w/ba.c", "//d/ba.c", "ba"), *(file(f"/w/x/{n}.c", f"//d/x/{n}.c", str(n)) for n in range(200))]
+
+    class Kept:
+        def get_blob(self, rid, key):
+            return {"files": files}
+    paths = {"a.c", "lib/a.c", "//d/gone.c", "/w/ba.c", "nowhere.c", *(f"x/{n}.c" for n in range(200))}
+    got = marking._changed_texts(Kept(), 1, paths)
+    assert {p: got[p][0] for p in ("a.c", "lib/a.c", "//d/gone.c", "/w/ba.c", "x/7.c")} == {
+        "a.c": ["a"], "lib/a.c": ["deeper"], "//d/gone.c": ["gone"], "/w/ba.c": ["ba"], "x/7.c": ["7"]}
+    assert got["a.c"][1] == ["a", "more"] and got.keys() == paths - {"nowhere.c"}
+    assert len(asked) < 10 * len(files)
 
 
 @pytest.mark.parametrize("gone", [False, True])
