@@ -154,6 +154,7 @@ class Store:
                         "iif(about<>'' AND json_array_length(points)=1, points, '[]'), places" if "about" in reasons else
                         ") SELECT review_id, cl, user, at, text") + " FROM reasons_given_before")
                     self._db.execute("DROP TABLE reasons_given_before")
+                self._db.executescript(_stamping())      # its triggers went with the table that was renamed
             calls = {r[1] for r in self._db.execute("PRAGMA table_info(llm_calls)")}
             if "model" not in calls:                 # databases made before the request log
                 self._db.execute("ALTER TABLE llm_calls ADD COLUMN model TEXT")

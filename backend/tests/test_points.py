@@ -870,6 +870,24 @@ def test_a_database_with_one_answer_for_each_changelist_opens(tmp_path):
         s._db.close()
 
 
+@pytest.mark.parametrize("about", ["", "about TEXT NOT NULL DEFAULT '', points TEXT NOT NULL DEFAULT '[]', "
+                                       "places TEXT NOT NULL DEFAULT '[]', "])
+def test_a_database_that_is_made_over_tells_of_the_next_answer_at_once(tmp_path, about):
+    """The slides are made again when the stamp of their marks changes, which the triggers of the table see to."""
+    path = tmp_path / "old.db"
+    Store(path)._db.close()
+    db = sqlite3.connect(path)
+    with db:
+        db.execute("DROP TABLE reasons_given")
+        db.execute(f"CREATE TABLE reasons_given(review_id INTEGER, cl INTEGER, {about}user TEXT, at TEXT, text TEXT)")
+    db.close()
+    s = Store(path)                                        # opened once: no restart comes before the answer
+    was = s.stamps(1).get("marks")
+    s.give_reason(1, "owner", "Because.", 7)
+    assert s.stamps(1).get("marks") != was
+    s._db.close()
+
+
 # ------------------------------------------------------------------ among the other reasons
 def _reason(cl, source, text, parts=("P1",), by=""):
     return Reason(cl=cl, kind="trigger", text="", quote=text, source=source, parts=[*parts], by=by)
