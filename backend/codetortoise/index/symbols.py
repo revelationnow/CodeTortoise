@@ -131,8 +131,10 @@ BUILDING = "building:"     # an index's stamp while a build for that stamp hasn'
 class SymbolIndex:
     """One connection serves every thread: reviews, explanations and page requests read while a build writes. sqlite3 gives two
     threads with the same SQL the same prepared statement, so a statement and the fetch of its rows are one step under `_lock`
-    (`_read`), and so is each transaction (`_writes`): nobody reads what is half written. Nothing slow is done under it, no
-    parsing and no resolving of includes, and no cursor leaves it. Builds don't overlap: a workspace's jobs run in one queue."""
+    (`_read`), and so is each transaction (`_writes`): nobody reads what is half written. No parsing, no resolving of includes
+    and no look at the disk is done under it, and no cursor leaves it. Readers do wait for a transaction, longest for the last one
+    of a build, which puts all resolved includes in anew: some 0.7 s for 40,000 files. Builds don't overlap: a workspace's jobs run
+    in one queue."""
 
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
@@ -256,6 +258,8 @@ class SymbolIndex:
             return self._count()
         gone = [p for (p,) in self._read("SELECT path FROM sym_files UNION SELECT path FROM sym_stat") if p not in scope]
         resolved = self._resolve_includes(include_dirs, set(gone))
+        if stopped():
+            return self._count()
         with self._writes() as db:
             for p in gone:
                 for t in _PER_FILE:
@@ -273,6 +277,7 @@ class SymbolIndex:
 
     def _write(self, results: list[tuple[str, ParsedFile | None]]) -> None:
         """Replace the rows of each parsed file in one transaction; a file that could not be parsed is removed."""
+        stats = {path: _stat(path) for path, pf in results if pf is not None}
         with self._writes() as db:
             for path, pf in results:
                 for t in _PER_FILE:
@@ -288,7 +293,7 @@ class SymbolIndex:
                                [(path, inc, os.path.basename(inc)) for inc in pf.includes])
                 db.executemany("INSERT INTO sym_members VALUES(?,?,?,?,?)",
                                [(m.field, m.fn, path, m.line, int(m.is_write)) for m in pf.members])
-                st = _stat(path)
+                st = stats[path]
                 if st is not None:
                     db.execute("INSERT INTO sym_stat VALUES(?,?,?)", (path, *st))
 
