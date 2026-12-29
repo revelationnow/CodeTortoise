@@ -16,6 +16,7 @@ const NONE = "No animation";
 /** Whether there is no more to say than that there is none. */
 export const isBare = (s: Says): boolean => s.text === NONE && !s.first.length;
 export const SPENT = "This review has used its AI calls for changing animations and texts.";
+const TOO_FEW = "Not enough AI calls are left for changing an animation.";                          // but for a text, which needs fewer
 const DRAWS: ReadonlySet<Do> = new Set(["wish", "other", "animate"]);
 export const isOff = (s: Says, d: Do): boolean => s.off !== "" && DRAWS.has(d);
 export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? "Try again" : NAMES[d]);
@@ -26,7 +27,7 @@ export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? 
  * the screen; `shared`: whether reviewers have the review. */
 export function sceneSays({ row, how, here, tag, there, point, by, me, shared }:
   { row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; tag: string; there: string | null; point: boolean; by: string; me: string; shared: boolean }): Says {
-  const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? SPENT : "", present = row?.tag ?? "";
+  const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? (how.writes && how.left >= how.writing_needs ? TOO_FEW : SPENT) : "", present = row?.tag ?? "";
   const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, waits: false, ...more });
   const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. Reviewers read that you haven't confirmed it.";
   const none = here === "batch" ? "This shows the whole batch." : NONE;

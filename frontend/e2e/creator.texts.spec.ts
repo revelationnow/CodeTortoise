@@ -56,7 +56,15 @@ test("a text is written again as its creator asks, comes when they want it, and 
   await expect(card(page).getByText("What is wrong with this text?")).toBeVisible();
   await expect(button(page, "Write it again")).toBeDisabled();
   await expect(card(page).getByRole("textbox")).toBeFocused();
-  await expect(card(page).getByRole("textbox")).toHaveAttribute("maxlength", "300");
+  const long = `${"Say it. ".repeat(38)}Say no more.`;      // 316 characters
+  await card(page).getByRole("textbox").fill(long);        // nothing is cut without a word
+  await expect(card(page).getByRole("textbox")).toHaveValue(long);
+  await expect(button(page, "Write it again")).toBeDisabled();
+  await expect(card(page).locator(".sl-words small")).toHaveText("Too long to send. Take out 16 characters.");
+  await card(page).getByRole("textbox").fill(long.slice(16));
+  await expect(button(page, "Write it again")).toBeEnabled();
+  await expect(card(page).locator(".sl-words small")).toHaveText("One sentence. This text stays until you show the new one.");
+  await card(page).getByRole("textbox").fill("");
   await page.keyboard.type("Say it slowly");
   await button(page, "Write it again").click();
   await expect(line(page)).toHaveText(WRITING);
@@ -76,7 +84,7 @@ test("a text is written again as its creator asks, comes when they want it, and 
   await expect.poll(() => holds(page)).toBe("slide");
 
   await back(ana);                                         // who reads and writes there, and is moved by nothing
-  await expect(ana.locator(".gd-state.offer > span")).toHaveText("The explanation has changed.");
+  await expect(ana.locator(".gd-state.offer > span")).toHaveText("The explanation of Long writes refused has changed.");
   await expect(title(ana)).toHaveText(ISSUE);
   await expect(ana.locator(".gd-state.offer button")).toHaveText("Explanation Update");
   await ana.locator(".gd-state.offer button").click();
@@ -174,7 +182,7 @@ test("a text that is ready elsewhere is told, and one press leads to it", async 
   await again(page, "Say it slowly");
   await expect(line(page)).toHaveText(WRITING);
   await tabs(page).getByRole("link", { name: /Engine/ }).click();
-  await expect(offer.locator("> span")).toHaveText("Your new text for Long writes refused is ready.", { timeout: 30_000 });
+  await expect(offer.locator("> span")).toHaveText("Your new issue text for Long writes refused is ready.", { timeout: 30_000 });
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/1280-elsewhere-light.png` });
   await expect(offer.getByRole("link")).toHaveText("New text Go to it");
   await offer.getByRole("link").click();
@@ -182,7 +190,7 @@ test("a text that is ready elsewhere is told, and one press leads to it", async 
   await expect(offer).toHaveCount(0);
   await expect.poll(() => holds(page)).toBe("slide");
   await next(page).click();                                // the other text of the same batch is elsewhere too
-  await expect(offer.locator("> span")).toHaveText("Your new text for Long writes refused is ready.");
+  await expect(offer.locator("> span")).toHaveText("Your new issue text for Long writes refused is ready.");
   await page.goto(`${base}/b/1?side=points`);
   await offer.getByRole("link").click();
   await expect(line(page)).toHaveText(READY);
@@ -291,6 +299,98 @@ test("the text is held, and the animation goes on as it was", async ({ page }) =
   await expect(play(page)).toBeVisible();
   expect((await view(page, base)).batches[0].scene).toEqual(scene);
 });
+
+test("a new reason ends it, and what the creator had asked for is in the box again", async ({ page }) => {
+  const base = await draft(page), { batches: [{ changelists }] } = await view(page, base);
+  await onIssue(page, base);
+  await again(page, "Say it anew");
+  await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
+  expect((await page.request.put(api(base, `/reasons/${changelists[0].cl}`), { data: { text: "A customer lost data." } })).ok()).toBe(true);
+  await expect.poll(async () => (await (await page.request.get(api(base))).json()).guided, { timeout: 90_000 }).toMatchObject({ state: "ready", scenes: "ready" });
+  await onIssue(page, base);
+  await expect(line(page)).toHaveText("You gave a reason, so this batch was explained anew, and the new text you asked for is gone.");
+  await more(page, "Write it again…");
+  await expect(card(page).getByRole("textbox")).toHaveValue("Say it anew");
+});
+
+const names = (page: Page) => card(page).locator(".sl-names");
+test("who said that it looks good to them before the text was another is told, to its creator alone", async ({ page, browser }) => {
+  const base = await draft(page, true), ana = await reviewer(browser);
+  await ana.goto(`${base}/b/1#solution`);
+  await button(ana, "Looks good").click();
+  await expect(names(ana)).toHaveText("Looks good to you");
+  await onIssue(page, base);
+  await next(page).click();
+  await expect(names(page)).toHaveText("Looks good to ana");
+  await again(page, "Say it anew");
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
+  await seen(page); await button(page, "Show it").click();
+  await expect(names(page)).toHaveText("Looks good to ana, before this text");
+  await button(page, "Looks good").click();
+  await expect(names(page)).toHaveText("Looks good to you; to ana, before this text");
+  await ana.reload();
+  await expect(title(ana)).toHaveText("Say it anew");
+  await expect(names(ana)).toHaveText("Looks good to you, demo");
+  expect(await (await ana.request.get(api(base, "/slides"))).text()).not.toMatch(/"before":\[/);
+  await seen(ana); await button(ana, "Undo").click();
+  await seen(ana); await button(ana, "Looks good").click();
+  await expect(names(ana)).toHaveText("Looks good to you, demo");
+  await back(page);
+  await expect(names(page)).toHaveText("Looks good to you, ana");
+});
+
+const LONG = ["maximiliana.featherstonehaugh", "bartholomew.vandenberghe-smythe", "konstantina.papadopoulou-ross", "christopher.montgomery-wells"];
+for (const size of FOUR)
+  test(`the ⋯ stays where it is whoever says that it looks good, and nothing scrolls, at ${size.width}x${size.height}`, async ({ page }) => {
+    const base = await draft(page, true), words = (n: number) => "The driver hands every byte of a long write to the port and tells nobody that the queue is full, ".repeat(4).slice(0, n - 1).trimEnd() + ".";
+    const set = { who: [] as string[], ready: "", before: [] as string[] }, slides = /\/slides(\?as=reviewer)?$/;
+    await page.route(slides, async (r) => {
+      const { "if-none-match": _, ...headers } = r.request().headers(), res = await r.fetch({ headers }), j = await res.json() as SlidesView, b = j.batches[0];
+      Object.assign(b.solution!, { title: words(60), what: words(220), hit: words(220) });
+      b.reviewed_by = [...b.reviewed_by, ...set.who];
+      await r.fulfill({ response: res, json: j });
+    });
+    await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(), j = await res.json(); for (const t of j.texts) Object.assign(t, { ready: set.ready, before: set.before }); await r.fulfill({ response: res, json: j }); });
+    await page.setViewportSize(size);
+    let at: unknown = null;
+    for (const ready of ["", "n"])
+      for (const n of [0, 1, 4]) {
+        Object.assign(set, { who: LONG.slice(0, n), ready, before: ready && n === 4 ? LONG.slice(2) : [] });
+        await onIssue(page, base);
+        await next(page).click();
+        await expect(line(page)).toHaveCount(ready ? 1 : 0);
+        const name = `${n} said so${ready ? ", with one that waits" : ""}`;
+        const look = async (now: string) => {
+          const where = await dots(page).boundingBox();
+          at ??= where;
+          expect(where, now).toEqual(at);
+          expect(await fits(page), now).toEqual([]);
+          expect(await page.locator(".sl-left").evaluate((e) => e.scrollHeight - e.clientHeight), `${now}: scrolls`).toBeLessThanOrEqual(0);
+        };
+        await expect(names(page)).toHaveCount(n ? 1 : 0);
+        await expect(dots(page)).toBeVisible();
+        await look(name);
+        await button(page, "Looks good").click();
+        await expect(names(page)).toContainText("Looks good to you");
+        await expect(button(page, "Undo")).toBeEnabled();
+        await look(`${name}, and the creator`);
+        expect((await names(page).boundingBox())!.height).toBeLessThan(24);                                 // one line
+        if (n === 4) {
+          await names(page).getByRole("button").click();
+          await expect(names(page).getByRole("note")).toContainText(LONG[3]);
+          await expect(names(page).getByRole("note")).toBeInViewport({ ratio: 1 });
+          if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-names-open${ready && "-waits"}.png` });
+          await page.keyboard.press("Escape");
+          await expect(names(page).getByRole("note")).toHaveCount(0);
+        }
+        await seen(page); await button(page, "Undo").click();
+        await expect(button(page, "Looks good")).toBeEnabled();
+        await look(`${name}, and the creator no more`);
+        await page.mouse.move(2, 2);
+        if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-names-${n}${ready && "-waits"}-${t}.png` }); }
+        await theme(page, "light");
+      }
+  });
 
 test("the longest texts have room for the box and for the line, at every size", async ({ page }) => {
   const base = await draft(page, true), words = (n: number) => "The driver hands every byte of a long write to the port and tells nobody that the queue is full, ".repeat(4).slice(0, n - 1).trimEnd() + ".", set = { ready: "" };

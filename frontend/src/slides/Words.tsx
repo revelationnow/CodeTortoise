@@ -18,18 +18,19 @@ export default function Words({ draft, label, hint, start = "", send, cancel = "
     went.current = busy;
     if (landed) done.current(true, byKeys.current);
   }, [busy, refused]);
+  const over = [...text.trim()].length - most;             // nothing that they paste is cut without a word
   const go = () => {
     const words = text.trim();
-    if (words) void run(() => post(words).then(() => { drafts?.landed(draft, words); }), "It could not be saved.");
+    if (words && over <= 0) void run(() => post(words).then(() => { drafts?.landed(draft, words); }), "It could not be saved.");
   };
   return (
     <form className="sl-words" onSubmit={(e) => { e.preventDefault(); go(); }}>
       <label><span><Prose text={label} /></span>
-        <textarea ref={box} rows={3} value={text} maxLength={most} readOnly={busy} data-draft={draft} onChange={(e) => write(e.target.value)}
+        <textarea ref={box} rows={3} value={text} readOnly={busy} data-draft={draft} onChange={(e) => write(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); byKeys.current = true; go(); } }} /></label>
-      {refused ? <small className="error" role="alert">{refused}</small> : <small>{hint}</small>}
+      {over > 0 ? <small className="error" role="status">{`Too long to send. Take out ${over} character${over === 1 ? "" : "s"}.`}</small> : refused ? <small className="error" role="alert">{refused}</small> : <small>{hint}</small>}
       <div className="sl-acts">
-        <Press what="send" type="submit" className="sl-btn first" disabled={busy || !text.trim()} onClick={(e) => { byKeys.current = e.detail === 0; }}>{send}</Press>
+        <Press what="send" type="submit" className="sl-btn first" disabled={busy || !text.trim() || over > 0} onClick={(e) => { byKeys.current = e.detail === 0; }}>{send}</Press>
         <Press what={`none ${draft}`} className="sl-btn" disabled={busy} onClick={(e) => onDone(false, e.detail === 0)}>{cancel}</Press>
       </div>
     </form>

@@ -50,8 +50,8 @@ export function useOwn(at: Place | null, scene: SceneView | null, here: "own" | 
   };
 }
 
-/** The same with a text of a batch. */
-export interface OwnText extends TextSays { at: TextAt; busy: boolean; asked: string; run: (what: Exclude<TextDo, "again">) => Promise<boolean>; ask: (wish: string) => Promise<void> }
+/** The same with a text of a batch. `before`: who reviewed the batch while another text stood there. */
+export interface OwnText extends TextSays { at: TextAt; busy: boolean; asked: string; before: string[]; run: (what: Exclude<TextDo, "again">) => Promise<boolean>; ask: (wish: string) => Promise<void> }
 
 /** `at` null: nobody does anything there. `tag`: of the text on the screen. */
 export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
@@ -60,7 +60,7 @@ export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
   const { id, how, there, take, show, shared } = all, row = textRowAt(how, at, tag), says = textSays({ row, how, tag, there: there && textTag(there, at), shared });
   const failed = (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; };                     // another window was first
   return {
-    ...says, text: once.refused || says.text, full: once.refused || says.full, at, busy: once.busy, asked: row?.why ? row.asked : "",
+    ...says, text: once.refused || says.text, full: once.refused || says.full, at, busy: once.busy, asked: row?.why || row?.gone ? row.asked : "", before: row?.tag === tag ? row.before : [],
     run: (what) => {
       if (what === "update") { once.clear(); show(at); return Promise.resolve(true); }
       return once.run(() => api.settleText(id, row!.batch, at.topic, what, what === "show" ? row!.ready : tag, row!.step).then(async (how) => { await take(at); all.tell(how); }, failed), "It could not be done.");

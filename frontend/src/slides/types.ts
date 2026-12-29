@@ -26,7 +26,7 @@ export interface SceneRow { slide: string; point: string; key: string; state: ""
 export type TopicName = "issue" | "solution";
 /** The same of the texts of a batch that a model wrote. `writing`: one is being written; `gone`: that a text they had written went with the explanation
  * before this one, and why. */
-export interface TextRow { slide: string; batch: string; topic: TopicName; tag: string; undo: boolean; step: string; writing: boolean; ready: string; asked: string; why: string; short: string; gone: string }
+export interface TextRow { slide: string; batch: string; topic: TopicName; tag: string; undo: boolean; step: string; writing: boolean; ready: string; asked: string; why: string; short: string; gone: string; before: string[] }
 /** `on`: whether any can be drawn; `left`: AI calls that this may still take, of which a drawing `needs` some; `writes` and `writing_needs`: the same of
  * texts. */
 export interface Scenes { on: boolean; left: number; needs: number; of: number; scenes: SceneRow[]; writes: boolean; writing_needs: number; texts: TextRow[] }

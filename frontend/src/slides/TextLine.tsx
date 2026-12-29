@@ -9,9 +9,9 @@ import type { OwnText } from "./useScenes";
 import Words from "./Words";
 
 /** The buttons under a text of a batch, with what its creator can do with the text, and what they read of it. `children`: the buttons that everybody
- * has. From the moment they ask, the line keeps its height
+ * has; `names`: who said that it looks good, last, so that nothing the creator presses moves when somebody does. From the moment they ask, the line keeps its height
  * and the ⋯ its place, so nothing under them moves when the new text comes. */
-export default function TextLine({ own, children }: { own: OwnText; children: ReactNode }) {
+export default function TextLine({ own, names, children }: { own: OwnText; names: ReactNode; children: ReactNode }) {
   const drafts = useContext(DraftsContext), draft = textWishKey(own.at), can = own.menu.includes("again") && !own.off, begun = !!drafts?.text(draft)?.trim();
   const [open, setOpen] = useState<boolean | null>(null), [pressed, setPressed] = useState(false), box = useRef<HTMLDivElement>(null), acted: RefObject<Acted> = useRef<Acted>(null);
   if (open === null && can && begun) setOpen(true);        // what they began to write stands open again, once it is known that they can send it
@@ -36,6 +36,7 @@ export default function TextLine({ own, children }: { own: OwnText; children: Re
           <Said text={text} full={own.text ? own.full : text} lives={own.lives} unsent={begun ? notSent([{ noun: "wish" }]) : ""} />
           {own.first.map((x) => <Press key={x} what={`${x} ${own.text}`} className="sl-btn first" disabled={own.busy} onClick={(e) => act(x, e.detail === 0)}>{TEXT_NAMES[x]}</Press>)}
         </div>)}
+      {names}
     </div>
   );
 }

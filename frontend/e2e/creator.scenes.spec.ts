@@ -192,7 +192,10 @@ test("what the creator wishes for is kept while they look elsewhere, and is 300 
   await more(page, "Change something");
   const box = own(page).getByRole("textbox");
   await expect(box).toBeFocused();
-  await expect(box).toHaveAttribute("maxlength", "300");
+  await box.fill("x".repeat(301));
+  await expect(own(page).locator(".sl-words small")).toHaveText("Too long to send. Take out 1 character.");
+  await expect(button(page, "Draw it again")).toBeDisabled();
+  await box.fill("");
   await page.keyboard.type("Show 65 bytes");
   await expect(play(page)).toHaveText(/Play|Replay/);
   await back(page).click();
@@ -209,15 +212,16 @@ test("with no calls left it says so, and the rest works; where none are drawn, n
   await onSolution(page, base);
   await button(page, "More for this animation").click();
   for (const name of ["Change something", "Another idea"]) await expect(own(page).getByRole("menuitem", { name })).toBeDisabled();
-  await expect(own(page).locator(".sl-off")).toHaveText("This review has used its AI calls for changing animations and texts.");
+  await expect(own(page).locator(".sl-off")).toHaveText("Not enough AI calls are left for changing an animation.");
   await page.keyboard.press("Escape");
   await button(page, "Use this").click();
   await expect(line(page)).toHaveText("Confirmed by you.");
   await page.goto(`${base}/b/2`);
   await expect(button(page, "Animate this point")).toBeDisabled();
-  await expect(line(page)).toHaveText("This review has used its AI calls for changing animations and texts.");
+  await expect(line(page)).toHaveText("Not enough AI calls are left for changing an animation.");
   await expect(line(page).getByRole("button")).toHaveCount(0);                               // all of it is to be seen
   await shot(page, "none-left");
+  Object.assign(set, { left: 1 });
   await page.goto(`${base}/b/1`);                          // also over the batch's animation
   await page.locator(".sl-items button").nth(1).click();
   await expect(line(page)).toHaveText("This review has used its AI calls for changing animations and texts.");

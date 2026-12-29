@@ -56,7 +56,7 @@ export function stateLine(g: GuidedState, { owner, failed, shown, same = false }
 
 /** What a page that never swaps under its reader offers to show. "texts": some of its texts are others, and all else is the same. */
 export type Offer = "read" | "texts" | "scenes" | "changed";
-export const OFFERED: Record<Offer, { first: string; again: string }> = {
+const OFFERED: Record<Offer, { first: string; again: string }> = {
   read: { first: "The explanation is ready.", again: "A new explanation is ready." },
   texts: { first: "The explanation is ready.", again: "The explanation has changed." },
   scenes: { first: "The explanation is ready.", again: "The animations are ready." },
@@ -69,11 +69,21 @@ const DONE = new Set(["state", "reviewed_by", "by", "said", "again", "marked"]);
 /** What the server says of the making. It changes while the old explanation is still all there is, and no page shows it. */
 const TOLD = "notes";
 
+/** What an offer says. Where one batch alone has another text, it is named. */
+export function offered(offer: Offer, shown: SlidesView | null, next: SlidesView | null): string {
+  if (!shown) return OFFERED[offer].first;
+  const of = offer === "texts" && next ? new Set(changedTexts(shown, next).map((t) => t.slide)) : new Set<string>(), one = of.size === 1 && shown.batches.find((b) => of.has(b.key));
+  return one ? `The explanation of ${one.short} has changed.` : OFFERED[offer].again;
+}
+
+/** Whether what both say of a file is the same: a text may cite code of one that the slides didn't name before. */
+const sameFiles = (a: SlidesView["files"], b: SlidesView["files"]) => Object.keys(a).every((path) => !(path in b) || JSON.stringify(a[path]) === JSON.stringify(b[path]));
+
 /** What `next` has that the slides on the screen (null: none yet) don't; null: nothing worth a word. */
 export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | null {
-  const bare = (v: SlidesView, scenes: boolean, texts = true) => JSON.stringify(v, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") || (!texts && (k === "issue" || k === "solution")) ? undefined : x));
+  const bare = (v: SlidesView, scenes: boolean, texts = true) => JSON.stringify(v, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") || (!texts && (k === "issue" || k === "solution" || k === "files")) ? undefined : x));
   if (!shown) return "read";
-  if (bare(shown, false) !== bare(next, false)) return bare(shown, false, false) === bare(next, false, false) && changedTexts(shown, next).length ? "texts" : "read";
+  if (bare(shown, false) !== bare(next, false)) return bare(shown, false, false) === bare(next, false, false) && sameFiles(shown.files, next.files) && changedTexts(shown, next).length ? "texts" : "read";
   if (bare(shown, true) === bare(next, true)) return null;
   return changedAt(shown, next).some((at) => sceneAt(shown, at)) ? "changed" : "scenes";
 }

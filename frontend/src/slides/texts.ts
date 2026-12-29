@@ -39,20 +39,28 @@ export const textRowAt = (how: Scenes | null, at: TextAt, tag: string): TextRow 
   ?? how?.texts.find((r) => r.topic === at.topic && tag !== "" && r.tag === tag);
 export const textTag = (v: SlidesView, at: TextAt): string => v.batches.find((b) => b.key === at.slide)?.[at.topic]?.tag ?? "";
 
-/** The page with this one text as it is by now. */
+/** The page with this one text as it is by now, and with the files that it names. While others wait, what they name stays too. */
 export function withText(shown: SlidesView, next: SlidesView, at: TextAt): SlidesView {
   const now = next.batches.find((b) => b.key === at.slide)?.[at.topic];
-  return now ? { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) } : shown;
+  if (!now) return shown;
+  const v = { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) };
+  return { ...v, files: changedTexts(v, next).length ? { ...shown.files, ...next.files } : next.files };
 }
 /** The texts that are others by now. */
 export const changedTexts = (shown: SlidesView, next: SlidesView): TextAt[] => shown.batches.flatMap((b) => TOPICS.map((topic) => ({ slide: b.key, topic })))
   .filter((at) => { const now = textTag(next, at); return now !== "" && now !== textTag(shown, at); });
 
+/** Who the batch looks good to. `before`: those who said so of another text than the one that stands, as its creator is told. */
+export function goodTo(who: string[], before: string[]): string {
+  const now = who.filter((u) => !before.includes(u)), then = who.filter((u) => before.includes(u));
+  return !who.length ? "" : `Looks good ${[now.length && `to ${now.join(", ")}`, then.length && `to ${then.join(", ")}, before this text`].filter(Boolean).join("; ")}`;
+}
+
 /** A new text that waits where the creator isn't, and the batch that they find it in; null: none does. `at`: where they are. */
 export function textReady(how: Scenes | null, v: SlidesView, at: TextAt | null): { text: string; batch: number; topic: TopicName } | null {
   for (const r of how?.texts ?? []) {
     const s = r.ready && !(r.slide === at?.slide && r.topic === at.topic) ? v.batches.find((b) => b.key === r.slide) : undefined;
-    if (s) return { text: `Your new text for ${s.short} is ready.`, batch: s.n, topic: r.topic };
+    if (s) return { text: `Your new ${r.topic} text for ${s.short} is ready.`, batch: s.n, topic: r.topic };
   }
   return null;
 }

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { offerOf } from "../guided/state";
+import { offered, offerOf } from "../guided/state";
 import { READING } from "./order";
 import { spotOf, textWishKey, wishesOn } from "./places";
-import { changedTexts, textReady, textRowAt, textSays, withText } from "./texts";
+import { changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
 import type { Scenes, Slide, SlidesView, TextRow, TopicView } from "./types";
 
-const row = (more: Partial<TextRow> = {}): TextRow => ({ slide: "s", batch: "B1", topic: "issue", tag: "t", undo: false, step: "", writing: false, ready: "", asked: "", why: "", short: "", gone: "", ...more });
+const row = (more: Partial<TextRow> = {}): TextRow => ({ slide: "s", batch: "B1", topic: "issue", tag: "t", undo: false, step: "", writing: false, ready: "", asked: "", why: "", short: "", gone: "", before: [], ...more });
 const how = (more: Partial<Scenes> = {}): Scenes => ({ on: true, left: 20, needs: 4, of: 20, scenes: [], writes: true, writing_needs: 2, texts: [], ...more });
 const at = { how: how(), tag: "t", there: "t", shared: true };
 const all = (r: TextRow | undefined, more: object = {}) => textSays({ ...at, row: r, ...more });
@@ -64,6 +64,25 @@ describe("a text among the slides", () => {
     expect(offerOf(was, view(slide(1, "Lost", "Kept longer"), { ...slide(2, "Slow", "Fast"), key: "slide-9" }))).toBe("read");
     expect(changedTexts(was, now)).toEqual([{ slide: "slide-1", topic: "solution" }]);
   });
+  it("may cite code of a file that no slide named, and takes it along", () => {
+    const file = (depot: string) => ({ depot, cls: [], maps: {} }), a = { ...was, files: { "a.c": file("//d/a.c") } } as unknown as SlidesView, more = { ...a.files, "b.c": file("//d/b.c") } as SlidesView["files"];
+    const b = { ...now, files: more }, at = { slide: "slide-1", topic: "solution" as const };
+    expect([offerOf(a, b), offerOf(b, a)]).toEqual(["texts", "texts"]);
+    expect(offerOf(withText(a, b, at), b)).toBeNull();
+    expect(withText(b, a, at)).toEqual(a);                 // Undo
+    const two = view(slide(1, "Lost at last", "Kept longer"), slide(2, "Slow", "Fast")), both = { ...two, files: more }, one = withText(b, { ...both, files: a.files }, { slide: "slide-1", topic: "issue" });
+    expect(offerOf(one, { ...both, files: a.files })).toBeNull();
+    expect(withText(a, both, at).files).toEqual(more);     // what the other one names isn't missing meanwhile
+    expect(offerOf(withText(a, both, at), both)).toBe("texts");
+    expect(offerOf(a, { ...b, files: { "a.c": file("//d/other.c") } } as unknown as SlidesView)).toBe("read");      // other code
+    expect(offerOf(a, { ...a, files: more })).toBe("read");
+  });
+  it("is offered by the name of its batch when that is the only one", () => {
+    expect(offered("texts", was, now)).toBe("The explanation of S1 has changed.");
+    expect(offered("texts", was, view(slide(1, "Lost at last", "Kept longer"), slide(2, "Slow", "Fast")))).toBe("The explanation of S1 has changed.");
+    expect(offered("texts", was, view(slide(1, "Lost", "Kept longer"), slide(2, "Slow", "Faster")))).toBe("The explanation has changed.");
+    expect([offered("read", null, now), offered("read", was, now), offered("scenes", was, now)]).toEqual(["The explanation is ready.", "A new explanation is ready.", "The animations are ready."]);
+  });
   it("is put in place alone", () => {
     const both = view(slide(1, "Lost at last", "Kept longer"), slide(2, "Slow", "Fast"));
     expect(withText(was, both, { slide: "slide-1", topic: "solution" })).toEqual(now);
@@ -77,8 +96,9 @@ describe("a text among the slides", () => {
   });
   it("that is ready elsewhere is told with its batch", () => {
     const rows = how({ texts: [row({ slide: "slide-2", ready: "n", topic: "solution" })] });
-    expect(textReady(rows, was, null)).toEqual({ text: "Your new text for S2 is ready.", batch: 2, topic: "solution" });
+    expect(textReady(rows, was, null)).toEqual({ text: "Your new solution text for S2 is ready.", batch: 2, topic: "solution" });
     expect(textReady(rows, was, { slide: "slide-2", topic: "issue" })?.batch).toBe(2);
+    expect(textReady(how({ texts: [row({ slide: "slide-1", ready: "n" })] }), was, null)?.text).toBe("Your new issue text for S1 is ready.");
     expect(textReady(rows, was, { slide: "slide-2", topic: "solution" })).toBeNull();
   });
   it("keeps what was said of it, and is unread when it is another", () => {
@@ -87,6 +107,12 @@ describe("a text among the slides", () => {
     expect(spotOf("batch", on, other, new Map(), true)).toEqual({ batch: 1, topic: 0 });
     const ids = (v: SlidesView) => READING.stopsIn(v.batches[0]).map((x) => x.id);
     expect([ids(was)[0] === ids(now)[0], ids(was)[1] === ids(now)[1]]).toEqual([true, false]);
+    expect(ids(was)[0]).not.toBe(ids(view({ ...slide(1, "Lost", "Kept"), key: "slide-7" }))[0]);             // the same words over other code
+  });
+  it("tells who the batch looks good to, and to whom it did before this text", () => {
+    expect([goodTo([], []), goodTo(["ana"], []), goodTo(["you", "ana", "bo"], [])]).toEqual(["", "Looks good to ana", "Looks good to you, ana, bo"]);
+    expect(goodTo(["ana"], ["ana"])).toBe("Looks good to ana, before this text");
+    expect(goodTo(["you", "ana", "bo"], ["ana", "bo", "cy"])).toBe("Looks good to you; to ana, bo, before this text");
   });
   it("tells of a wish that wasn't sent, with its topic", () => {
     const written = [{ key: textWishKey({ slide: "slide-2", topic: "solution" }), text: "Shorter." }];

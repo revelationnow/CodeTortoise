@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import AiText from "../components/AiText";
 import { useAi } from "../lib/ai";
 import { aboutBatch, topicIn } from "../guided/anchors";
@@ -12,8 +13,9 @@ import { useWs } from "../workspace/context";
 import { OTHER, topicsOf } from "./order";
 import { notSent, type Unsent } from "./places";
 import { wordsOf } from "./talked";
+import { Said } from "./SceneLine";
 import TextLine from "./TextLine";
-import { topicAt } from "./texts";
+import { goodTo, topicAt } from "./texts";
 import type { Quote, Slide, TopicView } from "./types";
 import { useOnce } from "./useOnce";
 import { useOwnText } from "./useScenes";
@@ -44,7 +46,7 @@ export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent
         <div className="sl-bare">
           <p>{s.n === OTHER ? "These changed lines are in no batch, and nothing explains them. They are here to read." : "Nothing explains this batch yet. Its code is here to read."}</p>
           {s.changelists.filter((c) => c.author_text).map((c) => <blockquote key={c.cl}>{spell(c.author_text)}<small>From the description of {clName(c)}</small></blockquote>)}
-          {s.n !== OTHER && <div className="sl-acts"><Good slide={s} /><Again act={again} /></div>}
+          {s.n !== OTHER && <Bare slide={s}><Again act={again} /></Bare>}
         </div>
       )}
     </div>
@@ -58,11 +60,12 @@ const whose = (q: Quote) => !q.by ? `From the description of CL ${q.cl}`
 
 function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
   const talk = useAsk(s, wordsOf(t)), ai = useAi()?.view?.llm, which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
+  const good = useGood(s, own?.before ?? []), names = last && good.names;
   const acts = (
     <>
       <button type="button" className="sl-btn" onClick={() => talk.ask("")}>Comment</button>
       {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("", true)}>Ask AI</button>}
-      {last && <Good slide={s} />}
+      {last && good.button}
     </>);
   return (
     <div className="sl-told">
@@ -70,23 +73,27 @@ function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide;
       {t.inferred && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
       {t.quotes.map((q, i) => <blockquote key={i}>{spell(q.text)}<small>{whose(q)}</small></blockquote>)}
       {first && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
-      {own ? <TextLine own={own}>{acts}</TextLine> : <div className="sl-acts">{acts}</div>}
+      {own ? <TextLine own={own} names={names}>{acts}</TextLine> : <><div className="sl-acts">{acts}</div>{names}</>}
       <Under roots={roots} of={talk} />
     </div>
   );
 }
 
-/** "Looks good": the reader is through with the batch. */
-function Good({ slide: s }: { slide: Slide }) {
+/** What can be done where nothing explains the batch. */
+function Bare({ slide, children }: { slide: Slide; children: ReactNode }) {
+  const good = useGood(slide, []);
+  return <><div className="sl-acts">{good.button}{children}</div>{good.names}</>;
+}
+
+/** "Looks good": the reader is through with the batch. The button is as wide when it is Undo, so what stands after it stays; `names`: a line of its
+ * own for who said so, whoever does. `before`: those who said it of another text. */
+function useGood(s: Slide, before: string[]): { button: ReactNode; names: ReactNode } {
   const { data } = useWs(), me = useViewer()?.user, { busy, refused, run } = useOnce(`good:${s.key}`);
-  const on = !!data.ticks?.batches?.includes(s.key), others = s.reviewed_by.filter((u) => u !== me);
+  const on = !!data.ticks?.batches?.includes(s.key), named = (u: string) => (u === me ? "you" : u);
+  const says = goodTo([...(on ? ["you"] : []), ...s.reviewed_by.filter((u) => u !== me)], before.map(named));
   const set = (to: boolean) => void run(() => data.tick("batch", s.key, to), "It could not be saved. Try again.");
-  return (
-    <>
-      {on ? <><b className="ok">Looks good</b><Press what="undo" className="sl-btn" disabled={busy} onClick={() => set(false)}>Undo</Press></>
-        : <Press what="good" className="sl-btn" disabled={busy || !data.ticks} onClick={() => set(true)}>Looks good</Press>}
-      {others.length > 0 && <span className="muted">{on ? "Also" : "Looks good"} to {others.join(", ")}</span>}
-      {refused && <span className="error" role="alert">{refused}</span>}
-    </>
-  );
+  return {
+    button: <Press what={on ? "undo" : "good"} className="sl-btn sl-good" disabled={busy || !data.ticks} onClick={() => set(!on)}>{on ? "Undo" : "Looks good"}</Press>,
+    names: (says || refused) && <div className={`sl-names${on ? " ok" : ""}`}>{refused ? <span className="error" role="alert">{refused}</span> : <Said text={says} full={says} lives={false} unsent="" />}</div>,
+  };
 }
