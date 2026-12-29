@@ -80,9 +80,11 @@ READ_SHORTS = ["Long writes refused", "Logger level", "UART struct grows", "Engi
 
 
 def read_step(user: str) -> str:
-    """Which call of the guided read a prompt is: "reasons", "check", "batches", "points", "opening", or the title of the
-    batch to explain."""
+    """Which call of the guided read a prompt is: "reasons", "check", "batches", "points", "opening", "rewrite" for a text that its
+    creator wants written again, or the title of the batch to explain."""
     import re
+    if user.startswith("Write 1 text"):
+        return "rewrite"
     if user.startswith("Find out why"):
         return "reasons"
     if user.startswith("Check each claim"):
@@ -108,10 +110,21 @@ def agreed(user: str) -> dict:
     """A second look at what was written that finds nothing wrong, and calls each point proven by the first line shown."""
     import re
     line = re.search(r"^C\d+ \| NEW .*\n(?: +…\n)? *(\d+) [ +~](?: CL \d+)? \|", user, re.M)
-    return {"sentences": [{"id": i, "why": "The code shows it.", "right": True, "invented": False, "alone": True}
+    return {"sentences": [{"id": i, "why": "The code shows it.", "right": True, "invented": False, "alone": True,
+                           "problem": False}
                           for i in re.findall(r"^(S\d+) \| ", user, re.M)],
             "points": [{"id": i, "why": "The code shows it.", "right": True, "lines": [int(line[1])] if line else [],
                         "proven": True, "question": True, "question_why": ""} for i in re.findall(r"^(P\d+) \| ", user, re.M)]}
+
+
+def rewritten(user: str) -> dict:
+    """A text written again: as it was, with the first line of the wish as its title. A wish for something untrue is refused."""
+    import re
+    wish = re.search(r"^WHAT THE CHANGE'S CREATOR SAYS IS WRONG[^>]*\n> (.*)", user, re.M)[1]
+    if "untrue" in wish:
+        return {"why_not": "untrue", "text": None}
+    was = re.search(r"^THE TEXT TO WRITE AGAIN[^\n]*\ntitle: (.*)\nwhat: (.*)\nhit: ?(.*)\ncites: (.*)$", user, re.M)
+    return {"why_not": "", "text": {"title": wish[:60].rstrip("."), "what": was[2], "hit": was[3], "cites": was[4].split(", ")}}
 
 
 def _reasons(user: str) -> dict:
@@ -143,6 +156,8 @@ def read_answer(system: str, user: str) -> dict:
         return confirmed(user)
     if step == "points":
         return agreed(user)
+    if step == "rewrite":
+        return rewritten(user)
     if step == "batches":
         items: dict[str, list[str]] = {t: [] for t in reversed(READ_TITLES)}      # not in reading order
         for pid, row in re.findall(r"^ *([PX]\d+) \| (.*)$", user, re.M):

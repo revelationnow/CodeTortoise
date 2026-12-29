@@ -27,10 +27,11 @@ TIER1 = ("stories", "stories_merge", "review", "threads", "intro", "design")
 READ = ("read_reasons", "check_reasons", "read_batches", "read_chapter", "check_points", "read_opening")
 # animated scenes: another of their own, so that they never take a call from the chapters (spec 2026-12-25-animated-scenes §7)
 SCENES = ("draw_scenes", "check_scenes")
-# scenes that the review's creator asks for, each with its check: for all runs of a review together (spec
-# 2026-12-27-issue-then-solution §5)
-REDRAWS = ("redraw_scene", "draw_point")
+# what the review's creator asks for, each with its check: a scene drawn again, one for a point, or a text written again. For all
+# runs of a review together (spec 2026-12-27-issue-then-solution §5)
+REDRAWS = ("redraw_scene", "draw_point", "rewrite_text")
 REDRAWS_PER_REVIEW = 20
+REWRITE_CALLS = 2                     # what a text written again may cost: one call to write it, and one to check it
 
 
 def _sql(purposes: tuple[str, ...]) -> str:
@@ -98,7 +99,7 @@ class Ledger:
         return self._count(rid, f"IN {_sql(SCENES)}", self._run_from(rid))
 
     def redraws_left(self, rid: int) -> int:
-        """How many more calls the scenes may take that the review's creator asks for."""
+        """How many more calls the review's creator may have made for changes to its animations and texts."""
         return max(0, REDRAWS_PER_REVIEW - self._count(rid, f"IN {_sql(REDRAWS)}"))
 
     def _count(self, rid: int, purposes: str, after: int = 0) -> int:
@@ -127,7 +128,8 @@ class Ledger:
             return f"this run of the review has used its {n} AI calls for scenes" if not self.scenes_left(rid) else None
         if rid is not None and purpose in REDRAWS:
             n = REDRAWS_PER_REVIEW
-            return f"this review has used its {n} AI calls for changing animations" if not self.redraws_left(rid) else None
+            return (f"this review has used its {n} AI calls for changing animations and texts" if not self.redraws_left(rid)
+                    else None)
         if rid is not None:
             budget = self.budget(rid)
             if self.used(rid) >= budget:
