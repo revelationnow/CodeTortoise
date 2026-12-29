@@ -123,8 +123,12 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
   const drafts = useContext(DraftsContext), draft = `reply:${root.id}`, link = useRef<HTMLButtonElement>(null), back = useRef(false), box = useRef<HTMLDivElement>(null);
   const act = useFailure(onChange), post = useFailure(onChange, draft);          // Resolve or Reopen that was refused, and a reply
   const [writes, setWrites] = useState(() => drafts?.text(draft) !== undefined), [pressed, setPressed] = useState(false);
-  const [was] = useState(root.resolved), folds = was || folding.has(root.id), [set, setOpen] = useState<boolean | null>(() => (asked || writes ? true : null)), open = set ?? !folds;
+  const [was, setWas] = useState(root.resolved), folds = was || folding.has(root.id), [set, setOpen] = useState<boolean | null>(() => (asked || writes ? true : null)), open = set ?? !folds;
   useEffect(() => { if (asked) setOpen(true); }, [asked]);
+  useEffect(() => {
+    if (!root.resolved) { if (!folding.has(root.id)) setWas(false); }
+    else if (folding.delete(root.id)) setWas(true);
+  }, [root.id, root.resolved]);
   useEffect(() => { if (!writes && back.current) { back.current = false; link.current?.focus({ preventScroll: true }); } }, [writes]);
   const shut = () => { const at = document.activeElement; back.current = !at || at === document.body || !!box.current?.contains(at); setWrites(false); setPressed(false); };
   const reply = (body: string) => {
@@ -132,7 +136,7 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
     return post.run(() => api.addComment(reviewId, body, root.anchor_kind, root.anchor, root.id).then(onSent), "The reply could not be posted.")
       .then((sent) => { if (sent) shut(); return sent; });
   };
-  const settle = () => { post.clear(); act.run(() => api.patchComment(root.id, { resolved: !root.resolved }), `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`); };
+  const settle = () => { folding.delete(root.id); post.clear(); act.run(() => api.patchComment(root.id, { resolved: !root.resolved }), `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`); };
   const line = root.resolved && folds, closed = root.anchor_kind === "hidden";
   return (
     <div ref={box} className={`thread ${root.resolved ? "resolved" : ""}${line && !open ? " folded" : ""}`} data-root={root.id}>

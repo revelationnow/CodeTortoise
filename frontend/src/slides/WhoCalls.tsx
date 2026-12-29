@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
 import { count, spell } from "../guided/text";
 import { type Called, type Caller, known, useCallers } from "./callers";
 import type { At } from "./moment";
@@ -8,12 +9,13 @@ import type { Frame } from "./types";
 export interface Places { canShow: (at: At) => boolean; onPick: (at: At) => void }
 
 const base = (path: string) => path.split("/").at(-1)!;
-/** A function as a box, which leads to its line where the code has that. */
-export function FrameBox({ frame: f, side, line = f.line, here = false, canShow, onPick }: { frame: Frame | Caller; side: At["side"]; line?: number | null; here?: boolean } & Places) {
+/** A function as a box, which leads to its line where the code has that, else to `to`. */
+export function FrameBox({ frame: f, side, line = f.line, here = false, to, canShow, onPick }: { frame: Frame | Caller; side: At["side"]; line?: number | null; here?: boolean; to?: string | null } & Places) {
   const at = f.path && line !== null ? { path: f.path, side, line } : null, more = "lines" in f ? f.lines - 1 : 0;
   const words = <><b>{spell(f.name || "outside functions")}</b>{f.path && <small>{spell(base(f.path))}{line !== null && `:${line}`}{more > 0 && ` and ${more} more`}</small>}</>;
   const cls = `sl-frame${here ? " here" : ""}${f.name && f.path ? "" : " out"}`, hover = at ? `${f.path}, line ${line}${more > 0 ? ` and ${count(more, "more line")}` : ""}` : f.path || undefined;
-  return at && canShow(at) ? <button type="button" className={cls} title={hover} onClick={() => onPick(at)}>{words}</button> : <span className={cls} title={hover}>{words}</span>;
+  return at && canShow(at) ? <button type="button" className={cls} title={hover} onClick={() => onPick(at)}>{words}</button>
+    : at && to ? <Link className={cls} title={`${hover}, in Explore`} to={to}>{words}</Link> : <span className={cls} title={hover}>{words}</span>;
 }
 
 /** "Who calls it?", answered from what was read in the code, without a model. It names functions, not calls, and never says that these are all.

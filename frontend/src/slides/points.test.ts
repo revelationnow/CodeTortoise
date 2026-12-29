@@ -79,12 +79,12 @@ it("says what may be wrong instead of the tool's names, and keeps a name it does
   expect(saysOf("Something new")).toBe("Something new");
 });
 
-it("knows whether an explanation has what the creator answered: by its words, or as it isn't asked any more", () => {
+it("knows whether an explanation has what the creator answered: by its words, not by what it doesn't ask any more", () => {
   const p = point("d", "reason", { cl: 7, said: "It lost lines. " }), topic = { name: "The issue", title: "", what: "", hit: "", inferred: false, lines: [] };
   const quoting = (text: string, cl: number) => { const s = slide(3, [p]); s.issue = { ...topic, quotes: [{ text, by: "ana", cl, kind: "trigger", about: "" }] }; return view(s); };
   expect(hasAnswer(v, p)).toBe(false);
   expect([hasAnswer(quoting("It lost lines.", 7), p), hasAnswer(quoting("It lost lines.", 8), p), hasAnswer(quoting("Another", 7), p)]).toEqual([true, false, false]);
-  expect(hasAnswer(view(slide(1, [])), p)).toBe(true);
+  expect(hasAnswer(view(slide(1, [])), p)).toBe(false);
 });
 
 describe("a page that stays while something is done", () => {

@@ -1,5 +1,6 @@
 /** The creator's page while they go on quickly, share, and leave things behind (spec 2026-12-27-issue-then-solution §5). */
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { Called } from "../src/slides/callers";
 import type { Point, SlidesView } from "../src/slides/types";
 import { GUIDED, login, seen } from "./helpers";
 import { fits, marked, next, review, SIZES, slides, stack, tabs, test } from "./slides.helpers";
@@ -228,11 +229,64 @@ test("a new explanation without the reason is not said to have it", async ({ pag
 
 test("two callers are named, and each opens its place", async ({ page }) => {
   await page.goto(`${await draft(page)}/b/1`);
-  await expect(stack(page).getByRole("listitem").first()).toHaveText(/^logger_write\s*logger\.c:13\s*or\s*logger_flush\s*logger\.c:22$/);
+  await expect(stack(page).getByRole("listitem").first()).toHaveText(/^known callers:logger_write\s*logger\.c:13\s*or\s*logger_flush\s*logger\.c:22$/);
   await stack(page).getByRole("button", { name: /logger_flush/ }).click();
   await expect(marked(page)).toHaveAttribute("data-key", /logger/);
   await expect(marked(page)).toBeInViewport();
   for (const size of SIZES) { await page.setViewportSize(size); expect(await fits(page)).toEqual([]); }
+});
+
+/** What is known of who calls uart_send(), changed. */
+const callers = (page: Page, edit: (f: Called) => void) => page.route("**/api/reviews/*/callers", async (r) => {
+  const res = await r.fetch(), j = await res.json();
+  for (const f of j.functions) if (f.name === "uart_send") edit(f);
+  await r.fulfill({ response: res, json: j });
+});
+const LONG = "uart_send_with_retry_and_backoff";
+/** Callers with names of so many letters, none of them in the slides. */
+const named = (...letters: number[]) => (f: Called) => Object.assign(f, { more: 0, others: true, way: [], callers: letters.map((n, i) => ({ name: `caller_${i}_`.padEnd(n, "x"), path: "src/service.c", line: 40 + i, lines: 1 })) });
+
+test("one known caller is named, and it is not said to be the only one", async ({ page }) => {
+  await callers(page, named(12));
+  const base = await draft(page);
+  await page.goto(`${base}/b/1`);
+  const first = stack(page).getByRole("listitem").first(), link = stack(page).getByRole("link", { name: /caller_0_/ });
+  await expect(first).toHaveText(/^known caller:caller_0_xxx\s*service\.c:40$/);
+  await expect(first).toHaveAttribute("title", /There may be others/);
+  await expect(link).toHaveAttribute("href", /service\.c.*40/);
+  for (const size of SIZES) { await page.setViewportSize(size); expect(await fits(page)).toEqual([]); }
+});
+
+test("a caller that calls more than once says so, in a link too", async ({ page }) => {
+  await callers(page, (f) => { named(12, 12)(f); f.callers[0]!.lines = 2; });
+  await page.goto(`${await draft(page)}/b/1`);
+  await expect(stack(page).getByRole("link", { name: /caller_0_/ })).toHaveText(/service\.c:40 and 1 more$/);
+});
+
+test("a caller in the old code outside the topic is a name and a place, for Explore has the new code only", async ({ page }) => {
+  await callers(page, named(12, 12));
+  const base = await draft(page);
+  await slides(page, (v) => { for (const p of v.batches[0].points ?? []) p.lines = [{ ...p.lines[0]!, path: "driver/uart.c", side: "before", line: 13 }]; });
+  await page.goto(`${base}/b/1`);
+  await expect(stack(page)).toContainText("old code");
+  await expect(stack(page).getByRole("listitem").first()).toContainText("service.c:41");
+  await expect(stack(page).getByRole("link")).toHaveCount(0);
+});
+
+test("callers whose names have no room beside the function are a number", async ({ page }) => {
+  await page.setViewportSize(SIZES[0]);
+  const base = await draft(page);
+  for (const [letters, fit] of [[[31, 36], false], [[36], true], [[17, 18], true], [[11, 11, 12], true]] as const) {
+    await callers(page, named(...letters));
+    await page.goto(`${base}/b/1`);
+    await expect(stack(page).getByRole("listitem").first()).toHaveText(fit ? /^known caller/ : /^2 known callers$/);
+    await page.waitForTimeout(200);
+    await expect(stack(page).getByRole("button", { name: /more above/ }), letters.join()).toHaveCount(0);
+    expect(await stack(page).evaluate((e) => [...e.querySelectorAll(".sl-frame")].every((f) => f.getBoundingClientRect().top >= e.getBoundingClientRect().top)), letters.join()).toBe(true);
+  }
+  await callers(page, (f) => { named(11, 11)(f); f.name = LONG; });               // its own name takes the room too
+  await page.goto(`${base}/b/1`);
+  await expect(stack(page).getByRole("listitem").first()).toHaveText("2 known callers");
 });
 
 test("four callers and more are a number", async ({ page }) => {

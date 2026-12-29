@@ -340,6 +340,24 @@ test("a comment that is brought back is folded, though the list came before it w
   await expect(thread(page, "Settled.")).toHaveClass(/folded/);
 });
 
+test("a comment that was brought back and is opened again stays as it is when the reader resolves it", async ({ page }) => {
+  const base = await review(page), id = await say(page, base, "line", on(18), "Settled.");
+  await page.request.patch(`/api/comments/${id}`, { data: { resolved: true } });
+  await page.goto(`${base}/b/1#solution`);
+  const folded = page.getByRole("button", { name: /^Resolved: demo, Settled\./ }), it = thread(page, "Settled.");
+  await folded.click();
+  await button(it, "delete").click();
+  await expect(folded).toHaveCount(0);
+  await button(note(page), "Undo").click();
+  await expect(it).toHaveClass(/folded/);
+  const back = (await every(page, base)).find((c) => c.body === "Settled.")!.id;
+  await page.request.patch(`/api/comments/${back}`, { data: { resolved: false } });           // by somebody else
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(it, "Resolve").click();
+  await expect(button(it, "Reopen")).toBeVisible();
+  await expect(folded).toHaveCount(0);
+});
+
 test("Undo brings a resolved comment back resolved, and one that fails half way goes on where it was", async ({ page }) => {
   const base = await review(page), id = await say(page, base, "line", on(18), "Settled.");
   await page.request.patch(`/api/comments/${id}`, { data: { resolved: true } });

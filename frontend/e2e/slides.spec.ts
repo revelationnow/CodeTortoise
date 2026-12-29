@@ -453,7 +453,7 @@ test("a topic without any known path has one row for it, and the code gets the r
   await expect(stack(page)).toHaveText("Call stackNo line runs yet.");
   expect((await stack(page).boundingBox())!.height).toBeLessThanOrEqual(32);
   await moment(page, 2).click();
-  await expect(stack(page)).toContainText("In uart_send() uart.c:15. Called by logger_write or logger_flush.");
+  await expect(stack(page)).toContainText("In uart_send() uart.c:15. Known callers: logger_write or logger_flush.");
   expect(await linesSeen(page)).toBeGreaterThanOrEqual(8);
   await stack(page).getByRole("button", { name: "Who calls it?" }).click();
   const who = page.locator(".sl-who");
@@ -1161,7 +1161,7 @@ test("callers of older code never stand beside a new explanation", async ({ page
   await page.route("**/api/reviews/*/callers", async (route) => { asked++; if (answer !== 200) await route.fulfill({ status: answer, json: { detail: "no" } }); else await route.fallback(); });
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  await expect(stack(page)).toContainText("Called by logger_write or logger_flush.");
+  await expect(stack(page)).toContainText("Known callers: logger_write or logger_flush.");
   answer = 500;
   edit = (v) => { v.batches[0].issue!.title = "Told in other words"; v.batches[1].files[0].hunks[0].rows[0].text += " /* edited */"; };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -1170,7 +1170,7 @@ test("callers of older code never stand beside a new explanation", async ({ page
   await expect(topic(page)).toHaveText("Told in other words");
   await expect.poll(() => asked).toBe(2);
   await moment(page, 2).click();
-  await expect(stack(page)).not.toContainText("Called by");
+  await expect(stack(page)).not.toContainText("Known caller");
 });
 
 test("a topic without a known path never moves the code while its callers are found", async ({ page }) => {
@@ -1183,7 +1183,7 @@ test("a topic without a known path never moves the code while its callers are fo
   await slides(page, (v) => { bare(v); v.batches[0].scene!.scene.now.steps.pop(); });
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  await expect(stack(page)).toContainText("Called by logger_write or logger_flush.");
+  await expect(stack(page)).toContainText("Known callers: logger_write or logger_flush.");
   await expect.poll(() => page.evaluate(() => (window as any).highs.length)).toBeGreaterThan(0);       // its first frame may be on the way
   expect(await page.evaluate(() => (window as any).highs)).toHaveLength(1);
 });
@@ -1208,6 +1208,22 @@ test("a very long name in the one row leaves room for what is known of its calle
     expect(says.x + says.width <= box.x + box.width && says.y >= box.y && says.y + says.height <= box.y + box.height, `${size.width}`).toBe(true);
     await expect(stack(page).locator("b")).toHaveAttribute("title", `${name}()`);
     expect(await fits(page)).toEqual([]);
+  }
+});
+
+test("the one row has room for the callers it names", async ({ page }) => {
+  await known(page, (f) => Object.assign(f, { more: 0, way: [], others: true, callers: [10, 11, 11].map((n, i) => ({ name: `caller_${i}_`.padEnd(n, "x"), path: "src/service.c", line: 40 + i, lines: 1 })) }));
+  await slides(page, bare);
+  const base = await review(page);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.goto(`${base}/b/1`);
+    if (size.width < 821) await page.getByRole("button", { name: "Animation", exact: true }).click();
+    await moment(page, 2).click();
+    if (size.width < 821) await page.getByRole("button", { name: "Code", exact: true }).click();
+    await expect(stack(page)).toContainText("Known callers: caller_0_");
+    const out = await stack(page).evaluate((e) => { const p = e.querySelector("p")!.lastElementChild!.getBoundingClientRect(), r = e.getBoundingClientRect(); return [p.right - r.right, p.bottom - r.bottom]; });
+    expect(Math.max(...out), `${size.width}`).toBeLessThanOrEqual(0);
   }
 });
 
