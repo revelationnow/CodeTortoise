@@ -30,7 +30,7 @@ export default function Words({ draft, label, hint, start = "", send, cancel = "
       {refused ? <small className="error" role="alert">{refused}</small> : <small>{hint}</small>}
       <div className="sl-acts">
         <Press what="send" type="submit" className="sl-btn first" disabled={busy || !text.trim()}>{send}</Press>
-        <button type="button" className="sl-btn" disabled={busy} onClick={() => onDone(false)}>{cancel}</button>
+        <Press what={`none ${draft}`} className="sl-btn" disabled={busy} onClick={() => onDone(false)}>{cancel}</Press>
       </div>
     </form>
   );

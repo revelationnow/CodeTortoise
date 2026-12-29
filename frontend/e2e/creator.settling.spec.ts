@@ -160,7 +160,7 @@ test("what is written on a point is told in the tab, on the overview and before 
   const row = page.locator(".sl-list li", { has: page.locator(".sl-mark.unsent") });
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("Missing: what triggered it");
-  await expect(page.locator(".sl-listhead a")).toHaveText("Comments, 1 not sent");
+  await expect(page.locator(".sl-listhead a")).toHaveAccessibleName("Comments. 1 reason not sent");
   await page.getByRole("button", { name: "Share with reviewers" }).click();
   await expect(page.getByRole("group", { name: "Share with points open?" })).toContainText("1 reason not sent.");
   await page.locator(".sl-listhead a").click();
@@ -330,7 +330,7 @@ test("sharing while it is being made asks for the reasons that are missing, and 
   await expect(panel.getByRole("group", { name: "Share with points open?" })).toContainText("Still open: 2 reasons missing.");
   await seen(page);
   await panel.getByRole("button", { name: "Share anyway" }).click();
-  await expect(panel.getByText("Shared. Reviewers can see this review now.")).toBeFocused();
+  await expect(panel.getByText("Shared. Reviewers can see the changes now, and the explanation when it is ready.")).toBeFocused();
 });
 
 test("a reason that starts the explanation again says so", async ({ page }) => {
@@ -610,7 +610,7 @@ test("beside a point the split shows how the code reaches the function of its fi
   await page.goto(`${base}/b/1`);
   await expect(stack(page).locator(".sl-frame.here")).toContainText("uart_send");
   await expect(stack(page).locator(".sl-frame.here")).toContainText("uart.c:18");
-  await expect(stack(page)).toContainText(/found in the code|known caller/);
+  await expect(stack(page)).toContainText(/logger_write\s*logger\.c:\d+\s*or\s*logger_flush/);
   await expect(stack(page)).not.toContainText("No line runs yet");
   await stack(page).getByRole("button", { name: "Who calls it?" }).click();
   await expect(page.locator(".sl-who")).toContainText("known to call uart_send()");

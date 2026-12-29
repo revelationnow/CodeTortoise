@@ -12,7 +12,7 @@ import { useMenu } from "../lib/useMenu";
 import { useWs } from "../workspace/context";
 import { Lines } from "./Lines";
 import type { At } from "./moment";
-import { WORD } from "./points";
+import { hasAnswer, WORD } from "./points";
 import type { Became, Point, PointState, Slide } from "./types";
 import { useOnce } from "./useOnce";
 import Words from "./Words";
@@ -80,7 +80,7 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
         {form && form !== "reason" && question}
         {p.known.map((k, i) => <p key={i} className="muted"><Prose text={k} /></p>)}
         <Lines lines={p.lines} onLine={onLine} />
-        {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small>{p.by}{p.state === "answered" ? (coming ? ". An explanation with this is being written." : newer ? ". It is in the new explanation." : ". It is in the issue once the explanation is made again.") : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
+        {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small>{p.by}{p.state === "answered" ? (coming ? ". An explanation with this is being written." : newer && hasAnswer(newer, p) ? ". It is in the new explanation." : ". It is in the issue once the explanation is made again.") : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
         {elsewhere && <p className="muted">Its checks were marked at another place, here or in Explore.</p>}
         {p.kind === "reason" && p.cl === null && <p className="muted">Nobody can be asked about it here.</p>}
         <Under roots={roots} of={talk} />

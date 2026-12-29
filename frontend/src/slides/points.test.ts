@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Spot } from "./order";
 import { KIND_LABEL } from "../reading/checks";
 import { saysOf } from "./kinds";
-import { backPoint, became, isSettled, itemAt, itemsOf, listOf, marked, nextPoint, openPlaces, placesSaid, spotOfItem, tally, waits, withDone, worstOf } from "./points";
+import { backPoint, became, hasAnswer, isSettled, itemAt, itemsOf, listOf, marked, nextPoint, openPlaces, placesSaid, spotOfItem, tally, waits, withDone, worstOf } from "./points";
 import type { More, Point, PointKind, Slide, SlidesView } from "./types";
 
 const point = (key: string, kind: PointKind, more: Partial<Point> = {}): Point => ({ key, kind, title: `Title ${key}`, what: "", hit: "", ask: "", lines: [], checks: [], known: [],
@@ -77,6 +77,14 @@ it("says what may be wrong instead of the tool's names, and keeps a name it does
   expect(kinds.filter((k) => saysOf(k) === k)).toEqual([]);
   expect(new Set(kinds.map(saysOf)).size).toBe(kinds.length);
   expect(saysOf("Something new")).toBe("Something new");
+});
+
+it("knows whether an explanation has what the creator answered: by its words, or as it isn't asked any more", () => {
+  const p = point("d", "reason", { cl: 7, said: "It lost lines. " }), topic = { name: "The issue", title: "", what: "", hit: "", inferred: false, lines: [] };
+  const quoting = (text: string, cl: number) => { const s = slide(3, [p]); s.issue = { ...topic, quotes: [{ text, by: "ana", cl, kind: "trigger", about: "" }] }; return view(s); };
+  expect(hasAnswer(v, p)).toBe(false);
+  expect([hasAnswer(quoting("It lost lines.", 7), p), hasAnswer(quoting("It lost lines.", 8), p), hasAnswer(quoting("Another", 7), p)]).toEqual([true, false, false]);
+  expect(hasAnswer(view(slide(1, [])), p)).toBe(true);
 });
 
 describe("a page that stays while something is done", () => {

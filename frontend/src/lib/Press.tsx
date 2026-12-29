@@ -11,7 +11,12 @@ if (typeof window !== "undefined")
     before = last;
     last = { time: performance.now(), x: e.clientX, y: e.clientY, byKey: e.detail === 0, onPress: !!(e.target as Element | null)?.closest?.("[data-press]") };
   }, true);
-if (typeof window !== "undefined") window.addEventListener("input", () => { last = null; }, true);             // they wrote since: the next press is meant
+/** The keys that press a button, and those that are held with another. */
+const PRESSES = new Set(["Enter", " ", "Shift", "Control", "Alt", "Meta"]);
+if (typeof window !== "undefined") {                       // they wrote since, or went on with a key: the next press is meant
+  window.addEventListener("input", () => { last = null; }, true);
+  window.addEventListener("keydown", (e) => { if (!PRESSES.has(e.key)) last = null; }, true);
+}
 
 /** Whether a press was meant for the button that stood there before. `born`: when this one came; `detail`: which click of a quick row it is; `where`:
  * whether the press before was at this place, or by the keyboard, whose focus was moved here. Pure. */

@@ -1,17 +1,25 @@
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { keys, load, save } from "../board/prefs";
+import { Link } from "react-router-dom";
 import { count, spell } from "../guided/text";
+import { at as place } from "../workspace/address";
+import { useWs } from "../workspace/context";
 import { type Called, known, useCallers } from "./callers";
 import type { Reach } from "./reach";
 import { FrameBox, type Places } from "./WhoCalls";
 
 const SOURCES = /\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|inl|inc|m|mm)$/i;
 const LOW = 49, KEY = 16;
+/** As many letters of callers' names as the one row has room for beside the line, on a phone too. */
+const ROW = 48;
 /** Heights that are kept: beyond this is none. */
 const HIGHEST = 4000;
 const base = (path: string) => path.split("/").at(-1)!;
 
 const callersOf = (f: Called | null | undefined): string => (!f ? "callers not known" : known(f) ? count(known(f), "known caller") : "no known caller outside tests");
+
+/** So few callers are named; more are a number, which opens their list. */
+const few = (f: Called | null | undefined): f is Called => !!f && !f.more && (f.callers.length === 2 || f.callers.length === 3);
 
 const sentence = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const FOUND = "Worked out from calls that were found in the code. There may be others.";
@@ -49,7 +57,7 @@ function Path({ r, onWho, loading, ...places }: { r: Reach; onWho: () => void; l
   if (!code) return <ol><li><FrameBox frame={{ name: base(at.path), path: at.path, line: at.line }} side={at.side} here {...places} /></li><li className="sl-also">not C or C++ code</li></ol>;
   return (
     <ol>
-      {asks && <li>{f && known(f) ? <button type="button" className="sl-frame out sl-unknown" onClick={onWho}><b>{callersOf(f)}</b></button>
+      {asks && few(f) ? <li className="sl-few" title={FOUND}><Few f={f} {...places} /></li> : asks && <li>{f && known(f) ? <button type="button" className="sl-frame out sl-unknown" onClick={onWho}><b>{callersOf(f)}</b></button>
         : <span className="sl-frame out sl-unknown"><b>{loading ? "looking for callers" : callersOf(f)}</b></span>}</li>}
       {more && <li title={!r.found ? "The search for callers stopped here" : f!.cut ? `Another call leads here. Only the last ${f!.way.length} are shown.` : "No single way is known from here up"}>…</li>}
       {frames.map((x, i) => {
@@ -67,6 +75,21 @@ function Path({ r, onWho, loading, ...places }: { r: Reach; onWho: () => void; l
   );
 }
 
+/** The callers of a function by name, any of which may have called. Each leads to where it calls: beside the topic where the code has that, else in
+ * Explore. `inline`: in a sentence. */
+function Few({ f, inline = false, ...places }: { f: Called; inline?: boolean } & Places) {
+  const ws = useWs(), last = f.callers.length - 1;
+  return f.callers.map((c, i) => {
+    const at = c.line === null || !c.path ? null : { path: c.path, side: f.side, line: c.line }, to = at && !places.canShow(at) ? ws.link(place({ kind: "whole" }, { open: { file: at.path, line: at.line } })) : null;
+    const name = spell(c.name || "outside functions"), says = at ? `${at.path}, line ${at.line}` : c.path;
+    return (
+      <Fragment key={i}>{i > 0 && <span>{i === last ? " or " : ", "}</span>}
+        {to ? <Link className={inline ? undefined : "sl-frame"} to={to} title={`${says}, in Explore`}>{inline ? name : <><b>{name}</b><small>{spell(base(c.path))}:{c.line}</small></>}</Link>
+          : !inline ? <FrameBox frame={c} side={f.side} {...places} />
+          : at ? <button type="button" className="link" title={says} onClick={() => places.onPick(at)}>{name}</button> : name}</Fragment>);
+  });
+}
+
 /** The same in one row, for a topic none of whose lines has a known path. */
 function OneLine({ r, who, loading, canShow, onPick }: { r: Reach | null; who: ReactNode; loading: boolean } & Places) {
   const f = r?.called, words = r && `${spell(base(r.at.path))}:${r.at.line}`;
@@ -77,7 +100,7 @@ function OneLine({ r, who, loading, canShow, onPick }: { r: Reach | null; who: R
       {!r ? <p>No line runs yet.</p> : (
         <p>{(r.when === "last" || f) && <span>{r.when === "last" && "Last ran: "}{f && <>In <b title={`${f.name}()`}>{spell(f.name)}()</b> </>}</span>}<span>
           {canShow(r.at) ? <button type="button" className="link" title={`${r.at.path}, line ${r.at.line}`} onClick={() => onPick(r.at)}>{words}</button> : <span title={r.at.path}>{words}</span>}
-          {!SOURCES.test(r.at.path) ? ", not C or C++ code." : nowhere ? ", in a header. No function here." : f?.entry === "main" ? ". The program starts here." : loading ? "." : `. ${sentence(callersOf(f))}.`}</span></p>)}
+          {!SOURCES.test(r.at.path) ? ", not C or C++ code." : nowhere ? ", in a header. No function here." : f?.entry === "main" ? ". The program starts here." : loading ? "." : few(f) && f.callers.map((c) => c.name).join().length <= ROW ? <>. Called by <Few f={f} inline canShow={canShow} onPick={onPick} />.</> : `. ${sentence(callersOf(f))}.`}</span></p>)}
     </section>
   );
 }

@@ -111,6 +111,10 @@ export const became = (v: SlidesView, b: { key: string } & Did): SlidesView => e
 export const marked = (v: SlidesView, keys: string[], on: boolean): SlidesView => each(v, (s) => (s.more
   ? { ...s, more: { ...s.more, marked: [...s.more.marked.filter((k) => !keys.includes(k)), ...(on ? keys : [])] } } : s));
 
+/** Whether an explanation has what the creator answered: it quotes the words, or it doesn't ask any more. */
+export const hasAnswer = (v: SlidesView, p: Pick<Point, "key" | "cl" | "said">): boolean => !allPoints(v).some((x) => x.key === p.key)
+  || v.batches.some((b) => [b.issue, b.solution].some((t) => t?.quotes.some((q) => q.cl === p.cl && q.text.trim() === p.said.trim())));
+
 /** The page on the screen, with what was done with its points since: a new explanation never swaps in, but nobody settles anything twice. */
 export function withDone(shown: SlidesView, next: SlidesView): SlidesView {
   const did = new Map(allPoints(next).map((p) => [p.key, p])), marks = new Set(next.batches.flatMap((b) => b.more?.marked ?? []));

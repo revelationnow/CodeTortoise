@@ -87,7 +87,10 @@ export default function Workspace() {
   const begins = useRef<PageSide | null>(null), inside = known && addr.place.kind === "guided";
   if (known && (begins.current === null || !inside)) begins.current = data.detail!.review.shared_at === null ? "points" : "reviewers";
   const first = begins.current, asks = addr.place.kind === "guided" ? addr.place : null;
-  const side = !data.detail?.viewer.is_owner ? null : asks?.side ?? (isPointSpot(asks?.spot) || isMine(asks?.spot, data.comments) ? "points" : first);
+  const named = useRef<string | undefined>(undefined);     // it stays on the side where it was found, whatever becomes of the comment
+  if (isMine(asks?.spot, data.comments)) named.current = asks!.spot;
+  const mine = asks?.spot !== undefined && (isPointSpot(asks.spot) || named.current === asks.spot);
+  const side = !data.detail?.viewer.is_owner ? null : asks?.side ?? (mine ? "points" : first);
   const link = useCallback((a: Address) => {
     if (a.place.kind !== "guided" || side === null) return href(root, a, home);
     const whose = a.place.side ?? side;                    // what is linked to is on this side, unless it says so

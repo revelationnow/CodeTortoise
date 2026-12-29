@@ -25,7 +25,7 @@ function look(b: Slide): { cls: string; says: string } {
  * (`Overview`), and in the same places. */
 export default function PointsOverview({ view: v, to, nav, lost, placed, comments, comment, draft }:
   { view: SlidesView; to: (at: Spot) => string; nav: ReactNode; lost: string; placed: Placed; comments: boolean; comment: number | null; draft: string | null }) {
-  const ws = useWs(), shared = ws.data.detail!.review.shared_at, box = useRef<HTMLDivElement>(null), [map, setMap] = useState(false), unsent = placed.drafts.filter((d) => d.text).length;
+  const ws = useWs(), shared = ws.data.detail!.review.shared_at, box = useRef<HTMLDivElement>(null), [map, setMap] = useState(false), unsent = placed.drafts.filter((d) => d.text), said = placed.roots.length ? `Comments ${placed.roots.length}` : "Comments";
   useLayoutEffect(() => {
     const el = comment === null ? null : box.current!.querySelector<HTMLElement>(`[data-comment="${comment}"]`);
     el?.scrollIntoView({ block: "nearest" });
@@ -44,8 +44,8 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
       <section className="sl-list" aria-labelledby="sl-list">
         <div className="sl-listhead">
           <h2 id="sl-list">{comments ? "Comments" : head}</h2>
-          <Link className="sl-btn" title={comments ? undefined : "All that was said in this review"} to={ws.link(place({ kind: "guided", ...(comments ? {} : { spot: "comments" }) }))}>
-            {comments ? "Back to the points" : <>Comments{placed.roots.length > 0 && ` ${placed.roots.length}`}{unsent > 0 && <>, <b>{unsent} not sent</b></>}</>}</Link>
+          <Link className="sl-btn" aria-label={comments || !unsent.length ? undefined : `${said}. ${notSent(unsent)}`} title={comments ? undefined : "All that was said in this review"} to={ws.link(place({ kind: "guided", ...(comments ? {} : { spot: "comments" }) }))}>
+            {comments ? "Back to the points" : <>{said}{unsent.length > 0 && <span className="sl-mark unsent">✎ {unsent.length} not sent</span>}</>}</Link>
         </div>
         {comments ? <CommentsPanel view={v} placed={placed} /> : !items.length
           ? <p>{bare ? "Nothing explains this change, so there are no points." : "The AI found nothing to fix, to check or to ask, and no open check is left."} You can look at what reviewers get, and share it.</p>

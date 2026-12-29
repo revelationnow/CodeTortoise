@@ -427,11 +427,11 @@ test("the call stack is never blank: the first path before anything ran, the las
   await expect(items).toHaveText(["mainmain.c:11", "→logger_writelogger.c:13", "→uart_senduart.c:14"]);
   await expect(stack(page)).toHaveClass(/dim/);
   await moment(page, 2).click();
-  await expect(items).toHaveText(["2 known callers", "→uart_senduart.c:15"]);
+  await expect(items).toHaveText(["logger_writelogger.c:12 or logger_flushlogger.c:21", "→uart_senduart.c:15"]);
   await expect(stack(page)).not.toHaveClass(/dim/);
   await moment(page, 3).click();
   await expect(when(page)).toHaveText("last ran");
-  await expect(items).toHaveText(["2 known callers", "→uart_senduart.c:15"]);
+  await expect(items).toHaveText(["logger_writelogger.c:12 or logger_flushlogger.c:21", "→uart_senduart.c:15"]);
   await expect(stack(page)).toHaveClass(/dim/);
   expect(await high()).toBe(was);                                                // nothing jumps while it plays
   await next(page).click();
@@ -453,7 +453,7 @@ test("a topic without any known path has one row for it, and the code gets the r
   await expect(stack(page)).toHaveText("Call stackNo line runs yet.");
   expect((await stack(page).boundingBox())!.height).toBeLessThanOrEqual(32);
   await moment(page, 2).click();
-  await expect(stack(page)).toContainText("In uart_send() uart.c:15. 2 known callers.");
+  await expect(stack(page)).toContainText("In uart_send() uart.c:15. Called by logger_write or logger_flush.");
   expect(await linesSeen(page)).toBeGreaterThanOrEqual(8);
   await stack(page).getByRole("button", { name: "Who calls it?" }).click();
   const who = page.locator(".sl-who");
@@ -608,7 +608,7 @@ test("the answer to Who calls it? is closed with Close and with Escape, and the 
   await slides(page, (v) => { v.batches[0].scene = structuredClone(LONG_WRITE); delete v.batches[0].scene!.scene.before!.steps[1].runs![1].stack; });
   await page.reload();
   await moment(page, 2).click();
-  await stack(page).getByRole("button", { name: "2 known callers" }).click();
+  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
   await expect(who.locator("li")).toHaveCount(2);
 });
 
@@ -1161,7 +1161,7 @@ test("callers of older code never stand beside a new explanation", async ({ page
   await page.route("**/api/reviews/*/callers", async (route) => { asked++; if (answer !== 200) await route.fulfill({ status: answer, json: { detail: "no" } }); else await route.fallback(); });
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  await expect(stack(page)).toContainText("2 known callers.");
+  await expect(stack(page)).toContainText("Called by logger_write or logger_flush.");
   answer = 500;
   edit = (v) => { v.batches[0].issue!.title = "Told in other words"; v.batches[1].files[0].hunks[0].rows[0].text += " /* edited */"; };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -1170,7 +1170,7 @@ test("callers of older code never stand beside a new explanation", async ({ page
   await expect(topic(page)).toHaveText("Told in other words");
   await expect.poll(() => asked).toBe(2);
   await moment(page, 2).click();
-  await expect(stack(page)).not.toContainText("known callers.");
+  await expect(stack(page)).not.toContainText("Called by");
 });
 
 test("a topic without a known path never moves the code while its callers are found", async ({ page }) => {
@@ -1183,7 +1183,7 @@ test("a topic without a known path never moves the code while its callers are fo
   await slides(page, (v) => { bare(v); v.batches[0].scene!.scene.now.steps.pop(); });
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  await expect(stack(page)).toContainText("2 known callers.");
+  await expect(stack(page)).toContainText("Called by logger_write or logger_flush.");
   await expect.poll(() => page.evaluate(() => (window as any).highs.length)).toBeGreaterThan(0);       // its first frame may be on the way
   expect(await page.evaluate(() => (window as any).highs)).toHaveLength(1);
 });

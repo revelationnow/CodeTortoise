@@ -47,13 +47,14 @@ export default function Making() {
         <div>
           {(on || ask) && <p role="status" className="sl-step">{!on ? "The writing is over." : again ? `Starting again with your reason. ${doing}` : doing}</p>}
           {(on || ask) && <progress max={ORDER.length} value={!on ? ORDER.length : step + (told?.of ? told.done / told.of : 0)} aria-label="How far the explanation is" />}
-          {(draft || shared) && <Share missing={asks.filter((a) => !a.said && !over.get(idOf(a))).length} onShared={() => setShared(true)} />}
+          {(draft || shared) && <Share room missing={asks.filter((a) => !a.said && !over.get(idOf(a))).length} onShared={() => setShared(true)} />}
         </div>
         {ask && (
           <div>
-            <p className="muted">{thanks ? "Thank you, that goes into the issue. " : ""}{left.length > 1 ? `${left.length} reasons are missing.` : "One reason is missing."} Nothing waits for your answer.</p>
+            <p className="muted">{left.length > 1 ? `${left.length} reasons are missing.` : "One reason is missing."} Nothing waits for your answer.</p>
             <Words key={idOf(ask)} draft={reasonKey(ask.cl, ask.about)} label={`CL ${ask.cl}: ${ask.text}`} hint="It goes into the issue as you write it, under your name." send="Post the reason" cancel="Skip" most={1000} focus={over.size > 0}
                    post={(text) => api.giveReason(data.id, ask.cl, { text, about: ask.about })} onDone={next} />
+            <p className="muted sl-thanks">{thanks && "Thank you, that goes into the issue."}</p>
           </div>)}
         {!ask && thanks && <p className="muted">Thank you, that goes into the issue.</p>}
       </section>

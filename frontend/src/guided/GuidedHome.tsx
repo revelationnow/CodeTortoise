@@ -18,9 +18,9 @@ export default function GuidedHome({ guided }: { guided: Guided }) {
   const line = ai && <Line guided={guided} onShow={() => { guided.accept(); navigate(ws.link(at({ kind: "guided" })), { replace: true }); }} />;
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
-    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.offer === "read"}>
+    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.newer}>
       {guided.view ? <SlidesPage key={`${ws.side} ${guided.shown}`} view={guided.view} line={line} asked={guided.shown > 0} />
-        : <ChangesPage data={ws.data} above={<>{line}{ai ? <Making /> : <div className="sl-alone"><Share /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
+        : <ChangesPage data={ws.data} above={<>{line}{ai ? <Making /> : <div className="sl-alone"><Share room /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
     </NewerContext.Provider></DidContext.Provider></Asked.Provider>
   );
 }
