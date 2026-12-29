@@ -43,7 +43,7 @@
 /* how far a newer explanation is stands in the row of the tabs, so that nothing under it moves */
 .sl-tabs > .gd-state { min-height: 0; flex: 0 1 auto; flex-wrap: nowrap; gap: 8px; max-width: 340px; padding: 0; background: none; font-size: 13px; line-height: 1.25; }
 .sl-tabs > .gd-state.none { display: none; } .sl-tabs > .gd-state.offer { position: static; border: 0; }
-.sl-tabs > .gd-state > span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .sl-tabs > .gd-state button { flex: none; padding: 4px 10px; white-space: nowrap; }
+.sl-tabs > .gd-state > span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .sl-tabs > .gd-state :is(button, a) { flex: none; padding: 4px 10px; white-space: nowrap; }
 .sl-wait { padding: 16px 22px; }
 
 .sl-tabs nav { --l: 0px; --r: 0px; mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); }
@@ -102,12 +102,19 @@
 .sl-film.mine .sl-tell { margin-bottom: 76px; }
 .sl-own { position: absolute; right: 0; bottom: 0; width: var(--tell); height: 76px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; padding: 5px 14px 8px;
   border: solid var(--line); border-width: 1px 0 0 1px; background: var(--surface); font-size: 12px; line-height: 1.3; }
-.sl-own > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.sl-own > p { margin: 0; color: var(--muted); } .sl-own > p > :is(span, .sl-cut), .sl-cut > span { overflow-wrap: anywhere; } .sl-own > p > span, .sl-cut > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sl-cut { display: block; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; } .sl-cut:hover { color: var(--ink); }
+/* all of what the line has no room for, over what stands above it */
+.sl-whole { position: absolute; z-index: 6; right: 0; bottom: 100%; left: -1px; max-height: 180px; box-sizing: border-box; overflow: auto; padding: 8px 14px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 14px rgb(0 0 0 / .12); font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.sl-own .sl-mark.unsent { margin-right: 6px; }
+.sl-lives { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); animation: sl-lives 1.6s ease-in-out infinite; } @keyframes sl-lives { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .sl-lives { animation: none; } }
 .sl-own .sl-btn { padding: 2px 10px; font-size: 13px; line-height: 1.4; } .sl-own .rm-menu { font-size: 14px; max-height: min(230px, calc(var(--film, 226px) - 50px)); } .sl-off { padding: 4px 14px 6px; font-size: 12.5px; color: var(--muted); max-width: 250px; box-sizing: border-box; }
 .sl-own .rm-menu button:disabled { opacity: .5; }
+.sl-own > .sl-now { flex: none; max-height: 76px; margin: 0 0 6px; overflow: auto; font-size: 13.5px; line-height: 1.38; color: var(--ink); }
 .sl-own.writes { top: 0; height: auto; justify-content: flex-start; padding: 8px 14px; font-size: 13px; overflow: auto; } .sl-own.writes .sl-btn { padding: 3px 12px; }
-.sl-own.alone { position: static; width: auto; height: auto; min-width: 0; flex: 1; flex-direction: row; justify-content: flex-start; align-items: center; gap: 12px; padding: 0; border: 0; background: none; }
-.sl-own.alone > p { font-size: 14.5px; } .sl-own.alone small { display: block; font-size: 12px; } .sl-own.alone .sl-acts { flex: none; }
+.sl-own.alone { position: relative; right: auto; bottom: auto; width: auto; height: auto; min-width: 0; flex: 1; flex-direction: row; justify-content: flex-start; align-items: center; gap: 12px; padding: 0; border: 0; background: none; }
+.sl-own.alone > p { font-size: 14.5px; } .sl-own.alone .sl-whole { top: calc(100% + 6px); bottom: auto; left: 0; } .sl-own.alone .sl-acts { flex: none; }
 .sl-nofilm { display: none; }
 .sl-said { flex: none; margin: 0; font-size: 14.5px; overflow-wrap: anywhere; }
 .sl-values { margin-top: auto; width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.35; }
@@ -304,7 +311,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   #root:has(> .sl-page) > .topbar { padding-inline: 12px; }
   .sl-tabs { height: 45px; padding: 0 8px; }
   .sl-tabs > .gd-state { max-width: 150px; font-size: 12px; } .sl-tabs > .gd-state.offer > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .sl-tabs > .gd-state.offer button { padding: 4px 8px; line-height: 1.2; } .sl-tabs > .gd-state.offer small { display: block; font-weight: 400; font-size: 11.5px; }
+  .sl-tabs > .gd-state.offer :is(button, a) { padding: 4px 8px; line-height: 1.2; } .sl-tabs > .gd-state.offer a { box-sizing: border-box; min-height: 44px; display: grid; align-content: center; text-align: center; } .sl-tabs > .gd-state.offer small { display: block; font-weight: 400; font-size: 11.5px; }
   .sl-page .composer .mention-box { flex-basis: 120px; } .sl-page .composer:has(> button:not(.link) + button:not(.link)) .mention-box { flex-basis: 100%; } .sl-page .sl-listhead a { line-height: 32px; } .sl-page .sl-sys a { min-height: 40px; line-height: 1.3; }
   .sl-slide, .sl-slide.full { display: flex; flex-direction: column; gap: 9px; padding: 10px 12px 8px; }
   .sl-parts { flex: none; display: flex; padding: 3px; border-radius: 9px; background: var(--gap-bg); }
@@ -317,7 +324,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-dock .sl-nav { height: 44px; padding: 0; border: 0; } .sl-next { padding-inline: 14px; }
   .show-left :is(.sl-film, .sl-change), .show-film :is(.sl-left, .sl-change), .show-code :is(.sl-left, .sl-film) { display: none; }
   .sl-film { flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
-  .sl-film.mine .sl-tell { margin-bottom: 0; } .sl-own { position: static; flex: none; width: auto; height: 92px; padding: 5px 10px 7px; border-width: 1px 0 0; } .sl-film:has(> .writes) .sl-tell { display: none; } .sl-own.writes { height: auto; }
+  .sl-film.mine .sl-tell { margin-bottom: 0; } .sl-own { position: relative; flex: none; width: auto; height: 92px; padding: 5px 10px 7px; border-width: 1px 0 0; } .sl-film:has(> .writes) .sl-tell { display: none; } .sl-own.writes { height: auto; }
   .sl-own.alone { height: auto; flex-direction: column; justify-content: center; text-align: center; } .show-film .sl-nofilm { flex: 1; min-height: 0; display: flex; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); } .show-film.still .sl-ctl { display: none; }
   .sl-picture { flex: 1; } .sl-tell { flex: none; max-height: 60%; padding: 8px 10px; gap: 6px; border: solid var(--line); border-width: 1px 0 0; } .sl-said { flex: none; min-height: 2.8em; font-size: 14px; }
   .sl-change { flex: 1; } .sl-scroll { min-height: 0; scroll-padding-top: 48px; } #root:has(> .sl-page) > .undo-note { bottom: 62px; } .sl-bar2 .sl-btn { display: none; }
@@ -335,5 +342,5 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-grid { grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr); } .sl-sys { padding: 7px 9px; font-size: 14px; } .sl-sys small { display: none; } .sl-join { font-size: 11.5px; }
   .sl-showmap { display: block; flex: none; }
   /* what a finger presses; the bars in the code stay low, for its lines */
-  .sl-page button:not(.sl-head *, .sl-gap *, .sl-stack *, .gd-line *, .sl-bar), .sl-page .sl-listhead a, .sl-page .sl-side { min-width: 44px; min-height: 44px; }
+  .sl-page button:not(.sl-head *, .sl-gap *, .sl-stack *, .gd-line *, .sl-bar, .sl-cut), .sl-page .sl-listhead a, .sl-page .sl-side { min-width: 44px; min-height: 44px; }
 }

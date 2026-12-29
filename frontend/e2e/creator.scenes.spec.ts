@@ -8,6 +8,8 @@ import { back, fits, moment, next, play, said, tabs, test, theme } from "./slide
 test.use({ baseURL: SCENES, viewport: { width: 1280, height: 720 } });
 const FOUR = [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 390, height: 760 }];
 declare const process: { env: Record<string, string | undefined> };
+const PLAIN = "Suggested by AI. Reviewers read that you haven't confirmed it.", READY = "The new animation is ready.", KEEP = `${READY} Reviewers keep this one until you press Show it.`;
+const DRAWING = "Drawing it again. You can go on meanwhile.", WRONG = "The new drawing was wrong, so this one stays.";
 const SHOTS = process.env.SCENE_SHOTS;                     // a folder for a picture of every state
 
 const api = (base: string, what = "") => `/api${base.replace("/r/", "/reviews/")}${what}`;
@@ -25,7 +27,7 @@ async function reviewer(browser: Browser): Promise<Page> {
 }
 const view = async (page: Page, base: string, as = ""): Promise<SlidesView> => (await page.request.get(api(base, `/slides${as}`))).json();
 /** The creator's line, wherever it stands: of two that are the same, the one that can be seen. */
-const own = (page: Page) => page.locator(".sl-own:visible"), line = (page: Page) => own(page).locator("p");
+const own = (page: Page) => page.locator(".sl-own:visible"), line = (page: Page) => own(page).locator("p[role=status]");
 const button = (page: Page, name: string) => own(page).getByRole("button", { name, exact: true });
 const more = async (page: Page, name: string) => { await button(page, "More for this animation").click(); await own(page).getByRole("menuitem", { name, exact: true }).click(); };
 const picture = (page: Page) => page.locator(".sl-picture"), onPhone = (page: Page, part: string) => page.locator(".sl-parts").getByRole("button", { name: part }).click();
@@ -33,6 +35,16 @@ async function wish(page: Page, words: string) {
   await more(page, "Change something");
   await own(page).getByRole("textbox").fill(words);
   await button(page, "Draw it again").click();
+}
+/** A picture of a state that has no place in the walk through all of them. */
+async function shot(page: Page, name: string) {
+  if (!SHOTS) return;
+  for (const size of [FOUR[2], FOUR[0]]) {
+    await page.setViewportSize(size);
+    if (size.width < 800 && await page.locator(".sl-parts").getByRole("button", { name: "Animation" }).isVisible()) await onPhone(page, "Animation");
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: `${SHOTS}/${size.width}-${name}-light.png` });
+  }
 }
 /** The solution, where both acts have their controls. */
 const onSolution = async (page: Page, base: string, side = "?side=reviewers") => { await page.goto(`${base}/b/1${side}`); await next(page).click(); await expect(page.locator(".sl-era")).toHaveText("New code"); await seen(page); };
@@ -43,7 +55,7 @@ test("the creator confirms an animation, and reviewers read by whom", async ({ p
   await expect(ana.locator(".sl-by")).toHaveText("Suggested by AI. Not confirmed by the creator.");
   await expect(ana.locator(".sl-own")).toHaveCount(0);
   await onSolution(page, base);
-  await expect(line(page)).toHaveText("Suggested by AI. You haven't confirmed it.");
+  await expect(line(page)).toHaveText(PLAIN);
   await button(page, "Use this").click();
   await expect(line(page)).toHaveText("Confirmed by you.");
   await expect(button(page, "Use this")).toHaveCount(0);
@@ -52,7 +64,7 @@ test("the creator confirms an animation, and reviewers read by whom", async ({ p
   await onSolution(ana, base, "");
   await expect(ana.locator(".sl-by")).toHaveText("Confirmed by demo.");
   await more(page, "Undo");
-  await expect(line(page)).toHaveText("Suggested by AI. You haven't confirmed it.");
+  await expect(line(page)).toHaveText(PLAIN);
   expect((await view(ana, base)).batches[0].scene!.by).toBe("");
   const [{ key }] = (await (await page.request.get(api(base, "/scenes"))).json()).scenes;
   const { points } = (await view(page, base)).batches[0];
@@ -66,15 +78,21 @@ test("an animation is drawn again as its creator asks, comes when they want it, 
   await onSolution(page, base);
   await button(page, "Use this").click();
   await wish(page, "Show it slowly");
-  await expect(line(page)).toHaveText("Drawing it again");
+  await expect(line(page)).toHaveText(DRAWING);
   const [{ key }] = (await (await page.request.get(api(base, "/scenes"))).json()).scenes;
   const twice = await page.request.post(api(base, `/scenes/${key}/redraw`), { data: { wish: "" } });
   expect([twice.status(), (await twice.json()).detail]).toEqual([409, "It is being drawn. Wait until that is done."]);
   await moment(page, 2).click();                           // the first one stays, and plays
   await expect(said(page)).toHaveText("100 is more than 64, so the driver counts an error.");
-  await expect(line(page)).toHaveText("The new animation is ready.", { timeout: 30_000 });
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
   await expect(page.locator(".gd-state.offer")).toHaveCount(0);                              // it is offered in one place
   await expect(said(page)).toHaveText("100 is more than 64, so the driver counts an error.");
+  expect((await view(ana, base)).batches[0].scene!.by).toBe("demo");                         // reviewers have the first, with its name
+  await ana.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.reload();                                     // it waits on the server
+  await expect(line(page)).toHaveText(KEEP);
+  await shot(page, "ready-shared");
+  await expect(ana.locator(".gd-state.offer")).toHaveCount(0);
   await seen(page); await button(page, "Show it").click();
   await expect(line(page)).toHaveText("Changed as you asked: Show it slowly");
   await expect(said(page)).toHaveText("The same caller hands over 100 bytes at once.");
@@ -84,8 +102,9 @@ test("an animation is drawn again as its creator asks, comes when they want it, 
   await ana.evaluate(() => window.dispatchEvent(new Event("focus")));                        // as a new explanation reaches an open page
   await expect(ana.locator(".gd-state.offer > span")).toHaveText("The animations have changed.");
   await expect(said(ana)).toHaveText("The same caller hands over 100 bytes.");
-  await ana.locator(".gd-state.offer button").click();
-  await onSolution(ana, base, "");
+  await expect(ana.locator(".gd-state.offer button")).toHaveText("Animations Update");
+  await ana.locator(".gd-state.offer button").click();     // which keeps them where they are
+  await expect(ana).toHaveURL(/\/b\/1#solution$/);
   await expect(said(ana)).toHaveText("The same caller hands over 100 bytes at once.");
   await expect(ana.locator(".sl-by")).toHaveText("Suggested by AI. Not confirmed by the creator.");
 
@@ -93,7 +112,7 @@ test("an animation is drawn again as its creator asks, comes when they want it, 
   await expect(line(page)).toHaveText("Confirmed by you.");                                  // the first version, as it was
   await expect(said(page)).toHaveText("The same caller hands over 100 bytes.");
   await more(page, "Another idea");
-  await expect(line(page)).toHaveText("The new animation is ready.", { timeout: 30_000 });
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
   await seen(page); await button(page, "Show it").click();
   await expect(line(page)).toHaveText("This is another idea, as you asked.");
 });
@@ -102,7 +121,14 @@ test("a new drawing that isn't true is not taken, and the line says so", async (
   const base = await draft(page);
   await onSolution(page, base);
   await wish(page, "Show something untrue");
-  await expect(line(page)).toHaveText("The new drawing was not right when it was checked.", { timeout: 30_000 });
+  await expect(line(page)).toHaveText(`${WRONG} You haven't confirmed it.`, { timeout: 30_000 });
+  await more(page, "Change something");                    // their last words stand there again
+  await expect(own(page).getByRole("textbox")).toHaveValue("Show something untrue");
+  await button(page, "Cancel").click();
+  await line(page).getByRole("button").click();
+  await expect(own(page).getByRole("note")).toHaveText("The new drawing was not right when it was checked. This one stays. You haven't confirmed it.");
+  await page.keyboard.press("Escape");
+  await expect(own(page).getByRole("note")).toHaveCount(0);
   await expect(said(page)).toHaveText("The same caller hands over 100 bytes.");
   await expect(page.locator(".gd-state.offer")).toHaveCount(0);
   await button(page, "Use this").click();
@@ -124,7 +150,7 @@ test("an animation is removed for everybody, and only the creator hears of that"
   await seen(page);
   await button(page, "Undo").click();
   await expect(picture(page)).toBeVisible();
-  await expect(line(page)).toHaveText("Suggested by AI. You haven't confirmed it.");
+  await expect(line(page)).toHaveText(PLAIN);
   await page.setViewportSize(FOUR[2]);                     // on a phone it can be taken back, too
   await onPhone(page, "Animation");
   await more(page, "Remove");
@@ -146,16 +172,17 @@ test("a point's animation is its creator's alone, and one without gets it when t
   await expect(picture(page)).toBeVisible();
   await page.locator(".sl-items button").nth(1).click();
   await expect(line(page)).toHaveText("This shows the whole batch.");
-  await button(page, "Animate it").click();
-  await expect(line(page)).toHaveText("The animation is ready.", { timeout: 30_000 });
+  await button(page, "Animate this point").click();
+  await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
   await seen(page); await button(page, "Show it").click();
   await expect(line(page)).toHaveText("Suggested by AI. Only you see it.");
   await tabs(page).getByRole("link", { name: /Logger level/ }).click();
   await expect(line(page)).toHaveText("No animation");
-  await expect(page.locator(".sl-card").getByRole("button", { name: "Animate it" })).toHaveCount(0);
+  await expect(page.locator(".sl-card").getByRole("button", { name: "Animate this point" })).toHaveCount(0);
   await seen(page);
-  await button(page, "Animate it").click();
+  await button(page, "Animate this point").click();
   await expect(line(page)).toHaveText("The AI found nothing here that an animation would show.", { timeout: 30_000 });
+  await expect(button(page, "Try again")).toBeVisible();
 });
 
 test("what the creator wishes for is kept while they look elsewhere, and is 300 characters at most", async ({ page }) => {
@@ -172,7 +199,7 @@ test("what the creator wishes for is kept while they look elsewhere, and is 300 
   await tabs(page).getByRole("link", { name: /Long writes/ }).click();
   await expect(box).toHaveValue("Show 65 bytes");
   await button(page, "Cancel").click();
-  await expect(line(page)).toHaveText("Suggested by AI. You haven't confirmed it.");
+  await expect(line(page)).toHaveText(PLAIN);
 });
 
 test("with no calls left it says so, and the rest works; where none are drawn, nothing of the model is offered", async ({ page }) => {
@@ -186,12 +213,19 @@ test("with no calls left it says so, and the rest works; where none are drawn, n
   await button(page, "Use this").click();
   await expect(line(page)).toHaveText("Confirmed by you.");
   await page.goto(`${base}/b/2`);
-  await expect(button(page, "Animate it")).toBeDisabled();
-  await expect(own(page)).toContainText("This review has used its AI calls for changing animations.");
+  await expect(button(page, "Animate this point")).toBeDisabled();
+  await expect(line(page)).toHaveText("This review has used its AI calls for changing animations.");
+  await expect(line(page).getByRole("button")).toHaveCount(0);                               // all of it is to be seen
+  await shot(page, "none-left");
+  await page.goto(`${base}/b/1`);                          // also over the batch's animation
+  await page.locator(".sl-items button").nth(1).click();
+  await expect(line(page)).toHaveText("This review has used its AI calls for changing animations.");
+  await shot(page, "none-left-batch");
+  await page.goto(`${base}/b/2`);
   Object.assign(set, { left: 20, on: false });
   await page.reload();
   await expect(line(page)).toHaveText("No animation");
-  await expect(button(page, "Animate it")).toHaveCount(0);
+  await expect(button(page, "Animate this point")).toHaveCount(0);
   await onSolution(page, base);
   await button(page, "More for this animation").click();
   await expect(own(page).getByRole("menuitem")).toHaveText(["Remove", "Undo"]);
@@ -233,10 +267,12 @@ for (const size of FOUR)
     await button(page, "Use this").click(); await expect(line(page)).toHaveText("Confirmed by you."); await look("confirmed");
     await more(page, "Change something"); await look("box");
     await own(page).getByRole("textbox").fill("Show it slowly, with a caller that hands over 65 bytes, one more than the driver takes, and then what the logger that called it makes of that"); await look("written");
-    await button(page, "Draw it again").click(); await expect(line(page)).toHaveText("Drawing it again"); await look("drawing");
-    await expect(line(page)).toHaveText("The new animation is ready.", { timeout: 30_000 }); await look("ready");
+    await button(page, "Draw it again").click(); await expect(line(page)).toHaveText(DRAWING); await look("drawing");
+    await expect(line(page)).toHaveText(READY, { timeout: 30_000 }); await look("ready");
     await seen(page); await button(page, "Show it").click(); await expect(line(page)).toHaveText(/^Changed as you asked: Show it slowly/); await look("changed");
-    await wish(page, "Show something untrue"); await expect(line(page)).toHaveText(/was not right/, { timeout: 30_000 }); await look("failed");
+    await line(page).getByRole("button").click(); await expect(own(page).getByRole("note")).toContainText("makes of that"); await look("whole"); await page.keyboard.press("Escape");
+    await wish(page, "Show something untrue"); await expect(line(page)).toHaveText(new RegExp(WRONG), { timeout: 30_000 }); await look("failed");
+    await expect(line(page)).toHaveText(`${WRONG} You haven't confirmed it.`);
     await more(page, "Remove"); await expect(line(page)).toHaveText("You removed the animation."); await look("removed", false);
     await seen(page);
     await button(page, "Undo").click(); await expect(line(page)).toHaveText(/^Changed as you asked/); await look("back");
@@ -249,25 +285,133 @@ for (const size of FOUR)
     await more(page, "Remove"); await expect(line(page)).toHaveText("You removed the animation."); await look("point-removed", false);
     await page.goto(`${base}/b/2`);
     if (phone) await onPhone(page, "Animation");
-    await expect(button(page, "Animate it")).toBeVisible();
+    await expect(button(page, "Animate this point")).toBeVisible();
     first[".sl-next"] = (await places(page))[".sl-next"]; await look("point-none", false);
-    await button(page, "Animate it").click(); await expect(line(page)).toHaveText(/found nothing/, { timeout: 30_000 }); await look("point-failed", false);
-    expect(met).toHaveLength(15);
+    await button(page, "Animate this point").click(); await expect(line(page)).toHaveText(/found nothing/, { timeout: 30_000 }); await look("point-failed", false);
+    expect(met).toHaveLength(16);
   });
 
-test("a new animation is offered above the page where the slide has no place for it", async ({ page }) => {
-  const base = await draft(page);
+test("what the line says and sends goes by the animation on the screen, whatever the server has by then", async ({ page, browser }) => {
+  const base = await draft(page, true), ana = await reviewer(browser), reason = (await view(page, base)).batches[0].points!.find((p) => p.cl)!, asked: object[] = [];
+  page.on("request", (r) => { if (r.method() === "PUT" && r.url().includes("/scenes/")) asked.push(r.postDataJSON()); });
+  await onSolution(page, base);
+  const given = await page.request.put(api(base, `/reasons/${reason.cl}`), { data: { point: reason.key, about: reason.about, text: "A customer lost data." } });
+  expect(given.ok()).toBe(true);
+  await expect.poll(async () => (await (await page.request.get(api(base))).json()).guided, { timeout: 90_000 }).toMatchObject({ state: "ready", scenes: "ready" });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator(".gd-state.offer > span")).toHaveText("A new explanation is ready.");
+  await wish(page, "Show it slowly");                      // the new explanation has the same animation until then
+  await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
+  await seen(page); await button(page, "Show it").click();
+  const BEFORE = "This is the animation from before. The present one is in the new explanation.";
+  const old = async () => { await expect(line(page)).toHaveText(BEFORE); await expect(own(page).locator(".sl-acts")).toHaveCount(0); await expect(said(page)).toHaveText("The same caller hands over 100 bytes."); };
+  await old();
+  await tabs(page).getByRole("link", { name: /Engine/ }).click();
+  await tabs(page).getByRole("link", { name: /Long writes/ }).click();
+  await next(page).click();
+  await old();
+  await shot(page, "from-before");
+  const shown = (await view(ana, base)).batches[0].scene!;
+  expect([shown.by, shown.scene.name, asked]).toEqual(["", "Show it slowly", [{ do: "show", tag: shown.tag, step: "" }]]);
+  await page.locator(".gd-state.offer button").click();
+  await onSolution(page, base);
+  await expect(line(page)).toHaveText("Changed as you asked: Show it slowly");
+});
+
+test("the keyboard stays on the line, and a wish that isn't sent is told wherever drafts are", async ({ page }) => {
+  const base = await draft(page), focused = () => page.evaluate(() => (document.activeElement!.closest(".sl-own") ? document.activeElement!.getAttribute("aria-label") || document.activeElement!.textContent : document.activeElement!.tagName));
+  await onSolution(page, base);
+  await button(page, "Use this").press("Enter");
+  await expect(line(page)).toHaveText("Confirmed by you.");
+  expect(await focused()).toBe("More for this animation");
+  await button(page, "More for this animation").press("Enter");
+  await own(page).getByRole("menuitem", { name: "Remove" }).press("Enter");
+  await expect(line(page)).toHaveText("You removed the animation.");
+  expect(await focused()).toBe("Undo");
+  await seen(page);
+  await button(page, "Undo").press("Enter");
+  await expect(line(page)).toHaveText("Confirmed by you.");
+  expect(await focused()).toBe("More for this animation");
+  await more(page, "Change something");
+  await expect(own(page).locator(".sl-now")).toHaveText(await said(page).innerText());       // what they want to change
+  await expect(own(page).locator(".sl-now")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.type("Half a wish");
+  await page.goto(`${base}?side=reviewers`);
+  await expect(tabs(page).getByRole("link", { name: /Long writes/ }).locator(".unsent")).toHaveAttribute("title", "1 wish not sent");
+  await page.goto(`${base}?side=points#comments`);
+  await page.locator(".sl-comments a", { hasText: "Half a wish" }).click();
+  await expect(own(page).getByRole("textbox")).toHaveValue("Half a wish");
+  await expect(own(page).getByRole("textbox")).toBeFocused();
+  await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), left: 3 } }); });
+  await page.reload();                                     // it can't be sent now, and it isn't lost
+  await expect(line(page).locator(".unsent")).toHaveAttribute("title", "1 wish not sent");
+  await shot(page, "unsent");
+});
+
+test("a creator who is elsewhere reads which animation is ready, and one press leads there", async ({ page }) => {
+  const base = await draft(page), above = page.locator(".gd-state.offer");
+  await onSolution(page, base);
+  await wish(page, "Show it slowly");
+  await tabs(page).getByRole("link", { name: /Engine/ }).click();
+  await expect(above.locator("span")).toHaveText("Your new animation for Long writes refused is ready.", { timeout: 30_000 });
+  await shot(page, "elsewhere");
+  await above.getByRole("link").click();
+  await expect(line(page)).toHaveText(READY);
+  await expect(above).toHaveCount(0);
+  await page.goto(`${base}/b/1?side=points`);              // also from the other side
+  await above.getByRole("link").click();
+  await expect(line(page)).toHaveText(READY);
+  await expect(page.locator(".sl-era")).toHaveText("New code");
+});
+
+test("what is done in another window is offered where it stands, and called by what it is", async ({ page, context }) => {
+  const base = await draft(page), other = await context.newPage(), above = page.locator(".gd-state.offer"), looks = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await onSolution(page, base); await onSolution(other, base);
+  await more(other, "Remove");
+  await expect(line(other)).toHaveText("You removed the animation.");
+  await back(page).click(); await back(page).click();      // on the overview, whose reader stays there
+  await looks();
+  await expect(above.locator("span")).toHaveText("The animations have changed.");
+  await expect(above).not.toContainText(/show/i);
+  await shot(page, "offer-removed");
+  await above.getByRole("button").press("Enter");
+  await expect(above).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  await seen(other); await button(other, "Undo").click();
+  await onSolution(page, base);
+  await more(other, "Remove");
+  await expect(line(other)).toHaveText("You removed the animation.");
+  await looks();
+  await expect(line(page)).toHaveText("This animation was removed.");
+  await seen(page); await button(page, "Update").click();
+  await expect(line(page)).toHaveText("You removed the animation.");
+});
+
+test("the sign that something is drawn stands still for who wants no motion", async ({ page }) => {
+  const base = await draft(page), moves = () => own(page).locator(".sl-lives").evaluate((e) => getComputedStyle(e).animationName);
+  await onSolution(page, base);
+  await wish(page, "Show it slowly");
+  await expect(own(page).locator(".sl-lives")).toBeVisible();
+  expect(await moves()).toBe("sl-lives");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await moves()).toBe("none");
+});
+
+test("a removed animation is offered above the page where the slide has no place for it", async ({ page, context }) => {
+  const base = await draft(page), other = await context.newPage();
   await page.route(/\/slides(\?.*)?$/, async (r) => {       // no picture of the old code
     const { "if-none-match": _, ...headers } = r.request().headers(), res = await r.fetch({ headers }), j = await res.json();
     if (j.batches[0].scene) j.batches[0].scene.scene.before = null;
     await r.fulfill({ response: res, json: j });
   });
-  await onSolution(page, base);
-  await wish(page, "Show it slowly");
+  await onSolution(page, base); await onSolution(other, base);
+  await more(other, "Remove");
+  await expect(line(other)).toHaveText("You removed the animation.");
   await back(page).click();
   await expect(page.locator(".sl-none")).toHaveText("The animation is with the solution");
-  await expect(page.locator(".gd-state.offer > span")).toHaveText("The animations have changed.", { timeout: 30_000 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator(".gd-state.offer > span")).toHaveText("The animations have changed.");
   await next(page).click();
-  await expect(line(page)).toHaveText("The new animation is ready.");
+  await expect(line(page)).toHaveText("This animation was removed.");
   await expect(page.locator(".gd-state.offer")).toHaveCount(0);
 });

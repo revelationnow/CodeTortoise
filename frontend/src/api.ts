@@ -241,8 +241,8 @@ export const api = {
   reopenPoint: (id: number, key: string) => call<Became>("DELETE", `/api/reviews/${id}/points/${key}`),
   /** The animations as their creator can change them. The others answer the same. */
   scenes: (id: number) => call<Scenes>("GET", `/api/reviews/${id}/scenes`),
-  /** `tag`: of the drawing that they looked at. */
-  settleScene: (id: number, key: string, what: "use" | "remove" | "undo", tag: string) => call<Scenes>("PUT", `/api/reviews/${id}/scenes/${key}`, { do: what, tag }),
+  /** `tag`: of the drawing that they looked at, or that is offered to them ("show"); `step`: what was done with it last, so far as they know. */
+  settleScene: (id: number, key: string, what: "use" | "remove" | "undo" | "show", tag: string, step: string) => call<Scenes>("PUT", `/api/reviews/${id}/scenes/${key}`, { do: what, tag, step }),
   /** Has it drawn again; "": in another way. */
   redrawScene: (id: number, key: string, wish: string) => call<Scenes>("POST", `/api/reviews/${id}/scenes/${key}/redraw`, { wish }),
   animatePoint: (id: number, key: string) => call<Scenes>("POST", `/api/reviews/${id}/points/${key}/scene`),

@@ -8,6 +8,7 @@ import type { Box } from "../lib/drafts";
 import type { At } from "./moment";
 import { itemAt } from "./points";
 import { type Spot, stopsOf, topicsOf } from "./order";
+import type { Place } from "./scenes";
 import { wordsOf } from "./talked";
 import type { Slide, SlidesView } from "./types";
 
@@ -43,8 +44,8 @@ export function isOpen(root: Comment, answers: Comment[]): boolean {
 }
 
 /** Something that is written and not sent. `box`: a new comment, which can be drawn where nothing else shows it; `to`: the comment that a reply or
- * an edit is of. `at` null: no batch shows it. `noun`: it is on one of the creator's points, else a comment; `gone`: that isn't asked any more. */
-export interface Unsent { noun?: "reason" | "sentence"; gone?: boolean; key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
+ * an edit is of. `at` null: no batch shows it. `noun`: it is on one of the creator's points, else a comment, or says what an animation should show; `gone`: that isn't asked any more. */
+export interface Unsent { noun?: "reason" | "sentence" | "wish"; gone?: boolean; key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
 /** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. What stands on the other side is told there. */
 export interface Placed {
   roots: { root: Comment; at: Spot | null; open: boolean }[];
@@ -55,9 +56,21 @@ export const openIn = (p: Placed, batch: number | null) => p.roots.filter(({ ope
 export const unsentIn = (p: Placed, batch: number | null, topic?: number) =>
   p.drafts.filter(({ text, at }) => text && !at?.side && (at?.batch ?? null) === batch && (topic === undefined || at?.topic === topic));
 
+/** The key of what the creator wishes to see in an animation. */
+export const wishKey = (at: Place): string => `wish:${at.slide}:${at.point}`;
+/** The wishes that weren't sent, with what they are about. A batch's animation stands with its solution, on the side that reviewers see, too. */
+export function wishesOn(v: SlidesView, written: { key: string; text: string }[]): Unsent[] {
+  const creators = v.role === "creator";
+  return v.batches.flatMap((s) => [undefined, ...(creators ? s.points ?? [] : [])].flatMap((p): Unsent[] => {
+    const { key, text } = written.find((w) => w.key === wishKey({ slide: s.key, point: p?.key ?? "" })) ?? {};
+    return key && text ? [{ key, text, noun: "wish", ...(p ? { at: { batch: s.n, topic: itemAt(s, p.key) }, kind: "point", anchor: { key: p.key, text: p.title } }
+      : { at: { batch: s.n, topic: last(s), ...(creators ? { side: "reviewers" as const } : {}) }, kind: "batch", anchor: { key: s.key, text: "The animation" } }) }] : [];
+  }));
+}
+
 /** "1 comment, 2 reasons not sent"; "": nothing is. */
 export function notSent(some: Pick<Unsent, "noun">[]): string {
-  const said = (["reason", "sentence", undefined] as const).flatMap((noun) => { const n = some.filter((d) => d.noun === noun).length; return n ? [count(n, noun ?? "comment")] : []; });
+  const said = (["reason", "sentence", "wish", undefined] as const).flatMap((noun) => { const n = some.filter((d) => d.noun === noun).length; return n ? [count(n, noun ?? "comment")] : []; });
   return said.length ? `${said.join(", ")} not sent` : "";
 }
 

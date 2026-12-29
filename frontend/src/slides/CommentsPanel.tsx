@@ -13,7 +13,7 @@ import { useWs } from "../workspace/context";
 import { type Spot, stopsOf } from "./order";
 import { itemAt, spotOfItem } from "./points";
 import { keysOn, unsentOn } from "./PointCard";
-import { isOpen, mayShow, type Placed, spotOf, thingOf, type Unsent } from "./places";
+import { isOpen, mayShow, type Placed, spotOf, thingOf, type Unsent, wishesOn } from "./places";
 import type { SlidesView } from "./types";
 
 const NONE: Comment[] = [], WHOLE = {}, ON_ALL = hereKey("review", WHOLE);
@@ -21,7 +21,7 @@ const NONE: Comment[] = [], WHOLE = {}, ON_ALL = hereKey("review", WHOLE);
 /** Every comment that the reader may see here and draft of theirs, with the batch and topic that show it. */
 export function usePlaced(v: SlidesView): Placed {
   const { comments } = useWs().data, { index, drafts, pending } = useTalk();
-  const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify([drafts.written().map((b) => [b.key, drafts.own(b) ? drafts.text(b.key) : ""]), drafts.answers().map((a) => [a.key, drafts.text(a.key)]), drafts.text(ON_ALL), drafts.here("point").map((a) => [a, drafts.text(hereKey("point", a))])]));
+  const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify([drafts.written().map((b) => [b.key, drafts.own(b) ? drafts.text(b.key) : ""]), drafts.answers().map((a) => [a.key, drafts.text(a.key)]), drafts.text(ON_ALL), drafts.under("wish:"), drafts.here("point").map((a) => [a, drafts.text(hereKey("point", a))])]));
   return useMemo(() => {
     const by = new Map(comments.map((c) => [c.id, c])), answers = new Map<number, Comment[]>();
     for (const c of comments) if (c.parent_id !== null) answers.set(c.parent_id, [...(answers.get(c.parent_id) ?? []), c]);
@@ -46,7 +46,7 @@ export function usePlaced(v: SlidesView): Placed {
         if (!known.has(key)) points.push({ key, text: drafts.text(key)!, noun: "about" in a ? "reason" : "sentence", at: null, kind: "point", anchor: a, gone: true });
       }
     }
-    return { roots, drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...replies, ...all] };       // a line of a file that is on its way isn't gone
+    return { roots, drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...wishesOn(v, drafts.under("wish:")), ...replies, ...all] };       // a line of a file that is on its way isn't gone
   }, [comments, v, index, drafts, pending, written]);      // eslint-disable-line react-hooks/exhaustive-deps
 }
 

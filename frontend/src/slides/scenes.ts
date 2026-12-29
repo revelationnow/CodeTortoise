@@ -3,11 +3,13 @@ import type { SceneRow, Scenes, SceneView, SlidesView } from "./types";
 
 /** Which animation: of a batch, by the key of its slide, or of one of its points. */
 export interface Place { slide: string; point: string }
-/** "wish": Change something; "other": Another idea; "show": the new one, which is there. */
-export type Do = "use" | "remove" | "undo" | "wish" | "other" | "animate" | "show";
-export const NAMES: Record<Do, string> = { use: "Use this", remove: "Remove", undo: "Undo", wish: "Change something", other: "Another idea", animate: "Animate it", show: "Show it" };
-/** `first`: what has a button; `menu`: what is behind the ⋯; `off`: why those that need the model can't be pressed, "": they can. */
-export interface Says { text: string; first: Do[]; menu: Do[]; off: string }
+/** "wish": Change something; "other": Another idea; "show": puts the new one, which waits on the server, in place; "update": the page gets what the
+ * server has. */
+export type Do = "use" | "remove" | "undo" | "wish" | "other" | "animate" | "show" | "update";
+export const NAMES: Record<Do, string> = { use: "Use this", remove: "Remove", undo: "Undo", wish: "Change something", other: "Another idea", animate: "Animate this point", show: "Show it", update: "Update" };
+/** `first`: what has a button; `menu`: what is behind the ⋯; `off`: why those that need the model can't be pressed, "": they can; `full`: the
+ * text where it needn't be short; `lives`: something is being done; `again`: it was tried before. */
+export interface Says { text: string; full: string; first: Do[]; menu: Do[]; off: string; lives: boolean; again: boolean }
 
 export const MOST_WISH = 300;
 const NONE = "No animation";
@@ -16,27 +18,51 @@ export const isBare = (s: Says): boolean => s.text === NONE && !s.first.length;
 const SPENT = "This review has used its AI calls for changing animations.";
 const DRAWS: ReadonlySet<Do> = new Set(["wish", "other", "animate"]);
 export const isOff = (s: Says, d: Do): boolean => s.off !== "" && DRAWS.has(d);
+export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? "Try again" : NAMES[d]);
 
-/** `here`: what is on the screen: its own animation, its batch's in place of a point's, or none. `fresh`: there is another by now, or none any
- * more. `how` null: the server hasn't told yet. `by`: who confirmed what is on the screen. */
-export function sceneSays({ row, how, here, fresh, point, by, me }:
-  { row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; fresh: "" | "new" | "gone"; point: boolean; by: string; me: string }): Says {
-  const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? SPENT : "", just = (text: string, first: Do[] = [], menu: Do[] = []): Says => ({ text, first, menu, off });
-  const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. You haven't confirmed it.";
+/** `here`: what is on the screen: its own animation, its batch's in place of a point's, or none. `tag`: of its own, "" where that has none; `there`:
+ * of the one that the page can be updated to, null where a new explanation has to be opened for it. What the creator reads and can do goes by the
+ * one on the screen, and they do nothing with one that isn't there. `how` null: the server hasn't told yet. `by`: who confirmed what is on
+ * the screen; `shared`: whether reviewers have the review. */
+export function sceneSays({ row, how, here, tag, there, point, by, me, shared }:
+  { row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; tag: string; there: string | null; point: boolean; by: string; me: string; shared: boolean }): Says {
+  const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? SPENT : "", present = row?.tag ?? "";
+  const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, ...more });
+  const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. Reviewers read that you haven't confirmed it.";
   const none = here === "batch" ? "This shows the whole batch." : NONE;
-  if (fresh) return just(fresh === "gone" ? "This animation was removed." : own ? "The new animation is ready." : "The animation is ready.", ["show"]);
   if (!how) return just(own ? (by ? confirmed(by) : plain) : none);
-  if (row?.drawing) return just(own ? "Drawing it again" : "Drawing it");
-  if (row?.state === "removed") return just(own ? "This animation was removed." : "You removed the animation.", ["undo"]);
-  if (!own) return just(row?.why || none, point && model ? ["animate"] : []);
+  if (tag !== present) {
+    if (there === null) return just(!own ? "The animation is in the new explanation." : `This is the animation from before. ${present ? "The present one is in the new explanation." : row ? "The new explanation has none here." : "There is a new explanation."}`);
+    return just(!present ? "This animation was removed." : own ? "This animation has changed." : "The animation is ready.", there === present ? ["update"] : []);
+  }
+  if (row?.drawing) return just(`${own ? "Drawing it again" : "Drawing it"}. You can go on meanwhile.`, [], [], { lives: true });
+  const used = row?.state === "used", redrawn = row?.state === "redrawn" && row.undo, first: Do[] = used || point ? [] : ["use"];
+  const menu: Do[] = own ? [...(model ? ["wish" as const, "other" as const] : []), "remove"] : [], undo: Do[] = row?.undo ? ["undo"] : [];
+  if (row?.ready) return just(`The new animation is ready.${own && shared && !point ? " Reviewers keep this one until you press Show it." : ""}`, ["show"], own ? [...first, ...menu, ...undo] : undo);
+  if (row?.state === "removed") return just("You removed the animation.", ["undo"]);
+  if (!own) return !point || !model ? just(row?.why || none) : just(off || row?.why || none, ["animate"], [], { again: !!row?.why });
   if (!row?.key) return just(by ? confirmed(by) : plain);
-  const used = row.state === "used", redrawn = row.state === "redrawn" && row.undo, shownUndo = redrawn && !row.why;
-  const text = row.why || (used ? confirmed(row.by) : !redrawn ? plain : row.wish ? `Changed as you asked: ${row.wish}` : "This is another idea, as you asked.");
-  return just(text, [...(used || point ? [] : ["use" as const]), ...(shownUndo ? ["undo" as const] : [])],
-    [...(model ? ["wish" as const, "other" as const] : []), "remove", ...(row.undo && !shownUndo ? ["undo" as const] : [])]);
+  if (row.why) {
+    const stands = used ? confirmed(row.by) : point ? "Only you see it." : "You haven't confirmed it.";
+    return just(`${row.short}, so this one stays. ${stands}`, first, [...menu, ...undo], { full: `${row.why} This one stays. ${stands}` });
+  }
+  const text = used ? confirmed(row.by) : !redrawn ? plain : row.wish ? `Changed as you asked: ${row.wish}` : "This is another idea, as you asked.";
+  return just(text, [...first, ...(redrawn ? undo : [])], [...menu, ...(redrawn ? [] : undo)]);
 }
 
-export const rowAt = (how: Scenes | null, at: Place): SceneRow | undefined => how?.scenes.find((r) => r.slide === at.slide && r.point === at.point);
+/** A new drawing that waits where the creator isn't, and the batch that they find it in; null: none does. `at`: where they are. */
+export function readyElsewhere(how: Scenes | null, v: SlidesView, at: Place | null): { text: string; at: Place; batch: number } | null {
+  for (const r of how?.scenes ?? []) {
+    const s = r.ready && !(r.slide === at?.slide && r.point === at.point) ? v.batches.find((b) => b.key === r.slide) : undefined;
+    if (s) return { text: `Your new animation for ${s.short} is ready.`, at: { slide: r.slide, point: r.point }, batch: s.n };
+  }
+  return null;
+}
+
+/** How far the animation at one place is. A new explanation may give the batch another key: then a point's goes by the point, and a batch's by the `key`
+ * of what is on the screen. */
+export const rowAt = (how: Scenes | null, at: Place, key: string): SceneRow | undefined => how?.scenes.find((r) => r.slide === at.slide && r.point === at.point)
+  ?? how?.scenes.find((r) => (at.point ? r.point === at.point : !r.point && key !== "" && r.key === key));
 export const sceneAt = (v: SlidesView, at: Place): SceneView | null | undefined => {
   const s = v.batches.find((b) => b.key === at.slide);
   return at.point ? s?.points?.find((p) => p.key === at.point)?.scene : s?.scene;

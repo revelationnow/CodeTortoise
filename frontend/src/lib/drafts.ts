@@ -110,6 +110,11 @@ export class Drafts {
     return [...this.texts].filter(([, t]) => t.trim()).flatMap(([key]) => { const m = /^(?:reply|edit):(\d+)$/.exec(key); return m ? [{ key, to: Number(m[1]) }] : []; });
   }
 
+  /** What was written under keys that begin so. */
+  under(start: string): { key: string; text: string }[] {
+    return [...this.texts].filter(([k, t]) => k.startsWith(start) && t.trim()).map(([key, text]) => ({ key, text }));
+  }
+
   /** What the texts under `hereKey` of this kind are about. */
   here(kind: AnchorKind): Anchor[] {
     const pre = `here:${kind}:`;

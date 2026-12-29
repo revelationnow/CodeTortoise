@@ -4,7 +4,7 @@ import { at } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { useAct } from "./Again";
 import Line from "./Line";
-import SlidesPage from "../slides/SlidesPage";
+import SlidesPage, { type Above } from "../slides/SlidesPage";
 import Making from "../slides/Making";
 import Share from "../slides/Share";
 import { ScenesContext, useScenes } from "../slides/useScenes";
@@ -14,15 +14,20 @@ import "./guided.css";
 /** What a review opens on (spec 2026-12-24-guided-read §3): its slides, or its changes while there are none, at their own
  * address, and for a review without AI. One component for all, so that a review that turns from one to another takes no draft away. */
 export default function GuidedHome({ guided }: { guided: Guided }) {
-  const ws = useWs(), navigate = useNavigate(), { guided: { state }, mode } = ws.data.detail!, ai = ws.home === "guided";
+  const ws = useWs(), navigate = useNavigate(), { guided: { state, scenes: drawn }, mode } = ws.data.detail!, ai = ws.home === "guided";
   const rerun = useAct() === "rerun" && state === "failed";                   // the line above holds it then
-  const line = (quiet: boolean) => ai && <Line guided={guided} quiet={quiet} onShow={() => { guided.accept(); navigate(ws.link(at({ kind: "guided" })), { replace: true }); }} />;
-  const scenes = useScenes(ws.data.id, guided, ai && ws.side !== null && !!guided.view);
+  const show = () => {
+    if (guided.view && guided.offer !== "read") { guided.update(); return; }         // the same texts and code: they stay where they are
+    guided.accept();
+    navigate(ws.link(at({ kind: "guided" })), { replace: true });
+  };
+  const line: Above = (quiet, waits) => ai && <Line guided={guided} quiet={quiet} waits={waits} onShow={show} />;
+  const scenes = useScenes(ws.data.id, guided, ai && ws.side !== null && !!guided.view, ws.data.detail!.review.shared_at !== null, `${state} ${drawn}`);
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
     <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.newer}><ScenesContext.Provider value={scenes}>
       {guided.view ? <SlidesPage key={`${ws.side} ${guided.shown}`} view={guided.view} line={line} asked={guided.shown > 0} />
-        : <ChangesPage data={ws.data} above={<>{line(false)}{ai ? <Making /> : <div className="sl-alone"><Share room /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
+        : <ChangesPage data={ws.data} above={<>{line(false, null)}{ai ? <Making /> : <div className="sl-alone"><Share room /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
     </ScenesContext.Provider></NewerContext.Provider></DidContext.Provider></Asked.Provider>
   );
 }

@@ -18,6 +18,8 @@ export interface Guided {
   /** What can be shown instead, on a press (`accept`). */
   offer: Offer | null;
   accept: () => void;
+  /** Puts the animations that are offered on the page, whose texts and code are the same. */
+  update: () => void;
   /** The last one that the server gave, for one animation of it: `show` puts it on the page; `take` asks the server first. */
   latest: SlidesView | null;
   show: (at: Place) => void;
@@ -115,6 +117,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
     setSame(false);
     setShown((n) => n + 1);
   }, [latest, view]);
+  const update = useCallback(() => setView((mine) => now.current.latest ?? mine), []);
   useEffect(() => {                                        // back from Explore the page opens anew, on the latest read
     if (!on && latest && view !== latest) setView(latest);
   }, [on, latest, view]);
@@ -135,5 +138,5 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const reading = asReader === "read";
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
            offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
-           newer: reading && newer === "read" ? latest : null, latest, show, take, load, accept, shown, same, asked, did };
+           newer: reading && newer === "read" ? latest : null, latest, show, take, load, accept, update, shown, same, asked, did };
 }

@@ -17,10 +17,11 @@ export interface Frame { name: string; path: string; line: number | null }
 /** `goes_on`: the search for callers stopped before the beginning. `included_by`: the source file that a header's line runs in. */
 export interface Stack { id: string; side: Side; goes_on: boolean; included_by: string; frames: Frame[] }
 /** `by`: who confirmed the scene, "" when nobody has. */
-export interface SceneView { scene: Scene; rows: Row[]; key: string; stacks: Stack[]; by: string }
+export interface SceneView { scene: Scene; rows: Row[]; key: string; stacks: Stack[]; by: string; tag: string }
 /** How far one of them is, for the creator alone (GET /api/reviews/{id}/scenes): `slide` and `point` say whose it is. `tag`: of the drawing that
- * stands; `why`: why the last one that they asked for brought nothing. */
-export interface SceneRow { slide: string; point: string; key: string; state: "" | "used" | "removed" | "redrawn"; by: string; wish: string; undo: boolean; tag: string; drawing: boolean; why: string }
+ * stands; `step`: what was done last; `ready`: the tag of a new one, which nobody gets until they show it; `asked`: what they asked of the last one,
+ * until it stands; `why`: why that brought nothing, `short`: the same as the start of a sentence. */
+export interface SceneRow { slide: string; point: string; key: string; state: "" | "used" | "removed" | "redrawn"; by: string; wish: string; undo: boolean; tag: string; step: string; drawing: boolean; ready: string; asked: string; why: string; short: string }
 /** `on`: whether any can be drawn; `left`: AI calls that this may still take, of which a drawing `needs` some. */
 export interface Scenes { on: boolean; left: number; needs: number; of: number; scenes: SceneRow[] }
 /** Code that the change reaches and doesn't change. */

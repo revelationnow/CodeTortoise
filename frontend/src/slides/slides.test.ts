@@ -14,7 +14,7 @@ const now: Act = { things: [], steps: [
 ] };
 const scene: Scene = { name: "One", pitch: "", layout: { kind: "graph" }, code: [{ path: "a.c", old: [10, 14], new: [10, 23] }], before: null, now, confirm: [] };
 const S1: Stack = { id: "S1", side: "after", goes_on: false, included_by: "", frames: [{ name: "main", path: "m.c", line: 4 }, { name: "send", path: "a.c", line: null }] };
-const view: SceneView = { scene, rows: [], key: "k", stacks: [S1], by: "" };
+const view: SceneView = { scene, rows: [], key: "k", stacks: [S1], by: "", tag: "" };
 const at = (m: typeof FIRST) => { const s = shownAt(now, m); return { step: s.step, t: s.t }; };
 
 describe("playing", () => {

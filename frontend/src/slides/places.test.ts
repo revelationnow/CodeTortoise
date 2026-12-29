@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment } from "../api";
-import { commentOf, isOpen, mayShow, openIn, spotOf, thingOf, unsentIn, notSent } from "./places";
+import { commentOf, isOpen, mayShow, openIn, spotOf, thingOf, unsentIn, notSent, wishesOn, wishKey } from "./places";
 import type { Slide, SlidesView, TopicView } from "./types";
 
 const topic = (name: string, title: string): TopicView => ({ name, title, what: "", hit: "", quotes: [], inferred: false, lines: [] });
@@ -53,6 +53,8 @@ it("counts what is open and unsent in a batch, and what no batch shows", () => {
 it("says what isn't sent by what it is", () => {
   expect(notSent([{ noun: "reason" }])).toBe("1 reason not sent");
   expect(notSent([{}, {}, { noun: "sentence" }])).toBe("1 sentence, 2 comments not sent");
+  expect(notSent([{ noun: "wish" }])).toBe("1 wish not sent");
+  expect(notSent([{ noun: "wish" }, { noun: "wish" }])).toBe("2 wishes not sent");
   expect(notSent([])).toBe("");
 });
 
@@ -84,4 +86,11 @@ describe("where a comment stands for the creator", () => {
     expect(at).toEqual({ batch: 1, topic: 1, side: "reviewers" });
     expect(openIn({ roots: [{ root: {} as Comment, at, open: true }], drafts: [] }, 1)).toBe(0);
   });
+});
+
+it("tells of a wish for an animation where that stands, and of one for a point only on its creator's side", () => {
+  const written = ["", "p2", "gone"].map((point) => ({ key: wishKey({ slide: "slide-1", point }), text: `for ${point}` }));
+  const creators = { ...view, role: "creator", batches: [{ ...view.batches[0], points: [{ key: "p1", title: "One" }, { key: "p2", title: "Two" }] }, view.batches[1]] } as unknown as SlidesView;
+  expect(wishesOn({ ...view, role: "reviewer" }, written).map((d) => [d.text, d.at])).toEqual([["for ", { batch: 1, topic: 1 }]]);
+  expect(wishesOn(creators, written).map((d) => [d.text, d.at])).toEqual([["for ", { batch: 1, topic: 1, side: "reviewers" }], ["for p2", { batch: 1, topic: 1 }]]);
 });

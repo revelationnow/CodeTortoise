@@ -1,49 +1,82 @@
 import { describe, expect, it } from "vitest";
 import { offerOf } from "../guided/state";
 import { withDone } from "./points";
-import { changedAt, isOff, sceneSays, withScene } from "./scenes";
+import { changedAt, isOff, nameOf, readyElsewhere, rowAt, sceneSays, withScene } from "./scenes";
 import type { SceneRow, Scenes, SceneView, SlidesView } from "./types";
 
-const row = (more: Partial<SceneRow> = {}): SceneRow => ({ slide: "s", point: "", key: "k", state: "", by: "", wish: "", undo: false, tag: "t", drawing: false, why: "", ...more });
+const row = (more: Partial<SceneRow> = {}): SceneRow => ({ slide: "s", point: "", key: "k", state: "", by: "", wish: "", undo: false, tag: "t", step: "", drawing: false, ready: "", asked: "", why: "", short: "", ...more });
 const how = (more: Partial<Scenes> = {}): Scenes => ({ on: true, left: 20, needs: 4, of: 20, scenes: [], ...more });
-const at = { how: how(), here: "own", fresh: "", point: false, by: "", me: "ana" } as const;
-const says = (r: SceneRow | undefined, more: object = {}) => { const s = sceneSays({ ...at, row: r, ...more }); return [s.text, s.first.join(), s.menu.join()]; };
+const at = { how: how(), here: "own", tag: "t", there: "t", point: false, by: "", me: "ana", shared: true } as const;
+const NOT = { here: "none", tag: "", there: "" };          // no animation on the screen
+const all = (r: SceneRow | undefined, more: object = {}) => sceneSays({ ...at, row: r, ...more });
+const says = (r: SceneRow | undefined, more: object = {}) => { const s = all(r, more); return [s.text, s.first.join(), s.menu.join()]; };
+const SPENT = "This review has used its AI calls for changing animations.";
 
 describe("what the creator reads of an animation, and can do", () => {
   it("goes by what was done with it", () => {
-    expect(says(row())).toEqual(["Suggested by AI. You haven't confirmed it.", "use", "wish,other,remove"]);
+    expect(says(row())).toEqual(["Suggested by AI. Reviewers read that you haven't confirmed it.", "use", "wish,other,remove"]);
     expect(says(row({ state: "used", by: "ana", undo: true }))).toEqual(["Confirmed by you.", "", "wish,other,remove,undo"]);
     expect(says(row({ state: "used", by: "bo", undo: true }))[0]).toBe("Confirmed by bo.");
     expect(says(row({ state: "redrawn", undo: true, wish: "Show 65 bytes" }))).toEqual(["Changed as you asked: Show 65 bytes", "use,undo", "wish,other,remove"]);
     expect(says(row({ state: "redrawn", undo: true }))[0]).toBe("This is another idea, as you asked.");
-    expect(says(row({ state: "removed", undo: true }), { here: "none" })).toEqual(["You removed the animation.", "undo", ""]);
-    expect(says(undefined, { here: "none" })).toEqual(["No animation", "", ""]);
+    expect(says(row({ state: "removed", undo: true, tag: "" }), NOT)).toEqual(["You removed the animation.", "undo", ""]);
+    expect(says(undefined, NOT)).toEqual(["No animation", "", ""]);
   });
-  it("offers nothing while it is drawn, and then the new one", () => {
-    expect(says(row({ drawing: true }))).toEqual(["Drawing it again", "", ""]);
-    expect(says(row({ drawing: true, key: "" }), { here: "none", point: true })).toEqual(["Drawing it", "", ""]);
-    expect(says(row({ state: "redrawn", undo: true }), { fresh: "new" })).toEqual(["The new animation is ready.", "show", ""]);
-    expect(says(row(), { fresh: "new", here: "none", point: true })[0]).toBe("The animation is ready.");
+  it("offers nothing while it is drawn, and gives a sign of life", () => {
+    expect(says(row({ drawing: true }))).toEqual(["Drawing it again. You can go on meanwhile.", "", ""]);
+    expect(says(row({ drawing: true, key: "", tag: "" }), { ...NOT, point: true })).toEqual(["Drawing it. You can go on meanwhile.", "", ""]);
+    expect([all(row({ drawing: true })).lives, all(row()).lives]).toEqual([true, false]);
   });
-  it("says why nothing came, and takes nothing away that could be done before", () => {
-    expect(says(row({ why: "The AI can't be reached." }))).toEqual(["The AI can't be reached.", "use", "wish,other,remove"]);
-    expect(says(row({ why: "No.", state: "redrawn", undo: true }))).toEqual(["No.", "use", "wish,other,remove,undo"]);
+  it("tells of a new drawing that reviewers have the old one until it is shown", () => {
+    const ready = "The new animation is ready.";
+    expect(says(row({ ready: "n" }))).toEqual([`${ready} Reviewers keep this one until you press Show it.`, "show", "use,wish,other,remove"]);
+    expect(says(row({ ready: "n", state: "used", undo: true }))).toEqual([`${ready} Reviewers keep this one until you press Show it.`, "show", "wish,other,remove,undo"]);
+    expect(says(row({ ready: "n" }), { shared: false })[0]).toBe(ready);
+    expect(says(row({ ready: "n" }), { point: true })).toEqual([ready, "show", "wish,other,remove"]);
+    expect(says(row({ ready: "n", tag: "", key: "p" }), { ...NOT, here: "batch", point: true })).toEqual([ready, "show", ""]);
+    expect(says(row({ ready: "n", tag: "", state: "removed", undo: true }), NOT)).toEqual([ready, "show", "undo"]);
+  });
+  it("says why nothing came, that this one stays, and how that stands", () => {
+    const failed = { why: "The new drawing was not right when it was checked.", short: "The new drawing was wrong" };
+    expect(says(row(failed))).toEqual(["The new drawing was wrong, so this one stays. You haven't confirmed it.", "use", "wish,other,remove"]);
+    expect(says(row({ ...failed, state: "used", by: "ana", undo: true }))).toEqual(["The new drawing was wrong, so this one stays. Confirmed by you.", "", "wish,other,remove,undo"]);
+    expect(says(row({ ...failed, state: "redrawn", undo: true }))).toEqual(["The new drawing was wrong, so this one stays. You haven't confirmed it.", "use", "wish,other,remove,undo"]);
+    expect(all(row(failed)).full).toBe("The new drawing was not right when it was checked. This one stays. You haven't confirmed it.");
+    expect(says(row(failed), { point: true })[0]).toBe("The new drawing was wrong, so this one stays. Only you see it.");
   });
   it("has nothing to confirm on a point, and one button where that has none", () => {
     expect(says(row({ point: "p" }), { point: true })).toEqual(["Suggested by AI. Only you see it.", "", "wish,other,remove"]);
-    expect(says(undefined, { point: true, here: "none" })).toEqual(["No animation", "animate", ""]);
-    expect(says(undefined, { point: true, here: "batch" })).toEqual(["This shows the whole batch.", "animate", ""]);
+    expect(says(undefined, { ...NOT, point: true })).toEqual(["No animation", "animate", ""]);
+    expect(says(undefined, { ...NOT, point: true, here: "batch" })).toEqual(["This shows the whole batch.", "animate", ""]);
     expect(says(row({ point: "p", state: "redrawn" }), { point: true })[0]).toBe("Suggested by AI. Only you see it.");       // its first drawing
+    const nothing = all(row({ tag: "", key: "", why: "The AI found nothing here that an animation would show." }), { ...NOT, point: true });
+    expect([nothing.text, nothing.first, nothing.again]).toEqual(["The AI found nothing here that an animation would show.", ["animate"], true]);
+    expect([nameOf(nothing, "animate"), nameOf(all(undefined, { ...NOT, point: true }), "animate")]).toEqual(["Try again", "Animate this point"]);
   });
   it("offers nothing of the model where none are drawn, and tells when the calls are used", () => {
-    expect(says(row(), { how: how({ on: false }) })).toEqual(["Suggested by AI. You haven't confirmed it.", "use", "remove"]);
-    expect(says(undefined, { how: how({ on: false }), point: true, here: "none" })[1]).toBe("");
-    const spent = sceneSays({ ...at, row: row(), how: how({ left: 3 }) });
-    expect(spent.off).toBe("This review has used its AI calls for changing animations.");
+    expect(says(row(), { how: how({ on: false }) }).slice(1)).toEqual(["use", "remove"]);
+    expect(says(undefined, { ...NOT, how: how({ on: false }), point: true })[1]).toBe("");
+    const spent = all(row(), { how: how({ left: 3 }) });
+    expect(spent.off).toBe(SPENT);
     expect([...spent.first, ...spent.menu].filter((d) => isOff(spent, d))).toEqual(["wish", "other"]);
+    for (const r of [undefined, row({ key: "", tag: "", why: "The AI found nothing here that an animation would show." })])          // that reason alone
+      expect(says(r, { ...NOT, how: how({ left: 3 }), point: true, here: "batch" })).toEqual([SPENT, "animate", ""]);
   });
   it("offers nothing until the server has told how things are", () => {
     expect(says(undefined, { how: null, by: "ana" })).toEqual(["Confirmed by you.", "", ""]);
+  });
+  it("goes by the animation on the screen, and says where the present one is", () => {
+    const other = row({ tag: "n", state: "redrawn", undo: true, wish: "Slower", ready: "m" });
+    expect(says(other, { there: null })).toEqual(["This is the animation from before. The present one is in the new explanation.", "", ""]);
+    expect(says(row({ ...other, drawing: true }), { there: null })[0]).toBe("This is the animation from before. The present one is in the new explanation.");
+    expect(says(other, { ...NOT, there: null })).toEqual(["The animation is in the new explanation.", "", ""]);
+    expect(says(row({ tag: "", state: "removed", undo: true }), { there: null })).toEqual(["This is the animation from before. The new explanation has none here.", "", ""]);
+    expect(says(undefined, { there: null })[0]).toBe("This is the animation from before. There is a new explanation.");       // which doesn't tell what became of it
+    expect(says(other, { there: "n" })).toEqual(["This animation has changed.", "update", ""]);
+    expect(says(other, { ...NOT, there: "n" })).toEqual(["The animation is ready.", "update", ""]);
+    expect(says(row({ tag: "", state: "removed", undo: true }), { there: "" })).toEqual(["This animation was removed.", "update", ""]);
+    expect(says(other)).toEqual(["This animation has changed.", "", ""]);                // which is on its way
+    expect(says(row(), { there: null })[1]).toBe("use");                                 // the new explanation has this one, too
   });
 });
 
@@ -66,5 +99,27 @@ describe("another drawing on the page", () => {
     const names = (v: SlidesView) => v.batches.map((b) => b.scene!.by);
     expect(names(withDone(view(scene("A"), scene("C")), view(scene("A", "ana"), scene("D", "ana"))))).toEqual(["ana", ""]);
     expect(names(withDone(view(scene("A", "ana"), scene("C")), view(scene("A"), scene("C"))))).toEqual(["", ""]);
+  });
+});
+
+it("is found again where a new explanation gave its batch another key", () => {
+  const rows = how({ scenes: [row({ slide: "new", key: "k1" }), row({ slide: "new", key: "k2", point: "p" })] });
+  expect(rowAt(rows, { slide: "new", point: "" }, "")?.key).toBe("k1");
+  expect(rowAt(rows, { slide: "old", point: "" }, "k1")?.key).toBe("k1");
+  expect(rowAt(rows, { slide: "old", point: "" }, "k2")).toBeUndefined();
+  expect(rowAt(rows, { slide: "old", point: "p" }, "")?.key).toBe("k2");
+  expect(rowAt(rows, { slide: "old", point: "" }, "")).toBeUndefined();
+});
+
+describe("a new drawing that waits elsewhere", () => {
+  const point = { key: "p", kind: "fix", title: "One", state: "open" };
+  const v = { role: "creator", batches: [{ n: 1, key: "s", short: "Long writes", points: [point] }, { n: 2, key: "t", short: "Logger", points: [] }] } as unknown as SlidesView;
+  const waits = (...some: Partial<SceneRow>[]) => how({ scenes: some.map((r) => row({ ready: "n", ...r })) });
+  it("is told with the batch it is of and the way there, but not where it is offered", () => {
+    expect(readyElsewhere(waits({ slide: "t" }), v, null)).toEqual({ text: "Your new animation for Logger is ready.", at: { slide: "t", point: "" }, batch: 2 });
+    expect(readyElsewhere(waits({ slide: "t" }), v, { slide: "t", point: "" })).toBeNull();
+    expect(readyElsewhere(waits({ slide: "t" }, { point: "p" }), v, { slide: "t", point: "" })?.at).toEqual({ slide: "s", point: "p" });
+    expect(readyElsewhere(waits({ slide: "of another explanation" }), v, null)).toBeNull();
+    expect(readyElsewhere(null, v, null)).toBeNull();
   });
 });

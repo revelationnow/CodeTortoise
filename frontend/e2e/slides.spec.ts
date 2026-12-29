@@ -938,14 +938,14 @@ for (const size of DESKTOP)
     expect((await box(page.locator(".sl-picture"))).height).toBeGreaterThan(200);
   });
 
-for (const [who, words] of [["guest", "Suggested by AI. Not confirmed by the creator."], ["demo", "Suggested by AI. You haven't confirmed it."]])
+for (const [who, words] of [["guest", "Suggested by AI. Not confirmed by the creator."], ["demo", "Suggested by AI. Reviewers read that you haven't confirmed it."]])
  test(`the words of a picture are large enough to read in a small window, and the code keeps seven lines, for ${who}`, async ({ page }) => {
   test.setTimeout(240_000);
   const scenes = readdirSync(SAMPLES).filter((f) => f.endsWith(".json")).map((f) => [f, JSON.parse(readFileSync(SAMPLES + f, "utf8")).scene as Scene] as const);
   let scene: SceneView = LONG_WRITE;
   await slides(page, (v) => { v.batches[0].scene = scene; });
   const base = await review(page, who);
-  for (const [name, view] of [["the densest", densest()], ["the longest", longest()], ["long write", LONG_WRITE], ...scenes.map(([f, s]) => [f, { scene: s, rows: [], key: f, stacks: [], by: "" }] as const)] as const) {
+  for (const [name, view] of [["the densest", densest()], ["the longest", longest()], ["long write", LONG_WRITE], ...scenes.map(([f, s]) => [f, { scene: s, rows: [], key: f, stacks: [], by: "", tag: "" }] as const)] as const) {
     scene = view as SceneView;
     await page.goto("about:blank");                                              // the same address again would not be loaded again
     await page.goto(`${base}/b/1#solution`);

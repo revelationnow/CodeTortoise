@@ -6,7 +6,7 @@ import { Picture, type Side } from "../scenes/Picture";
 import { type Act, SOURCE } from "../scenes/scene";
 import { reckon } from "../scenes/words";
 import { valuesAt } from "./moment";
-import SceneLine from "./SceneLine";
+import SceneLine, { type Acted } from "./SceneLine";
 import { isBare } from "./scenes";
 import type { SceneView } from "./types";
 import type { Play } from "./usePlay";
@@ -68,7 +68,7 @@ function useRoom(view: SceneView | null, own: boolean) {
  * there is no animation; `nav`: Back and Next, which have one place on every slide;
  * `own`: what its creator can do with the animation, or where there is none. */
 export default function Player({ view, side, play, none, nav, own }: { view: SceneView | null; side: Side; play: Play; none: string; nav: ReactNode; own: Own | null }) {
-  const act = view?.scene[side], { shown, send, toggle } = play, { film, room } = useRoom(view, !!own), keys = useShortcutsOn();
+  const act = view?.scene[side], { shown, send, toggle } = play, { film, room } = useRoom(view, !!own), keys = useShortcutsOn(), acted = useRef<Acted>(null);
   const larger = room && room.size < READABLE ? READABLE / room.size : 1;
   const steps = act?.steps ?? [], last = steps.length - 1, at = shown?.step ?? 0;
   return (
@@ -84,7 +84,7 @@ export default function Player({ view, side, play, none, nav, own }: { view: Sce
               </div>
               <button type="button" className="sl-btn sl-play" title={`${play.playing ? "Pause" : "Play"} the animation${keys ? " (Space)" : ""}`} onClick={toggle}>{play.playing ? "Pause" : at === last && play.still ? "Replay" : "Play"}</button>
             </>
-          ) : own ? <SceneLine own={own} bar /> : <span className="sl-none">{none}</span>}
+          ) : own ? <SceneLine own={own} bar acted={acted} /> : <span className="sl-none">{none}</span>}
         </div>
         {nav}
       </div>
@@ -99,11 +99,11 @@ export default function Player({ view, side, play, none, nav, own }: { view: Sce
             {!own && <p className="sl-by">{view.by ? `Confirmed by ${view.by}.` : "Suggested by AI. Not confirmed by the creator."}</p>}
             <Values rows={valuesAt(act, at, shown.told, shown.t)} />
           </div>
-          {own && <SceneLine key={`${own.at.slide} ${own.at.point}`} own={own} />}
+          {own && <SceneLine key={`${own.at.slide} ${own.at.point}`} own={own} said={steps[at].text} acted={acted} />}
           <ol className="vh">{steps.map((s, i) => <li key={i}><Prose text={s.text} /></li>)}</ol>
         </div>
       )}
-      {!act && own && !isBare(own) && <div className="sl-nofilm"><SceneLine own={own} bar /></div>}
+      {!act && own && !isBare(own) && <div className="sl-nofilm"><SceneLine own={own} bar acted={acted} /></div>}
     </section>
   );
 }
