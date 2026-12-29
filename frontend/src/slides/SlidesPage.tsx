@@ -74,7 +74,7 @@ function Page({ view: v, line, asked }: { view: SlidesView; line: Above; asked: 
   const topic = shows ? shows.topic : slide ? way.topicAt(slide, spot) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
   const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
-  const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null, film = (state as { film?: boolean } | null)?.film ? visit : "";
+  const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null, film = (state as { film?: boolean } | null)?.film === true;
   const to = useDraftAt(v, draft, visit, asksFor) ?? asksFor ?? null, jump = useRef<{ top: number; to: string } | null>(null);
   const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.side ? { side: to.side } : {}), ...(to.batch === null ? {} : { batch: to.batch, spot: way.spotOf(stops.find((b) => b.n === to.batch)!, to.topic) }) })), [ws, way, stops]);
   const [shared, setShared] = useState<string | null>(null), just = (state as Just | null)?.shared === true;
