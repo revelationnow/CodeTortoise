@@ -7,7 +7,7 @@ import { type Place, sameScene, sceneAt } from "../slides/scenes";
 import type { TextAt } from "../slides/texts";
 import { became, marked, withDone } from "../slides/points";
 import type { Became, SlidesView } from "../slides/types";
-import { type Offer, offerOf, putIn, retryFailed } from "./state";
+import { isText, type Offer, offerOf, putIn, retryFailed } from "./state";
 
 export interface Guided {
   /** The read on the screen; null: the changes are, or it is on its way (`opening`). */
@@ -42,7 +42,6 @@ export interface Did { point: (b: Became) => void; checks: (keys: string[], on: 
 /** `did` of the page, for what settles something on it. */
 export const DidContext = createContext<Did>({ point: () => { /* no points here */ }, checks: () => { /* nor checks */ } });
 
-const isText = (at: Place | TextAt): at is TextAt => "topic" in at;
 /** The newer explanation than the one on the page, while it is offered. */
 export const NewerContext = createContext<SlidesView | null>(null);
 /** `asked` of the page, for the buttons in its chapters. */

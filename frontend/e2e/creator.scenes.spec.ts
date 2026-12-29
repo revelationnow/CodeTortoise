@@ -531,6 +531,39 @@ test("an animation through a file that no slide names is put in place and taken 
   }
 });
 
+test("an animation removed while a new explanation is offered leaves comments on the old one's other files in their place", async ({ page }) => {
+  const base = await draft(page), set = { anew: false };
+  await page.route(/\/slides(\?.*)?$/, async (r) => {       // the new one has another second batch, and doesn't name the file of this one
+    const { "if-none-match": _, ...headers } = r.request().headers(), res = await r.fetch({ headers }), j = await res.json() as SlidesView;
+    if (set.anew) { delete j.files[j.batches[1].files[0].path]; j.batches[1].key = "another"; j.headline = "Anew"; }
+    await r.fulfill({ response: res, json: j });
+  });
+  const { batches: [, { files: [{ path }] }], files } = await view(page, base), code = page.locator(".sl-change");
+  const write = async (n: number, words: string) => {
+    await code.locator(".gd-line.a").nth(n).click();
+    await code.locator(".gd-thread textarea").fill(words);
+    const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/comments"));
+    await code.locator(".gd-thread .gd-box").getByRole("button", { name: "Comment", exact: true }).click();
+    const { anchor } = (await sent).postDataJSON();
+    await expect(code.locator(".gd-thread .thread").filter({ hasText: words }).first()).toBeVisible();              // a line may stand in more than one place
+    return anchor;
+  };
+  await page.goto(`${base}/b/2?side=reviewers`);
+  const first = await write(0, "Said before");
+  expect(first.path).toBe(files[path].depot);
+  await tabs(page).getByRole("link", { name: /Long writes/ }).click();
+  await next(page).click();
+  await expect(line(page)).toHaveText(/^Suggested by AI/);
+  set.anew = true;
+  await looks(page);
+  await expect(page.locator(".gd-state.offer > span")).toHaveText("A new explanation is ready.");
+  await more(page, "Remove");
+  await expect(page.locator(".sl-picture")).toHaveCount(0);
+  await tabs(page).getByRole("link", { name: /Logger level/ }).click();
+  await expect(code.locator(".gd-thread .thread").filter({ hasText: "Said before" })).toBeVisible();
+  expect(await write(2, "Said after")).toMatchObject({ path: files[path].depot, cl: 104, side: "new" });          // by its changelist, and not by the path in this workspace
+});
+
 test("a review's first animations through a file that no slide names come without a new explanation", async ({ page, browser }) => {
   const base = await draft(page, true), ana = await reviewer(browser);
   for (const [p, side] of [[ana, ""], [page, "?side=reviewers"]] as const) {
@@ -542,7 +575,18 @@ test("a review's first animations through a file that no slide names come withou
     await looks(p);
     if (side) {                                            // the creator reads it where it belongs
       await expect(line(p)).toHaveText("The animation is ready.");
+      await p.setViewportSize(FOUR[2]);                    // where it is out of sight, a dot tells of it
+      const part = p.locator(".sl-parts button").filter({ hasText: "Animation" });
+      await onPhone(p, "Explanation");
+      await expect(part).toHaveAccessibleName("Animation, a new one is ready");
+      await expect(part.locator(".sl-news")).toBeVisible();
+      if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(p, t); await p.screenshot({ path: `${SHOTS}/390-first-dot-${t}.png` }); }
+      await onPhone(p, "Animation");
+      await expect(part.locator(".sl-news")).toHaveCount(0);
       await seen(p); await button(p, "Update").click();
+      await onPhone(p, "Explanation");
+      await expect(part).toHaveAccessibleName("Animation");
+      await onPhone(p, "Animation");
     } else {
       await expect(above.locator("> span")).toHaveText("The animations are ready.");
       await above.getByRole("button").click();

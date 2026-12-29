@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { lineOf, rowAnchor } from "../guided/anchors";
 import { offerOf, putIn } from "../guided/state";
+import type { CodeRow } from "../guided/types";
 import { withDone } from "./points";
 import { changedAt, isOff, nameOf, readyElsewhere, rowAt, sceneSays, withScene } from "./scenes";
 import type { SceneRow, Scenes, SceneView, SlidesView } from "./types";
@@ -90,6 +92,7 @@ describe("what the creator reads of an animation, and can do", () => {
     expect(says(undefined, { there: null })[0]).toBe("This is the animation from before. There is a new explanation.");       // which doesn't tell what became of it
     expect(says(other, { there: "n" })).toEqual(["This animation has changed.", "update", ""]);
     expect(says(other, { ...NOT, there: "n" })).toEqual(["The animation is ready.", "update", ""]);
+    expect([all(other, { ...NOT, there: "n" }).waits, all(other, { ...NOT, there: "t" }).waits, all(other, { there: "n" }).waits]).toEqual([true, false, false]);       // the first alone, once it is here
     expect(says(row({ tag: "", state: "removed", undo: true }), { there: "" })).toEqual(["This animation was removed.", "update", ""]);
     expect(says(other)).toEqual(["This animation has changed.", "", ""]);                // which is on its way
     expect(says(row(), { there: null })[1]).toBe("use");                                 // the new explanation has this one, too
@@ -113,6 +116,15 @@ describe("another drawing on the page", () => {
     expect(putIn(now, had, at)).toEqual(had);              // Undo
     const two = { ...view(scene("B"), scene("D")), files: { "b.c": file } } as unknown as SlidesView, other = putIn(had, two, { slide: "t", point: "" });
     expect([offerOf(other, two), offerOf(putIn(other, two, at), two)]).toEqual(["changed", null]);
+  });
+  it("taken away while a new explanation waits leaves the slides on the screen the files that they name", () => {
+    const file = (depot: string, cls = [7]) => ({ depot, cls, maps: {} }), at = { slide: "s", point: "" }, gone = { "a.c": file("//d/a.c"), "gone.c": file("//d/gone.c") };
+    const had = { ...view(scene("A")), files: gone } as unknown as SlidesView, other = view(null), next = { ...other, batches: [other.batches[0], { ...other.batches[1], key: "new" }], files: { "a.c": file("//d/a.c", [8]) } } as unknown as SlidesView;
+    expect(offerOf(had, next)).toBe("read");
+    const now = putIn(had, next, at), row = { new: 5, old: null, mark: "add", cl: 7, text: "x" } as unknown as CodeRow;
+    expect([now.batches[0].scene, now.files]).toEqual([null, gone]);                     // as the old slides have them, also where the new ones say otherwise
+    expect(rowAnchor("gone.c", row, now.files)).toEqual(rowAnchor("gone.c", row, gone));
+    expect(lineOf(rowAnchor("gone.c", row, gone), now.files)).toBe("gone.c|new|5");
   });
   it("comes to one place alone", () => {
     const had = view(scene("A"), scene("C")), now = view(scene("B"), scene("D"));

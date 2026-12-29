@@ -85,13 +85,14 @@ export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | nul
   const bare = (v: SlidesView, scenes: boolean, texts: boolean) => JSON.stringify({ ...v, files: null }, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") || (!texts && (k === "issue" || k === "solution")) ? undefined : x));
   if (!shown || bare(shown, false, false) !== bare(next, false, false) || !sameFiles(shown.files, next.files)) return "read";
   if (bare(shown, false, true) !== bare(next, false, true)) return changedTexts(shown, next).length ? "texts" : "read";
-  if (bare(shown, true, true) === bare(next, true, true)) return JSON.stringify(shown.files) === JSON.stringify(next.files) ? null : "read";
+  if (bare(shown, true, true) === bare(next, true, true)) return Object.keys(next.files ?? {}).every((path) => path in shown.files) ? null : "read";       // what the page has besides is of something undone
   return changedAt(shown, next).some((at) => sceneAt(shown, at)) ? "changed" : "scenes";
 }
 
-const isText = (at: Place | TextAt): at is TextAt => "topic" in at;
-/** The page with this one text or animation as it is by now, and with the files that it names. While others wait, what they name stays too. */
+export const isText = (at: Place | TextAt): at is TextAt => "topic" in at;
+/** The page with this one text or animation as it is by now, and with the files that it names. While anything else differs, a new explanation too, the
+ * slides on the screen keep theirs: by these their comments find their lines. */
 export function putIn(shown: SlidesView, next: SlidesView, at: Place | TextAt): SlidesView {
   const v = isText(at) ? withText(shown, next, at) : withScene(shown, next, at);
-  return v === shown ? v : { ...v, files: changedTexts(v, next).length || changedAt(v, next).length ? { ...shown.files, ...next.files } : next.files };
+  return v === shown ? v : { ...v, files: offerOf({ ...v, files: next.files }, next) ? { ...next.files, ...shown.files } : next.files };
 }

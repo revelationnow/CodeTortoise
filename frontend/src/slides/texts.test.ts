@@ -82,6 +82,7 @@ describe("a text among the slides", () => {
     expect(offerOf(putIn(a, both, at), both)).toBe("texts");
     expect(offerOf(a, { ...b, files: { "a.c": file("//d/other.c") } } as unknown as SlidesView)).toBe("read");      // other code
     expect(offerOf(a, { ...a, files: more })).toBe("read");
+    expect(offerOf({ ...a, files: more }, a)).toBeNull();                                  // it was named by something that was undone elsewhere
     const moved = { ...b, batches: b.batches.map((x, i) => (i ? x : { ...x, files: [{ path: "a.c" }] })) } as unknown as SlidesView;
     expect(offerOf(a, moved)).toBe("read");                // the batch's own diff is another
   });

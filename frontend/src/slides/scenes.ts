@@ -8,7 +8,7 @@ export interface Place { slide: string; point: string }
 export type Do = "use" | "remove" | "undo" | "wish" | "other" | "animate" | "show" | "update";
 export const NAMES: Record<Do, string> = { use: "Use this", remove: "Remove", undo: "Undo", wish: "Change something", other: "Another idea", animate: "Animate this point", show: "Show it", update: "Update" };
 /** `first`: what has a button; `menu`: what is behind the ⋯; `off`: why those that need the model can't be pressed, "": they can; `full`: the
- * text where it needn't be short; `lives`: something is being done; `again`: it was tried before; `waits`: a new one is ready. */
+ * text where it needn't be short; `lives`: something is being done; `again`: it was tried before; `waits`: a new one is ready, or the first. */
 export interface Says { text: string; full: string; first: Do[]; menu: Do[]; off: string; lives: boolean; again: boolean; waits: boolean }
 
 export const MOST_WISH = 300;
@@ -34,7 +34,7 @@ export function sceneSays({ row, how, here, tag, there, point, by, me, shared }:
   if (!how) return just(own ? (by ? confirmed(by) : plain) : none);
   if (tag !== present) {
     if (there === null) return just(!own ? "The animation is in the new explanation." : `This is the animation from before. ${present ? "The present one is in the new explanation." : row ? "The new explanation has none here." : "There is a new explanation."}`);
-    return just(!present ? "This animation was removed." : own ? "This animation has changed." : "The animation is ready.", there === present ? ["update"] : []);
+    return just(!present ? "This animation was removed." : own ? "This animation has changed." : "The animation is ready.", there === present ? ["update"] : [], [], { waits: !!present && !own && there === present });
   }
   if (row?.drawing) return just(`${own ? "Drawing it again" : "Drawing it"}. You can go on meanwhile.`, [], [], { lives: true });
   const used = row?.state === "used", redrawn = row?.state === "redrawn" && row.undo, first: Do[] = used || point ? [] : ["use"];
