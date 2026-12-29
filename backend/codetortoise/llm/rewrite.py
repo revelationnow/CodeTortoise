@@ -103,6 +103,6 @@ def write_again(asker: Asker, facts: ChapterFacts, chapter: Chapter, topic: Topi
     now = getattr(chapter, topic)
     if (new.title, new.what, new.hit) == (now.title, now.what, now.hit):
         return None, False, "same"
-    if (why := look_again(asker, new, topic, facts, limit)) is not None:
-        return None, False, why
+    if (why := look_again(asker, new, topic, facts, limit)) is not None:                    # which says nothing of the wish
+        return None, False, "none" if why == "none" else "wrong"
     return new, bool(made.lost), None

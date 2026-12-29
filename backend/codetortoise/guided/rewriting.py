@@ -54,9 +54,9 @@ BROKE = "Something went wrong while it was written; the server's log says what."
 RERUN = "The review is being run again, so nothing was written."
 LOST = "The batch that it was asked for is gone."
 UNTRUE = "The code shown says otherwise, so this text stays."
-UNKNOWN = "Nothing shown here says that, so this text stays."
+UNKNOWN = "Nothing shown here says that, so this text stays. If you know it, give it as a reason under Your points."
 PROBLEM = "That is about a problem in the new code, which reviewers aren't told of here. So this text stays."
-WRONG = "The new text was not right when it was checked."
+WRONG = "The new text was not right when it was checked, so this text stays."
 SAME = "The AI wrote the same again."
 WHY: dict[WhyNot, str] = {"untrue": UNTRUE, "unknown": UNKNOWN, "problem": PROBLEM, "wrong": WRONG, "none": UNUSABLE, "same": SAME}
 # what each says at the start of a sentence, where there is no more room
@@ -74,6 +74,7 @@ class Version(BaseModel):
     lost: bool = False                # as `Chapter.lost`
     facts: dict[str, str] = Field(default_factory=dict)    # what each id in its `cites` names, by which that is found again
     at: str = ""                      # when it was put in place; "": with the read
+    wish: str = ""                    # what it was written for
 
 
 class Rewrite(BaseModel):
@@ -224,7 +225,8 @@ def _carried(raw: Rows, read: GuidedRead, facts: Mapping[str, ChapterFacts], pla
             ended = "your rewritten text is gone." if r.rewritten else "the new text you asked for is gone." \
                 if r.state in ("ready", "writing") else ""
             r = Rewrite(batch=home, topic=r.topic, own=own, whole=whole, files=_files(read, home),
-                        reasons=_reasons(ch), gone=ended and (REASON_GIVEN if given else CODE_CHANGED) + ended)
+                        reasons=_reasons(ch), gone=ended and (REASON_GIVEN if given else CODE_CHANGED) + ended,
+                        wish=(r.wish or (r.versions[-1].wish if r.versions else "")) if ended and given else "")
         else:
             r.batch, r.own, r.gone = home, own, ""
             if r.rewritten:
@@ -234,7 +236,9 @@ def _carried(raw: Rows, read: GuidedRead, facts: Mapping[str, ChapterFacts], pla
                 r.versions = [_version(stands[1], r.topic in ch.lost, facts[home], names(home))] if stands else []
             r.new = r.new and _moved(r.new, facts[home], names(home))
             if r.state == "failed":                        # said of the read that is gone
-                r.state, r.why, r.wish = "", "", ""
+                r.state, r.why = "", ""
+            if not r.state:
+                r.wish = ""
             if r.rewritten and ch.source != "none":
                 read = _put(read, home, r.topic, r.versions[-1])
         out[r.key] = r
@@ -275,7 +279,7 @@ def act(store: Store, rid: int, batch: str, topic: TopicName, do: Do, tag: str, 
                 raise CantDo(NONE_NEW)
             if tag != text_tag(r.new.topic):
                 raise CantDo(OTHER)
-            r.versions.append(r.new.model_copy(update={"at": datetime.now(UTC).isoformat(timespec="microseconds")}))
+            r.versions.append(r.new.model_copy(update={"at": datetime.now(UTC).isoformat(timespec="microseconds"), "wish": r.wish}))
         else:
             if r is None or not r.rewritten:
                 raise CantDo("There is nothing to take back.")
@@ -429,6 +433,7 @@ class TextRow(BaseModel):
     why: str = ""                     # why that brought nothing
     short: str = ""                   # the same as the start of a sentence
     gone: str = ""                    # that a rewrite ended with the read before this one, and why
+    before: list[str] = Field(default_factory=list)        # who reviewed the batch before this text stood there
 
 
 def told(store: Store, rid: int) -> list[TextRow]:
@@ -436,14 +441,17 @@ def told(store: Store, rid: int) -> list[TextRow]:
     if (read := shown(store.get_blob(rid, BLOB))) is None:
         return []
     slide, some, out = kept_in(store, rid), _read(store.text_marks(rid)), []
+    reviewed = store.tick_times(rid, "batch")
     for b, key in zip(read.batches, slide, strict=False):  # both in the order of the page
         for topic in TOPICS:
             if (at := _stands(read, b.id, topic)) is None:
                 continue
             r = some.get(f"{b.id}:{topic}") or Rewrite(batch=b.id, topic=topic, own=[], whole="", files=[], reasons="")
+            since = r.versions[-1].at if r.rewritten else ""
             out.append(TextRow(slide=key, batch=b.id, topic=topic, tag=text_tag(at[1]), undo=r.rewritten,
-                               step=r.versions[-1].at if r.rewritten else "", writing=r.state == "writing",
+                               step=since, writing=r.state == "writing",
                                ready=text_tag(r.new.topic) if r.state == "ready" and r.new else "", asked=r.wish, why=r.why,
-                               short=SHORT.get(r.why, r.why.rstrip(".")), gone=r.gone))
+                               short=SHORT.get(r.why, r.why.rstrip(".")), gone=r.gone,
+                               before=[u for u, when in reviewed.get(key, {}).items() if when < since]))
     return out
 

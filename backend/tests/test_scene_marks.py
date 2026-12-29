@@ -424,8 +424,10 @@ def test_with_fewer_than_four_calls_left_nothing_is_asked_and_the_rest_works(ser
     _spend(server, 16)
     point = _point(server)["key"]
     assert _redraw(server, "Slower.").status_code == 202   # four are left
+    asked, left = len(server.big.prompts), server.ledger.scenes_left(1)                     # and two now
+    for r in (_redraw(server, "Faster."), _animate(server, point)):
+        _no(r, "Not enough AI calls are left for changing an animation.")                   # but for a text
     _spend(server, 1)
-    asked, left = len(server.big.prompts), server.ledger.scenes_left(1)
     for r in (_redraw(server, "Faster."), _animate(server, point)):
         _no(r, SPENT)
     assert len(server.big.prompts) == asked and server.ledger.scenes_left(1) == left > 4

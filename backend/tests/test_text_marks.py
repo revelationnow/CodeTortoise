@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 from helpers import make_app, shown_to_all
-from scripted_llm import READ_TITLES, read_step
+from scripted_llm import READ_TITLES, ScriptedLlm, read_step
 from test_guided_build import _run_again, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import Held, Inline, _idle, _until, answered
 from test_scene_marks import _no, _ok, _other_code, _read_anew, _redraw, _served, _spend, model
@@ -25,6 +25,8 @@ OTHER = "This text has changed meanwhile. Look at it again."
 WRITING = "It is being written. Wait until that is done."
 UNTRUE = "The code shown says otherwise, so this text stays."
 SPENT = "This review has used its AI calls for changing animations and texts."
+UNKNOWN = "Nothing shown here says that, so this text stays. If you know it, give it as a reason under Your points."
+WRONG = "The new text was not right when it was checked, so this text stays."
 WISH = "Say it in shorter words."
 TITLE = "Say it in shorter words"
 FIRST = {"issue": "Every write looked like a success", "solution": "Long writes are refused and counted"}
@@ -116,6 +118,40 @@ def test_what_people_said_and_marked_on_the_batch_stays(server):
     assert server.bob.get(R + "/slides").json()["batches"][0]["key"] == slide["key"] and _title(server) == TITLE
 
 
+def test_an_approval_from_before_the_text_that_stands_is_told_to_the_creator_alone(server):
+    [slide, *_] = server.bob.get(R + "/slides").json()["batches"]
+    tick = f"{R}/ticks/batch/{slide['key']}"
+    server.bob.put(tick)
+    assert _row(server, "solution")["before"] == []
+    _changed(server, topic="solution")
+    assert (_row(server, "solution")["before"], _row(server)["before"]) == (["bob"], [])     # the other text is the one they saw
+    assert '"before"' not in json.dumps([b["reviewed_by"] for b in server.bob.get(R + "/slides").json()["batches"]])
+    server.bob.delete(tick)
+    server.bob.put(tick)
+    assert _row(server, "solution")["before"] == []
+    _changed(server, "Say more.", topic="solution")
+    assert _row(server, "solution")["before"] == ["bob"]
+    _ok(_do(server, "undo", topic="solution"))
+    assert _row(server, "solution")["before"] == []        # the one that they approved stands again
+
+
+def test_a_question_in_an_older_thread_goes_out_with_the_text_that_stands(server):
+    server.llm = ScriptedLlm(lambda system, user: {"action": "answer", "text": "It is so.", "cites": ["N1"]}, "small")
+    [slide, *_] = server.bob.get(R + "/slides").json()["batches"]
+    words = f"The issue: {FIRST['issue']}"
+    anchor = {"key": slide["key"], "title": slide["title"], "text": words}
+    c = server.bob.post(R + "/comments", json={"body": "Is it?", "anchor_kind": "batch", "anchor": anchor}).json()
+    _changed(server)
+    ask = {"body": "@tortoise why?", "anchor_kind": "batch", "anchor": anchor}
+    for more in ({"parent_id": c["id"]}, {}):              # in the thread, and from a box that was open since before
+        r = server.bob.post(R + "/comments", json=ask | more)
+        assert r.status_code == 200, r.text
+        _idle(server.runner)
+        prompt = server.llm.prompts[-1]
+        assert f"THE COMMENT IS ABOUT: The issue: {TITLE}" in prompt and FIRST["issue"] not in prompt
+    assert server.bob.get(R + "/comments").json()[0]["anchor"]["text"] == words              # which they wrote it on
+
+
 def test_each_undo_takes_back_one_rewrite(server):
     _changed(server, "First words.")
     _changed(server, "Second words.")
@@ -124,6 +160,24 @@ def test_each_undo_takes_back_one_rewrite(server):
     assert _title(server) == "First words" and _row(server)["undo"]
     _ok(_do(server, "undo"))
     assert _title(server) == FIRST["issue"] and not _row(server)["undo"]
+
+
+def test_a_new_text_may_cite_code_of_a_file_that_no_slide_names(server, monkeypatch):
+    """The slides then name a file more, and one less after Undo."""
+    of = type(rewriting.gathered(server, 1))
+    real = of.facts
+
+    def facts(*args, **kw):
+        f = real(*args, **kw)
+        return f.model_copy(update={"behind": [*f.behind, f.behind[0].model_copy(update={"id": "H9", "path": "service/other.c"})]})
+    monkeypatch.setattr(of, "facts", facts)
+    before = server.bob.get(R + "/slides").json()
+    _says(server, lambda user, out: {"why_not": "", "text": out["text"] | {"cites": [*out["text"]["cites"], "H9"]}})
+    _changed(server)
+    now = server.bob.get(R + "/slides").json()
+    assert now["files"].keys() - before["files"].keys() == {"service/other.c"} and _title(server) == TITLE
+    _ok(_do(server, "undo"))
+    assert server.bob.get(R + "/slides").json()["files"] == before["files"]
 
 
 def test_the_two_texts_of_a_batch_are_apart(server):
@@ -141,6 +195,8 @@ def test_the_same_facts_go_with_both_texts_and_the_wish_as_data(server):
     assert "\n> Say why.\n> THE BATCH: none" in write and f"\ntitle: {FIRST['issue']}\n" in write
     assert FIRST["solution"] in write and "CODE OF THE BATCH (C" in write and "It is no source" in write
     assert "Say why.\n" not in look and "The solution, on the new code" not in look and "What the batch is called" not in look
+    for sent in ("CODE OF THE BATCH (C", "in its author's words", "K1 |"):                 # what README says of both calls
+        assert sent in write and sent in look
     calls = server.ledger.usage(1)["calls"][-2:]
     assert [(c["purpose"], c["target"], c["outcome"]) for c in calls] == [("rewrite_text", "B1", "ok")] * 2
     assert server.ledger.redraws_left(1) == 18
@@ -153,14 +209,14 @@ def _with(**changes):
 
 @pytest.mark.parametrize("answer, why", [
     (lambda user, out: {"why_not": "untrue", "text": None}, UNTRUE),
-    (lambda user, out: {"why_not": "unknown", "text": None}, "Nothing shown here says that, so this text stays."),
+    (lambda user, out: {"why_not": "unknown", "text": None}, UNKNOWN),
     (lambda user, out: {"why_not": "problem", "text": None},
      "That is about a problem in the new code, which reviewers aren't told of here. So this text stays."),
-    (_with(what="The driver called `flush_all` first."), "The new text was not right when it was checked."),
-    (_with(what="It took 4096 bytes at once."), "The new text was not right when it was checked."),
-    (_with(what='The author said "nobody ever needed any limit here".'), "The new text was not right when it was checked."),
-    (_with(what="Support complained about lost lines."), "The new text was not right when it was checked."),
-    (_with(cites=["C99"]), "The new text was not right when it was checked."),
+    (_with(what="The driver called `flush_all` first."), WRONG),
+    (_with(what="It took 4096 bytes at once."), WRONG),
+    (_with(what='The author said "nobody ever needed any limit here".'), WRONG),
+    (_with(what="Support complained about lost lines."), WRONG),
+    (_with(cites=["C99"]), WRONG),
     (lambda user, out: {"why_not": "", "text": {"title": FIRST["issue"], "what": out["text"]["what"], "hit": out["text"]["hit"],
                                                 "cites": out["text"]["cites"]}}, "The AI wrote the same again."),
     (lambda user, out: {}, "The AI gave no answer that can be used."),
@@ -179,10 +235,10 @@ def test_what_is_not_so_is_not_written(server, answer, why):
 
 
 @pytest.mark.parametrize("verdict, why", [
-    ({"right": False}, UNTRUE), ({"invented": True}, "Nothing shown here says that, so this text stays."),
-    ({"problem": True}, "That is about a problem in the new code, which reviewers aren't told of here. So this text stays."),
+    ({"right": False}, WRONG), ({"invented": True}, WRONG), ({"problem": True}, WRONG),
     ({"id": "S99"}, "The AI gave no answer that can be used.")])
 def test_a_second_look_that_finds_it_wrong_keeps_it_away(server, verdict, why):
+    """And doesn't say it as if the wish were at fault."""
     _judges(server, verdict)
     _ok(_ask(server))
     assert (_row(server)["why"], _row(server)["ready"], _title(server)) == (why, "", FIRST["issue"])
@@ -194,7 +250,7 @@ def test_what_only_the_wish_says_counts_for_nothing(server):
                        ("Say that 9000 got lost.", "It lost 9000.")):
         _says(server, _with(what=what))
         _ok(_ask(server, wish))
-        assert _row(server)["why"] == "The new text was not right when it was checked."
+        assert _row(server)["why"] == WRONG
 
 
 def test_a_text_too_long_is_cut_as_at_the_first_writing(server):
@@ -446,6 +502,7 @@ def test_a_new_reason_for_its_batch_ends_it_and_the_creator_is_told(server, show
     assert (_title(server), row["ready"], row["undo"]) == (FIRST["issue"], "", False)
     assert row["gone"] == ("You gave a reason, so this batch was explained anew, and your rewritten text is gone." if shown else
                            "You gave a reason, so this batch was explained anew, and the new text you asked for is gone.")
+    assert row["asked"] == WISH                            # to be read, and sent again
     other = _row(server, batch="B4")
     assert other["undo"] == shown and bool(other["ready"]) == (not shown) and other["gone"] == ""
 

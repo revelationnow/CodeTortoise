@@ -27,6 +27,7 @@ CALLS = 4                             # what a scene may cost: fewer would leave
 MOST_OWN = 300                        # lines that a scene keeps of its batch
 NO_ISSUE = "What was wrong before could not be confirmed, so there is nothing for Before to show."
 NO_CALLS = "This review has used its AI calls for changing animations and texts."
+TOO_FEW = "Not enough AI calls are left for changing an animation."                # but for a text, which needs fewer
 NO_TEXT = "No text of this change could be confirmed, so there is nothing to show."
 
 

@@ -778,7 +778,7 @@ class Store:
     def set_tick(self, rid: int, user: str, kind: str, key: str) -> None:
         """`user` has read the story, check or file `key`, which nobody else sees, or reviewed the batch, which everybody does."""
         self._exec("INSERT OR IGNORE INTO read_ticks(review_id, user, kind, key, at) VALUES(?,?,?,?,?)",
-                   (rid, user, kind, key, _now()))
+                   (rid, user, kind, key, datetime.now(UTC).isoformat(timespec="microseconds")))
 
     def clear_tick(self, rid: int, user: str, kind: str, key: str) -> None:
         self._exec("DELETE FROM read_ticks WHERE review_id=? AND user=? AND kind=? AND key=?", (rid, user, kind, key))
@@ -795,6 +795,13 @@ class Store:
         out: dict[str, list[str]] = {}
         for r in self._all("SELECT key, user FROM read_ticks WHERE review_id=? AND kind=? ORDER BY key, user", (rid, kind)):
             out.setdefault(r["key"], []).append(r["user"])
+        return out
+
+    def tick_times(self, rid: int, kind: str) -> dict[str, dict[str, str]]:
+        """The same with when: what they are on -> who -> since when."""
+        out: dict[str, dict[str, str]] = {}
+        for r in self._all("SELECT key, user, at FROM read_ticks WHERE review_id=? AND kind=? ORDER BY key, user", (rid, kind)):
+            out.setdefault(r["key"], {})[r["user"]] = r["at"]
         return out
 
     def clear_ticks(self, rid: int) -> None:

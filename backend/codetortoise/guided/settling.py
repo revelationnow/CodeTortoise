@@ -37,6 +37,17 @@ def kept_in(store: Store, rid: int) -> dict[str, Steps]:
     return _kept(store, rid)[0]
 
 
+def present_text(store: Store, rid: int, key: str, name: str) -> str | None:
+    """What the topic with this name, "The issue", says by now on the slide with this key, in the words a comment on it is known by.
+    None: there is no such slide or topic, or no model wrote it."""
+    if (read := shown(store.get_blob(rid, BLOB))) is None:
+        return None
+    batch = next((b.id for b, k in zip(read.batches, kept_in(store, rid), strict=False) if k == key), None)      # both in order
+    ch = next((ch for ch in read.chapters if ch.batch == batch), None)
+    t = getattr(ch, {"The issue": "issue", "The need": "issue", "The solution": "solution"}.get(name, ""), None)
+    return f"{name}: {t.title}" if t is not None else None
+
+
 def own_marks(store: Store, rid: int) -> frozenset[str]:
     """The keys of the marks that settle the places of the review's stored read that have no check (R34)."""
     return _kept(store, rid)[1]

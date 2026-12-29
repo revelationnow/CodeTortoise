@@ -275,7 +275,8 @@ def _anchor_context(svc: Services, rid: int, comment: dict, ctx: AiContext, boar
         return "LAYER FUNCTIONS:\n" + _facts_for_nodes(im, nodes)
     about = ""
     if kind in ("batch", "scene", "point"):                  # something the guided read says
-        said = {"BATCH OF THE CHANGE": a.get("title"), "THE COMMENT IS ABOUT": a.get("text")}
+        text = _stands(svc, rid, a) if kind == "batch" else a.get("text")
+        said = {"BATCH OF THE CHANGE": a.get("title"), "THE COMMENT IS ABOUT": text}
         about = "".join(f"{name}: {text}\n" for name, text in said.items() if text)
     if kind in PUBLIC_KINDS:
         cls = "\n".join(f"CL {c.cl} by {c.user}: {c.description}" for c in board.about.cls)
@@ -288,6 +289,13 @@ def _anchor_context(svc: Services, rid: int, comment: dict, ctx: AiContext, boar
     finds = "\n".join(f"{f.id} [{f.severity}] {tidy(f.title)}" for f in told)
     reader.ids.update(f.id for f in told)
     return f"{about}CHANGE: {board.about.intent}\nFLOWS:\n{flows}\nFINDINGS:\n{finds}"
+
+
+def _stands(svc: Services, rid: int, anchor: dict) -> object:
+    """What a comment on a text of a batch is about, as that text is now: its creator may have had it written again since."""
+    from codetortoise.guided.settling import present_text  # which needs `mentions` of here
+    said = anchor.get("text")
+    return present_text(svc.store, rid, str(anchor.get("key")), str(said).split(":")[0]) or said
 
 
 def _check(svc: Services, rid: int, key: str) -> Check | None:

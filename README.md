@@ -717,8 +717,10 @@ creator gave, the review's design context and the open checks to the strong mode
 With both, `llm` is asked when the strong model fails. An animation sends the same for its batch, with the issue and the
 solution or the point that it has to show, and the call paths that lead to the code, to the strong model alone. One that is
 drawn again also sends the present animation and what the creator wished for. A text that is written again sends the same as
-a read does for its batch, with both of its texts and what the creator said is wrong, to the strong model alone; the check
-of the new text gets the code and that text, and not what the creator said. Comments made in the review are sent for none of
+a read does for its batch, with both of its texts and what the creator said is wrong, to the strong model alone. The check of
+the new text sends that text to the same model with the batch's code, the descriptions of its changelists, the reasons that the
+creator gave, the design context, the open checks and what the text cites of the other code, but neither the texts that stand
+nor what the creator said. Comments made in the review are sent for none of
 these, only for an answer of `@tortoise`.
 
 #### How many calls

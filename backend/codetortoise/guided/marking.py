@@ -31,6 +31,7 @@ from codetortoise.guided.model import Batch, GuidedRead
 from codetortoise.guided.scenes import (
     CALLS,
     NO_CALLS,
+    TOO_FEW,
     ChapterScene,
     draw,
     line_id,
@@ -471,7 +472,7 @@ def ask(runner: JobRunner, rid: int, user: str, key: str = "", point: str = "", 
     def may() -> None:
         left = svc.ledger.redraws_left(rid)
         if left < CALLS:
-            raise CantDo(NO_CALLS)
+            raise CantDo(NO_CALLS if left < REWRITE_CALLS else TOO_FEW)
         if left < CALLS + calls_kept(store, rid):
             raise CantDo(BUSY)
     job, name = secrets.token_hex(8), _asked_at(store.scene_requests(rid), a.batch, a.point) or key or point
