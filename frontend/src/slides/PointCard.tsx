@@ -8,7 +8,7 @@ import { Asked, DidContext } from "../guided/useGuided";
 import { hereKey } from "../lib/drafts";
 import Press from "../lib/Press";
 import { useWs } from "../workspace/context";
-import { ANSWER_HINT, MOST_ANSWER, reasonKey, STANDS, TAKE_BACK, takenBack } from "./answers";
+import { ANSWER_HINT, MOST_ANSWER, reasonKey, STANDS, stands, TAKE_BACK, takenBack, TAKING } from "./answers";
 import { Lines } from "./Lines";
 import type { At } from "./moment";
 import { WORD } from "./points";
@@ -44,26 +44,26 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
   const { data } = useWs(), { drafts } = useTalk(), ai = useModel(), did = useContext(DidContext), asked = useContext(Asked), { busy, refused, run, clear } = useOnce(`point:${p.key}`);
   const keys = useMemo(() => keysOf(p), [p.key, p.cl, p.about]), talk = useAskPoint(s, p.key, p.title);      // eslint-disable-line react-hooks/exhaustive-deps
   const [form, setForm] = useState<Form | null>(() => leftOpen(p, (k) => drafts.text(k))), [pressed, setPressed] = useState(false);
-  const foot = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), held = useRef<string | null>(null), stands = [p.state, p.by, p.said].join("|");
+  const foot = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), held = useRef<string | null>(null), became = [p.state, p.by, p.said].join("|");
   const elsewhere = p.state === "fine" && !p.by;           // its checks were marked at another place, which is no word on the point
   const roots = data.comments.filter((c) => c.parent_id === null && c.anchor_kind === "point" && c.anchor.key === p.key);
   useEffect(() => {                                        // the button that was pressed is gone: the keyboard stays with the point
-    if (held.current === null || busy || (held.current === stands && !refused)) return;                  // what became of it may be drawn after the lock is gone
+    if (held.current === null || busy || form || (held.current === became && !refused)) return;          // what became of it may be drawn after the lock is gone, and so may the end of a form
     held.current = null;
     if (hasFocus()) return;
     // what is offered now may undo more than what was pressed, so it isn't under the reader's finger
     (elsewhere ? body.current : foot.current!.querySelector<HTMLElement>(".sl-acts button:not([disabled])"))?.focus({ preventScroll: true });
   });
-  const act = (go: () => Promise<unknown>, failed: string) => { held.current = stands; return run(go, failed); };
+  const act = (go: () => Promise<unknown>, failed: string) => { held.current = became; return run(go, failed); };
   const done = (b: Became) => { did.point(b); void data.refreshMarks(); };       // Explore shows the marks of its checks, which may stand with another point
   const settle = (state: "fixing" | "fine" | "asked", text = "") => api.settlePoint(data.id, p.key, state, text).then((b) => { done(b); if (b.comment) void data.loadComments().catch(() => { /* with the next */ }); });
   const undo = () => act(() => api.reopenPoint(data.id, p.key).then(done), "It could not be undone.");
   const answer = (text: string, arrived: () => void) => api.giveReason(data.id, p.cl!, { text, ...(p.about === "trigger" ? {} : { point: p.key }) })
     .then((r) => { arrived(); did.point({ key: p.key, state: "answered", by: r.by, said: r.text, again: false }); return data.loadDetail().catch(() => { /* it is told with the next */ }); }).then(asked);
-  const takeBack = () => act(() => takenBack(data, { cl: p.cl!, text: p.said, which: { point: p.key }, again: p.about === "trigger" ? {} : { point: p.key } }, () => {
-    did.point({ key: p.key, state: "open", by: "", said: "", again: false });
+  const takeBack = () => act(() => takenBack(data, { cl: p.cl!, text: p.said, which: { point: p.key }, again: p.about === "trigger" ? {} : { point: p.key } }, (again) => {
+    did.point({ key: p.key, state: again ? "answered" : "open", by: again?.by ?? "", said: again?.text ?? "", again: false });
     return data.loadDetail().catch(() => { /* it is told with the next */ });
-  }).then(asked), "It could not be taken back.");
+  }, () => foot.current?.querySelector<HTMLElement>(".sl-became + button")).then(asked), "It could not be taken back.");
   const write = (f: Form) => { clear(); setPressed(true); setForm(f); };
   const shut = (sent: boolean) => { if (!sent) drafts.drop(keys[form!]); held.current = ""; setForm(null); };
   const line = p.lines[0], coming = ["waiting", "making"].includes(data.detail!.guided.state), can = p.kind === "reason" ? p.cl !== null : p.kind !== "note";
@@ -73,6 +73,7 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
     ask: { label: "What do you want to ask?", hint: `Your comment on ${line ? `${line.path.split("/").at(-1)}, line ${line.line}` : "the code"}, for everybody in this review.`, send: "Ask the reviewers", most: 4000, start: "",
       post: (t: string) => settle("asked", t) },
   };
+  const taking = busy && p.state === "answered";            // there is nothing else to press then
   const told = p.state === "answered" && p.said !== "";     // the question stands with its answer then, and nothing says any more that there is none
   const question = p.ask && <p className="sl-does"><b><Prose text={p.ask} /></b></p>;
   return (
@@ -84,7 +85,7 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
         {((form && form !== "reason") || (!form && told)) && question}
         {p.known.map((k, i) => <p key={i} className="muted"><Prose text={k} /></p>)}
         <Lines lines={p.lines} onLine={onLine} />
-        {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small>{p.by}{p.state === "answered" ? `. ${STANDS}${coming ? " The texts are being written again with it." : ""}` : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
+        {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small role={taking ? "status" : undefined}>{taking ? TAKING : p.by}{!taking && p.state === "answered" ? `.${stands(s, p) ? ` ${STANDS}` : ""}${coming ? " The texts are being written again with it." : ""}` : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
         {elsewhere && <p className="muted">Its checks were marked at another place, here or in Explore.</p>}
         {p.kind === "reason" && p.cl === null && <p className="muted">Nobody can be asked about it here.</p>}
         <Under roots={roots} of={talk} />

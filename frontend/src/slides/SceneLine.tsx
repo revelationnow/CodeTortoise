@@ -17,7 +17,7 @@ export type Acted = "line" | "slide" | null;
 /** The button that was pressed may be gone, and the keyboard's place with it: then the first of `finds` in `box` that there is gets it, else the slide. */
 export function useActed(box: RefObject<HTMLElement | null>, acted: RefObject<Acted>, busy: boolean, finds: string[]) {
   useEffect(() => {
-    if (!acted.current || busy || !box.current!.checkVisibility()) return;
+    if (!acted.current || busy || !box.current!.checkVisibility() || box.current!.querySelector(".sl-words")) return;                // a form that is over is still there
     const next = acted.current === "line" && finds.map((x) => box.current!.querySelector<HTMLElement>(`${x}:not(:disabled)`)).find((el) => el);
     acted.current = null;
     if (!hasFocus()) (next || box.current!.closest<HTMLElement>(".sl-slide"))?.focus({ preventScroll: true });

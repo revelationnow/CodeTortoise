@@ -5,7 +5,7 @@ import { spell } from "../guided/text";
 import { Asked } from "../guided/useGuided";
 import { DraftsContext } from "../lib/drafts";
 import { useWs } from "../workspace/context";
-import { ANSWER_HINT, answerKey, MOST_ANSWER, TAKE_BACK, takenBack } from "./answers";
+import { ANSWER_HINT, answerKey, MOST_ANSWER, TAKE_BACK, takenBack, TAKING } from "./answers";
 import { Rare } from "./Rare";
 import type { Acted } from "./SceneLine";
 import { useActed } from "./SceneLine";
@@ -25,7 +25,7 @@ export default function Answer({ slide: s, quote: q }: { slide: Slide; quote: Qu
   useActed(box, acted, once.busy, [".sl-others > button"]);
   const then = async () => { await all!.take({ slide: s.key, topic: "issue" }); await data.loadDetail().catch(() => { /* it is told with the next */ }); asked(); };
   const again = q.kind ? { about: q.kind } : { message: q.about };
-  const text = <>{q.question && <p className="sl-asked"><Prose text={q.question} /></p>}<blockquote>{spell(q.text)}<small>{whose(q)}</small></blockquote></>;
+  const text = <>{q.question && <p className="sl-asked"><Prose text={q.question} /></p>}<blockquote>{spell(q.text)}<small role={once.busy ? "status" : undefined}>{once.busy ? TAKING : whose(q)}</small></blockquote></>;
   if (!mine) return text;
   if (open)
     return (
@@ -38,10 +38,11 @@ export default function Answer({ slide: s, quote: q }: { slide: Slide; quote: Qu
     once.clear();
     if (what === "change") { setPressed(true); setOpen(true); return; }
     acted.current = byKeys ? "line" : "slide";
-    void once.run(() => takenBack(data, { cl: q.cl, text: q.text, which: { kind: q.kind, about: q.about }, again }, then), "It could not be taken back.");
+    void once.run(() => takenBack(data, { cl: q.cl, text: q.text, which: { kind: q.kind, about: q.about }, again }, then,
+      () => [...document.querySelectorAll<HTMLElement>(".sl-answer")].find((e) => e.dataset.answer === draft && e.checkVisibility())?.querySelector<HTMLElement>(".sl-others > button")), "It could not be taken back.");
   };
   return (
-    <div className="sl-answer" ref={box}>
+    <div className="sl-answer" data-answer={draft} ref={box}>
       <div>{text}{once.refused && <p className="error" role="alert">{once.refused}</p>}</div>
       <Rare name="More for this answer" items={[{ what: "change", name: "Change it", off: false }, { what: "back", name: TAKE_BACK, off: false }]} off="" busy={once.busy} onAct={act} />
     </div>

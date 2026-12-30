@@ -133,7 +133,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   useEdges(main);
   const now = useRef({ next, goBack, go });
   now.current = { next, goBack, go };
-  useEffect(() => {
+  useLayoutEffect(() => {                                  // before the page is seen: a key that comes at once finds it
     const down = (e: KeyboardEvent) => {
       const el = e.target as Element | null, { next, goBack, go } = now.current;
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || typing(el)) return;

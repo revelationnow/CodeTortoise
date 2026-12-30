@@ -43,11 +43,14 @@ function put(el: HTMLElement) {
   if (el.matches(".comment, .cm-fold")) reveal(el);
 }
 
-/** To a comment that is on its way into the page, or to the line that it is folded to. Not shown where the reader is by then, the page has the focus. */
-export function focusComment(id: number, tries = 20) {
-  const seen = [...document.querySelectorAll<HTMLElement>(`[data-c="${id}"], [data-root="${id}"] > .cm-fold`)].find((e) => e.checkVisibility()), now = document.activeElement;
+/** To a comment that is on its way into the page, or to the line that it is folded to. */
+export const focusComment = (id: number) => focusSoon(() => [...document.querySelectorAll<HTMLElement>(`[data-c="${id}"], [data-root="${id}"] > .cm-fold`)].find((e) => e.checkVisibility()));
+
+/** To what is on its way into the page. Not shown where the reader is by then, the page has the focus. */
+export function focusSoon(find: () => HTMLElement | null | undefined, tries = 20) {
+  const seen = find(), now = document.activeElement;
   if (now && now !== document.body) return;
   if (seen) put(seen);
-  else if (tries) requestAnimationFrame(() => focusComment(id, tries - 1));
+  else if (tries) requestAnimationFrame(() => focusSoon(find, tries - 1));
   else { const main = document.querySelector<HTMLElement>("main"); if (main) put(main); }
 }

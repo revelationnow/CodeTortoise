@@ -38,8 +38,8 @@ export function useScenes(id: number, guided: Guided, on: boolean, shared: boole
   const me = useViewer()?.user ?? "";
   useEffect(() => {                                        // a wish that was sent when the page was left
     const drafts = draftsOf(id, me);
-    for (const r of how?.scenes ?? []) drafts.asked(wishKey(r), r.asked);
-    for (const r of how?.texts ?? []) drafts.asked(textWishKey(r), r.asked);
+    for (const r of how?.scenes ?? []) drafts.asked(wishKey(r), r.asked, r.drawing);
+    for (const r of how?.texts ?? []) drafts.asked(textWishKey(r), r.asked, r.writing);
   }, [id, me, how]);
   const is = how && JSON.stringify([how.scenes.map((r) => [r.slide, r.point, r.tag, r.state]), how.texts.map((r) => [r.slide, r.topic, r.tag])]), was = useRef(is);
   useEffect(() => {                                        // something was done in another window

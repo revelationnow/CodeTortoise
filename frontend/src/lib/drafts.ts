@@ -28,9 +28,11 @@ export class Drafts {
   private away = new Set<string>();                        // on their way to the server
   private why = new Map<string, string>();                 // the server's words on those that it refused
   private there = new Set<string>();                       // with the server, while their box still shows them
-  /** What was sent, and nobody heard whether it arrived: the page was left meanwhile. `after`: the newest comment then. */
-  private sent = new Map<string, { words: string; after: number }>();
-  private newest = 0;
+  /** What was sent, and nobody heard whether it arrived: the page was left meanwhile. `after`: the newest comment then, null: nobody
+   * knew it; `was`: of a wish, the one that the server told of then. Where it isn't known what was there before, the same words may be from before. */
+  private sent = new Map<string, { words: string; after: number | null; was?: string }>();
+  private newest: number | null = null;
+  private wishes = new Map<string, string>();              // what the server tells of each
 
   /** `who`: the review and the reader, "7.ana": nobody finds another's words. */
   constructor(private who: string, private shelf: Shelf | null) {
@@ -38,7 +40,7 @@ export class Drafts {
       const v: unknown = JSON.parse(shelf?.getItem(this.name) ?? "{}");
       if (!isObj(v)) return;
       if (isObj(v.texts)) for (const [k, t] of Object.entries(v.texts)) if (typeof t === "string") this.texts.set(k, t);
-      if (isObj(v.sent)) for (const [k, s] of Object.entries(v.sent)) if (this.texts.has(k) && isObj(s) && typeof s.words === "string" && typeof s.after === "number") this.sent.set(k, { words: s.words, after: s.after });
+      if (isObj(v.sent)) for (const [k, s] of Object.entries(v.sent)) if (this.texts.has(k) && isObj(s) && typeof s.words === "string" && (s.after === null || typeof s.after === "number")) this.sent.set(k, { words: s.words, after: s.after, ...(typeof s.was === "string" ? { was: s.was } : {}) });
       for (const b of Array.isArray(v.boxes) ? v.boxes : [])
         if (isObj(b) && KINDS.includes(b.kind) && isObj(b.anchor)) {
           const kind = b.kind as AnchorKind, key = keyOf(kind, b.anchor);
@@ -104,7 +106,7 @@ export class Drafts {
   send(key: string, on: boolean) {
     if (on) this.away.add(key); else this.away.delete(key);
     const words = this.texts.get(key)?.trim();
-    if (on && words) { this.sent.set(key, { words, after: this.newest }); this.changed(); } else this.tell();
+    if (on && words) { this.sent.set(key, { words, after: this.newest, was: this.wishes.get(key) }); this.changed(); } else this.tell();
   }
   /** The server has these words. Their box may show them until the page has them too, and nothing else counts them any more. */
   arrived(key: string, words: string) { if (this.texts.get(key)?.trim() === words) { this.there.add(key); this.sent.delete(key); this.changed(); } }
@@ -116,14 +118,19 @@ export class Drafts {
       if (this.away.has(key)) continue;
       const [, how, id] = /^(reply|edit):(\d+)$/.exec(key) ?? [], at = /^(?:new|here):([a-z]+):(.*)$/s.exec(key);
       const is = (c: Comment) => (how === "edit" ? c.id === Number(id) && c.body.trim() === words
-        : c.id > after && c.author === user && (c.body.trim() === words || c.body.trim() === `@${TORTOISE} ${words}`)
+        : after !== null && c.id > after && c.author === user && (c.body.trim() === words || c.body.trim() === `@${TORTOISE} ${words}`)
           && (how ? c.parent_id === Number(id) : !!at && c.parent_id === null && c.anchor_kind === at[1] && (JSON.parse(at[2]) as [string, unknown][]).every(([k, x]) => !(k in c.anchor) || c.anchor[k] === x)));
       if (comments.some(is)) this.drop(key);
     }
-    this.newest = Math.max(this.newest, ...comments.map((c) => c.id));
+    this.newest = Math.max(this.newest ?? 0, ...comments.map((c) => c.id));
   }
-  /** Of a wish that was sent when the page was left: whether the server has it. */
-  asked(key: string, wish: string) { if (wish && !this.away.has(key) && this.sent.get(key)?.words === wish.trim()) this.drop(key); }
+  /** What the server tells of a wish, and whether it is at it: one that was sent when the page was left is no draft if this is it, and not the same
+   * from before. */
+  asked(key: string, wish: string, busy: boolean) {
+    const now = wish.trim(), sent = this.sent.get(key);
+    if (now && !this.away.has(key) && sent?.words === now && (busy || (sent.was !== undefined && sent.was !== now))) this.drop(key);
+    this.wishes.set(key, now);
+  }
 
   /** Why these words were refused when they were last sent, wherever their box is shown by then; null: they weren't. */
   refused(key: string): string | null { return this.why.get(key) ?? null; }
@@ -132,6 +139,9 @@ export class Drafts {
     if (why !== null && why !== UNREACHED && this.sent.delete(key)) this.changed();       // it answered, so it hasn't got them
     this.tell();
   }
+
+  /** What everything was refused for is over: nothing says it any more. */
+  pardon() { this.why.clear(); this.tell(); }
 
   /** The replies and edits that are being written, by the comment they are of. */
   answers(): { key: string; to: number }[] {

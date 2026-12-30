@@ -74,6 +74,45 @@ describe("drafts", () => {
     left.heard([4, 5, 6].map((n) => said(n + 10, ["Because", "So", "Yes"][n - 4], { parent_id: n })), "ana");
     expect([left.text("reply:4"), left.text("reply:5"), left.text("reply:6")]).toEqual(["Because", "So", "Yes, but"]);
   });
+  it("are drafts still when the server has the same words from before, and nobody knew of those when these were sent", () => {
+    const s = shelf(), d = new Drafts("1.ana", s);
+    d.write("reply:4", "Same here"); d.send("reply:4", true); d.refuse("reply:4", UNREACHED); d.send("reply:4", false);          // the comments weren't there yet
+    d.heard([said(4, "Why?"), said(9, "Same here", { parent_id: 4 })], "ana");
+    expect(d.text("reply:4")).toBe("Same here");
+    const left = new Drafts("1.ana", s);                   // also on the next page
+    left.heard([said(4, "Why?"), said(9, "Same here", { parent_id: 4 })], "ana");
+    expect(left.text("reply:4")).toBe("Same here");
+    const none = new Drafts("2.ana", shelf());
+    none.heard([], "ana");                                 // that there are none is known, too
+    none.write("reply:4", "So"); none.send("reply:4", true); none.send("reply:4", false);
+    none.heard([said(9, "So", { parent_id: 4 })], "ana");
+    expect(none.text("reply:4")).toBeUndefined();
+  });
+  it("on what an animation should show go when the server was asked for it, and stay when it was asked for the same before", () => {
+    const s = shelf(), d = new Drafts("1.ana", s), key = "wish", send = (d: Drafts) => { d.write(key, "Slower "); d.send(key, true); d.refuse(key, UNREACHED); d.send(key, false); };
+    d.asked(key, "", false);
+    send(d);
+    d.asked(key, "", false);
+    expect(d.text(key)).toBe("Slower ");
+    new Drafts("1.ana", s).asked(key, "Slower", false);    // it was, and that failed since
+    d.asked(key, "Slower", false);
+    expect(d.text(key)).toBeUndefined();
+    send(d);                                               // once more, and this time it doesn't arrive
+    d.asked(key, "Slower", false);
+    expect(d.text(key)).toBe("Slower ");
+    const left = new Drafts("1.ana", s);
+    left.write(key, "Slower "); left.send(key, true); left.send(key, false);                 // before anything was heard
+    left.asked(key, "Slower", false);
+    expect(left.text(key)).toBe("Slower ");
+    left.asked(key, "Slower", true);                       // it is under way
+    expect(left.text(key)).toBeUndefined();
+  });
+  it("say no more why they were refused once that is over", () => {
+    const d = new Drafts("1.ana", shelf());
+    d.write("reply:4", "So"); d.refuse("reply:4", "Not shared yet");
+    d.pardon();
+    expect([d.refused("reply:4"), d.text("reply:4")]).toEqual([null, "So"]);
+  });
   it("are counted no more from the moment that the server has them, while their box shows them", () => {
     const s = shelf(), d = new Drafts("1.ana", s), key = hereKey("point", { cl: 7, about: "trigger" });
     d.write(key, "It leaked.");

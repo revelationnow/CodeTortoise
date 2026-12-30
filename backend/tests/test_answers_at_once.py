@@ -3,12 +3,13 @@ batch for everybody at once, told with its question, and can be changed or taken
 import sqlite3
 
 import pytest
-from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
+from test_guided_build import _described, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_keeping import ANSWER, CL, FIRST, R, Stops, _open, _reads, _slides, _state, again, explained  # noqa: F401
 from test_points import FIRST as DISPUTE
 from test_points import LOGGER, _asking, _asks, _demo, _served
 
 from codetortoise.guided.blobs import BLOB
+from codetortoise.guided.making import start
 from codetortoise.llm.client import LlmUnreachable
 from codetortoise.store import Store
 
@@ -98,6 +99,20 @@ def test_so_is_one_about_the_words_of_a_message(open_, away):  # noqa: F811
     r = svc.owner.put(f"{R}/points/{key}", json={"state": "fine"})                   # it can be settled like any other
     assert r.status_code == 200
     assert svc.owner.put(f"{R}/reasons/103", json={"text": "x", "message": "never asked"}).status_code == 422
+
+
+def test_one_about_words_that_a_description_no_longer_says_stands_nowhere(open_):  # noqa: F811
+    """What is told of its point agrees with that, and the answer is kept for when the description says them again."""
+    svc = _served(open_(_demo({LOGGER: {"disputes": [DISPUTE]}})))
+    _put(svc, 103, "Nearly.", point=_asks(svc, LOGGER)[MESSAGE, True])
+    [p] = [p for p in _slides(svc)[LOGGER]["points"] if p["title"] == MESSAGE]
+    assert (p["state"], p["said"], [q[0] for q in _quotes(_slides(svc)[LOGGER])]) == ("answered", "Nearly.", ["Nearly."])
+    _away(svc)
+    _described(svc, cl103="logger: say more")
+    start(svc.runner, 1, "owner")
+    now = _slides(svc)[LOGGER]
+    assert [(p["state"], p["said"]) for p in now["points"] if p["title"] == MESSAGE] == [("open", "")]
+    assert _quotes(now) == [] and svc.store.reasons_given(1)[0]["text"] == "Nearly."
 
 
 def test_each_answer_has_its_own_question(open_):  # noqa: F811
