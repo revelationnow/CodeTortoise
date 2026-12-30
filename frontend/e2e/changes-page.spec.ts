@@ -399,7 +399,7 @@ test("a line comment is made with the keyboard alone", async ({ page }) => {
 
   await line("Comment on line 16").focus();                                              // a line with a thread: its box, and Escape keeps the thread
   await key("Enter");
-  await expect(uart.getByPlaceholder("Start another thread…")).toBeFocused();
+  await expect(uart.getByPlaceholder("Start another discussion…")).toBeFocused();
   await key("Escape");
   await expect(line("Comment on line 16")).toBeFocused();
   await expect(uart.locator(".bd-thread .comment-body")).toHaveText("Why 64?");

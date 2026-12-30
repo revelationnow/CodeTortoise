@@ -151,8 +151,8 @@ def test_the_ai_view_reports_limits_and_calls(ai):
     assert (u["budget"], u["me_limit"], u["per_mention"], u["llm"]) == (200, 100, 10, True)
     assert "calls" not in u                                            # polled often: the list is fetched apart
     calls = owner.get(f"/api/reviews/{rid}/ai/calls").json()
-    assert [c["purpose"] for c in calls] == ["verdict", "flow", "story", "finding", "summary", "story_account",
-                                             "story_account"]
+    assert sorted(c["purpose"] for c in calls) == sorted([           # they are asked for side by side
+        "verdict", "flow", "story", "finding", "summary", "story_account", "story_account"])
     assert all(c["prompt_tokens"] == 1000 for c in calls)
     h = owner.get("/api/workspaces/1/health").json()                  # + layer naming, once per index
     assert h["ai"]["calls_today"] == 8 and h["ai"]["limits"] == {"per_review": 200, "per_person_daily": 100,

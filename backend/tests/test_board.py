@@ -1,6 +1,17 @@
+import dataclasses
+
 import pytest
 
-from codetortoise.board import BoardContext, _common_dir, _crossings, _tree_prefix, barycentre_layout, build_board, build_boards
+from codetortoise.board import (
+    BoardContext,
+    _common_dir,
+    _crossings,
+    _tree_prefix,
+    analyse,
+    barycentre_layout,
+    build_board,
+    build_boards,
+)
 from codetortoise.config import AnalysisConfig
 from codetortoise.detectors.base import DetectorContext, run_detectors
 from codetortoise.diffmap import DiffMap
@@ -313,6 +324,13 @@ def test_a_split_review_that_fails_to_render_falls_back_to_one_board(monkeypatch
     bs = build_boards(ctx)
     assert bs.overview is None and bs.board is not None and bs.board.nodes
     assert bs.note == "shown as one board (clustering failed: RuntimeError: overview broke)"
+    assert bs.board.partial
+    roomy = dataclasses.replace(ctx, cfg=ctx.cfg.model_copy(update={"board_max_nodes": 60}))
+    assert not build_board(roomy).partial
+    a = analyse(ctx)
+    kept = {tuple(f.path) for f in bs.board.flows}
+    a.flows.reverse()                                              # as if the risks were the other way round
+    assert {tuple(f.path) for f in build_board(ctx, a).flows} == kept
 
 
 def test_a_board_requires_the_fields_its_own_changed_code_altered_not_a_visitors():

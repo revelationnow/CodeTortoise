@@ -224,7 +224,7 @@ test.describe("desktop", () => {
     const head = talk.locator(".bd-layer-thread .m");
     await expect(head).toContainText("Layer ");
     expect(await head.evaluate((e) => getComputedStyle(e).textTransform)).toBe("uppercase");   // a heading, not body text
-    await talk.getByPlaceholder("Start another thread…").first().fill("agreed");
+    await talk.getByPlaceholder("Start another discussion…").first().fill("agreed");
     await talk.getByRole("button", { name: "Comment" }).first().click();
     await expect(talk.getByText("agreed")).toBeVisible();
   });

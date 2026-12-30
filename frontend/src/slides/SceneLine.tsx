@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect,
 import Prose from "../guided/Prose";
 import { DraftsContext } from "../lib/drafts";
 import Press from "../lib/Press";
-import { useAway } from "../lib/useAway";
+import { onRead, useAway } from "../lib/useAway";
 import { useMenu } from "../lib/useMenu";
 import { notSent, wishKey } from "./places";
 import { hasFocus } from "./PointCard";
@@ -71,7 +71,7 @@ export function Said({ text: says, full, lives, bar = false, unsent }: { text: s
       <p role="status" className={bar ? "sl-none" : undefined}>
         {cut || full !== says ? <button type="button" className="sl-cut" title={full} aria-expanded={whole} onClick={() => setOpen(whole ? "" : full)}>{line}</button> : line}
       </p>
-      {whole && <div className="sl-whole" role="note"><Prose text={full} /></div>}
+      {whole && <div className="sl-whole" role="note" onClick={onRead(() => setOpen(""))}><Prose text={full} /></div>}
     </>
   );
 }

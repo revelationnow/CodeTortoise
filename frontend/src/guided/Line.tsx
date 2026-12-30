@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useAway } from "../lib/useAway";
+import { onRead, useAway } from "../lib/useAway";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import { hasFocus } from "../slides/PointCard";
@@ -29,7 +29,7 @@ export default function Line({ guided, quiet, waits, onShow }: { guided: Guided;
     <div className={`gd-state${offer || goes ? " offer" : ""}${text ? "" : " none"}`}>
       <span role="status" title={text || undefined}>{text}</span>
       {short && <button type="button" className="gd-short" aria-expanded={whole} onClick={() => setOpen(whole ? "" : text!)}>{short}</button>}
-      {whole && <div className="gd-whole" role="note">{text}</div>}
+      {whole && <div className="gd-whole" role="note" onClick={onRead(() => setOpen(""))}>{text}</div>}
       {goes ? <Link to={goes.to} state={goes.state} title={goes.text}><small>{goes.what}</small> Go to it</Link>
         : offer ? <button type="button" onClick={press}>{shown && <small>{guided.offer === "read" ? "New explanation" : guided.offer === "texts" ? "Explanation" : "Animations"}</small>} {shown && guided.offer !== "read" ? "Update" : "Show it"}</button>
         : guided.error ? <button type="button" onClick={guided.load}>Retry</button> : <Again act={line?.act ?? null} />}

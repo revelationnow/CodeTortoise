@@ -88,7 +88,7 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
         </Fragment>
       ))}
       <Composer draft={draft} onSubmit={(body) => post.run(() => api.addComment(reviewId, body, kind, anchor), "The comment could not be posted.")}
-                autoFocus={autoFocus} placeholder={roots.length ? "Start another thread…" : "Leave a comment…"} />
+                autoFocus={autoFocus} placeholder={roots.length ? "Start another discussion…" : "Leave a comment…"} />
       <Failure said={post.said} />
     </div>
   );

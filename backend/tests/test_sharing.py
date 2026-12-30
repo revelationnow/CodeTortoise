@@ -706,6 +706,30 @@ def test_every_listed_route_answers_a_reviewer(open_):  # noqa: F811
     assert {*done, ("GET", r_ + "/overview")} == sharing.ROUTES
 
 
+def test_the_creators_threads_on_points_are_theirs_while_a_review_shows_what_it_did(open_):  # noqa: F811
+    """The final review's I1: an explanation can be made for a review that was last run before findings were the creator's."""
+    svc = _server(open_)
+    svc.store._exec("UPDATE reviews SET findings_open=1")
+    p = next(p for b in svc.owner.get("/api/reviews/1/slides").json()["batches"] for p in b["points"])
+    on = {"key": p["key"], "title": "Long writes", "text": p["title"]}
+    asked = _say(svc.owner, "@tortoise SECRET question", "point", on)
+    assert asked.status_code == 200
+    reply = next(c["id"] for c in svc.store.list_comments(1) if c["parent_id"])
+    line = _say(svc.owner, "Look here.", "line", {"path": "//depot/x.c", "side": "new", "line": 1})
+    svc.runner.ai_jobs[1] = [{"id": 1, "user": "owner", "kind": "mention", "target": str(reply), "status": "done", "error": None}]
+    assert {c["id"] for c in svc.owner.get("/api/reviews/1/comments").json()} == {asked.json()["id"], reply, line.json()["id"]}
+    assert [c["id"] for c in svc.owner.get("/api/reviews/1/comments?as=reviewer").json()] == [line.json()["id"]]
+    assert [c["id"] for c in svc.bob.get("/api/reviews/1/comments").json()] == [line.json()["id"]]
+    assert _say(svc.bob, "Hm.", "point", on).status_code == 403
+    assert _say(svc.bob, "Hm.", parent=asked.json()["id"]).status_code == 400
+    for cid in (asked.json()["id"], reply):
+        assert svc.bob.patch(f"/api/comments/{cid}", json={"resolved": True}).status_code == 404
+        assert svc.bob.delete(f"/api/comments/{cid}").status_code == 404
+    assert [len(c.get("/api/reviews/1/ai").json()["jobs"]) for c in (svc.owner, svc.bob)] == [1, 0]
+    f = svc.store.list_findings(1)[0]                      # what it showed everybody it still shows
+    assert _say(svc.bob, "Is it so?", "finding", {"kind": f.kind, "title": f.title}).status_code == 200
+
+
 def test_the_request_log_is_the_creators_while_a_review_shows_what_it_did(open_):  # noqa: F811
     svc = _server(open_)
     _plant(svc)

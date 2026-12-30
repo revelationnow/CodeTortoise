@@ -20,7 +20,7 @@ export default function PostReview() {
   if (last === undefined && first) setLast(first.cl);
   if (!me?.is_owner || last === undefined) return null;
   const row = cls.find((c) => c.cl === (several ? to : last));
-  const posts = row && <PostSummary key={row.cl} reviewId={data.id} cl={row.cl} swarm={row.swarm ?? null} onPosted={() => void data.loadDetail()} name={NAME} begins={several} onClose={() => { if (several) button.current?.focus(); }} />;
+  const posts = row && <PostSummary key={row.cl} reviewId={data.id} cl={row.cl} swarm={row.swarm ?? null} onPosted={() => void data.loadDetail()} name={NAME} note={data.detail!.review.shared_at === null ? "You haven’t shared this review. Its link opens for others only once you do." : undefined} begins={several} onClose={() => { if (several) button.current?.focus(); }} />;
   if (!several) return <div className="sl-post">{posts}</div>;
   return (
     <div className="sl-post">

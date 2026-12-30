@@ -37,7 +37,7 @@ from codetortoise.names import cited, names, neighbours
 from codetortoise.paths import canon
 from codetortoise.pipeline import end_design_reruns, end_lost_runs, read_follows
 from codetortoise.provenance import tag_board
-from codetortoise.reading import Check, Reading, headline_from, with_marks
+from codetortoise.reading import Check, Reading, headline_from, marks_seen, with_marks
 from codetortoise.services import Services
 from codetortoise.sinks import marks, set_mark
 from codetortoise.store import told_anchor
@@ -948,7 +948,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         raw = store.get_blob(rid, "reading")
         if not raw:
             raise HTTPException(404, NO_READING)
-        return settling.marks_on(store, rid, Reading.model_validate(raw))
+        reading = Reading.model_validate(raw)              # those of the explanation's own places are the creator's
+        return settling.marks_on(store, rid, reading) if a.is_owner else marks_seen(reading, store.list_marks(rid))
 
     @app.post("/api/reviews/{rid}/checks/marks")
     def mark_checks(rid: int, body: KeysIn, a: Access = Depends(in_review)):
@@ -1365,7 +1366,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     def ai_jobs(a: Access) -> list[dict]:
         """The review's, without those that answer in a thread that they can't see."""
         jobs = [j for j in reg.pool.jobs.get(a.rid, []) if a.is_owner or j["kind"] not in (marking.JOB, rewriting.JOB)]
-        if a.sees_all or not any(j["kind"] == "mention" for j in jobs):
+        if a.is_owner or not any(j["kind"] == "mention" for j in jobs):
             return jobs
         seen = {str(c["id"]) for c in comments_of(a)}
         return [j for j in jobs if j["kind"] != "mention" or j["target"] in seen]
@@ -1400,20 +1401,24 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         """The review's comments, those that this session may read."""
         every = settling.with_gone(store, a.rid, store.list_comments(a.rid))
         if a.review["findings_open"]:
-            return every
+            return every if a.is_owner else sharing.shown_to_all(every)
         return sharing.comments_for_creator(every) if a.sees_all else sharing.comments_for_reviewer(every)
 
     def as_read(a: Access, c: dict | None) -> dict | None:
         """The comment as this session may read it; None: it can't, which is no other than that there is none."""
-        if c is None or a.sees_all:
+        if c is None or a.is_owner:
             return c
-        return sharing.comment_for_reviewer(c, store.root_of(c))
+        root = store.root_of(c)
+        if a.sees_all:
+            return None if sharing.never_shown(root) else c
+        return sharing.comment_for_reviewer(c, root)
 
     @app.get("/api/reviews/{rid}/comments")
     def comments(rid: int, a: Access = Depends(in_review), as_: Shown = None):
         """`as=reviewer`: those that a reviewer gets, for the creator who looks at the review as one."""
-        if as_ is not None and not a.review["findings_open"]:
-            return sharing.comments_for_reviewer(settling.with_gone(store, rid, store.list_comments(rid)))
+        if as_ is not None:
+            every = settling.with_gone(store, rid, store.list_comments(rid))
+            return sharing.shown_to_all(every) if a.review["findings_open"] else sharing.comments_for_reviewer(every)
         return comments_of(a)
 
     @app.post("/api/reviews/{rid}/comments")
@@ -1428,6 +1433,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             body.anchor_kind, body.anchor = parent["anchor_kind"], parent["anchor"]
             if not a.review["findings_open"]:              # what the thread is on, without words that are the creator's now
                 body.anchor = told_anchor(store.root_of(parent) or parent)
+        elif body.anchor_kind in sharing.OWN_KINDS and not a.is_owner:
+            raise HTTPException(403, sharing.CREATOR_ONLY)
         elif not sharing.may_begin(body.anchor_kind):
             a.creators()
         c = store.add_comment(rid, a.user, body.body, body.anchor_kind, body.anchor, body.parent_id)

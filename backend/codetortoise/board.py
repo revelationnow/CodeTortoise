@@ -224,6 +224,7 @@ class Board(BaseModel):
     layers: list[BoardLayer] = Field(default_factory=list)
     about: About
     hidden_nodes: int = 0
+    partial: bool = False               # some changed code or flows are on no board: the change could not be split
     cluster: ClusterRef | None = None   # a cluster's board in a split review
 
 
@@ -826,15 +827,19 @@ def build_board(c: BoardContext, a: Analysis | None = None) -> Board:
     x, impacts, flows = a.x, a.impacts, a.flows
     req = _required(x, list(x.im.changed), flows)
     chosen, hidden = _choose(x, req, _neighbours(x, impacts, set(x.changed)), core=len(req))   # trimmed below
-    if len(chosen) > c.cfg.board_max_nodes:                 # the fallback: the most important nodes only
+    partial = len(chosen) > c.cfg.board_max_nodes
+    if partial:                                             # the fallback: what comes first in the code, not by risk, which a
+        flows = sorted(flows, key=lambda f: (f.path, f.id))          # reviewer would be told by what is there (R32)
         hidden += len(chosen) - c.cfg.board_max_nodes
-        chosen = chosen[: c.cfg.board_max_nodes]
+        chosen = _required(x, list(x.im.changed), flows)[: c.cfg.board_max_nodes]
         sel = set(chosen)
-        flows = [f for f in flows if set(f.path) <= sel]
+        flows = [f for f in a.flows if set(f.path) <= sel]           # listed as always
     sel = set(chosen)
     depots = c.depots_for(sorted({p for p in [*(x.local(n) for n in chosen), *(i.path for i in impacts if i.node in sel)]
                                   if p}))
-    return _render(x, impacts, flows, chosen, depots, hidden=hidden, about=a.about)
+    b = _render(x, impacts, flows, chosen, depots, hidden=hidden, about=a.about)
+    b.partial = partial
+    return b
 
 
 def build_boards(c: BoardContext) -> BoardSet:
@@ -845,7 +850,7 @@ def build_boards(c: BoardContext) -> BoardSet:
         return BoardSet(board=build_board(c, a), analysis=a)
     try:
         bs = _split(c, a)
-    except Exception as e:  # never lose the review over clustering: one board of the most important nodes
+    except Exception as e:  # never lose the review over clustering: one board of some of its nodes
         bs = BoardSet(board=build_board(c, a), note=f"shown as one board (clustering failed: {type(e).__name__}: {e})")
     bs.analysis = a
     return bs

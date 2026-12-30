@@ -8,8 +8,8 @@ import Press from "../lib/Press";
  * as the page knows it, which may be out of date, or null where the changelist has none, or none any more: then only what a press was answered
  * is left. `name`: of the button, for a review that has more to say than a link. `begins`: it shows the text at once, with no button of its own: what
  * had the focus gets it back in `onClose`. */
-export function PostSummary({ reviewId, cl, swarm, onPosted, name, begins = false, onClose }:
-  { reviewId: number; cl: number; swarm: SwarmInfo | null; onPosted: () => void; name?: string; begins?: boolean; onClose?: () => void }) {
+export function PostSummary({ reviewId, cl, swarm, onPosted, name, note, begins = false, onClose }:
+  { reviewId: number; cl: number; swarm: SwarmInfo | null; onPosted: () => void; name?: string; note?: string; begins?: boolean; onClose?: () => void }) {
   const [shown, setShown] = useState<{ now: SwarmSummary; was?: SwarmSummary } | null>(null), [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; failed?: boolean } | null>(null);
   const start = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null), open = shown !== null;
@@ -58,6 +58,7 @@ export function PostSummary({ reviewId, cl, swarm, onPosted, name, begins = fals
         <div ref={box} className="sw-box" role="group" tabIndex={-1} aria-label={`Summary for Swarm review #${shown.now.swarm}`}>
           <p>This will be posted to <a href={shown.now.url} target="_blank" rel="noreferrer">Swarm review #{shown.now.swarm}</a>:</p>
           <pre>{spell(shown.now.text)}</pre>
+          {note && <p>{note}</p>}
           {shown.was && shown.was.swarm !== shown.now.swarm && <p role="status">It now goes to another Swarm review.</p>}
           {shown.was && shown.was.text !== shown.now.text && <p role="status">It has changed since you read it. This is the new text.</p>}
           {shown.now.posted && <p>A summary was already posted there. Post again?</p>}

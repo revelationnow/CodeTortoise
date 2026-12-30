@@ -33,6 +33,7 @@ ROUTES = frozenset({
     ("GET", _R + "/locate"), ("GET", _R + "/names"), ("GET", _R + "/nodes/{nid}/neighbours"), ("GET", _R + "/source"),
     ("GET", _R + "/files"), ("GET", _R + "/file"), ("POST", _R + "/explain"), ("GET", _R + "/ai"),
     ("GET", _R + "/comments"), ("POST", _R + "/comments"), ("PATCH", _CL), ("DELETE", _CL)})
+OWN_KINDS = frozenset({"point"})        # what only the creator talks about, whatever a review shows
 EXPLAINED = frozenset({"file"})                  # what everybody may have the AI explain: made without findings (llm/ondemand.py)
 TICKED = frozenset({"file", "batch"})
 _SAYS = frozenset({"ingest", "swarm_read"})      # the stages that tell of the changelists alone, not of what was found
@@ -76,7 +77,7 @@ _FLOW = _fields("id path cause files", tag=_Is("state"), lands=_Is(""), fx_at=_I
 _BOARD = {"nodes": _fields("id key label kind layer path local range x files home more_callers more_callees",
                            change=_fields("kind add rem"), warn=_Is(0), note=_Is(None), fields=_fields("id label")),
           "edges": _fields("src dst kind status confidence files"), "flows": _FLOW, "impacts": _Is([]), "layers": _LAYER,
-          "about": _ABOUT, "hidden_nodes": PLAIN, "cluster": _fields("id name")}
+          "about": _ABOUT, "hidden_nodes": PLAIN, "partial": PLAIN, "cluster": _fields("id name")}
 _JOB = _fields("id user kind target status error")
 _GAP = _fields("file after_cl before_cl same_base")
 _FILE = _fields("depot local action base_rev")
@@ -243,6 +244,18 @@ def comments_for_creator(comments: list[dict]) -> list[dict]:
     root = _roots(comments)
     return [{**c, **({"kept": True} if is_kept(c, root(c)) else {}),
              **({"undo": told} if (told := told_anchor(c)) != c["anchor"] else {})} for c in comments]
+
+
+def never_shown(root: dict | None) -> bool:
+    """Whether the thread that `root` begins is its creator's alone also in a review that shows everybody what was found (R33): what
+    it is on came after that."""
+    return root is not None and root["anchor_kind"] in OWN_KINDS
+
+
+def shown_to_all(comments: list[dict]) -> list[dict]:
+    """Those of a review that shows everybody what was found, for a reviewer."""
+    root = _roots(comments)
+    return [c for c in comments if not never_shown(root(c))]
 
 
 def may_begin(kind: str) -> bool:

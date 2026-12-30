@@ -43,6 +43,7 @@ export interface About {
 export interface Board {
   nodes: BoardNode[]; edges: BoardEdge[]; flows: BoardFlow[]; impacts: Annotation[];
   layers: { level: number; name: string }[]; about: About; hidden_nodes: number;
+  partial?: boolean;                              // some of the change is on no board: it could not be split
   /** A cluster's board in a split review. */
   cluster?: { id: string; name: string } | null;
 }

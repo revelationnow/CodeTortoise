@@ -468,7 +468,7 @@ test("a comment whose line says something else now says what it was written abou
   const box = page.locator(".bd-thread");
   await expect(thread(box, "Why nine?")).toBeVisible();
   await expect(box).toContainText("Written about: “lg->level = 9;”");
-  await box.getByPlaceholder("Start another thread…").fill("And this one?");
+  await box.getByPlaceholder("Start another discussion…").fill("And this one?");
   await box.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(thread(box, "And this one?")).toBeVisible();
   await expect(box.getByText("Written about:")).toHaveCount(1);

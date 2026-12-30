@@ -825,6 +825,8 @@ sign-in rate limit; Perforce's own login policies apply.
 
 Back up `data_dir` (`tortoise.db` holds reviews and comments). To upgrade: pull, `uv sync`, `npm ci && npm run build`,
 restart. Reviews keep working across upgrades, and re-running a review rebuilds its board with the new analysis.
+To go back to a version before reviews were shared, restore the backup from before the upgrade: a review that such a version
+makes in the newer database is not shared once you upgrade again, until its creator presses "Share with reviewers".
 
 ## Troubleshooting
 

@@ -218,3 +218,13 @@ for (const size of SIZES)
     await expect(page.getByRole("link", { name: "All reviews" })).toBeInViewport();
     expect(await sideways(page)).toBeLessThanOrEqual(0);
   });
+
+test("a change that could not be shown whole says so to a reviewer, with the way to all its code", async ({ page }) => {
+  const id = await review(page, "ana");
+  await page.route("**/api/reviews/*/board", async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...(await res.json()), partial: true } }); });
+  await page.goto(`${id}/explore`);
+  const says = page.getByText("some of its functions and flows are missing here");
+  await expect(says).toBeVisible();
+  await says.getByRole("link", { name: "Changes" }).click();
+  await expect(page).toHaveURL(/\/changes$/);
+});

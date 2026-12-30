@@ -302,8 +302,8 @@ function Centre() {
   if (p.kind === "index" && !d.seesAll) return <Navigate replace to={ws.whole + (p.tab === "cls" ? "#changeset" : `#${p.tab}`)} />;   // the contents beside the page list them
   if (!exists) return <Missing what={p} />;
   if (p.kind === "whole" && p.view === "graph")
-    return d.board ? <div className="ws-page graph"><ReviewGraph board={d.board} /></div> : <Missing what={p} />;
-  if (p.kind === "whole") return <WholePage />;
+    return d.board ? <div className="ws-page graph">{d.board.partial && <Partial />}<ReviewGraph board={d.board} /></div> : <Missing what={p} />;
+  if (p.kind === "whole") return <>{d.board?.partial && <Partial />}<WholePage /></>;
   if (p.kind === "story") return <StoryPage key={p.sid} sid={p.sid} view={p.view} />;
   if (p.kind === "walk") return <WalkPage key={p.wid} wid={p.wid} />;
   if (p.kind === "finding") {
@@ -317,6 +317,12 @@ function Centre() {
   if (p.kind === "cluster") return r ? <IndexPage key={p.cid} tab="map" cid={p.cid} /> : <ClusterPage key={p.cid} cid={p.cid} />;
   if (p.kind === "index") return <IndexPage key={p.tab} tab={p.tab} />;
   return <Missing what={p} />;
+}
+
+/** Said of a board that stands in for the parts that a large change could not be split into. */
+function Partial() {
+  const ws = useWs();
+  return <p className="banner warn">This change was too large to show whole: some of its functions and flows are missing here. <Link to={ws.link(at({ kind: "guided", changes: true }))}>Changes</Link> has all its code.</p>;
 }
 
 /** Whether what tells `p`'s page exists is in (spec §7): until then the page is on its way, not missing. A finding's
