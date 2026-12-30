@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { type Comment, UNREACHED } from "../api";
 import { Drafts, hereKey, type Shelf } from "./drafts";
 
 describe("drafts", () => {
@@ -50,6 +51,37 @@ describe("drafts", () => {
     expect(again.text(hereKey("line", { line: 7, side: "new", path: LOG }))).toBe("Why two?");
     again.write(hereKey("line", at), "");
     expect(again.here("line")).toEqual([]);
+  });
+  const said = (id: number, body: string, more: object = {}) => ({ id, author: "ana", body, parent_id: null, anchor_kind: "line", anchor: { ...at, text: "x" }, resolved: false, ...more }) as unknown as Comment;
+  it("that the server has are none after the page was left before it heard so, and one that never arrived is", () => {
+    const s = shelf(), d = new Drafts("1.ana", s), box = d.open("line", at, ""), here = hereKey("file", { path: LOG });
+    d.heard([said(3, "Why two?")], "ana");
+    for (const [key, words] of [[box.key, "Why two? "], [here, "Whole file"], ["reply:4", "Because"], ["edit:3", "Why three?"]]) { d.write(key, words); d.send(key, true); }
+    const left = new Drafts("1.ana", s);                   // the page is gone while all four are on their way
+    expect(left.unsure()).toBe(true);
+    left.heard([said(3, "Why two?")], "ana");               // the same was said before: that isn't this one
+    expect([left.text(box.key), left.text("reply:4")]).toEqual(["Why two? ", "Because"]);
+    left.heard([said(3, "Why three?"), said(5, "Why two?"), said(6, "@tortoise Because", { parent_id: 4 }), said(7, "Whole file", { author: "bob", anchor_kind: "file", anchor: { path: LOG } })], "ana");
+    expect([left.text(box.key), left.boxes(), left.text("reply:4"), left.text("edit:3"), left.text(here)]).toEqual([undefined, [], undefined, undefined, "Whole file"]);
+    expect(new Drafts("1.ana", s).here("file")).toEqual([{ path: LOG }]);
+  });
+  it("are drafts still when nothing was sent, when the server refused them, and when they were changed since", () => {
+    const s = shelf(), d = new Drafts("1.ana", s);
+    d.write("reply:4", "Because"); d.write("reply:5", "So"); d.write("reply:6", "Yes");
+    d.send("reply:5", true); d.refuse("reply:5", "Closed."); d.send("reply:5", false);
+    d.send("reply:6", true); d.refuse("reply:6", UNREACHED); d.send("reply:6", false); d.write("reply:6", "Yes, but");
+    const left = new Drafts("1.ana", s);
+    left.heard([4, 5, 6].map((n) => said(n + 10, ["Because", "So", "Yes"][n - 4], { parent_id: n })), "ana");
+    expect([left.text("reply:4"), left.text("reply:5"), left.text("reply:6")]).toEqual(["Because", "So", "Yes, but"]);
+  });
+  it("are counted no more from the moment that the server has them, while their box shows them", () => {
+    const s = shelf(), d = new Drafts("1.ana", s), key = hereKey("point", { cl: 7, about: "trigger" });
+    d.write(key, "It leaked.");
+    d.send(key, true);
+    d.arrived(key, "It leaked.");
+    expect([d.text(key), d.here("point"), d.under("here:"), s.m.size]).toEqual(["It leaked.", [], [], 0]);
+    d.write(key, "It leaked, twice.");                     // that is another text
+    expect([d.here("point").length, s.m.size]).toEqual([1, 1]);
   });
   it("keep why they were refused, until they are sent again, given up or gone", () => {
     const d = new Drafts("1.ana", shelf()), box = d.open("line", at, "");

@@ -195,12 +195,16 @@ async function tagged<T>(path: string, have: string | null): Promise<Tagged<T> |
   return res.status === 304 ? null : { value: (await res.json()) as T, tag: res.headers.get("ETag") };
 }
 
+/** Characters of a request that a browser finishes after its page is gone: it does so for 64 KB together. */
+const OUTLIVES = 10_000;
 async function send(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  const text = body === undefined ? undefined : JSON.stringify(body);
   const res = await fetch(path, {
     method,
+    keepalive: text !== undefined && text.length < OUTLIVES,         // what somebody sent arrives, also when they leave at once
     credentials: "same-origin",
     headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: text,
   });
   if (!res.ok && !(res.status === 304 && "If-None-Match" in headers)) {
     let msg = res.statusText, server: string | null = null, said: unknown = null;

@@ -4,6 +4,7 @@ import { api, errorText, type Stage } from "../api";
 import Comments from "../components/Comments";
 import ListedThreads from "../components/ListedThreads";
 import { DraftsContext, draftsOf } from "../lib/drafts";
+import { useHeard } from "../lib/useHeard";
 import { useViewer } from "../viewer";
 import type { ReviewData } from "../workspace/useReview";
 import { clGroups, elsewhere, type FileAt, firstFile, namedFile, nextFile, sharedFolder, talk, talkAt, tickKey, viewedText } from "./changes";
@@ -50,6 +51,7 @@ export default function ChangesPage({ data, above, explore, rerun = true }: {
   }, [picked, location.key]);                              // the key: picking the same file again goes there too
 
   const drafts = useMemo(() => draftsOf(data.id, me?.user ?? ""), [data.id, me?.user]);
+  useHeard(data, drafts, me?.user ?? "");
   return (
     <DraftsContext.Provider value={drafts}><main className="ch-page">
       {above}

@@ -4,6 +4,7 @@ import { api, type Comment } from "../api";
 import { answersTo, NewComment, Thread } from "../components/Comments";
 import { type Box, type Drafts, DraftsContext, draftsOf } from "../lib/drafts";
 import { useViewer } from "../viewer";
+import { useHeard } from "../lib/useHeard";
 import { mentionsAi, TORTOISE } from "../lib/mention";
 import { panelOf, reveal } from "../lib/reveal";
 import { commentOf } from "../slides/places";
@@ -51,6 +52,7 @@ export function TalkProvider({ of, children }: { of: Talked; children: ReactNode
   const { data } = useWs(), user = useViewer()?.user ?? "";
   const drafts = useMemo(() => draftsOf(data.id, user), [data.id, user]);
   useLayoutEffect(() => { drafts.tidy(); }, [drafts]);
+  useHeard(data, drafts, user);
   const { files, base, changed } = of;
   const [texts, setTexts] = useState<ReadonlyMap<string, FileText | null>>(() => new Map()), sent = useRef(new Set<string>());
   const load = useCallback((path: string) => {

@@ -1,7 +1,8 @@
 /** Comments being written, kept for the tab's session: a page that goes away and comes back, or is loaded again, still has them.
  * A box that is open stands here with what it is about; replies and edits are texts under a key of their own. */
 import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react";
-import type { AnchorKind } from "../api";
+import { type AnchorKind, type Comment, UNREACHED } from "../api";
+import { TORTOISE } from "./mention";
 
 export type Shelf = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Anchor = Record<string, unknown>;
@@ -26,6 +27,10 @@ export class Drafts {
   private last = 0;
   private away = new Set<string>();                        // on their way to the server
   private why = new Map<string, string>();                 // the server's words on those that it refused
+  private there = new Set<string>();                       // with the server, while their box still shows them
+  /** What was sent, and nobody heard whether it arrived: the page was left meanwhile. `after`: the newest comment then. */
+  private sent = new Map<string, { words: string; after: number }>();
+  private newest = 0;
 
   /** `who`: the review and the reader, "7.ana": nobody finds another's words. */
   constructor(private who: string, private shelf: Shelf | null) {
@@ -33,6 +38,7 @@ export class Drafts {
       const v: unknown = JSON.parse(shelf?.getItem(this.name) ?? "{}");
       if (!isObj(v)) return;
       if (isObj(v.texts)) for (const [k, t] of Object.entries(v.texts)) if (typeof t === "string") this.texts.set(k, t);
+      if (isObj(v.sent)) for (const [k, s] of Object.entries(v.sent)) if (this.texts.has(k) && isObj(s) && typeof s.words === "string" && typeof s.after === "number") this.sent.set(k, { words: s.words, after: s.after });
       for (const b of Array.isArray(v.boxes) ? v.boxes : [])
         if (isObj(b) && KINDS.includes(b.kind) && isObj(b.anchor)) {
           const kind = b.kind as AnchorKind, key = keyOf(kind, b.anchor);
@@ -47,9 +53,9 @@ export class Drafts {
 
   private changed() {
     try {
-      const boxes = this.open_.filter((b) => this.own(b)).map(({ kind, anchor, asks }) => ({ kind, anchor, ...(asks ? { asks } : {}) }));
-      const texts = Object.fromEntries([...this.texts].filter(([k]) => !k.startsWith("new:") || this.open_.some((b) => b.key === k && this.own(b))));
-      if (Object.keys(texts).length) this.shelf?.setItem(this.name, JSON.stringify({ boxes, texts }));
+      const boxes = this.open_.filter((b) => this.own(b) && !this.there.has(b.key)).map(({ kind, anchor, asks }) => ({ kind, anchor, ...(asks ? { asks } : {}) }));
+      const texts = Object.fromEntries([...this.texts].filter(([k]) => !this.there.has(k)).filter(([k]) => !k.startsWith("new:") || this.open_.some((b) => b.key === k && this.own(b))));
+      if (Object.keys(texts).length) this.shelf?.setItem(this.name, JSON.stringify({ boxes, texts, ...(this.sent.size ? { sent: Object.fromEntries(this.sent) } : {}) }));
       else this.shelf?.removeItem(this.name);
     } catch { /* full or blocked: they last as long as the page */ }
     this.tell();
@@ -81,6 +87,8 @@ export class Drafts {
   /** `keep`: the box began with words, so an empty text is one too: they took those away. */
   write(key: string, text: string, keep = false) {
     if (text || keep || this.open_.some((b) => b.key === key)) this.texts.set(key, text); else this.texts.delete(key);
+    this.there.delete(key);
+    if (this.sent.get(key)?.words !== text.trim()) this.sent.delete(key);
     this.open_ = this.open_.map((b) => (b.key === key && !b.wrote && this.own(b) ? { ...b, wrote: true } : b));
     this.changed();
   }
@@ -95,32 +103,57 @@ export class Drafts {
   sending(key: string): boolean { return this.away.has(key); }
   send(key: string, on: boolean) {
     if (on) this.away.add(key); else this.away.delete(key);
-    this.tell();
+    const words = this.texts.get(key)?.trim();
+    if (on && words) { this.sent.set(key, { words, after: this.newest }); this.changed(); } else this.tell();
   }
+  /** The server has these words. Their box may show them until the page has them too, and nothing else counts them any more. */
+  arrived(key: string, words: string) { if (this.texts.get(key)?.trim() === words) { this.there.add(key); this.sent.delete(key); this.changed(); } }
+  /** Whether anything was sent of which nobody knows what became of it. */
+  unsure(): boolean { return [...this.sent.keys()].some((k) => !this.away.has(k)); }
+  /** What the server has by now of what this reader said: what was sent when the page was left is no draft if it is among it. */
+  heard(comments: Comment[], user: string) {
+    for (const [key, { words, after }] of [...this.sent]) {
+      if (this.away.has(key)) continue;
+      const [, how, id] = /^(reply|edit):(\d+)$/.exec(key) ?? [], at = /^(?:new|here):([a-z]+):(.*)$/s.exec(key);
+      const is = (c: Comment) => (how === "edit" ? c.id === Number(id) && c.body.trim() === words
+        : c.id > after && c.author === user && (c.body.trim() === words || c.body.trim() === `@${TORTOISE} ${words}`)
+          && (how ? c.parent_id === Number(id) : !!at && c.parent_id === null && c.anchor_kind === at[1] && (JSON.parse(at[2]) as [string, unknown][]).every(([k, x]) => !(k in c.anchor) || c.anchor[k] === x)));
+      if (comments.some(is)) this.drop(key);
+    }
+    this.newest = Math.max(this.newest, ...comments.map((c) => c.id));
+  }
+  /** Of a wish that was sent when the page was left: whether the server has it. */
+  asked(key: string, wish: string) { if (wish && !this.away.has(key) && this.sent.get(key)?.words === wish.trim()) this.drop(key); }
 
   /** Why these words were refused when they were last sent, wherever their box is shown by then; null: they weren't. */
   refused(key: string): string | null { return this.why.get(key) ?? null; }
   refuse(key: string, why: string | null) {
     if (why === null) this.why.delete(key); else this.why.set(key, why);
+    if (why !== null && why !== UNREACHED && this.sent.delete(key)) this.changed();       // it answered, so it hasn't got them
     this.tell();
   }
 
   /** The replies and edits that are being written, by the comment they are of. */
   answers(): { key: string; to: number }[] {
-    return [...this.texts].filter(([, t]) => t.trim()).flatMap(([key]) => { const m = /^(?:reply|edit):(\d+)$/.exec(key); return m ? [{ key, to: Number(m[1]) }] : []; });
+    return [...this.texts].filter(([k, t]) => t.trim() && !this.there.has(k)).flatMap(([key]) => { const m = /^(?:reply|edit):(\d+)$/.exec(key); return m ? [{ key, to: Number(m[1]) }] : []; });
   }
 
   /** What was written under keys that begin so. */
   under(start: string): { key: string; text: string }[] {
-    return [...this.texts].filter(([k, t]) => k.startsWith(start) && t.trim()).map(([key, text]) => ({ key, text }));
+    return [...this.texts].filter(([k, t]) => k.startsWith(start) && t.trim() && !this.there.has(k)).map(([key, text]) => ({ key, text }));
   }
 
   /** What the texts under `hereKey` of this kind are about. */
   here(kind: AnchorKind): Anchor[] {
     const pre = `here:${kind}:`;
-    return [...this.texts].filter(([k, t]) => k.startsWith(pre) && t.trim()).flatMap(([k]) => {
+    return [...this.texts].filter(([k, t]) => k.startsWith(pre) && t.trim() && !this.there.has(k)).flatMap(([k]) => {
       try { return [Object.fromEntries(JSON.parse(k.slice(pre.length)) as [string, unknown][])]; } catch { return []; }
     });
+  }
+
+  /** The same with the texts and their keys. */
+  on(kind: AnchorKind): { key: string; a: Anchor; text: string }[] {
+    return this.here(kind).map((a) => ({ key: hereKey(kind, a), a, text: this.texts.get(hereKey(kind, a))! }));
   }
 
   /** The server has these words. Others that stand there by now stay. */
@@ -131,6 +164,8 @@ export class Drafts {
     this.open_ = this.open_.filter((b) => b.key !== key);
     this.texts.delete(key);
     this.why.delete(key);
+    this.there.delete(key);
+    this.sent.delete(key);
     this.changed();
   }
 
