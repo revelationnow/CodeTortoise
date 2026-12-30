@@ -46,12 +46,12 @@ describe("a visit", () => {
 describe("the line on how far the explanation is", () => {
   const owner = { owner: true, failed: false, shown: false }, reader = { ...owner, owner: false };
   it("says it is being written, waiting or not", () => {
-    for (const s of ["waiting", "making"] as const) expect(stateLine(g(s), reader)).toEqual({ text: "The explanation is being written.", act: null });
+    for (const s of ["waiting", "making"] as const) expect(stateLine(g(s), reader)).toEqual({ text: "The explanation is being written.", short: "Being written", act: null });
   });
   it("says why it failed, and lets the owner try again", () => {
     const failed = g("failed", { why: "the model gave no batches" });
-    expect(stateLine(failed, reader)).toEqual({ text: "The explanation failed.", act: null });       // the server's words are the owner's
-    expect(stateLine(failed, owner)).toEqual({ text: "The explanation failed: the model gave no batches.", act: "retry" });
+    expect(stateLine(failed, reader)).toEqual({ text: "The explanation failed.", short: "Not written", act: null });       // the server's words are the owner's
+    expect(stateLine(failed, owner)).toEqual({ text: "The explanation failed: the model gave no batches.", short: "Not written", act: "retry" });
     expect(stateLine(g("failed"), owner)!.text).toBe("The explanation failed.");
     expect(stateLine(g("failed", { why: "Why?" }), owner)!.text).toBe("The explanation failed: Why?");
   });
@@ -63,15 +63,15 @@ describe("the line on how far the explanation is", () => {
     expect(stateLine(g("ready", { read: true }), { ...owner, ...shown })).toBeNull();
     expect(stateLine(g("off", { read: true }), { ...owner, ...shown })).toBeNull();
     for (const s of ["waiting", "making"] as const)
-      expect(stateLine(g(s, { read: true }), { ...reader, ...shown })!.text).toBe("A new explanation is being written. This one stays until you open the new one.");
+      expect(stateLine(g(s, { read: true }), { ...reader, ...shown })).toEqual({ text: "A new explanation is being written. This one stays until you open the new one.", short: "Being written", act: null });
     const again = g("ready", { read: true, kept: true, why: "the model did not answer" });
-    expect(stateLine(again, { ...owner, ...shown })).toEqual({ text: "A new explanation couldn't be written: the model did not answer. This is the one from before.", act: "retry" });
-    expect(stateLine({ ...again, why: "" }, { ...reader, ...shown })).toEqual({ text: "A new explanation couldn't be written. This is the one from before.", act: null });
+    expect(stateLine(again, { ...owner, ...shown })).toEqual({ text: "A new explanation couldn't be written: the model did not answer. This is the one from before.", short: "Not written", act: "retry" });
+    expect(stateLine({ ...again, why: "" }, { ...reader, ...shown })).toEqual({ text: "A new explanation couldn't be written. This is the one from before.", short: "Not written", act: null });
     expect(stateLine(g("failed", { why: "x" }), { ...owner, ...shown, failed: true })!.act).toBe("rerun");   // run again while this one was open
   });
   it("says that none is being written any more, where one was or was to come", () => {
     for (const s of ["off", "old"] as const) {
-      expect(stateLine(g(s), reader)).toEqual({ text: "No explanation is being written any more.", act: null });
+      expect(stateLine(g(s), reader)).toEqual({ text: "No explanation is being written any more.", short: "None to come", act: null });
       expect(stateLine(g(s), { ...reader, shown: true })!.text).toBe("No new explanation is being written. This is the one from before.");
     }
     expect(stateLine(g("off"), owner)!.act).toBeNull();                                   // its runs get none
@@ -80,12 +80,12 @@ describe("the line on how far the explanation is", () => {
   it("tells the owner what is missing from a read, and nobody that it failed", () => {
     const some = g("ready", { read: true, why: "some of it couldn't be written: batch 4: big: unreachable; it has no explanation" });
     expect(stateLine(some, { ...owner, shown: true })).toEqual({
-      text: "Some of it couldn't be written: batch 4: big: unreachable; it has no explanation.", act: "retry" });
+      text: "Some of it couldn't be written: batch 4: big: unreachable; it has no explanation.", short: "Partly written", act: "retry" });
     expect(stateLine(some, { ...reader, shown: true })).toBeNull();
   });
   it("says so when a new one is the same", () => {
     const same = { ...reader, shown: true, same: true }, text = "A new explanation was made. It says the same as this one.";
-    expect(stateLine(g("ready", { read: true }), same)).toEqual({ text, act: null });
+    expect(stateLine(g("ready", { read: true }), same)).toEqual({ text, short: "Same as before", act: null });
     expect(stateLine(g("making", { read: true }), same)!.text).not.toBe(text);
   });
   it("says nothing of animated scenes, whatever became of them", () => {

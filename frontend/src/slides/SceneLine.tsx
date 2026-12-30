@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect,
 import Prose from "../guided/Prose";
 import { DraftsContext } from "../lib/drafts";
 import Press from "../lib/Press";
+import { useAway } from "../lib/useAway";
 import { useMenu } from "../lib/useMenu";
 import { notSent, wishKey } from "./places";
 import { hasFocus } from "./PointCard";
@@ -63,15 +64,7 @@ export function Said({ text: says, full, lives, bar = false, unsent }: { text: s
     seen.observe(el);
     return () => seen.disconnect();
   }, [says, cut]);
-  useEffect(() => {
-    if (!whole) return;
-    const away = (e: Event) => { if (!(e.target as Element).closest?.(".sl-cut, .sl-whole")) setOpen(""); };
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setOpen(""); } };
-    window.addEventListener("pointerdown", away, true);
-    window.addEventListener("focusin", away, true);
-    window.addEventListener("keydown", escape, true);
-    return () => { window.removeEventListener("pointerdown", away, true); window.removeEventListener("focusin", away, true); window.removeEventListener("keydown", escape, true); };
-  }, [whole]);
+  useAway(whole, () => setOpen(""), ".sl-cut, .sl-whole");
   const line = <span ref={text}>{lives && <i className="sl-lives" aria-hidden />}{unsent && <span className="sl-mark unsent" title={unsent}><span aria-hidden>✎</span><span className="vh">{unsent}. </span></span>}<Prose text={says} /></span>;
   return (
     <>

@@ -738,6 +738,82 @@ for (const size of [...SIZES, { width: 390, height: 844 }])
     expect([...highs], "without an animation").toHaveLength(1);
   });
 
+/** The scene of a long write with `n` functions on the way to the line that runs, at every moment; with long names, none of which has room beside another. */
+const ways = (n: number) => (v: SlidesView) => {
+  const s = structuredClone(LONG_WRITE), long = Array.from({ length: 8 }, (_, i) => ({ name: `service_layer_forward_message_${i}`, path: `service/forwarding_layer_${i}.c`, line: 100 + i }));
+  const three = s.stacks[0].frames, frames = n > 3 ? [...long.slice(0, n - 1), three.at(-1)!] : three.slice(-n);
+  s.stacks = s.stacks.map((x) => ({ ...x, goes_on: false, frames }));
+  s.scene.now.steps.at(-1)!.runs![0].stack = "S2";
+  v.batches[0].scene = s;
+};
+/** The functions of the call stack, and which of them are in sight whole. */
+const whole = (page: Page) => stack(page).evaluate((el) => {
+  const box = el.getBoundingClientRect();
+  return [...el.querySelectorAll(".sl-frame")].flatMap((f, i) => { const b = f.getBoundingClientRect(); return b.top >= box.top - 1 && b.bottom <= box.bottom + 1 ? [i] : []; });
+});
+for (const height of [844, 760]) for (const n of [1, 3, 9])
+  test(`on a phone of 390x${height} a path of ${n} function${n > 1 ? "s" : ""} shows how execution got there`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height });
+    await slides(page, ways(n));
+    if (n === 1) await known(page, (f) => Object.assign(f, { callers: [], more: 0, others: false, way: [], goes_on: false }));
+    const base = await review(page), highs = new Set<number>();
+    let topics = 0;
+    for (const [where, moments] of [["issue", 3], ["solution", 4]] as const) {
+      await page.goto(`${base}/b/1#${where}`);
+      for (let m = 1; m <= moments; m++) {
+        await page.getByRole("button", { name: "Animation", exact: true }).click();
+        await moment(page, m).click();
+        await page.getByRole("button", { name: "Code", exact: true }).click();
+        const what = `${where}, moment ${m}`, up = stack(page).getByRole("button", { name: /more above$/ });
+        const all = await stack(page).locator(".sl-frame").count();
+        if (n > 1 || all) await expect(stack(page).locator(".sl-frame.here"), what).toBeInViewport({ ratio: 1 });
+        else await expect(stack(page), what).toContainText(m === 1 ? "No line runs yet." : "In uart_send()");                   // one alone is told in a sentence
+        highs.add(Math.round((await stack(page).boundingBox())!.height));
+        if (n > 1) expect(await under(page), what).toBeLessThan(20);                 // there all moments have as long a path
+        expect(await fits(page), what).toEqual([]);
+        if (n < 4) {
+          expect(await whole(page), what).toHaveLength(all);
+          await expect(up).toHaveCount(0);
+        } else {
+          let seen = await whole(page), first = seen[0];
+          expect(seen.length, what).toBeGreaterThan(1);
+          expect(seen.at(-1), what).toBe(n - 1);
+          if (SHOTS && m === 2) for (const mode of ["light", "dark"] as const) { await theme(page, mode); await page.screenshot({ path: `${SHOTS}/390x${height}-stack-${n}-${where}-first-${mode}.png` }); }
+          for (; first > 0; first = seen[0]) {                         // each press shows those that come before, and leaves none out
+            await expect(up).toHaveText(`${first} more above`);
+            expect((await up.boundingBox())!.height, what).toBeGreaterThanOrEqual(32);
+            await up.click();
+            seen = await whole(page);
+            expect(seen.length, what).toBeGreaterThan(1);
+            expect(seen[0], what).toBeLessThan(first);
+            expect(seen.at(-1), what).toBeGreaterThanOrEqual(first - 1);
+          }
+          await expect(up).toHaveCount(0);
+        }
+      }
+      if (SHOTS) for (const mode of ["light", "dark"] as const) { await theme(page, mode); await page.screenshot({ path: `${SHOTS}/390x${height}-stack-${n}-${where}-${mode}.png` }); }
+      expect(highs.size, where).toBeLessThanOrEqual(n > 1 ? 1 : ++topics);              // a topic without any path has its sentence instead
+    }
+    expect(Math.max(...highs)).toBeLessThanOrEqual(124);
+  });
+
+test("on a phone the names of a longer path have the same room as those of a short one", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let n = 3;
+  await slides(page, (v) => { ways(3)(v); if (n > 3) for (const s of v.batches[0].scene!.stacks) s.frames = [...Array(4).fill(s.frames).flat(), ...s.frames]; });
+  const base = await review(page), rows = async () => {
+    await page.goto(`${base}/b/1`);
+    await page.getByRole("button", { name: "Animation", exact: true }).click();
+    await moment(page, 2).click();
+    await page.getByRole("button", { name: "Code", exact: true }).click();
+    return stack(page).evaluate((el) => { const all = [...el.querySelectorAll(".sl-frame")].map((f) => Math.round(f.getBoundingClientRect().top)); return { left: Math.round(el.querySelector("ol")!.getBoundingClientRect().left), shares: new Set(all).size < all.length }; });
+  };
+  const short = await rows();
+  n = 15;
+  expect(await rows()).toEqual(short);
+  await expect(stack(page).getByRole("button", { name: /^\d+ more above$/ })).toBeVisible();
+});
+
 test("on a phone the call stack is as high at every moment", async ({ page }) => {
   await page.setViewportSize(SIZES[2]);
   let own = true;
@@ -1345,7 +1421,8 @@ test("a path that is higher than its place says how many calls are above, and sh
     const n = await stack(page).evaluate((el) => { const top = el.getBoundingClientRect().top; return [...el.querySelectorAll(".sl-frame")].filter((f) => f.getBoundingClientRect().top < top - 1).length; });
     expect(n).toBeGreaterThan(0);
     await expect(up).toHaveText(`${n} more above`);
-    await up.click();
+    if (size.width < 821) await expect.poll(async () => { if (await up.count()) await up.click({ timeout: 1000 }).catch(() => { /* it went */ }); return up.count(); }).toBe(0);     // a few at a time
+    else await up.click();
     await expect(frames.first()).toBeInViewport({ ratio: 0.9 });
     await expect(up).toHaveCount(0);
   }

@@ -581,7 +581,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.get("/api/reviews/{rid}")
     def get_review(rid: int, a: Access = Depends(in_review)):
         """The review, what its run was asked for, its CLs and stages, its workspace, and who the session is inside it
-        (§8). The workspace comes with whether a run would analyse the review now (`ai`) and has a model (`model`).
+        (§8). The workspace comes with whether a run would analyse the review now (`ai`), has a model (`model`), and
+        whether a question to the AI is answered (`answers`), as `/ai` says it once it has been asked.
         `guided`: how far its guided read is (guided/making.py); why something of it failed, and which animations are `missing`,
         to the owner alone."""
         state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
@@ -589,7 +590,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return a.told("review", {
             "review": a.review, "mode": store.review_mode(rid), "cls": store.list_cls(rid), "stages": store.list_stages(rid),
             "guided": {**state.told(a.is_owner).model_dump(), **{k: m and m.model_dump() for k, m in lacks.items()}},
-            "workspace": {**ws_ref(a.ws), "ai": a.ws.ai, "model": a.ws.model}, "viewer": {"user": a.user, "is_owner": a.is_owner}})
+            "workspace": {**ws_ref(a.ws), "ai": a.ws.ai, "model": a.ws.model, "answers": a.ws.answers},
+            "viewer": {"user": a.user, "is_owner": a.is_owner}})
 
     @app.post("/api/reviews/{rid}/share")
     def share(rid: int, a: Access = Depends(owner_in_review)):
@@ -1355,7 +1357,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if not a.is_owner:
             del u["redraws"]
         strong = cfg.llm.strong.model if svc is not None and svc.strong is not None and cfg.llm.strong else None
-        return a.told("ai", {**u, "llm": svc is not None and svc.llm is not None, "strong": strong,
+        return a.told("ai", {**u, "llm": a.ws.answers, "strong": strong,
                 "me_today": ledger.person_today(a.user), "me_limit": b.per_person_daily,
                 "per_mention": ledger.rounds(rid), "is_owner": a.is_owner, "jobs": ai_jobs(a),
                 "file_summaries": store.get_blob(rid, "file_summaries") or {}})

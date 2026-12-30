@@ -3,11 +3,11 @@ import { useLocation } from "react-router-dom";
 import { api, type Comment } from "../api";
 import { answersTo, NewComment, Thread } from "../components/Comments";
 import { type Box, type Drafts, DraftsContext, draftsOf } from "../lib/drafts";
-import { useAi } from "../lib/ai";
 import { useViewer } from "../viewer";
 import { mentionsAi, TORTOISE } from "../lib/mention";
 import { panelOf, reveal } from "../lib/reveal";
 import { commentOf } from "../slides/places";
+import { useModel } from "../slides/useModel";
 import { useWs } from "../workspace/context";
 import { type Batch, batchAnchor, type Index, lineOf, rowAnchor, rowKey, shownLine, topicIn, withFiles } from "./anchors";
 import { linesOf, wholeFile } from "./diff";
@@ -160,7 +160,7 @@ export const AskContext = createContext<((b: Box) => { about: string; more: Reac
 
 /** A box for a new comment. Sent or given up, it gives the focus back to what had it, unless the reader has gone on. */
 function DraftBox({ box: b }: { box: Box }) {
-  const { data } = useWs(), { of: { said }, drafts, sent, settle } = useTalk(), ai = useAi()?.view?.llm, el = useRef<HTMLDivElement>(null);
+  const { data } = useWs(), { of: { said }, drafts, sent, settle } = useTalk(), ai = useModel(), el = useRef<HTMLDivElement>(null);
   const [fresh] = useState(() => drafts.fresh(b.key));
   const close = () => {
     const from = drafts.from(b.key), at = document.activeElement;

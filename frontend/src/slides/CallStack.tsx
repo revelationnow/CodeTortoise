@@ -1,5 +1,6 @@
 import { type CSSProperties, Fragment, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keys, load, save } from "../board/prefs";
+import { flushSync } from "react-dom";
 import { Link } from "react-router-dom";
 import { count, spell } from "../guided/text";
 import { at as place } from "../workspace/address";
@@ -9,7 +10,7 @@ import type { Reach } from "./reach";
 import { FrameBox, type Places } from "./WhoCalls";
 
 const SOURCES = /\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|inl|inc|m|mm)$/i;
-const LOW = 49, KEY = 16;
+const PHONE = "(max-width: 820px)", LOW = 49, KEY = 16;
 /** As many letters of callers' names as the one row has room for beside the line, on a phone too. */
 const ROW = 34;
 /** As many as have room in boxes on one line at 1280 pixels, with those of the function itself: a second line would be out of sight. */
@@ -35,15 +36,15 @@ export const offersWho = (r: Reach | null | undefined, loading: boolean): boolea
 /** How the line that is lit was reached, the first caller first, in a split under the code; `reach` null: no line runs yet. It says where
  * nobody knows. What it is called, which moment it is of and "Who calls it?" stand left of it, in the same place whatever it shows.
  * `before`: the old code. `line`: no line of the topic has a known path, so one row is all it takes. `onWho` answers who calls the function
- * of the line; `asked`: that stands open. `ways`: all that it gets to show, for which it keeps the room, and no more; null: that isn't known in time, or never, and it has one row, in which a longer path scrolls, as on a small window and a phone. `none`: what it says without a `reach`. */
+ * of the line; `asked`: that stands open. `ways`: all that it gets to show, for which it keeps the room, and no more; null: that isn't known in time, or never, and it has one row, in which a longer path scrolls, as on a small window. `none`: what it says without a `reach`. */
 export default function CallStack({ reach: r, ways = null, line, before, asked, onWho, none = "No line runs yet.", ...places }: { none?: string; ways?: Reach[] | null; reach: Reach | null; line: boolean; before: boolean; asked: boolean; onWho: () => void } & Places) {
   const loading = useCallers() === undefined;
   const who = offersWho(r, loading) ? <button type="button" className="link sl-whob" aria-expanded={asked} onClick={onWho}>Who calls it?</button> : null;
   const { need, sizes } = useNeed(line ? null : ways);
   if (line) return <OneLine r={r} who={who} loading={loading} {...places} />;
   return (
-    <Split at={r}>{(ref, high, up) => (<>
-      <section className={`sl-stack${!r || r.when === "now" ? "" : " dim"}`} ref={ref} tabIndex={-1} aria-label="Call stack" style={{ ...(high !== null && { height: high }), ...(need !== null && { "--need": `${need}px` }) } as CSSProperties}>
+    <Split at={r} need={need}>{(ref, high, up) => (<>
+      <section className={`sl-stack${!r || r.when === "now" ? "" : " dim"}`} ref={ref} tabIndex={-1} aria-label="Call stack" data-row={need === null || undefined} style={{ ...(high !== null && { height: high }), ...(need !== null && { "--need": `${need}px` }) } as CSSProperties}>
         <div>
           <h3>Call stack</h3>
           <small title={r?.found ? FOUND : undefined}>{r?.still ? (r.found ? "found in the code" : r.at.side === "before" ? "old code" : "new code") : r?.when === "last" ? "last ran" : r?.when === "first" ? "comes next" : r?.found ? "found in the code" : before ? "old code" : "new code"}</small>
@@ -59,7 +60,7 @@ export default function CallStack({ reach: r, ways = null, line, before, asked, 
 }
 
 /** How high the highest of `ways` is: they are drawn for it, out of sight, and are gone (`sizes` null) before anybody sees the page; again for another
- * width of the window. */
+ * width of the window. On a phone the code may be out of sight itself: then once it is shown, before that is drawn. */
 function useNeed(ways: Reach[] | null): { need: number | null; sizes: React.RefObject<HTMLDivElement | null> | null } {
   const [width, setWidth] = useState(window.innerWidth), [got, setGot] = useState<{ ways: Reach[]; width: number; need: number } | null>(null), sizes = useRef<HTMLDivElement>(null);
   const known = got !== null && got.ways === ways && got.width === width;
@@ -68,7 +69,15 @@ function useNeed(ways: Reach[] | null): { need: number | null; sizes: React.RefO
     window.addEventListener("resize", look);
     return () => window.removeEventListener("resize", look);
   }, []);
-  useLayoutEffect(() => { if (ways?.length && !known && sizes.current) setGot({ ways, width, need: Math.max(...[...sizes.current.children].map((e) => e.scrollHeight)) }); }, [ways, width, known]);
+  useLayoutEffect(() => {
+    const el = sizes.current;
+    if (!ways?.length || known || !el) return;
+    const look = () => setGot({ ways, width, need: Math.max(...[...el.children].map((e) => e.scrollHeight)) });
+    if (el.offsetWidth) { look(); return; }
+    const shown = new ResizeObserver(() => { if (el.offsetWidth) flushSync(look); });
+    shown.observe(el);
+    return () => shown.disconnect();
+  }, [ways, width, known]);
   return { need: ways?.length && got ? got.need : null, sizes: ways?.length && !known ? sizes : null };
 }
 
@@ -128,9 +137,9 @@ function OneLine({ r, who, loading, canShow, onPick }: { r: Reach | null; who: R
   );
 }
 
-/** What stands under the code, as high as the reader made it, as far as the code keeps the lines it needs (slides.css). `at`: what it shows.
- * `up` says how many calls are above what is in sight, and leads there. */
-function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<HTMLElement | null>, high: number | null, up: ReactNode) => ReactNode }) {
+/** What stands under the code, as high as the reader made it, as far as the code keeps the lines it needs (slides.css). `at`: what it shows, and `need` the height for it.
+ * `up` says how many calls are above what is in sight, and leads there: to the first, or on a phone, which shows few at once, to those just before. */
+function Split({ at, need, children }: { at: unknown; need: number | null; children: (ref: React.RefObject<HTMLElement | null>, high: number | null, up: ReactNode) => ReactNode }) {
   const [above, setAbove] = useState(0);
   const [high, setHigh] = useState<number | null>(() => { const v = load<unknown>(keys.stackH, null); return typeof v === "number" && v >= LOW && v < HIGHEST ? v : null; });
   const box = useRef<HTMLElement>(null), bar = useRef<HTMLDivElement>(null);
@@ -160,11 +169,14 @@ function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<
     seen.observe(el);
     el.addEventListener("scroll", tell, { passive: true });
     return () => { seen.disconnect(); el.removeEventListener("scroll", tell); };
-  }, [at]);
+  }, [at, need]);
   const first = () => {                                    // the first of them whole, also where what stands before it takes a row
-    const el = box.current!;
-    el.scrollTop = 0;
-    el.scrollTop = el.querySelector(".sl-frame")!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom + 7;
+    const el = box.current!, end = (f: Element) => f.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom;
+    if (need !== null && matchMedia(PHONE).matches) el.scrollTop += end([...el.querySelectorAll(".sl-frame")][above - 1]) + 2;                      // with the room under it
+    else {
+      el.scrollTop = 0;
+      el.scrollTop = end(el.querySelector(".sl-frame")!) + 7;
+    }
     el.focus({ preventScroll: true });
   };
   const up = above > 0 && <button type="button" className="link sl-up" onClick={first}>{above} more above</button>;

@@ -63,8 +63,8 @@ export interface MissingScenes { at: { slide: string; point: string }[]; why: st
  * (spec 2026-10-31 §8). `mode` "changes": it read its changelists only, and has no analysis (spec 2026-12-24-guided-read). */
 export interface ReviewDetail {
   review: ReviewRow; mode: "changes" | "full"; cls: ClRow[]; stages: Stage[];
-  /** `ai`: a run would analyse the review now; `model`: with a model. */
-  workspace: WorkspaceRef & { ai: boolean; model: boolean };
+  /** `ai`: a run would analyse the review now; `model`: with a model; `answers`: a question to the AI is answered (`llm` of `/ai`). */
+  workspace: WorkspaceRef & { ai: boolean; model: boolean; answers: boolean };
   viewer: { user: string; is_owner: boolean };
   guided: GuidedState;
 }

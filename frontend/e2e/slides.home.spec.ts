@@ -61,7 +61,7 @@ async function another(page: Page, design_context = ""): Promise<string> {
 test("while the explanation is written the page is the changes, and never swaps under its reader", async ({ page }) => {
   const base = await review(page), now = await says(page, base, { state: "making", read: false });
   await page.goto(base);
-  await expect(line(page)).toHaveText("The explanation is being written.");
+  await expect(line(page).getByRole("status")).toHaveText("The explanation is being written.");
   await expect(files(page).getByRole("link").first()).toBeVisible();
   const box = await draft(page);
 
@@ -82,7 +82,7 @@ test("a read on the screen stays while another is made, and the new one is offer
   await slides(page, (v) => { v.headline = title; });
   await page.goto(base);
   await expect(headline(page)).toBeVisible();
-  await expect(line(page)).toHaveText("A new explanation is being written. This one stays until you open the new one.");
+  await expect(line(page).getByRole("status")).toHaveText("A new explanation is being written. This one stays until you open the new one.");
   title = "Another headline";
   Object.assign(now, { state: "ready" });
   await expect(line(page)).toContainText("A new explanation is ready.");
@@ -104,7 +104,7 @@ test("an explanation that failed says why, and only the owner can try again", as
   const other = await guest(browser);
   await says(other, base, { state: "failed", why: "the model didn't answer", read: false });
   await other.goto(base);
-  await expect(line(other)).toHaveText("The explanation failed.");                       // the server's words are the owner's
+  await expect(line(other).getByRole("status")).toHaveText("The explanation failed.");                       // the server's words are the owner's
   await expect(other.getByRole("button", { name: /Try again|Re-run/ })).toHaveCount(0);
   await other.unrouteAll({ behavior: "ignoreErrors" });
   await other.context().close();
@@ -297,7 +297,7 @@ test("a new read that says the same is told, until the reader goes on", async ({
   await page.goto(base);
   await expect(line(page)).toContainText("A new explanation is being written.");
   now.state = "ready";
-  await expect(line(page)).toHaveText("A new explanation was made. It says the same as this one.");
+  await expect(line(page).getByRole("status")).toHaveText("A new explanation was made. It says the same as this one.");
   await tabs(page).getByRole("link", { name: SHORTS[1] }).click();
   await expect(line(page)).toHaveText("");
 });
@@ -378,7 +378,7 @@ test("a guest is told that another try failed, without the server's words", asyn
   await other.goto(base);
   await expect(line(other)).toContainText("A new explanation is being written.");
   Object.assign(now, { state: "ready", kept: true });
-  await expect(line(other)).toHaveText("A new explanation couldn't be written. This is the one from before.");
+  await expect(line(other).getByRole("status")).toHaveText("A new explanation couldn't be written. This is the one from before.");
   await other.unrouteAll({ behavior: "ignoreErrors" });
   await other.context().close();
 });

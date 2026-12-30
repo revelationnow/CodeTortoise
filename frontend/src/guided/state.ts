@@ -26,8 +26,9 @@ export function visitOf(was: Visit | null, now: { key: string; latest: Home; gui
   return { key, home: latest, changes };
 }
 
-/** `act`: what the owner can do about it: try again, or run the review again where another try would be refused. */
-export interface StateLine { text: string; act: "retry" | "rerun" | null }
+/** `act`: what the owner can do about it: try again, or run the review again where another try would be refused. `short`: what a
+ * phone's bar has room for. */
+export interface StateLine { text: string; short: string; act: "retry" | "rerun" | null }
 
 /** How it begins what is missing from a read (`PARTLY` of making.py). */
 const PARTLY = "some of it couldn't be written";
@@ -42,15 +43,15 @@ export function stateLine(g: GuidedState, { owner, failed, shown, same = false }
   { owner: boolean; failed: boolean; shown: boolean; same?: boolean }): StateLine | null {
   const act = !owner ? null : failed ? "rerun" : "retry";
   if (g.state === "waiting" || g.state === "making")
-    return { text: shown ? "A new explanation is being written. This one stays until you open the new one." : "The explanation is being written.", act: null };
+    return { text: shown ? "A new explanation is being written. This one stays until you open the new one." : "The explanation is being written.", short: "Being written", act: null };
   if ((g.state === "off" || g.state === "old") && !g.read)   // it was turned off, or run without one, while the page was open
     return { text: shown ? "No new explanation is being written. This is the one from before." : "No explanation is being written any more.",
-             act: g.state === "old" ? act : null };
-  if (g.state === "failed" && !shown) return { text: sentence("The explanation failed", owner ? g.why : ""), act };
+             short: "None to come", act: g.state === "old" ? act : null };
+  if (g.state === "failed" && !shown) return { text: sentence("The explanation failed", owner ? g.why : ""), short: "Not written", act };
   if (retryFailed(g))
-    return { text: `${sentence("A new explanation couldn't be written", owner ? g.why : "")} This is the one from before.`, act };
-  if (same) return { text: "A new explanation was made. It says the same as this one.", act: null };
-  if (g.state === "ready" && owner && g.why.startsWith(PARTLY)) return { text: sentence(g.why[0].toUpperCase() + g.why.slice(1), ""), act };
+    return { text: `${sentence("A new explanation couldn't be written", owner ? g.why : "")} This is the one from before.`, short: "Not written", act };
+  if (same) return { text: "A new explanation was made. It says the same as this one.", short: "Same as before", act: null };
+  if (g.state === "ready" && owner && g.why.startsWith(PARTLY)) return { text: sentence(g.why[0].toUpperCase() + g.why.slice(1), ""), short: "Partly written", act };
   return null;
 }
 

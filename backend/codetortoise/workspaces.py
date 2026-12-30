@@ -92,6 +92,14 @@ class Workspace:
         return has_model(self.cfg, self.svc)
 
     @property
+    def answers(self) -> bool:
+        """Whether its AI answers what people ask, which is for the first model alone: what `/ai` and the review both say.
+        Known before its bundle is built; no when that couldn't be."""
+        if self.svc is not None:
+            return self.svc.llm is not None
+        return self.reason == LOADING and bool(self.cfg.llm.base_url)
+
+    @property
     def ai(self) -> bool:
         """Whether its reviews are analysed, by the rule their runs go by; yes when its settings can't say."""
         return self.unread or mode_of(self.cfg, self.svc) == "full"

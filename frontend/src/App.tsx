@@ -81,7 +81,7 @@ export default function App() {
               {/* the account menu (spec 2026-10-31 §9): a line per sign-in, and signing in to another server; shut again on
                   each move */}
               <details className="account" key={location.pathname}>
-                <summary>{accountLabel(me.logins)}</summary>
+                <summary><span>{accountLabel(me.logins)}</span></summary>
                 <ul>
                   {me.logins.map((l) => <li key={l.server}>{l.server} as {l.user}</li>)}
                   <li><Link to={`/login?next=${encodeURIComponent(here)}`}>Sign in to another server</Link></li>

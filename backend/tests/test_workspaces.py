@@ -68,6 +68,43 @@ def test_whether_reviews_are_analysed_is_known_while_a_bundle_loads_and_stays_so
     assert ws.svc is not None and ws.ai is ai
 
 
+FIRST, STRONG = {"base_url": "http://127.0.0.1:9/v1"}, {"strong": {"base_url": "http://127.0.0.1:9/v1", "model": "m"}}
+
+
+@pytest.mark.parametrize("llm,answers", [(None, False), (FIRST, True), (STRONG, False), (FIRST | STRONG, True)])
+def test_a_review_says_from_the_start_whether_a_question_to_the_ai_is_answered_as_the_ai_view_does(fx, tmp_path, llm, answers):
+    """Only the first model answers questions: "Ask AI" would else come and go as /ai answers (review of task 11c, M1)."""
+    from codetortoise.web.app import create_app, make_authenticator
+    later = []
+    reg = Registry.open(make_config(fx, tmp_path / "data", **({"llm": llm} if llm else {})), spawn=later.append,
+                        runner_class=InlineRunner)
+    reg.load()
+    rid = reg.store.create_review("t", "owner", [101], workspace_id=reg.seed().id)
+    owner = login(create_app(reg, make_authenticator(reg)), "owner")
+
+    def said():
+        return owner.get(f"/api/reviews/{rid}").json()["workspace"]
+    loading = said()
+    assert (loading["answers"], loading["model"]) == (answers, llm is not None)
+    later.pop()()
+    assert said() == loading and owner.get(f"/api/reviews/{rid}/ai").json()["llm"] is answers
+
+
+def test_nobody_is_offered_to_ask_the_ai_in_a_workspace_that_could_not_load(fx, tmp_path, monkeypatch):
+    from codetortoise.web.app import create_app, make_authenticator
+
+    def broken(*a, **k):
+        raise OSError("compile database unreadable")
+    monkeypatch.setattr(workspaces, "build_services", broken)
+    reg = server(fx, tmp_path, llm=FIRST | STRONG)
+    reg.load()
+    rid = reg.store.create_review("t", "owner", [101], workspace_id=reg.seed().id)
+    owner = login(create_app(reg, make_authenticator(reg)), "owner")
+    said = owner.get(f"/api/reviews/{rid}").json()["workspace"]
+    assert (said["answers"], said["model"]) == (False, True)       # a run there would still be by a model
+    assert owner.get(f"/api/reviews/{rid}/ai").json()["llm"] is False
+
+
 def test_a_workspace_whose_settings_do_not_load_is_taken_to_analyse_its_reviews(fx, fx_b, tmp_path):
     reg = server(fx, tmp_path, analysis={})
     reg.load()
