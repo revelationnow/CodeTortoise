@@ -556,7 +556,7 @@ def test_show_it_while_the_animations_are_made_costs_them_nothing(open_):  # noq
     _ask(svc)
     _until(lambda: _row(svc)["ready"])
     held = Held(model, lambda system, user: system in DRAWS)
-    svc.store._exec("DELETE FROM blobs WHERE key LIKE 'guided_answer:%'")
+    svc.store.replace_blobs(1, [SCENES], ["guided_answer:"], {})               # the same text would keep its own
     svc.big.answer = held
     assert making.start(svc.runner, 1, "owner") and held.reached.wait(30)
     _ok(_do(svc, "show"))
@@ -587,7 +587,7 @@ def test_it_waits_while_its_batch_has_no_explanation(server):
     def unexplained(system, user):
         return LlmError("no") if read_step(user) == READ_TITLES[0] else model(system, user)
     for answer, title in ((unexplained, None), (model, TITLE)):
-        server.store._exec("DELETE FROM blobs WHERE key LIKE 'guided_answer:%'")
+        server.store.replace_blobs(1, [BLOB], ["guided_answer:"], {})          # there is none from before to keep
         _read_anew(server, answer)
         assert (_text(server) or {"title": None})["title"] == title
 

@@ -48,6 +48,7 @@ class ChapterScene(BaseModel):
     stacks: list[Stack] = Field(default_factory=list)      # the call paths that its lines name
     none_because: str = ""            # why there is none; "" when there is one, or when none could be kept: see `notes`
     missing: str = ""                 # why there is none though nobody found that there should be none: a key of MISSING
+    stale: bool = False               # its text was written anew since, and nothing was drawn for that yet
     again: bool = False               # it was missing, and its creator had it drawn
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way, and which drawings were left out
     own: list[str] = Field(default_factory=list)           # its batch's changed lines (`lines_of`), by which that is found again

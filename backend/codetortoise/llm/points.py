@@ -12,14 +12,14 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Chapter, Dispute, Point, Said, TakenOut, Topic
+from codetortoise.guided.model import Chapter, Dispute, Point, Said, TakenOut, Topic, point_key
 from codetortoise.llm.batches import LIMIT, cut_short, plain_title, rename
 from codetortoise.llm.chapter_answer import (
     RESTS,
@@ -463,11 +463,13 @@ def _packed(batches: list[_Batch], limit: int) -> tuple[list[list[_Block]], Besi
 
 
 # ------------------------------------------------------------------ the step
-def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, ChapterFacts], limit: int = LIMIT) -> list[str]:
+def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, ChapterFacts], limit: int = LIMIT,
+                 before: Mapping[str, Chapter] | None = None) -> list[str]:
     """Holds what was written of each chapter against the facts of its batch, by its id, and takes out of the chapters what isn't
     so. A batch whose title or short name isn't so gets another: the very `Batch` of its facts, which is the read's own. Returns
     notes. One call for the whole read, or as few as it fits in; none when nothing was written. Never raises for a call that
-    fails: the texts stand then, and no point is called proven."""
+    fails: the texts stand then, and no point is called proven. `before`: the chapters that the batches had, by their ids now: what
+    a look said of those still holds of what this one says nothing of. `looked` goes from a chapter that wasn't judged whole."""
     notes: list[str] = []
     batches = _entries(chapters, facts)
     if not batches:
@@ -495,8 +497,12 @@ def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, Chapter
         except (TiersFailed, Refused) as e:
             why = asker.stopped if isinstance(e, Refused) else str(e)
             notes.append(f"{name}: {why}; nobody checked the issues, solutions and points")
-            for b in mine:
-                notes += _unproven(b)
+            for b in blocks:
+                b.batch.chapter.looked = ""
+                if (old := (before or {}).get(b.batch.id)) is not None:
+                    notes += _applied(b, _said_before(b.batch, old), titles, shorts, old, had=False)
+                else:
+                    notes += _unproven(b.batch)
             continue
         notes += said
         verdicts: dict[str, list[_OnSentence | _OnPoint]] = {}
@@ -505,7 +511,11 @@ def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, Chapter
                 if v.whole and v.id in of:
                     verdicts.setdefault(v.id, []).append(v)
         for b in blocks:
-            notes += _applied(b, verdicts, titles, shorts)
+            old, unsaid = (before or {}).get(b.batch.id), more is None and {*b.ids} - verdicts.keys()
+            if unsaid:                                     # it was to be asked again, and that failed
+                b.batch.chapter.looked = ""
+                verdicts |= {i: v for i, v in _said_before(b.batch, old).items() if i in unsaid} if old is not None else {}
+            notes += _applied(b, verdicts, titles, shorts, old if unsaid else None)
     rename([f.batch for f in facts.values()], titles, shorts)
     return notes
 
@@ -553,10 +563,30 @@ def _unproven(b: _Batch) -> list[str]:
             ] if points else []
 
 
+def _said_before(b: _Batch, old: Chapter) -> dict[str, list[_OnSentence | _OnPoint]]:
+    """What a look at the chapter that a batch had said against texts that stand here again."""
+    gone = {(t.of, " ".join(t.text.split())): t.why for t in old.taken_out}
+    out: dict[str, list[_OnSentence | _OnPoint]] = {}
+    for e in b.entries:
+        text = e.text if e.point is None else f"{e.point.title}. {e.point.what}"
+        if (why := gone.get((e.slot, " ".join(text.split())))) is not None:
+            out[e.id] = [(_OnSentence if e.point is None else _OnPoint)(id=e.id, why=why, right=False)]
+    return out
+
+
+def _as_before(p: Point, old: Chapter, b: _Batch) -> bool:
+    """Gives a point the words and the kind that a look has left it in the chapter before. Whether it was there."""
+    key = point_key(b.chapter, p)
+    if (was := next((q for q in old.points if q.kind != "reason" and q.key == key), None)) is None:
+        return False
+    p.kind, p.title, p.what, p.hit, p.ask = was.kind, was.title, was.what, was.hit, was.ask
+    return True
+
+
 def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], titles: dict[str, str],
-             shorts: set[str]) -> list[str]:
+             shorts: set[str], old: Chapter | None = None, had: bool = True) -> list[str]:
     """Does to a chapter what was said of it, and tells that. The names that its batch needs instead go into `titles` and
-    `shorts`, for `rename`."""
+    `shorts`, for `rename`. `old`: the chapter before, for what no verdict says of a point. `had`: whether there was a look."""
     b, ch, notes = block.batch, block.batch.chapter, []
 
     def tell(e: _Entry, became: str, why: str, gone: bool = True) -> None:
@@ -569,6 +599,8 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
         against = [v for v in said if v.refused]
         if against:
             refused[e.id] = next((v.why for v in against if v.why), "it wasn't confirmed")
+        elif e.point is not None and old is not None and not said and _as_before(e.point, old, b):
+            pass
         elif e.point is not None and e.point.kind == "fix":
             shown = [v for v in said if v.proven and block.lines.issuperset(v.lines) and block.new.intersection(v.lines)]
             if not said or len(shown) < len(said):
@@ -576,7 +608,7 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
                 doubt = next((v for v in said if v not in shown), None)
                 why = UNSAID if doubt is None else NO_LINES if doubt.proven else doubt.why
                 tell(e, "is to check, not to fix", why or "it isn't proven", gone=False)
-        elif not said:
+        elif not said and had:
             tell(e, "stays as it was", UNSAID, gone=False)
     against = [(e, [v.why for v in verdicts.get(e.id, []) if v.right is False]) for e in b.entries]
     for e in (e for e in b.entries if e.point is not None and e.point.ask and e.id not in refused):

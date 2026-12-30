@@ -225,6 +225,7 @@ class Chapter(BaseModel):
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
     lost: list[Literal["issue", "solution"]] = Field(default_factory=list)   # those not told whole: some of it isn't confirmed
     taken_out: list[TakenOut] = Field(default_factory=list)          # what a second look found wrong; only for the creator
+    looked: str | None = None         # the text a second look judged, by `keeping.mark_of`; "": it wasn't had; None: not known
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
     first: First | None = None        # where its creator had a text written again: what the marks on the chapter still go by
 
@@ -310,6 +311,8 @@ class GuidedRead(BaseModel):
     chapters: list[Chapter]
     runs: list[Run]                   # every changed line, with the part that holds it
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way
+    lacks: list[str] = Field(default_factory=list)         # what couldn't be written: ids of batches, and words of `keeping.py`
+    cause: str = ""                   # why, in plain words
     calls: int = 0                    # spent on this read; an answer kept from an earlier one costs nothing
     tokens: tuple[int, int] = (0, 0)  # sent and got
 

@@ -14,7 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from codetortoise.board import _Ctx
 from codetortoise.cltext import prompt_text
@@ -23,14 +23,26 @@ from codetortoise.design_context import context_text, load_context
 from codetortoise.gates import Sources
 from codetortoise.guided.answers import on_messages, questions, settle
 from codetortoise.guided.background import Analysed, with_background
-from codetortoise.guided.blobs import ASKED, BLOB, OWN_MARK, SCENES
+from codetortoise.guided.blobs import ASKED, BEFORE, BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.gaps import ask_once, gaps, nobody_says, with_given
+from codetortoise.guided.keeping import (
+    LOOK,
+    OPENING,
+    REASONS,
+    Last,
+    as_cause,
+    keep,
+    keep_scenes,
+    last_read,
+    mark_of,
+    with_texts,
+)
 from codetortoise.guided.lookup import Look
 from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, GuidedRead, Reason
 from codetortoise.guided.parts import Part, Run, split_change
 from codetortoise.guided.places import Cause, Place, complete, count_users, find_causes, find_places, function_id
-from codetortoise.guided.scenes import scenes_on
+from codetortoise.guided.scenes import scenes_on, stored_scenes
 from codetortoise.guided.stacks import FactSet, Stack, stacks_for
 from codetortoise.index.symbols import SymbolIndex, iter_source_files
 from codetortoise.llm import batches as grouping
@@ -55,6 +67,9 @@ from codetortoise.services import Services
 from codetortoise.store import Rows, Store
 from codetortoise.stories import StoryDetail, StorySet
 
+if TYPE_CHECKING:
+    from codetortoise.guided.marking import Placer
+
 log = logging.getLogger(__name__)
 VERSION = 2                           # of the stored read's form
 STORED = ("reading", "stories", "changeset", "pieces", "diffmap", "impact", "facts_before", "facts_after")
@@ -64,7 +79,11 @@ CHAPTER_CHARS = 1500                  # what a chapter adds to the opening's pro
 
 
 class ReadFailed(Exception):
-    """No read could be made; its text says why."""
+    """No read could be made; its text says why. `lacks`: what couldn't be written, as `GuidedRead.lacks`."""
+
+    def __init__(self, why: str, lacks: Sequence[str] = ()):
+        super().__init__(why)
+        self.lacks = [*lacks]
 
 
 # ------------------------------------------------------------------ what the review stored
@@ -247,6 +266,8 @@ class _Reader:
         self.ledger = Counted(svc.ledger) if svc.ledger is not None else None
         self.asker = Asker(svc.strong, self.ledger, rid, weak=svc.llm, store=svc.store, fresh=fresh)
         self.model = self.asker.first.model
+        self.lacks: list[str] = []                         # what couldn't be written, as `GuidedRead.lacks`
+        self.stays: set[str] = set()                       # the batches whose chapter is the one they had
         self.unasked: list[str] = []                       # what nothing was asked for, the budget or the model being gone
         self.notes: list[str] = []
 
@@ -262,13 +283,14 @@ class _Reader:
 
     def reasons(self) -> list[ClReasons]:
         """Why each changelist was made. Without it the read goes on, and says of no changelist that it gives no reason."""
-        c = self.c
+        c, failed = self.c, self.asker.failed
         try:
             out, notes = find_reasons(self.asker, c.parts, c.runs, c.cls_text, c.context, self.limit)
         except (TiersFailed, Refused) as e:
             out, notes = [], [f"reasons: {self.asker.stopped if isinstance(e, Refused) else e}; nobody looked why the changes were "
                               "made"]
         self.notes += notes
+        self.lacks += [REASONS] * (self.asker.failed > failed)
         return out
 
     def batches(self) -> list[Batch]:
@@ -276,9 +298,10 @@ class _Reader:
         try:
             out, notes = make_batches(self.asker, c.parts, c.ss, c.ps, c.runs, c.reach, c.uses, c.cls_text, c.context, self.limit)
         except TiersFailed as e:
-            raise ReadFailed(f"the change could not be grouped into batches: {e}") from e
+            log.warning("the change of review %s could not be grouped into batches: %s", self.asker.rid, e)
+            raise ReadFailed(f"the changes could not be put in batches: {as_cause(self.asker.cause)}") from e
         except Refused as e:
-            raise ReadFailed(f"the change could not be grouped into batches: {self.asker.stopped}") from e
+            raise ReadFailed(f"the changes could not be put in batches: {as_cause(self.asker.cause)}") from e
         self.notes += notes
         return out
 
@@ -294,9 +317,51 @@ class _Reader:
         self.notes += notes
         return out
 
-    def points(self, chapters: list[Chapter], facts: list[ChapterFacts]) -> None:
-        """Takes out of the chapters what a second look finds wrong in them."""
-        self.notes += check_points(self.asker, chapters, {f.batch.id: f for f in facts}, self.limit)
+    def or_kept(self, facts: ChapterFacts, last: Last | None) -> Chapter:
+        """The batch's chapter: written now, or the one it had, when that couldn't be, or when it says the same."""
+        sent, failed, old = self.asker.sent, self.asker.failed, last.of.get(facts.batch.id) if last is not None else None
+        noted = len(self.notes)
+        out = self.chapter(facts)
+        out.looked = mark_of(out, facts.batch)
+        told = old is not None and old.source == "model"
+        if (short := self.asker.failed > failed) and (told or out.source == "none"):
+            self.lacks.append(facts.batch.id)
+        if old is None or not (short and told or last.looked_at(old, out.looked, self.asker.sent == sent, facts)):
+            return out
+        if short and told:
+            del self.notes[noted:]
+            self.unasked = [i for i in self.unasked if i != facts.batch.id]
+            self.notes.append(f"chapter {facts.batch.id}: {as_cause(self.asker.cause)}; it keeps the explanation it had")
+        self.stays.add(facts.batch.id)
+        was = last.batch(old)
+        facts.batch.title, facts.batch.short = was.title, was.short             # a look may have given it others
+        return keep(old, facts)
+
+    def points(self, chapters: list[Chapter], facts: list[ChapterFacts], last: Last | None = None) -> None:
+        """Takes out of the chapters what a second look finds wrong in them. It has judged those that stay already."""
+        failed, new = self.asker.failed, [ch for ch in chapters if ch.batch not in self.stays]
+        before = last.of if last is not None else None
+        self.notes += check_points(self.asker, new, {f.batch.id: f for f in facts}, self.limit, before)
+        self.lacks += [LOOK] * (self.asker.failed > failed and any(ch.source != "none" for ch in new))
+
+    def or_last(self, last: Last | None, whole: bool, f: Callable[[], OpeningFacts]) -> tuple[Opening, bool]:
+        """The opening, and whether it was written now. `whole`: the batches are all those of the last read, whose opening stands
+        when there can't be another, or when nothing that it tells of could be written."""
+        old = Opening(headline=last.read.headline, systems=last.read.systems, passes=last.read.passes) \
+            if last is not None and whole and last.read.systems else None
+        if old is not None and {*last.of} == self.stays and self.lacks:
+            return old, False
+        failed, noted = self.asker.failed, len(self.notes)
+        out = self.opening(f())
+        if self.asker.failed == failed:
+            return out, True
+        self.lacks.append(OPENING)
+        if old is None:
+            return out, False
+        del self.notes[noted:]
+        self.unasked = [i for i in self.unasked if i != "the opening"]
+        self.notes.append(f"opening: {as_cause(self.asker.cause)}; it stays as it was")
+        return old, False
 
     def opening(self, f: OpeningFacts) -> Opening:
         try:
@@ -342,9 +407,14 @@ def make_read(svc: Services, rid: int, fresh: bool = False, say: Callable[[str],
 
 def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
            now: Progress) -> tuple[GuidedRead, dict[str, ChapterFacts]]:
+    from codetortoise.guided.making import shown  # it imports this module
+    stamp = svc.store.stamps(rid).get("read")              # before what it stands for is read
     r = _Reader(svc, rid, fresh, say)
     now.step = "reasons"
+    last = last_read(svc.store, rid)
     reasons = r.told("reasons", r.reasons) if r.c.parts else []
+    if r.lacks and last is not None and last.same_run and last.read.reasons:         # else its texts would be told without them
+        raise ReadFailed(as_cause(r.asker.cause))
     now.step, now.asks = "batches", [(c.cl, q) for c in reasons if not c.plain for q in c.questions]
     batches = r.told("batches", r.batches)
     if not batches:
@@ -354,54 +424,69 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     reasons, answers = with_given(reasons, r.c.parts, given), on_messages(given, batches)
     draws = scenes_on(svc) or bool(svc.store.scene_marks(rid) or svc.store.scene_requests(rid))
     facts = [r.c.facts(b, reasons, paths=draws, answers=answers) for b in batches]
+    if last is not None:
+        last.meet(facts)
     now.step, now.of, done = "chapters", len(facts), {}
     for f in sorted(facts, key=lambda f: -f.batch.reach):
-        done[f.batch.id] = r.told(f"chapter {f.batch.id}", lambda f=f: r.chapter(f))
+        done[f.batch.id] = r.told(f"chapter {f.batch.id}", lambda f=f: r.or_kept(f, last))
         now.done += 1
     chapters = [done[b.id] for b in batches]
     ask_once(batches, chapters, r.c.runs)
     now.step = "points"
-    r.told("points", lambda: r.points(chapters, facts))    # before the opening, which rests on them
+    r.told("points", lambda: r.points(chapters, facts, last))        # before the opening, which rests on them
     settle(batches, chapters, r.c.runs, given)
     now.step = "opening"
-    first = r.told("opening", lambda: r.opening(_opening_facts(r.c, batches, chapters, facts)))
+    grouped = last is not None and last.grouped(batches)
+    first, new = r.told("opening", lambda: r.or_last(last, grouped and len(last.of) == len(batches) or grouped and last.same_run,
+                                                     lambda: _opening_facts(r.c, batches, chapters, facts)))
+    if r.lacks and last is not None and last.same_run and (not grouped or not new and len(r.stays) == len(batches)):
+        raise ReadFailed(as_cause(r.asker.cause), r.lacks)           # what is there is the same, or whole while this one isn't
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))
     read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, reasons=reasons,
                       batches=batches, chapters=chapters, runs=r.c.runs, notes=r.notes + r.stop_note() + _since(r.c),
-                      calls=calls, tokens=tokens)
+                      lacks=r.lacks, cause=as_cause(r.asker.cause) if r.lacks else "", calls=calls, tokens=tokens)
 
     def same_run() -> None:
         if _ready(svc, rid) != r.c.ran:
             raise ReadFailed(f"review {rid} was run again meanwhile, so this read explains old facts; its answers are kept")
     by = {f.batch.id: f for f in facts}
     # scenes are of the read they were drawn for, but those that its creator confirmed or changed stay with the lines they show
-    from codetortoise.guided.marking import note_lines  # it imports this module
+    from codetortoise.guided.marking import Placer, note_lines  # it imports this module
     note_lines(svc.store, rid)
-    kept = _kept_scenes(rid, read, by)
-    kept(None, svc.store.scene_marks(rid), svc.store.scene_requests(rid))            # whole files are gone through here, not below
+    placer = Placer(by)
+    kept = _kept_scenes(rid, read, placer, last, r.stays)
+    # whole files are gone through here, not below
+    kept(svc.store.get_blob(rid, SCENES), svc.store.scene_marks(rid), svc.store.scene_requests(rid))
     from codetortoise.guided.rewriting import carrier  # it imports this module
-    carry = carrier(read, by)
+    carry = carrier(read, by, r.stays)
     carry(svc.store.text_marks(rid))                       # so too
 
     def texts(rows: Rows) -> Rows:
-        nonlocal read
+        nonlocal read, carry
+        if r.stays and last.same_run and svc.store.stamps(rid).get("read") != stamp and (
+                at := shown(svc.store.get_blob(rid, BLOB))) is not None:             # their creator did something with a text
+            read = with_texts(read, last, at, r.stays, by)
+            carry = carrier(read, by, r.stays)
         read, rows = carry(rows)
         return rows
-    svc.store.change_scenes(rid, SCENES, kept, lambda _: {BLOB: read, ASKED: questions(read)}, same_run, texts)
+    aside = {BEFORE: None} if last is not None and not last.same_run else {}
+    svc.store.change_scenes(rid, SCENES, kept, lambda _: {BLOB: read, ASKED: questions(read), **aside}, same_run, texts)
     _drop_marks(svc.store, rid)
     _carry_over(svc.store, rid, read)
     return read, by
 
 
-def _kept_scenes(rid: int, read: GuidedRead, facts: dict[str, ChapterFacts]) -> Callable[[Any, Rows, Rows], tuple[Any, Rows, Rows]]:
-    """What the creator did with the scenes of the last read, and asked for there, in this one. The read stands without this."""
-    from codetortoise.guided.marking import Placer, carried  # it imports this module
-    placer = Placer(facts)
+def _kept_scenes(rid: int, read: GuidedRead, placer: Placer, last: Last | None,
+                 stays: set[str]) -> Callable[[Any, Rows, Rows], tuple[Any, Rows, Rows]]:
+    """The scenes of the last read that hold in this one, with what the creator did with them, and asked for there. The read stands
+    without this."""
+    from codetortoise.guided.marking import carried  # it imports this module
 
-    def kept(_: Any, marks: Rows, asked: Rows) -> tuple[Any, Rows, Rows]:
+    def kept(raw: Any, marks: Rows, asked: Rows) -> tuple[Any, Rows, Rows]:
         asked = {k: r for k, r in asked.items() if r["state"] != "failed"}           # said of the read that is gone
         try:
-            return carried([], marks, asked, read, placer)
+            there = stored_scenes(raw or [], rid) if last is not None and last.same_run else last.scenes if last is not None else []
+            return carried(keep_scenes(last, there, read, stays, placer) if last is not None else [], marks, asked, read, placer)
         except Exception:
             log.exception("what became of the animations of review %s couldn't be carried over", rid)
             return None, marks, asked

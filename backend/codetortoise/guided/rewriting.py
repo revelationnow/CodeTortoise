@@ -15,7 +15,7 @@ import functools
 import hashlib
 import logging
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -195,17 +195,19 @@ def _put(read: GuidedRead, batch: str, topic: TopicName, v: Version) -> GuidedRe
 
 
 # ------------------------------------------------------------------ in a read made anew
-def carrier(read: GuidedRead, facts: Mapping[str, ChapterFacts]) -> Callable[[Rows], tuple[GuidedRead, Rows]]:
+def carrier(read: GuidedRead, facts: Mapping[str, ChapterFacts],
+            stays: Collection[str] = ()) -> Callable[[Rows], tuple[GuidedRead, Rows]]:
     """What makes of the stored rows the new read, with the rewrites that still hold in the place of what was written for it, and
     the rows that are left. What it works out it keeps: whoever asks before they take the store's lock is answered at once under
-    it. The read stands without this."""
+    it. `stays`: the batches whose chapter wasn't written anew: whatever was given as a reason since, their rewrites hold. The
+    read stands without this."""
     placer, by = Placer(facts), {b.id: b for b in read.batches}
     lines = functools.cache(lambda batch: own_lines(read, by[batch], facts[batch].texts))
     names = functools.cache(lambda batch: _named(facts[batch]))
 
     def carry(raw: Rows) -> tuple[GuidedRead, Rows]:
         try:
-            return _carried(raw, read, facts, placer, lines, names) if raw else (read, raw)
+            return _carried(raw, read, facts, placer, lines, names, stays) if raw else (read, raw)
         except Exception:
             log.exception("what became of the rewritten texts couldn't be carried over")
             return read, raw
@@ -213,7 +215,8 @@ def carrier(read: GuidedRead, facts: Mapping[str, ChapterFacts]) -> Callable[[Ro
 
 
 def _carried(raw: Rows, read: GuidedRead, facts: Mapping[str, ChapterFacts], placer: Placer,
-             lines: Callable[[str], tuple[list[str], str]], names: Callable[[str], dict[str, str]]) -> tuple[GuidedRead, Rows]:
+             lines: Callable[[str], tuple[list[str], str]], names: Callable[[str], dict[str, str]],
+             stays: Collection[str]) -> tuple[GuidedRead, Rows]:
     out: dict[str, Rewrite] = {}
     chapters = {ch.batch: ch for ch in read.chapters}
     homes = [(r, placer.home(read, r.own) or _by_files(read, r)) for r in _read(raw).values()]
@@ -222,7 +225,7 @@ def _carried(raw: Rows, read: GuidedRead, facts: Mapping[str, ChapterFacts], pla
             continue                                       # nothing of its batch is in the change any more, or another holds there
         own, whole = lines(home)
         same, ch = r.whole == whole, chapters[home]
-        given = same and ch.source != "none" and _reasons(ch) != r.reasons
+        given = same and home not in stays and ch.source != "none" and _reasons(ch) != r.reasons
         if not same or given:
             ended = "your rewritten text is gone." if r.rewritten else "the new text you asked for is gone." \
                 if r.state in ("ready", "writing") else ""

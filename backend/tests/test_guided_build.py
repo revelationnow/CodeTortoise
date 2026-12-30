@@ -1,5 +1,6 @@
 """The whole guided read of a finished review: batches, chapters, opening (spec 2026-12-24-guided-read §5.1, §7)."""
 import gc
+import json
 import os
 import re
 import shutil
@@ -402,7 +403,7 @@ def test_only_the_replies_of_the_model_asked_first_are_used_again(open_):
     svc.strong = None
     read = _read(svc)
     assert read.model == "small" and sorted(_steps(small, 1)) == sorted(
-        {"reasons", "check", "batches", *READ_TITLES, "points", "opening"} - {ENGINE})
+        {"reasons", "check", "batches", *READ_TITLES, "opening"} - {ENGINE})     # it says the same, which was judged
 
 
 def test_a_first_reply_is_kept_when_its_retry_is_stopped(open_):
@@ -469,7 +470,12 @@ def test_a_retry_that_failed_is_asked_for_again(open_):
         out = _slip("chapter")(system, user)
         return LlmError("no answer") if "Your previous answer was" in user else out
     svc = open_(answer)
-    assert [_read(svc).calls for _ in range(3)] == [10, 1, 1]
+    first = _read(svc)
+    assert first.calls == 10
+    for n in (11, 12):
+        with pytest.raises(ReadFailed, match="no answer"):                       # there is nothing new to store
+            _read(svc)
+        assert len(svc.big.prompts) == n and svc.store.get_blob(1, "guided_read") == json.loads(first.model_dump_json())
 
 
 def test_a_rerun_asks_only_for_the_verdicts_that_are_missing(open_):
@@ -497,7 +503,7 @@ def test_a_kept_reply_that_no_longer_reads_is_asked_for_again(open_):
     for key in _replies(svc):
         svc.store.put_blob(1, key, {"reply": 7})
     svc.store.put_blob(1, "guided_answers", {"old": {}})
-    assert _same(_read(svc), first) and len(svc.big.prompts) == 18
+    assert _same(_read(svc), first) and len(svc.big.prompts) == 17     # a text that was judged stays judged
 
 
 def test_fresh_asks_again_and_replaces_what_was_kept(open_):
@@ -769,7 +775,8 @@ def test_a_failed_opening_leaves_the_first_batchs_title(open_):
     read = _read(svc)
     assert (read.headline, read.systems) == (READ_TITLES[0], []) and read.notes
     n = len(svc.big.prompts)
-    _read(svc)
+    with pytest.raises(ReadFailed):
+        _read(svc)
     assert set(_steps(svc.big, n)) == {"opening"}
 
 

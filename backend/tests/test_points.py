@@ -209,7 +209,7 @@ def test_a_point_that_is_gone_takes_its_mark_with_it(server):
 
 def test_a_batch_that_could_not_be_explained_loses_no_mark(server):
     _put(server, "fine", "Rare.")
-    server.store.replace_blobs(1, [], ["guided_answer:"], {})
+    server.store.replace_blobs(1, [BLOB], ["guided_answer:"], {})              # nor is there a text from before
     _again(server, lambda system, user: LlmError("busy") if read_step(user) == READ_TITLES[0] else _two()(system, user))
     assert server.read.chapters[0].source == "none" and POINT not in _points(server)
     _again(server, _two())
@@ -220,6 +220,7 @@ def test_a_check_that_a_fine_point_gains_is_marked_too_and_one_reopened_since_is
     one, two = _point(server)["checks"]
     [p] = [p for ch in server.read.chapters for p in ch.points if p.title == POINT]
     p.checks = [one]
+    server.read.chapters[0].looked = ""                    # another text is judged in its place
     server.store.put_blob(1, BLOB, server.read)
     _put(server, "fine")
     assert _marks(server) == {one: "owner"}
@@ -454,7 +455,7 @@ def test_a_reason_given_while_the_read_is_made_or_the_review_runs_is_not_lost(op
     svc = _served(open_(_two()), JobRunner)
     cl, title = _alone(svc.read)
     svc.store.replace_blobs(1, [], ["guided_answer:"], {})
-    held = Held(_two(), lambda system, user: read_step(user) == "points")
+    held = Held(_two(), lambda system, user: read_step(user) == "opening")
     svc.big.answer = held
     assert svc.owner.post("/api/reviews/1/guided").status_code == 202 and held.reached.wait(60)
     assert _give(svc, cl, ANSWER).json()["queued"] is True          # the chapters of the one under way are written already

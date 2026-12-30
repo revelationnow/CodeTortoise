@@ -15,7 +15,7 @@ from codetortoise.guided import making
 from codetortoise.guided import scenes as scenes_of
 from codetortoise.guided.making import PARTLY, State, after_restart, start, state_of
 from codetortoise.llm import batches, chapter_prompt, opening, points, reason_check, reasons, rewrite, scene_judge, scene_prompt
-from codetortoise.llm.client import LlmError
+from codetortoise.llm.client import LlmError, LlmUnreachable
 from codetortoise.llm.scene_judge import Drawn
 from codetortoise.pipeline import CHANGES_STAGES, STAGES, AiPool, JobRunner, RunsAlready, run_review
 from codetortoise.running import alone
@@ -157,7 +157,7 @@ def test_a_grouping_that_fails_is_told(open_):  # noqa: F811
     status = svc.store.get_review(1)["status"]
     start(Inline(svc), 1, "owner")
     got = state_of(svc, 1)
-    assert got.state == "failed" and "could not be grouped into batches" in got.why and "no answer" in got.why
+    assert got.state == "failed" and "could not be put in batches" in got.why and "no answer" in got.why
     assert svc.store.get_review(1)["status"] == status and svc.store.get_blob(1, "guided_read") is None
 
 
@@ -352,7 +352,7 @@ def test_a_retry_keeps_the_read_and_its_scenes_until_the_next(open_, monkeypatch
     held.go.set()
     _idle(runner)
     got = state_of(svc, 1)
-    assert (got.state, got.scenes, got.read) == ("ready", "ready", True) and "grouped into batches" in got.why
+    assert (got.state, got.scenes, got.read) == ("ready", "ready", True) and "no answer" in got.why
 
 
 def test_a_queued_re_run_keeps_the_read_until_it_starts(open_, monkeypatch):  # noqa: F811
@@ -658,15 +658,14 @@ def test_scenes_that_break_leave_the_read_ready(open_, monkeypatch):  # noqa: F8
     assert state_of(svc, 1) == MADE.model_copy(update={"why": "the animated scenes: ZeroDivisionError: division by zero"})
 
 
-def test_a_batch_that_could_not_be_explained_tells_the_owner_why(open_, monkeypatch):  # noqa: F811
+def test_a_batch_that_could_not_be_explained_tells_the_owner_why(open_):  # noqa: F811
     svc = open_(lambda s, u: LlmError("no answer") if read_step(u) == READ_TITLES[3] else answered(s, u), **SCENES)
     start(Inline(svc), 1, "owner")
     got = state_of(svc, 1)
     assert (got.state, got.read, got.scenes) == ("ready", True, "none")
-    assert got.why.startswith("some of it couldn't be written: batch 4: ") and "no answer" in got.why
-    _drawn(monkeypatch, "B1")
+    assert got.why == "some of it couldn't be written: the AI gave no answer that can be used. Batch 4 has no explanation."
     start(Inline(svc), 1, "owner")
-    assert state_of(svc, 1) == got.model_copy(update={"scenes": "ready"})                      # nor do its scenes hide it
+    assert state_of(svc, 1) == got                         # it failed once more
 
 
 @pytest.mark.parametrize("why", ["only the weak model", "no allowance", "the default", "no chapter"])
@@ -691,7 +690,8 @@ def test_scenes_are_kept_only_with_the_read_they_were_made_for(open_, monkeypatc
     _drawn(monkeypatch)
     start(Inline(svc), 1, "owner")
     making.make_read(svc, 1, say=lambda said: None)
-    assert not svc.store.has_blob(1, "guided_scenes") and state_of(svc, 1) == MADE
+    assert state_of(svc, 1) == READY                       # the same text keeps what was drawn for it
+    svc.store.replace_blobs(1, ["guided_scenes"], [], {})
     real = making.make_scenes
 
     def meanwhile(asker, read, *rest):
@@ -729,7 +729,7 @@ def test_scenes_have_calls_of_their_own(open_):  # noqa: F811
 def test_each_run_of_the_review_can_pay_for_a_read(open_):  # noqa: F811
     """I2: the second or third run of a normal review lost its read, and then its analysis."""
     def forget():                                          # as when each run finds other changes: no reply is of use again
-        svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+        svc.store.replace_blobs(1, ["guided_read"], ["guided_answer:"], {})
     svc = open_(answered, read_per_review=9, tier1_per_review=1)
     runner = JobRunner(svc)
     for n in (1, 2, 3):
@@ -740,7 +740,7 @@ def test_each_run_of_the_review_can_pay_for_a_read(open_):  # noqa: F811
         forget()
     start(runner, 1, "owner")                              # trying again within the run has none left
     _idle(runner)
-    assert "llm.budget.read_per_review" in state_of(svc, 1).why and svc.ledger.usage(1)["tier1"]["used"] == 0
+    assert "has used its AI calls" in state_of(svc, 1).why and svc.ledger.usage(1)["tier1"]["used"] == 0
 
 
 # ------------------------------------------------------------------ the routes
@@ -767,7 +767,7 @@ def test_the_page_is_told_the_state_and_the_owner_can_start_one(open_):  # noqa:
 @pytest.mark.parametrize("state, why, read, kept", [
     ("failed", "big-model: unreachable", False, False),
     ("ready", "big-model: unreachable", True, True),                       # another try failed; the read of before stays
-    ("ready", f"{PARTLY}: batch 4: big-model: unreachable", True, False),
+    ("ready", f"{PARTLY}: unreachable. Batch 4 has no explanation.", True, False),
     ("ready", "the animated scenes: big-model: unreachable", True, False)])
 def test_why_something_could_not_be_written_is_told_to_the_owner_alone(open_, state, why, read, kept):  # noqa: F811
     svc = open_(answered)
@@ -787,12 +787,12 @@ def test_why_something_could_not_be_written_is_told_to_the_owner_alone(open_, st
 
 
 def test_a_try_that_fails_at_once_tells_the_owner_who_asked_why(open_):  # noqa: F811
-    svc = open_(lambda system, user: LlmError("big-model: unreachable"))
+    svc = open_(lambda system, user: LlmUnreachable("big-model"))
     app = make_app(svc, Inline(svc))
     owner, guest = _login(app, "owner"), _login(app, "bob")
-    assert "unreachable" in owner.post("/api/reviews/1/guided").json()["why"]
+    assert "the AI couldn't be reached" in owner.post("/api/reviews/1/guided").json()["why"]
     r = guest.post("/api/reviews/1/guided")
-    assert r.status_code == 403 and "unreachable" not in r.text
+    assert r.status_code == 403 and "reached" not in r.text
     assert guest.get("/api/reviews/1").json()["guided"]["why"] == ""
 
 

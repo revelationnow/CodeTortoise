@@ -497,7 +497,8 @@ def test_a_line_of_it_that_changes_ends_what_the_creator_did(server, do):
     server.cfg.llm.budget.scenes_per_review = 0            # the model of this test draws the code as it was
     _other_code(server, lambda text: text.replace("return -2;", "return -3;"))
     _read_anew(server)
-    assert _seen(server) is None and server.store.scene_marks(1) == {} and server.store.get_blob(1, SCENES) is None
+    assert _seen(server) is None and server.store.scene_marks(1) == {}
+    assert not any(s["scene"] for s in server.store.get_blob(1, SCENES))
 
 
 @pytest.mark.parametrize("wider", ["the first", "the one that stands"])
@@ -508,7 +509,7 @@ def test_a_line_that_only_one_of_the_two_drawings_shows_ends_it_too(server, wide
         if system in DRAWS and out.get("scene") and ("THE SCENE TO DRAW AGAIN:" in user) == (wider != "the first"):
             out["scene"]["code"][0] |= {"old": [12, 16], "new": [12, 24]}
         return out
-    server.store._exec("DELETE FROM blobs WHERE key LIKE 'guided_answer:%'")
+    _forget(server)
     _read_anew(server, with_head)
     first = [12, 24] if wider == "the first" else [13, 24]
     assert _seen(server)["scene"]["code"][0]["new"] == first
@@ -518,6 +519,11 @@ def test_a_line_that_only_one_of_the_two_drawings_shows_ends_it_too(server, wide
     _other_code(server, lambda text: text.replace("const char *buf, int len)\n{", "const char *buf, int len)\n{ /* checked */"))
     _read_anew(server)
     assert _seen(server) is None and server.store.scene_marks(1) == {}
+
+
+def _forget(svc):
+    """No reply is of use again, and no animation is there: the same text would keep its own."""
+    svc.store.replace_blobs(1, [SCENES], ["guided_answer:"], {})
 
 
 def _free(store):
@@ -639,7 +645,7 @@ def test_a_new_read_on_the_same_code_keeps_it_whatever_lines_it_shows(server, li
         _read_anew(server, _other)
     row = _told(server)[""]
     if do == "waiting":
-        assert _name(server) == ("Drawn anew" if on else None) and row["ready"]
+        assert _name(server) == ("Drawn anew" if on else "A long write") and row["ready"]
         _ok(_show(server))
         assert _name(server) == "Slower."
     else:
@@ -771,10 +777,10 @@ def test_a_redraw_that_meets_a_new_read_waits_at_its_place_there(open_, gone):  
     start(svc.runner, 1, "owner", anew=True)
     _idle(svc.runner)
     read = svc.store.get_blob(1, BLOB)
-    assert _name(svc) == (None if gone else "A long write") and _told(svc)[""]["drawing"]
+    assert _name(svc) == "A long write" and _told(svc)[""]["drawing"]
     held.go.set()
     _until(lambda: all(j["status"] != "running" for j in svc.runner.ai_jobs[1]))
-    assert _name(svc) == (None if gone else "A long write") and _told(svc)[""]["ready"]
+    assert _name(svc) == "A long write" and _told(svc)[""]["ready"]
     _ok(_show(svc))
     assert _name(svc) == "Slower." and svc.store.get_blob(1, BLOB) == read and svc.store.scene_requests(1) == {}
 
@@ -832,7 +838,7 @@ def test_nothing_is_shown_while_the_scene_of_its_batch_is_being_made(open_):  # 
     _ok(_redraw(svc, "Slower."))
     _ok(_animate(svc))
     key = _told(svc)[""]["key"]
-    _none_kept(svc)
+    _forget(svc)
     held = Held(model, lambda system, user: system in DRAWS)
     svc.big.answer, svc.runner = held, JobRunner(svc, svc.runner.pool)
     start(svc.runner, 1, "owner")
@@ -904,7 +910,7 @@ def test_what_is_done_while_the_other_scenes_are_drawn_stands(open_):  # noqa: F
     svc = open_(model, scenes_per_review=48)
     _served(svc)
     _ok(_do(svc, "use"))
-    svc.store._exec("DELETE FROM blobs WHERE key LIKE 'guided_answer:%'")
+    _forget(svc)
     held = Held(model, lambda system, user: system in DRAWS)
     svc.big.answer, svc.runner = held, JobRunner(svc, svc.runner.pool)
     start(svc.runner, 1, "owner")

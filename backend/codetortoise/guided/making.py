@@ -20,8 +20,8 @@ from codetortoise.config import Config
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import VERSION, Progress, ReadFailed, gathered, make_read
 from codetortoise.guided.callers import callers
-from codetortoise.guided.drawing import troubles
 from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.keeping import LOOK, lacking
 from codetortoise.guided.model import GuidedRead, Kind
 from codetortoise.guided.scenes import CALLS, MISSING, OFF, ChapterScene, make_scenes, scenes_on, stored_scenes, wanted
 from codetortoise.llm.ledger import PIPELINE, Ledger
@@ -34,7 +34,6 @@ log = logging.getLogger(__name__)
 RESTARTED = "interrupted by a restart"
 LOST = f"the review's run was {RESTARTED}; run the review again"
 
-MOST_SAID = 600                       # characters of what is missing
 PARTLY = "some of it couldn't be written"         # of a ready read, before what is missing and why
 OF_SCENES = "the animated scenes"        # how `why` of a ready read begins when only its scenes couldn't be made
 KNOWN = 256                           # reads remembered as fit to show, or not
@@ -428,12 +427,15 @@ def _make(svc: Services, rid: int, key: str, now: Progress) -> None:
         if not isinstance(e, ReadFailed):
             log.exception("the guided read of review %s failed", rid)
         why = str(e) if isinstance(e, ReadFailed) else f"{type(e).__name__}: {e}"[:300]
+        there = shown(store.get_blob(rid, BLOB))
+        if there is not None and there.lacks and isinstance(e, ReadFailed):          # it wasn't whole before either
+            some = dict.fromkeys([*there.lacks, *(i for i in e.lacks if i != LOOK)])
+            why = f"{PARTLY}: {lacking(there.model_copy(update={'lacks': [*some], 'cause': why}))}"
         _put(store, rid, _ended(store, rid, key, why))
         return
     draws = scenes_on(svc) and bool(wanted(read))
-    lacks = "; ".join(troubles(read))
-    why = f"{PARTLY}: {lacks}"[:MOST_SAID] if lacks else ""
-    if _put(store, rid, _Stored(state="ready", why=why, scenes="making" if draws else "none", key=key)) and draws:
+    why = f"{PARTLY}: {lacks}" if (lacks := lacking(read)) else ""
+    if _put(store, rid, _Stored(state="ready", why=why, scenes="making" if draws else _drawn(store, rid), key=key)) and draws:
         _draw(svc, rid, key, read, facts, step, why)
 
 
@@ -454,8 +456,8 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
             lost = f"{OF_SCENES}: another read was stored meanwhile"
             raise _Overtaken
     try:
-        there = stored_scenes(store.get_blob(rid, SCENES) or [], rid)                # its creator's, of an earlier read
-        drawn = make_scenes(asker, read, facts, step, {(s.batch, s.point) for s in there})
+        there = stored_scenes(store.get_blob(rid, SCENES) or [], rid)                # of an earlier read, and still right
+        drawn = make_scenes(asker, read, facts, step, {(s.batch, s.point) for s in there if not s.stale})
     except _Overtaken:
         return
     except Exception as e:
@@ -466,7 +468,10 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
     placer = Placer(facts)
 
     def with_creators(raw: Any, marks: Rows, asked: Rows) -> tuple[list[ChapterScene] | None, Rows, Rows]:
-        all_ = {(s.batch, s.point): s for s in (*drawn, *stored_scenes(raw or [], rid))}        # what they did meanwhile stands
+        all_ = {(s.batch, s.point): s for s in drawn}
+        for s in stored_scenes(raw or [], rid):            # what they did meanwhile stands, and one that no new one came for
+            if not s.stale or (new := all_.get((s.batch, s.point))) is None or new.missing:
+                all_[s.batch, s.point] = s
         return carried([*all_.values()], marks, asked, read, placer)
 
     def done(scenes: list[ChapterScene] | None) -> dict[str, Any]:

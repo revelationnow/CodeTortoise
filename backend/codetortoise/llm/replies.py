@@ -14,11 +14,22 @@ from typing import Literal
 from pydantic import BaseModel, ValidationError
 
 from codetortoise.guided.blobs import REPLIES
-from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable, Refusal
+from codetortoise.llm.client import (
+    UNREACHED,
+    UNUSABLE,
+    LlmClient,
+    LlmError,
+    LlmInvalid,
+    LlmTruncated,
+    LlmUnreachable,
+    Refusal,
+    in_plain_words,
+)
 from codetortoise.llm.ledger import Ledger, Refused
 from codetortoise.llm.tiers import TiersFailed, Tried, failure_text, try_tiers
 from codetortoise.store import Store
 
+NO_CALLS = "This run of the review has used its AI calls: run the review again for more."
 VERSION = 1                           # raised when a reply no longer means what it did: older ones are asked for again
 
 
@@ -53,6 +64,9 @@ class Asker:
         self.ledger, self.rid, self.store, self.fresh = ledger, rid, store, fresh
         self.down = False                                  # the first model couldn't be reached: it is asked no more
         self.stopped = ""                                  # why nothing more is asked
+        self.sent = 0                                      # how many calls were made
+        self.failed = 0                                    # how many brought no answer, those that weren't made too
+        self.cause = ""                                    # why the first of these did, in plain words
         self.refused = 0                                   # how many calls weren't made for that
         self.trouble: Refusal | Literal["", "calls"] = ""  # why the last `once` call got no answer; "calls": none is left
         self.unanswered: list[str] = []                    # the names of those `once` calls that brought nothing usable
@@ -78,6 +92,23 @@ class Asker:
                                  "reply": out.model_dump(mode="json")} | ({"cut": cut} if cut else {}))
         return out
 
+    def _paid[A: BaseModel](self, call: Call[A], text: str) -> A | None:
+        """The second model's reply to this very prompt: used where the first gives none, before that one is asked again."""
+        if self.fallback is None or self.store is None or self.fresh:
+            return None
+        blob = self.store.get_blob(self.rid, _key(self.fallback.model, call, text))
+        try:
+            return call.schema.model_validate(blob["reply"]) if blob is not None else None
+        except (KeyError, TypeError, ValidationError):
+            return None
+
+    def _nothing(self, e: Exception) -> None:
+        """A call brought no answer."""
+        self.failed += 1
+        plain = NO_CALLS if isinstance(e, Refused) and not self.down else UNREACHED if isinstance(e, Refused) else \
+            e.plain if isinstance(e, TiersFailed) else in_plain_words(e)
+        self.cause = self.cause or plain or UNUSABLE
+
     def _unreachable(self) -> None:
         self.down = True
         if self.fallback is None:
@@ -92,19 +123,35 @@ class Asker:
         old = self.kept(call, text)
         if old is not None and right(old):
             return Tried((self.first.with_start(self.first.max_output_tokens), old), "strong", self.first.model)
+        if (paid := self._paid(call, text)) is not None and not right(paid):
+            paid = None
+
+        def second(why: list[str]) -> Tried[tuple[LlmClient, A]]:
+            return Tried((self.fallback, paid), "weak", self.fallback.model, why)
+        if paid is not None and (self.stopped or self.down):
+            return second([f"{self.first.model}: not asked"])
         if self.stopped:
             self.refused += 1
-            raise Refused(self.stopped)
+            self._nothing(e := Refused(self.stopped))
+            raise e
+        self.sent += 1
         try:
             tried = try_tiers(self.ledger, self.rid, self.purpose or call.purpose, call.target,
-                              lambda c: (c, self._send(c, call, text)), self.first, self.fallback, skip_strong=self.down)
+                              lambda c: (c, self._send(c, call, text)), self.first,
+                              self.fallback if paid is None else None, skip_strong=self.down)
         except Refused as e:
             self.stopped = f"AI budget: {e.reason}"
+            if paid is not None:
+                return second([f"{self.first.model}: not asked"])
             self.refused += 1
+            self._nothing(e)
             raise
         except TiersFailed as e:
             if e.strong_unreachable:
                 self._unreachable()
+            if paid is not None:
+                return second(e.failures)
+            self._nothing(e)
             raise
         if tried.strong_unreachable:
             self._unreachable()
@@ -115,14 +162,17 @@ class Asker:
         `right`: whatever it holds if the first has something right, for asking again would only pay for it again. Raises
         Refused as `ask` does, and whatever keeps the model from answering."""
         mine = client.model == self.first.model
-        old = self.kept(call, text) if mine else None
+        old = self.kept(call, text) if mine else self._paid(call, text)
         if old is not None and right(old):
             return old
         if self.stopped:
             self.refused += 1
-            raise Refused(self.stopped)
+            self._nothing(e := Refused(self.stopped))
+            raise e
         if mine and self.down:
-            raise LlmUnreachable(f"{client.model} can't be reached")
+            self._nothing(e := LlmUnreachable(f"{client.model} can't be reached"))
+            raise e
+        self.sent += 1
         try:
             if self.ledger is None:
                 return self._send(client, call, text)
@@ -131,9 +181,11 @@ class Asker:
         except Refused as e:
             self.stopped = f"AI budget: {e.reason}"
             self.refused += 1
+            self._nothing(e)
             raise
-        except LlmUnreachable:
-            if mine:
+        except Exception as e:
+            self._nothing(e)
+            if mine and isinstance(e, LlmUnreachable):
                 self._unreachable()
             raise
 

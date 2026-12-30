@@ -906,7 +906,7 @@ def contradicted(d: Dispute, facts: ChapterFacts) -> Point:
                  ask=f"Is “{first_words(d.quote, QUOTED)}” still right?", cites=d.cites, cl=cl)
 
 
-def _missing(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
+def missing_reasons(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:
     """What the creator is asked for the reason's sake: about each message that the code contradicts, and what the descriptions
     leave unsaid. Of a changelist that nobody worded a question for and no reason is given for, code asks, unless its
     changes explain themselves."""
@@ -973,7 +973,7 @@ def assemble(pieces: list[Piece], facts: ChapterFacts, asked: Asked) -> Chapter:
             told.append(Said(text=text, cites=cites))
         if p.cut:
             ch.dropped.append(p.cut)
-    ch.points += _missing(facts, ch.disputes)
+    ch.points += missing_reasons(facts, ch.disputes)
     ch.unknown += [Said(text=k.text, checks=[k.key]) for k in facts.unknown if k.kind != "untested"]
     ch.untested = [Also(check=k.key, kind=k.kind, text=function_of(k), path=k.path, line=k.line) for k in facts.unknown
                    if k.kind == "untested"]
