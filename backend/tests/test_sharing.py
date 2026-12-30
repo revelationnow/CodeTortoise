@@ -787,7 +787,7 @@ SLIDES = {
     "SystemRow": "name does batches", "TakenOut": "of text why", "Thing": "id kind label look at ends shown",
     "TopicView": "name title what hit quotes inferred lines tag", "UnjudgedRow": "at finding text path line checks state",
     "UnknownRow": "at text checks", "Value": "after actor name value code source", "callers": "functions included",
-    "Called": "name path side first last entry callers more others way goes_on cut", "Caller": "name path line lines",
+    "Called": "name path side first last entry callers more others pointer way goes_on cut", "Caller": "name path line lines",
 }
 
 
