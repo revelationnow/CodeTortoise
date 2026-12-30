@@ -534,3 +534,34 @@ test("on the creator's own side nothing is offered for a text that they have jus
   await page.waitForTimeout(1500);
   await expect(offer).toHaveCount(0);
 });
+
+for (const late of ["the press", "the new text"]) test(`nor when they go to their own side while ${late} is with the server`, async ({ page }) => {
+  const base = await draft(page);
+  await page.goto(`${base}/b/1?side=points`);
+  await expect(page.locator(".sl-card, .sl-items").first()).toBeVisible();
+  await page.getByRole("link", { name: "What reviewers see" }).click();
+  await expect(title(page)).toHaveText(ISSUE);
+  await again(page, "Say it anew");
+  await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
+  await page.evaluate(() => {                                                      // each offer that was ever on the page
+    const all: string[] = (window as any).offers = [];
+    new MutationObserver(() => { for (const e of document.querySelectorAll(".gd-state.offer")) if (/has changed/.test(e.textContent!)) all.push(e.textContent!); }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  let let_go = () => { /* set below */ };
+  const held = new Promise<void>((done) => { let_go = done; }), came: string[] = [];
+  await page.route(late === "the press" ? /\/texts\/[^/]+\/issue$/ : /\/slides\?as=reviewer$/, async (r) => { const res = await r.fetch(); came.push("held"); await held; await r.fulfill({ response: res }); });       // the server has done it, and its answer is on the way
+  await seen(page);
+  await button(page, "Show it").click();
+  await expect.poll(() => came.length).toBeGreaterThan(0);
+  const own = page.waitForResponse((r) => /\/slides$/.test(new URL(r.url()).pathname + new URL(r.url()).search));
+  await page.getByRole("link", { name: "Your points" }).click();
+  await own;                                                                       // which has the new text already
+  await expect(page.locator(".sl-items").first()).toBeVisible();
+  let_go();
+  await page.waitForTimeout(1500);
+  await expect(page.locator(".gd-state.offer")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).offers)).toEqual([]);
+  await page.getByRole("link", { name: "What reviewers see" }).click();
+  await expect(title(page)).toHaveText("Say it anew");
+  await expect(page.locator(".gd-state.offer")).toHaveCount(0);
+});

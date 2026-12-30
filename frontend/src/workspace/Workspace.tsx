@@ -7,7 +7,7 @@ import Resizer from "../board/Resizer";
 import AiPill, { Usage } from "../components/AiPill";
 import GuidedHome from "../guided/GuidedHome";
 import { homeOf, type Visit, visitOf } from "../guided/state";
-import { useGuided } from "../guided/useGuided";
+import { type Doing, useGuided } from "../guided/useGuided";
 import HeadlinePill from "../components/HeadlinePill";
 import { commentOf, mayShow } from "../slides/places";
 import Share from "../slides/Share";
@@ -100,9 +100,10 @@ export default function Workspace() {
   const whole = link(at({ kind: "whole" }));
   const onGuided = known && addr.place.kind === "guided", { openExplore } = data;
   const onChanges = !!asks?.changes, onPoints = side === "points";
-  const settles = useGuided(data, onGuided && onPoints, onChanges, location.key);
-  const reads = useGuided(data, onGuided && !onPoints, onChanges, location.key, side && "reviewer"), here = onPoints ? settles : reads, { take } = here, { renew } = onPoints ? reads : settles;
-  const taken = useCallback((at: Parameters<typeof take>[0]) => take(at).then(renew), [take, renew]);          // nobody is offered on one side what they did on the other
+  const doing: Doing = useRef(new Set());
+  const settles = useGuided(data, onGuided && onPoints, onChanges, location.key, doing);
+  const reads = useGuided(data, onGuided && !onPoints, onChanges, location.key, doing, side && "reviewer"), here = onPoints ? settles : reads, { take } = here, { renew } = onPoints ? reads : settles;
+  const taken = useCallback((at: Parameters<typeof take>[0]) => Promise.all([take(at), renew(at)]).then(() => { /* both have it */ }), [take, renew]);          // nobody is offered on one side what they did on the other
   const guided = { ...here, take: taken };
   const seen = useSeen(data, side === "reviewers" && onGuided && !!guided.view);
   const exploring = data.detail?.mode === "full" && !onGuided;

@@ -1,6 +1,6 @@
 /** The guided read a reader has on the screen, and the one made since (spec 2026-12-24-guided-read §3): the page never swaps under
  * its reader, so a new one is an offer. */
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type As, errorText } from "../api";
 import type { ReviewData } from "../workspace/useReview";
 import { type Place, sameScene, sceneAt } from "../slides/scenes";
@@ -25,8 +25,10 @@ export interface Guided {
   latest: SlidesView | null;
   show: (at: Place | TextAt) => void;
   take: (at: Place | TextAt) => Promise<void>;
-  /** Fetches what there is while the reader is on the other side, for this one to open on; nothing when it was never open. */
-  renew: () => void;
+  /** The same for the side that they aren't on, for it to open on; nothing when it was never open. They may have come to it by now: what they did is no news there. */
+  renew: (at: Place | TextAt) => Promise<void>;
+  /** While `act` runs, what the server says of `at` is what the creator is doing there, on whatever side they are by then. */
+  during: <T>(at: Place | TextAt, act: Promise<T>) => Promise<T>;
   /** Counts the presses: another read is another page. */
   shown: number;
   /** A new read was made since the reader came to this address, and says what the one on the screen says. */
@@ -43,9 +45,11 @@ export const DidContext = createContext<Did>({ point: () => { /* no points here 
 /** `asked` of the page, for the buttons in its chapters. */
 export const Asked = createContext<() => void>(() => { /* outside the page nobody waits for a read */ });
 
+/** What the creator is doing at this moment, and where. */
+export type Doing = MutableRefObject<ReadonlySet<Place | TextAt>>;
 /** `on`: the reader is on the review's guided page, which also is the Changes page while there is no read, or at an address of its
- * own (`changes`). `at` changes with every step the reader takes. `as`: whose slides the review's creator reads. */
-export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: string, as: As = null): Guided {
+ * own (`changes`). `at` changes with every step the reader takes. `doing`: both sides have one. `as`: whose slides the review's creator reads. */
+export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: string, doing: Doing, as: As = null): Guided {
   const { id, look } = data, g = data.detail?.guided;
   const [view, setView] = useState<SlidesView | null>(null);
   const [latest, setLatest] = useState<SlidesView | null>(null);
@@ -82,9 +86,10 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
       if (got) {
         const v = got.value;
         have.current = { id, tag: got.tag };
-        other = mine && offerOf(mine, v);
+        const has = mine && [...doing.current].reduce((mine, at) => (offerOf(mine, v) !== "read" ? putIn(mine, v, at) : mine), mine);
+        other = has && offerOf(has, v);
         setLatest(v);
-        const done = mine && other && withDone(mine, v);
+        const done = has && other && withDone(has, v);
         if (done) { if (JSON.stringify(done) !== JSON.stringify(mine)) setView(done); }
         else if (!mine ? reads === "read" : JSON.stringify(mine) !== JSON.stringify(v)) setView(v);
       }
@@ -97,7 +102,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
       setOpened("changes");                                // there is something to work with, and it stays when the read comes
     });
     return () => { live = false; };
-  }, [id, as, on, read, state, scenes, tries]);
+  }, [id, as, on, read, state, scenes, tries, doing]);
   const load = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {                                        // a read made for another window: no stream tells of it
     if (!on && !without) return;
@@ -133,13 +138,14 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
     setLatest(v);
     setView((mine) => mine && (offerOf(mine, v) !== "read" || (!isText(at) && (!sceneAt(v, at) || sameScene(sceneAt(mine, at), sceneAt(v, at)))) ? putIn(mine, v, at) : mine));
   }, () => load()), [id, as, load]);                       // it is done all the same
-  const renew = useCallback(() => {
-    if (!now.current.latest) return;
-    api.slides(id, null, as).then((got) => { have.current = { id, tag: got!.tag }; setLatest(got!.value); }, () => { /* it is offered once they are there */ });
-  }, [id, as]);
+  const renew = useCallback((at: Place | TextAt) => (now.current.latest ? take(at) : Promise.resolve()), [take]);
+  const during = useCallback(<T,>(at: Place | TextAt, act: Promise<T>) => {
+    doing.current = new Set([...doing.current, at]);
+    return act.finally(() => { doing.current = new Set([...doing.current].filter((x) => x !== at)); });
+  }, [doing]);
   const mine = view ?? latest;
   const reading = asReader === "read";
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
            offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
-           latest, show, take, renew, load, accept, update, shown, same, asked, did };
+           latest, show, take, renew, during, load, accept, update, shown, same, asked, did };
 }

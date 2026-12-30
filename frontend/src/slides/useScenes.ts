@@ -14,14 +14,14 @@ import { useOnce, useWhile } from "./useOnce";
 
 /** The animations of the review, and its texts, for its creator. `there`: the explanation that the page can be updated to; null: there is a new one, which may be of
  * other code. `shared`: whether reviewers have the review. `missing`: those that are missing or on their way; `state`: how far all are. */
-export interface Changing { state: GuidedState["scenes"]; how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
+export interface Changing { state: GuidedState["scenes"]; how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; during: Guided["during"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
 export const ScenesContext = createContext<Changing | null>(null);
 
 /** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn or written; and when somebody may have
  * approved a batch: the creator (`ticks`, their own), or others while they were away, for
  * which `ticks` are fetched again at their return. The slides don't say when who had approved it before does so again. */
 export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, ticks: ReadTicks | null, missing: MissingScenes | null, state: GuidedState["scenes"], drawMissing: () => Promise<unknown>): Changing | null {
-  const [how, setHow] = useState<Scenes | null>(null), asked = useRef(0), { latest, load, take, show, offer } = guided;
+  const [how, setHow] = useState<Scenes | null>(null), asked = useRef(0), { latest, load, take, during, show, offer } = guided;
   const tell = useCallback((how: Scenes) => { asked.current++; setHow(how); }, []);
   const look = useCallback(() => { const n = ++asked.current; return api.scenes(id).then((how) => { if (n === asked.current) setHow(how); }); }, [id]);       // an answer that was overtaken is old
   useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest, ticks]);
@@ -47,7 +47,7 @@ export function useScenes(id: number, guided: Guided, on: boolean, shared: boole
     was.current = is;
   }, [is, load]);
   const there = offer === "read" ? null : latest;
-  return useMemo(() => (on ? { how, there, tell, take, show, id, shared, missing: held ? lacks : missing, state, drawMissing } : null), [on, how, there, tell, take, show, id, shared, missing, held, lacks, state, drawMissing]);
+  return useMemo(() => (on ? { how, there, tell, take, during, show, id, shared, missing: held ? lacks : missing, state, drawMissing } : null), [on, how, there, tell, take, during, show, id, shared, missing, held, lacks, state, drawMissing]);
 }
 
 /** What the creator can do with the animation at one place of the page. `asked`: what they wished for when it brought nothing. */
@@ -58,11 +58,11 @@ export function useOwn(at: Place | null, scene: SceneView | null, here: "own" | 
   const all = useContext(ScenesContext), me = useViewer()?.user ?? "", place = at ?? { slide: "", point: "" }, once = useOnce(`scene ${place.slide} ${place.point}`);
   useWhile(once, JSON.stringify([all?.state, all?.missing]), useWs().data.detail);
   if (!all || !at) return null;
-  const { id, how, there, take, show, shared, missing } = all, row = rowAt(how, at, (here === "own" && scene?.key) || ""), tag = (here === "own" && scene?.tag) || "", key = row?.key ?? "", step = row?.step ?? "";
+  const { id, how, there, take, during, show, shared, missing } = all, row = rowAt(how, at, (here === "own" && scene?.key) || ""), tag = (here === "own" && scene?.tag) || "", key = row?.key ?? "", step = row?.step ?? "";
   const says = sceneSays({ row, how, here, tag, there: there && (sceneAt(there, at)?.tag ?? ""), point: at.point !== "", by: scene?.by ?? "", me, shared,
     lacks: missing?.at.some((x) => x.point === at.point && (at.point !== "" || x.slide === at.slide)) ? missing : null });
-  const settle = (what: "use" | "remove" | "undo" | "show") => api.settleScene(id, key, what, what === "show" ? row!.ready : tag, step).then(async (how) => { await take(at); all.tell(how); },
-    (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; });           // another window was first
+  const settle = (what: "use" | "remove" | "undo" | "show") => during(at, api.settleScene(id, key, what, what === "show" ? row!.ready : tag, step).then(async (how) => { await take(at); all.tell(how); },
+    (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; }));           // another window was first
   return {
     ...says, text: once.refused || says.text, full: once.refused || says.full, at, key, busy: once.busy, asked: row?.why ? row.asked : "",
     run: (what) => {
@@ -81,13 +81,13 @@ export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
   const all = useContext(ScenesContext), once = useOnce(`text ${at?.slide} ${at?.topic}`);
   useWhile(once, "", useWs().data.detail);
   if (!all || !at) return null;
-  const { id, how, there, take, show, shared } = all, row = textRowAt(how, at, tag), says = textSays({ row, how, tag, there: there && textTag(there, at), shared });
+  const { id, how, there, take, during, show, shared } = all, row = textRowAt(how, at, tag), says = textSays({ row, how, tag, there: there && textTag(there, at), shared });
   const failed = (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; };                     // another window was first
   return {
     ...says, text: once.refused || says.text, full: once.refused || says.full, at, busy: once.busy, asked: row?.why || row?.gone ? row.asked : "", before: row?.tag === tag ? row.before : [],
     run: (what) => {
       if (what === "update") { once.clear(); show(at); return Promise.resolve(true); }
-      return once.run(() => api.settleText(id, row!.batch, at.topic, what, what === "show" ? row!.ready : tag, row!.step).then(async (how) => { await take(at); all.tell(how); }, failed), "It could not be done.");
+      return once.run(() => during(at, api.settleText(id, row!.batch, at.topic, what, what === "show" ? row!.ready : tag, row!.step).then(async (how) => { await take(at); all.tell(how); }, failed)), "It could not be done.");
     },
     ask: (wish) => { once.clear(); return api.rewriteText(id, row!.batch, at.topic, wish, tag).then(all.tell, failed); },
   };
