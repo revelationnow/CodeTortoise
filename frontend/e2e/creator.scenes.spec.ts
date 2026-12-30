@@ -336,19 +336,21 @@ test("the keyboard stays on the line, and a wish that isn't sent is told whereve
   await onSolution(page, base);
   await button(page, "Confirm").press("Enter");
   await expect(line(page)).toHaveText("Confirmed by you.");
-  expect(await focused()).toBe("More for this animation");
+  await expect.poll(focused).toBe("More for this animation");
   await button(page, "More for this animation").press("Enter");
   await own(page).getByRole("menuitem", { name: "Remove" }).press("Enter");
   await expect(line(page)).toHaveText("You removed the animation.");
-  expect(await focused()).toBe("Undo");
+  await expect.poll(focused).toBe("Undo");
   await seen(page);
   await button(page, "Undo").press("Enter");
   await expect(line(page)).toHaveText("Confirmed by you.");
-  expect(await focused()).toBe("More for this animation");
+  await expect.poll(focused).toBe("More for this animation");
+  // the stream may show it done before the answer is here, and only then the line takes a key again
+  await page.route(/\/scenes\/[^/]+$/, async (r) => { const res = await r.fetch(); await new Promise((done) => setTimeout(done, 600)); await r.fulfill({ response: res }); });
   await button(page, "More for this animation").press("Enter");
   await own(page).getByRole("menuitem", { name: "Undo" }).press("Enter");
   await expect(line(page)).toHaveText(PLAIN);
-  expect(await focused()).toBe("More for this animation"); // not on "Confirm", which would confirm it
+  await expect.poll(focused).toBe("More for this animation"); // not on "Confirm", which would confirm it
   await more(page, "Change something");
   await expect(own(page).locator(".sl-now")).toHaveText(await said(page).innerText());       // what they want to change
   await expect(own(page).locator(".sl-now")).toBeInViewport({ ratio: 1 });
