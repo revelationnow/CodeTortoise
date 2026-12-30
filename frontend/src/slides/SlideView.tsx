@@ -94,7 +94,7 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
       <div className="sl-right">
         <Player view={view} side={side} play={play} nav={nav} none={shows.none} own={own} place={has} />
         <Change slide={s} scene={shows.scene} lines={lines} runs={runs} ways={ways} before={side === "before"} now={same.current.now} still={act ? undefined : shows.still} full={full} onFull={onFull} to={to} comment={comment}
-          title={shows.title} />
+          topic={topic} title={shows.title} />
       </div>
     </div>
   );

@@ -29,8 +29,14 @@ const three = (v: SlidesView) => {
   b.scene = LONG_WRITE;
   b.points = [{ ...p, lines: at(17) }, { ...p, key: `point-${"a".repeat(20)}`, title: "It has its own", lines: at(18), scene: own() }, { ...p, key: `point-${"b".repeat(20)}`, title: "It is far down", lines: at(13, "app/main.c") }];
   b.more = null;
-  v.files[BUS] = { ...v.files[UART], depot: "//fixture/hal/bus.c", cls: [], maps: {} };                        // as the server tells of every file that a scene goes through
+  v.files[BUS] = { depot: "//fixture/hal/bus.c", cls: [], maps: {}, functions: [] };                          // as the server tells of a file that the review leaves alone: its functions come with the callers alone
 };
+/** What the server knows of the function in that file, whose lines a slide shows. */
+const busCallers = (page: Page) => page.route("**/api/reviews/*/callers", async (r) => {
+  const res = await r.fetch(), j = await res.json();
+  j.functions.push({ name: "bus_wait", path: BUS, side: "after", first: 38, last: 50, entry: "", callers: [{ name: "bus_open", path: BUS, line: 70, lines: 1 }], more: 0, others: false, pointer: true, way: [], goes_on: false, cut: false });
+  await r.fulfill({ response: res, json: j });
+});
 
 for (const size of TWO) test(`a point opens with the code at its line, wherever the animation stood, at ${size.width}`, async ({ page }) => {
   await page.setViewportSize(size);
@@ -99,6 +105,47 @@ test("on a phone the code opens at the line that ran last, when the animation ha
   expect(await code(page).evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
 });
 
+for (const size of TWO) test(`the header of a file outside the change names the function that runs, and who calls it, at ${size.width}`, async ({ page }) => {
+  await page.setViewportSize(size);
+  await slides(page, three);
+  await busCallers(page);
+  await page.goto(`${await review(page)}/b/1?side=points`);
+  await items(page).nth(1).click();
+  await part(page, "Animation");
+  await moment(page, 4).click();
+  await part(page, "Code");
+  const head = file(page, BUS).locator(".sl-head");
+  await expect(head.locator(".sl-fn")).toHaveText("in bus_wait()");
+  await head.locator(".sl-whob").click();
+  await expect(who(page)).toContainText("known to call bus_wait()");
+  await expect(who(page).locator(".sl-frame")).toHaveText(/bus_open/);
+  expect(await fits(page)).toEqual([]);
+});
+
+test("the line of the last point isn't marked beside one that is about no line, and the code stays where it is", async ({ page }) => {
+  await slides(page, (v) => {
+    three(v);
+    const b = v.batches[0], at = b.points?.at(-1);
+    if (at) { b.scene = null; b.points!.push({ ...at, key: `point-${"c".repeat(20)}`, title: "It is about no line", lines: [] }, { ...at, key: `point-${"d".repeat(20)}`, title: "Nor is this", lines: [] }); }
+  });
+  await page.goto(`${await review(page)}/b/1?side=points`);
+  await items(page).nth(2).click();
+  await expect(marked(page).first()).toHaveAttribute("data-key", "app/main.c|new|13");
+  await expect.poll(() => inView(page, "marked")).toBe(true);
+  await page.waitForTimeout(600);
+  const was = await same(page);
+  expect(was).toBeGreaterThan(0);
+  for (const n of [3, 4]) {
+    await items(page).nth(n).click();
+    await expect(items(page).nth(n)).toHaveAttribute("aria-current", "true");
+    await expect(marked(page)).toHaveCount(0);
+    expect(await same(page)).toBe(was);
+  }
+  await items(page).nth(0).click();                                                                           // and the next one with a line leads there
+  await expect(marked(page).first()).toHaveAttribute("data-key", `${UART}|new|17`);
+  await expect.poll(() => inView(page, "marked")).toBe(true);
+});
+
 // ------------------------------------------------------------------ the function that is read, and who calls it
 /** What the header that stays in sight names, and the function that the first line of code under it is in. */
 const top = (page: Page) => page.evaluate(() => {
@@ -154,6 +201,54 @@ for (const size of TWO) test(`the header names the function of the first line un
     await asks(page).click();
     await expect(who(page)).toHaveCount(0);
   }
+});
+
+for (const size of TWO) test(`the answer stays while the code is scrolled and says whose it is, and a caller's line is named by its own function, at ${size.width}`, async ({ page }) => {
+  await page.setViewportSize(size);
+  await fourFns(page);
+  await page.route("**/api/reviews/*/callers", async (r) => r.fulfill({ json: { included: {}, functions: FNS.map(([name, first, last]) => ({ name, path: UART, side: "after", first, last, entry: "", more: 0, others: false, pointer: true, way: [], goes_on: false, callers: [{ name: "the_second_twice", path: UART, line: 113, lines: 1 }] })) } }));
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await part(page, "Code");
+  await scrollTo(page, 50);
+  await expect.poll(async () => (await top(page)).name).toBe("in alpha()");
+  await asks(page).click();
+  await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls alpha()?");
+  await scrollTo(page, 90);
+  await expect.poll(async () => (await top(page)).name).toBe(`in ${LONG_NAME}()`);
+  await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls alpha()?");
+  await expect(asks(page)).toHaveAttribute("aria-expanded", "false");
+  await who(page).getByRole("button", { name: /the_second_twice/ }).click();
+  await expect(marked(page)).toHaveAttribute("data-key", `${UART}|new|113`);
+  await expect.poll(() => inView(page, "marked")).toBe(true);
+  await page.waitForTimeout(600);                                                                             // it has arrived, and code of the function before is on top
+  await expect.poll(async () => (await top(page))).toEqual({ name: "in twice()", key: expect.stringMatching(/\|(9\d|10\d|11[0-2])$/) });
+  await expect(asks(page)).toBeVisible();
+  await scrollTo(page, 100);                                                                                  // the reader goes on by themselves
+  await expect.poll(async () => (await top(page)).name).toBe(`in ${LONG_NAME}()`);
+  expect(await fits(page)).toEqual([]);
+});
+
+test("the callers that come late don't take the reader back to the line that they have scrolled away from", async ({ page }) => {
+  await slides(page, (v) => { v.batches[0].scene = LONG_WRITE; });
+  let let_go = () => { /* set below */ };
+  const held = new Promise<void>((done) => { let_go = done; });
+  await page.route("**/api/reviews/*/callers", async (r) => { const res = await r.fetch(); await held; await r.fulfill({ response: res }); });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await moment(page, 2).click();
+  await expect.poll(() => inView(page)).toBe(true);
+  await page.waitForTimeout(600);
+  const before = await same(page);
+  await code(page).hover();
+  await page.mouse.wheel(0, 4000);
+  await expect.poll(() => same(page)).toBeGreaterThan(before + 20);
+  await page.waitForTimeout(300);
+  const was = await same(page), name = (await top(page)).name;
+  let_go();
+  await expect(stack(page)).not.toContainText("looking for callers");
+  await page.waitForTimeout(800);
+  expect(await same(page)).toBe(was);
+  expect((await top(page)).name).toBe(name);
 });
 
 test("so it is in a file that is gone, and in one that isn't C nobody is asked for", async ({ page }) => {

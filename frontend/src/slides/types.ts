@@ -39,7 +39,8 @@ export type PointKind = "fix" | "check" | "reason" | "note";
 export type PointState = "open" | "fixing" | "fine" | "asked" | "answered";
 /** What of why a change was made; "": words of its message that the code contradicts. */
 export type About = Quote["kind"];
-/** Something the creator should look at. `cl`, `about`: of a "reason", whose answer it wants and what of; no `cl`: nobody can answer it. */
+/** Something the creator should look at. `cl`: the changelist whose message lacks a reason, or says something that the code contradicts, which is a "check"; `about`: what of
+ * it is missing. A "reason" without `cl` can be answered by nobody. */
 export interface Point {
   key: string; kind: PointKind; title: string; what: string; hit: string; ask: string; lines: LineAt[]; checks: string[]; known: string[]; scene: SceneView | null;
   state: PointState; by: string; said: string; again: boolean; cl: number | null; about: About;

@@ -50,13 +50,13 @@ then the call stack in a split that can be dragged.
 
 - **Next** goes topic by topic, then batch by batch, then to the overview, and names where it leads. **Back** is its reverse.
 - Play is by the button, the picture or Space. Nothing starts by itself. With reduced motion it goes moment by moment.
-- The diff holds every file of the batch, and follows the animation. The function of the first line under a file's header is named in it, with **Who calls it?** beside; between functions it names none. Unchanged lines
+- The diff holds every file of the batch, and follows the animation. A file's header names the function of the line that was gone to, and once the reader scrolls that of the first line under it, with **Who calls it?** beside; between functions it names none. Unchanged lines
   open by 5, 10 or all, and close again. Stacked or Side by side is remembered. Full size enlarges the diff in place; Next then leaves full size.
   The panel's bar stands at its foot, so its buttons are in one place in every batch; there **N files** lists the files and changed functions, and leads to them.
 - A line, old or new, takes a comment or a question to the AI. A topic has Comment and Ask AI; a function has Ask AI.
 - **The call stack** shows how the code got to the line now running, with names, arrows and places. A name leads to its line.
 - **Code this change reaches:** below the batch's own files in the diff, folded, stand the unchanged callers and readers the analysis found, by function,
-  with what each does with the result, as far as rules can tell; what is outside the change and near it first, the places of one function in one row that opens. These are facts. No verdict stands there: a verdict is a finding (§5).
+  with what each does with the result, as far as rules can tell; what is outside the change and near it first, the places of one function in one row that opens, each with its line and what it does. These are facts. No verdict stands there: a verdict is a finding (§5).
 
 **Many batches.** There are at most 12, as today; small ones join "Other changes". With more than 8, tabs other than the current one show only their number and
 mark, with the title on hover and to a screen reader. The overview's list scrolls inside its panel when it must.
@@ -124,7 +124,8 @@ happens, whom it hurts, the lines, and for some an animation.
 - **Write the reason** goes into the batch's issue under the creator's name, word for word, and renews that batch's text.
 - **Ask the reviewers** (in the point's menu) turns a point into an ordinary comment by the creator, for the rare point they want an opinion on.
 - What no point covers (other open checks, "not judged" findings, "worth checking", "not known", untested functions) stands last in the slide as "12 more places to look over", in the groups of today's
-  "Also affected", what can be decided on first, more than three of a kind as one row that opens, each group settled with one press, which says how many places that are and how many weren't opened. The model still can't hide a check by not mentioning it.
+  "Also affected", what can be decided on first, more than three of a kind as one row that opens, each group settled with one press, which says how many places that are and how many weren't opened, and has one Undo
+  for exactly those. What the AI suggests as an effect isn't folded, because each says something of its own. The model still can't hide a check by not mentioning it.
 
 **See what reviewers see** shows the reviewer's side to the creator. After sharing, the creator lands on the reviewer's side, with a link back to their points.
 

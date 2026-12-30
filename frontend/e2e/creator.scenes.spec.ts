@@ -498,7 +498,7 @@ async function through(page: Page, has: (name: string) => boolean, set = { none:
     const { "if-none-match": _, ...headers } = r.request().headers(), res = await r.fetch({ headers }), j = await res.json() as SlidesView, s = j.batches[0].scene;
     if (s && set.none) for (const b of j.batches) b.scene = null;
     else if (s && has(s.scene.name)) {
-      j.files["service/other.c"] = { ...Object.values(j.files)[0], depot: "//depot/service/other.c" };
+      j.files["service/other.c"] = { ...Object.values(j.files)[0], depot: "//depot/service/other.c", functions: [] };
       s.stacks = [{ id: "W9", side: "after", goes_on: false, included_by: "", frames: [{ name: "boot", path: "service/other.c", line: 3 }, { name: "uart_send", path: "driver/uart.c", line: null }] }];
     }
     await r.fulfill({ response: res, json: j });

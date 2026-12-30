@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CodeRow, FileRow, FnAt } from "../guided/types";
-import { contentsOf, reachedRows } from "./contents";
+import { contentsOf, folds, functionsIn, reachedRows } from "./contents";
 import type { Reached } from "./types";
 
 const row = (mark: CodeRow["mark"], old: number | null, now: number | null): CodeRow => ({ old, new: now, text: "x", mark, cl: 7, marks: [] });
@@ -27,7 +27,24 @@ describe("the code that a change reaches", () => {
   const at = (label: string, path: string, line: number, how = "names it", changed = false): Reached => ({ label, path, line, how, changed, rows: [], folds: [] });
   it("is one row for each function, the nearest outside the change first, and leaves no place out", () => {
     const all = [at("t", "tests/a.c", 1), at("own", "d/a.c", 2, "reads it", true), at("far", "z/f.c", 3), at("b", "d/b.c", 4, "result stored"), at("b", "d/b.c", 5), at("b", "d/b.c", 6), at("in", "d/a.c", 7), at("b", "z/f.c", 8)], rows = reachedRows(all, ["d/a.c"]);
-    expect(rows.map((r) => `${r.label}:${r.places.length}:${r.how}`)).toEqual(["in:1:names it", "b:3:result stored; names it", "far:1:names it", "b:1:names it", "t:1:names it", "own:1:reads it"]);
+    expect(rows.map((r) => `${r.label}:${r.places.length}:${r.how}`)).toEqual(["in:1:names it", "b:3:in 2 ways", "far:1:names it", "b:1:names it", "t:1:names it", "own:1:reads it"]);
     expect(rows.flatMap((r) => r.places).sort((a, b) => a.line! - b.line!)).toEqual(all);
+  });
+});
+
+describe("a kind of the other places", () => {
+  it("is folded only while it has many, so nothing is closed without a button that opens it", () => {
+    expect([folds(5, 3, false), folds(5, 3, true)]).toEqual([{ many: true, open: false }, { many: true, open: true }]);
+    expect([folds(3, 3, false), folds(1, 3, true)]).toEqual([{ many: false, open: true }, { many: false, open: true }]);         // it had more a moment ago
+  });
+});
+
+describe("the functions of a file", () => {
+  const called = (path: string) => ({ name: "wait", path, side: "after" as const, first: 3, last: 9, entry: "" as const, callers: [], more: 0, others: false, pointer: true, way: [], goes_on: false, cut: false });
+  it("are those that the page came with, and of a file outside the change those whose callers were looked up", () => {
+    const own = [fn("send", "after", 1, 9)], all = { included: {}, functions: [called("a.c"), called("b.c")] };
+    expect(functionsIn(own, all, "a.c")).toBe(own);
+    expect(functionsIn([], all, "b.c")).toEqual([fn("wait", "after", 3, 9)]);
+    expect([functionsIn([], undefined, "b.c"), functionsIn([], null, "b.c"), functionsIn([], all, "c.c")]).toEqual([[], [], []]);
   });
 });

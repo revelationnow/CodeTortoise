@@ -47,6 +47,18 @@ for (const size of TWO) test(`one control in the panel's bar lists the files and
     await expect(list(page)).toHaveCount(0);
     await expect(marked(page).first()).toHaveAttribute("data-key", key);
     await expect.poll(() => inView(page, "marked")).toBe(true);
+    const fn = /^(\w+)\(\)/.exec(name)?.[1], head = file(page, key.split("|")[0]).locator(".sl-head");
+    await expect(head.locator(".sl-fn"), "the header is that of the function that was chosen").toHaveText(fn ? `in ${fn}()` : "");
+    if (!fn) continue;
+    await page.waitForTimeout(600);                                                                             // the code has arrived
+    const at = await code(page).evaluate((e) => e.scrollTop);
+    await head.locator(".sl-whob").focus();                                                                    // the keyboard at the header moves nothing either
+    await page.waitForTimeout(100);
+    expect(await code(page).evaluate((e) => e.scrollTop)).toBe(at);
+    await head.locator(".sl-whob").click();
+    await expect(page.locator(".sl-told-who")).toContainText(`who calls ${fn}()`);
+    await head.locator(".sl-whob").click();
+    await expect(page.locator(".sl-told-who")).toHaveCount(0);
   }
   await opens(page).press("Enter");
   await page.keyboard.press("Escape");
@@ -84,8 +96,8 @@ const reaches = (v: SlidesView) => {
   v.files[BESIDE] = { depot: `//fixture/${BESIDE}`, cls: [], maps: {} };
   const b = v.batches[0], r = b.reached.find((x) => x.rows.length)!;
   const one = (label: string, path: string, line: number, how: string, changed = false): Reached => ({ ...r, label, path, line, how, changed, rows: [{ ...r.rows[0], new: line, old: line, text: `    ${label}(${line});` }], folds: [] });
-  b.reached = [one("far_test", "tests/far_test.c", 7, "result stored"), one("inside", UART, 40, "result stored", true), one("far", "lib/z/far.c", 5, "names it"), one("many", BESIDE, 11, "result stored"), one("many", BESIDE, 21, "result stored"),
-    one("many", BESIDE, 31, "names it"), one("near", BESIDE, 3, "reads it")];
+  b.reached = [one("far_test", "tests/far_test.c", 7, "result stored"), one("inside", UART, 40, "result stored", true), one("far", "lib/z/far.c", 5, "names it"), one("many", BESIDE, 11, "result stored"), one("many", BESIDE, 21, "result compared with ==2, and stored in a field of the device that outlives the call"),
+    { ...one("many", BESIDE, 31, "names it"), rows: [] }, one("near", BESIDE, 3, "reads it")];
 };
 for (const size of TWO) test(`of the code that the change reaches, what is outside the change and near it comes first, and the calls of one function are one row, at ${size.width}`, async ({ page }) => {
   await page.setViewportSize(size);
@@ -100,8 +112,11 @@ for (const size of TWO) test(`of the code that the change reaches, what is outsi
   await expect(many).toHaveAttribute("aria-expanded", "false");
   await expect(all).not.toContainText("many(21);");
   await many.click();
-  for (const text of ["many(11);", "many(21);", "many(31);", "near(3);", "far(5);", "far_test(7);", "inside(40);"]) await expect(all).toContainText(text);        // all that it showed before
-  await expect(places).toHaveCount(7);
+  for (const text of ["many(11);", "many(21);", "near(3);", "far(5);", "far_test(7);", "inside(40);"]) await expect(all).toContainText(text);        // all that it showed before
+  await expect(places).toHaveCount(6);
+  const said = all.locator('section[aria-label^="many"] .sl-place');                                    // each with its line and what it does, also the one without code
+  await expect(said).toHaveText(["line 11result stored", "line 21result compared with ==2, and stored in a field of the device that outlives the call", "line 31names it"]);
+  for (let i = 0; i < 3; i++) expect(await said.nth(i).evaluate((e) => [e, ...e.querySelectorAll("*")].every((x) => x.scrollWidth <= x.clientWidth + 1 || getComputedStyle(x).overflowX === "visible"))).toBe(true);      // and none is cut
   expect(await fits(page)).toEqual([]);
 });
 
@@ -150,7 +165,69 @@ for (const size of TWO) test(`among the other places a change of behaviour comes
   expect(await fits(page)).toEqual([]);
 });
 
+for (const size of TWO) test(`one Undo takes back what "All look fine" settled, and nothing that was settled before, at ${size.width}`, async ({ page }) => {
+  await page.setViewportSize(size);
+  const marks = new Set(["hazard|1"]), asked: [string, string[]][] = [];
+  await slides(page, (v) => { more(v); if (v.role === "creator") { const m = v.batches[0].more!; m.marked = [...marks]; m.rows.find((g) => g.label === "Hazard")!.rows[3].line = 10; } });       // two of them on one line
+  await page.route(/\/checks\/(un)?marks$/, async (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ json: Object.fromEntries([...marks].map((k) => [k, { user: "demo", at: "2026-12-28T10:00:00" }])) });
+    const { keys } = r.request().postDataJSON(), on = !/unmark/.test(r.request().url()) && r.request().method() !== "DELETE";
+    asked.push([on ? "fine" : "open", [...keys].sort()]);
+    for (const k of keys) if (on) marks.add(k); else marks.delete(k);
+    await r.fulfill({ json: { marked: [] } });
+  });
+  await page.goto(`${await review(page)}/b/1?side=points#more`);
+  const group = card(page).locator(".sl-group", { hasText: "Something here may go wrong" }), all = group.getByRole("button", { name: /^All look fine/ }), undo = group.getByRole("button", { name: /^Undo/ });
+  await group.locator("h3 button").first().click();
+  await group.locator("li").first().locator("div button, div a").first().evaluate((e) => { e.addEventListener("click", (x) => x.preventDefault()); (e as HTMLElement).click(); });
+  await expect(group).toContainText("Settles 4 places. You haven’t opened 3 of them.");                         // the other one on that line isn't opened with it
+  await page.waitForTimeout(500);
+  await part(page, "Explanation");
+  const was = (await all.boundingBox())!, first = (await group.locator("li").first().boundingBox())!.y;
+  await page.mouse.dblclick(was.x + was.width / 2, was.y + was.height / 2);                                      // the second press hits no Undo
+  await expect(undo).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(undo).toBeVisible();
+  await expect(group.getByText(/^Looks fine to/)).toHaveCount(5);
+  await expect(group).toContainText("4 places settled.");
+  const now = (await undo.boundingBox())!;
+  expect([now.y, now.x + now.width]).toEqual([was.y, was.x + was.width]);
+  expect((await group.locator("li").first().boundingBox())!.y).toBe(first);
+  await undo.click();
+  await expect(all).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  await expect(group.getByText(/^Looks fine to/)).toHaveCount(1);
+  const four = ["hazard|0", "hazard|2", "hazard|3", "hazard|4"];
+  expect(asked).toEqual([["fine", four], ["open", four]]);
+  await page.waitForTimeout(700);
+  await all.focus();                                                                                           // the same with the keys, whose focus stays
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  await expect(undo).toBeFocused();
+  expect(asked).toHaveLength(3);
+  expect(await fits(page)).toEqual([]);
+});
+
 // ------------------------------------------------------------------ comments
+for (const size of TWO) test(`once a comment on the whole review is sent, the keyboard is at it, at ${size.width}`, async ({ page }) => {
+  await page.setViewportSize(size);
+  await page.goto(`${await review(page)}?side=reviewers#comments`);
+  const all = page.getByRole("region", { name: "On the whole review" }), box = all.locator("textarea").last(), words = `Is this ready at ${size.width}?`;
+  await expect(page.locator(".sl-comments")).not.toContainText("on their way");
+  await box.fill(words);
+  await all.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(all.locator(".comment", { hasText: words })).toBeFocused();
+  await expect(all.locator(".comment", { hasText: words })).toBeInViewport();
+  await box.fill(`${words} Again.`);                                                                           // with the keys they stay in the box, and write on
+  await page.keyboard.press("Control+Enter");
+  await expect(all.locator(".comment", { hasText: "Again." })).toBeVisible();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("");
+  await forget(page);
+});
+
 test("the button that sends a comment on the whole review stays where it is while it is written", async ({ page }) => {
   for (const side of ["?side=points", "?side=reviewers"]) {
     await page.goto(`${await review(page)}${side}#comments`);
@@ -211,23 +288,6 @@ test("a missing reason has a second answer, and a message that the code contradi
   await expect(page.locator(".sl-items li").first()).toContainText("Nothing to add");
   await expect(card(page)).not.toContainText("Say why");
   await press(page, "Undo").click();
-for (const size of TWO) test(`once a comment on the whole review is sent, the keyboard is at it, at ${size.width}`, async ({ page }) => {
-  await page.setViewportSize(size);
-  await page.goto(`${await review(page)}?side=reviewers#comments`);
-  const all = page.getByRole("region", { name: "On the whole review" }), box = all.locator("textarea").last(), words = `Is this ready at ${size.width}?`;
-  await expect(page.locator(".sl-comments")).not.toContainText("on their way");
-  await box.fill(words);
-  await all.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(all.locator(".comment", { hasText: words })).toBeFocused();
-  await expect(all.locator(".comment", { hasText: words })).toBeInViewport();
-  await box.fill(`${words} Again.`);                                                                           // with the keys they stay in the box, and write on
-  await page.keyboard.press("Control+Enter");
-  await expect(all.locator(".comment", { hasText: "Again." })).toBeVisible();
-  await expect(box).toBeFocused();
-  await expect(box).toHaveValue("");
-  await forget(page);
-});
-
   await expect(press(page, "Nothing to add")).toBeVisible();
   expect(asked).toEqual([["PUT", { state: "fine", text: "" }], ["DELETE", null]]);
   await next(page).click();

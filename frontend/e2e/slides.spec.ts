@@ -461,7 +461,7 @@ test("a topic without any known path has one row for it, and the code gets the r
   const who = page.locator(".sl-who");
   await expect(who).toContainText("2 functions outside tests are known to call uart_send().");
   await expect(who).toContainText("would not be among them");                    // it isn't said to be the whole list
-  await expect(who.locator("li")).toHaveText(["logger_writelogger.c:13", "logger_flushlogger.c:22"]);
+  await expect(who.locator("li")).toHaveText(["logger_writelogger.c:12", "logger_flushlogger.c:21"]);                    // in the old code, which the animation shows here
   await moment(page, 3).click();
   await expect(who).toHaveCount(0);
 });
@@ -481,7 +481,7 @@ test("a function nobody is known to call says so, and one where the program star
   await moment(page, 2).click();
   await expect(stack(page).getByRole("listitem")).toHaveText(["no known caller outside testsa call through a pointer isn’t seen", "→uart_senduart.c:15"]);
   await asksWho(page).click();
-  await expect(page.locator(".sl-who")).toContainText("The program starts in uart_send().");                    // as the code is now, whose first line stands under the header
+  await expect(page.locator(".sl-who")).toContainText("No function outside tests is known to call uart_send(). It may be called through a pointer");                    // in the old code, as the call stack says
   await next(page).click();
   await moment(page, 2).click();
   await expect(stack(page).getByRole("listitem")).toHaveText(["uart_senduart.c:17", "the program starts here"]);

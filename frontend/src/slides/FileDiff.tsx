@@ -6,6 +6,8 @@ import { asBatch, fnsOf, gapNames, headsOf, stretches } from "../guided/diff";
 import { useLineBox, useTalk } from "../guided/talk";
 import { count, spell } from "../guided/text";
 import type { CodeRow, FileRow } from "../guided/types";
+import { useCallers } from "./callers";
+import { functionsIn } from "./contents";
 import type { At } from "./moment";
 import { useModel } from "./useModel";
 
@@ -21,7 +23,7 @@ export interface Shelf {
 export interface FileProps {
   path: string; lit: At[]; marked: At[]; keep: At[]; split: boolean; shut: boolean; onShut: () => void;
   tip: (at: { path: string; row: CodeRow }) => ReactNode;
-  /** The function that the first line under the header is in; `asking`: the key of the line that a question is about: the one that
+  /** The function that is read: of the line that was gone to, and once the reader has scrolled of the first one under the header; `asking`: the key of the line that a question is about: the one that
    * is lit, if it is in sight, else the one at the reading line. */
   name: string; asking: () => string | null;
   register: (path: string, shelf: Shelf | null) => void;
@@ -75,7 +77,7 @@ export function Guest({ rows: parts, ...p }: { rows: CodeRow[][] } & FileProps) 
 
 function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, marked, keep, split, shut, onShut, tip, name, asking, register, onWho, asked }:
   FileProps & { rows: CodeRow[]; whole: boolean; hunks?: number[]; several: boolean; note: ReactNode; hover: string }) {
-  const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), ask = useLineBox(path, of.holder), ai = useModel();
+  const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), callers = useCallers(), fns = useMemo(() => functionsIn(functions(path), callers, path), [functions, callers, path]), ask = useLineBox(path, of.holder), ai = useModel();
   const [shown, setShown] = useState<Range[]>([]);
   const at = useMemo(() => new Map(keys.map((k, i) => [k, i])), [keys]);
   const find = useCallback((a: At) => (a.path === path ? rows.findIndex((r) => has(r, a)) : -1), [path, rows]);
@@ -87,7 +89,7 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
     let from = 0;
     return hunks.map((n): Run => ({ kind: "show", start: from, end: (from += n) }));
   }, [whole, rows, shown, held, now, hunks]);
-  const nameAt = useMemo(() => fnsOf(rows, functions(path)), [rows, functions, path]), names = useMemo(() => gapNames(rows, runs), [rows, runs]);
+  const nameAt = useMemo(() => fnsOf(rows, fns), [rows, fns]), names = useMemo(() => gapNames(rows, runs), [rows, runs]);
   // the header names the function; a stretch says which changelist it is of, where the batch has several, and where it is in the file isn't known
   const heads = useCallback((upTo: number) => headsOf(rows, runs, whole ? () => "" : nameAt, !whole && several, upTo), [rows, runs, nameAt, whole, several]);
   useLayoutEffect(() => {

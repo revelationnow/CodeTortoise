@@ -13,6 +13,7 @@ import { useWs } from "../workspace/context";
 import { LineLink } from "./Lines";
 import type { At } from "./moment";
 import { rankOf, saysOf, UNJUDGED } from "./kinds";
+import { folds } from "./contents";
 import { hasFocus } from "./PointCard";
 import { placesSaid } from "./points";
 import type { AlsoRows, More, Slide, UnjudgedRow } from "./types";
@@ -65,7 +66,7 @@ function Plain({ title, children }: { title: string; children: ReactNode }) {
 interface On { slide: Slide; more: More; last: RefObject<string | null>; onLine: (at: At) => void; opened: Opened }
 /** Which places the creator went to look at, kept in this browser: so "All look fine" can say how many they didn't. */
 interface Opened { has: (r: Row) => boolean; add: (r: Row) => void }
-const placeOf = (r: Row) => `${r.path}:${r.line ?? ""}`;
+const placeOf = (r: Row) => r.finding ?? (r.keys.join() || `${r.path}:${r.line ?? ""}`);          // another check may be on the same line, and after another run at the same number
 function useOpened(): Opened {
   const key = keys.placesOpened(useWs().data.id), [all, setAll] = useState<ReadonlySet<string>>(() => { const was = load<unknown>(key, []); return new Set(Array.isArray(was) ? was.filter((x) => typeof x === "string") : []); });
   return { has: (r) => all.has(placeOf(r)), add: (r) => { const next = new Set(all).add(placeOf(r)); setAll(next); save(key, [...next]); } };
@@ -81,27 +82,37 @@ function useMark({ slide: s, last }: On, id: string, stands: string, to: () => H
     was.current = null;
     if (last.current === id && !hasFocus()) to()?.focus({ preventScroll: true });
   });
-  return { busy, mark: (keys: string[], fine: boolean) => {
+  return { busy, mark: (keys: string[], fine: boolean): Promise<boolean> => {
     was.current = stands;
     last.current = id;
-    void run(() => (fine ? api.markChecks(data.id, keys) : api.unmarkChecks(data.id, keys)).then(() => { did.checks(keys, fine); void data.refreshMarks(); }), "It could not be saved.");
+    return run(() => (fine ? api.markChecks(data.id, keys) : api.unmarkChecks(data.id, keys)).then(() => { did.checks(keys, fine); void data.refreshMarks(); }), "It could not be saved.");
   } };
 }
 
+/** What the last press on "All look fine" settled, by the group, as long as the page is open: that alone is what its Undo opens again. */
+const settled = new Map<string, string[]>();
+
 /** Places of one kind. `says`: what they all say, in one line; more than `few` of them are one row, which opens. */
 function Group({ label, says = "", few = FEW, rows, ...on }: On & { label: string; says?: string; few?: number; rows: Row[] }) {
-  const many = rows.length > few, [open, setOpen] = useState(!many), marked = new Set(on.more.marked), list = useRef<HTMLUListElement>(null), head = useRef<HTMLHeadingElement>(null), first = useRef(0), id = useId();
+  const [opened, setOpen] = useState(false), { many, open } = folds(rows.length, few, opened), marked = new Set(on.more.marked), list = useRef<HTMLUListElement>(null), head = useRef<HTMLHeadingElement>(null), id = useId(), mine = `${useWs().data.id} ${on.slide.key} ${label}`;
   const fine = (r: Row) => !!r.settled || (r.keys.length > 0 && r.keys.every((k) => marked.has(k)));
   const left = rows.filter((r) => r.keys.length && !fine(r)), named = `${label}${rows.length > 1 ? ` (${rows.length})` : ""}`;
-  const { busy, mark } = useMark(on, `all ${label}`, `${left.length}`, () => list.current?.children[first.current]?.querySelector<HTMLElement>(PLACE) ?? head.current!.querySelector<HTMLElement>("button"));
+  const { busy, mark } = useMark(on, `all ${label}`, `${left.length}`, () => head.current!.querySelector<HTMLElement>(".sl-btn") ?? list.current?.querySelector<HTMLElement>(PLACE));
+  const last = (settled.get(mine) ?? []).filter((k) => marked.has(k)), again = left.length < 2 && last.length > 0, back = rows.filter((r) => r.keys.some((k) => last.includes(k))).length;
+  const all = () => {
+    if (busy) return;
+    if (again) { void mark(last, false).then((done) => { if (done) settled.delete(mine); }); return; }
+    settled.set(mine, left.flatMap((r) => r.keys).filter((k) => !marked.has(k)));
+    void mark(settled.get(mine)!, true);
+  };
+  const alone = (keys: string[]) => settled.set(mine, (settled.get(mine) ?? []).filter((k) => !keys.includes(k)));                // what they answer by itself is no part of it
   return (
     <section className="sl-group">
       <h3 ref={head}>{many ? <button type="button" className="sl-fold" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"} </span>{named}</button> : named}
-        {left.length > 1 && <Press what="all" className="sl-btn" disabled={busy} aria-label={`All look fine: ${label}`} aria-describedby={id}
-          onClick={() => { first.current = Math.max(0, rows.indexOf(left[0])); mark(left.flatMap((r) => r.keys), true); }}>All look fine</Press>}</h3>
-      {left.length > 1 && <p id={id} className="sl-settles">{settles(left.length, left.filter((r) => !on.opened.has(r)).length)}</p>}
+        {(left.length > 1 || again) && <Press what={again ? "undo" : "all"} keysSoon={600} className="sl-btn" aria-disabled={busy || undefined} aria-label={`${again ? "Undo" : "All look fine"}: ${label}`} aria-describedby={id} onClick={all}><span className="sl-both"><span>{again ? "Undo" : "All look fine"}</span><span aria-hidden>All look fine</span></span></Press>}</h3>
+      {(left.length > 1 || again) && <p id={id} className="sl-settles">{again ? `${count(back, "place")} settled.` : settles(left.length, left.filter((r) => !on.opened.has(r)).length)}</p>}
       {says && <p><Prose text={says} /></p>}
-      {open && <ul ref={list}>{rows.map((r, i) => <Place key={i} {...on} row={r} fine={fine(r)} shut={busy} />)}</ul>}
+      {open && <ul ref={list}>{rows.map((r, i) => <Place key={i} {...on} row={r} fine={fine(r)} shut={busy} onMark={alone} />)}</ul>}
     </section>
   );
 }
@@ -109,7 +120,7 @@ function Group({ label, says = "", few = FEW, rows, ...on }: On & { label: strin
 /** What a place's keyboard focus goes to. */
 const PLACE = ".sl-fine button, .sl-btn";
 /** One place. `shut`: all of its kind are on their way. */
-function Place({ row: r, fine: ok, shut, ...on }: On & { row: Row; fine: boolean; shut: boolean }) {
+function Place({ row: r, fine: ok, shut, onMark, ...on }: On & { row: Row; fine: boolean; shut: boolean; onMark: (keys: string[]) => void }) {
   const ws = useWs(), me = useViewer()?.user, item = useRef<HTMLLIElement>(null), { busy, mark } = useMark(on, r.keys.join(), `${ok}`, () => item.current!.querySelector<HTMLElement>(PLACE));
   const who = r.keys.length ? ws.data.marks?.[r.keys[0]]?.user : undefined, what = plain(r.text), s = on.slide;
   return (
@@ -118,8 +129,8 @@ function Place({ row: r, fine: ok, shut, ...on }: On & { row: Row; fine: boolean
         {r.path && (r.line !== null ? <LineLink slide={s} scene={s.scene} at={{ path: r.path, side: "after", line: r.line }} onLine={on.onLine} />
           : <Link to={ws.link(place({ kind: "whole" }, { open: { file: r.path, line: null } }))} title={`${r.path}, in Explore`}>{spell(r.path.split("/").at(-1)!)}</Link>)}</div>
       {ok ? <span className="sl-fine"><small className="ok">{r.settled ? "Settled in Explore" : `Looks fine${who ? ` to ${who === me ? "you" : who}` : ""}`}</small>
-          {!r.settled && <Press what="reopen" className="link" disabled={busy || shut} aria-label={`Reopen: ${what}`} onClick={() => mark(r.keys, false)}>Reopen</Press>}</span>
-        : r.keys.length ? <Press what="fine" className="sl-btn" disabled={busy || shut} aria-label={`Looks fine: ${what}`} onClick={() => mark(r.keys, true)}>Looks fine</Press>
+          {!r.settled && <Press what="reopen" className="link" disabled={busy || shut} aria-label={`Reopen: ${what}`} onClick={() => { onMark(r.keys); void mark(r.keys, false); }}>Reopen</Press>}</span>
+        : r.keys.length ? <Press what="fine" className="sl-btn" disabled={busy || shut} aria-label={`Looks fine: ${what}`} onClick={() => { onMark(r.keys); void mark(r.keys, true); }}>Looks fine</Press>
         : r.finding ? <Link className="sl-btn" to={ws.link(place({ kind: "finding", fid: r.finding }, { details: true }))} aria-label={`Settle it in Explore: ${what}`}>Settle in Explore</Link> : null}
     </li>);
 }

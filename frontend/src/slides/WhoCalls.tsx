@@ -27,8 +27,8 @@ export function useInExplore() {
 }
 
 /** "Who calls it?", answered from what was read in the code, without a model. It names functions, not calls, and never says that these are all.
- * `name`: of the function, where nothing is known of it. Escape closes it before anything else. */
-export function WhoCalls({ called: f, name: of = "", onClose, ...places }: { called: Called | null; name?: string; onClose: () => void } & Places) {
+ * `name`: of the function, where nothing is known of it; `heads`: it stands away from what was asked, so it begins with whose it is. Escape closes it before anything else. */
+export function WhoCalls({ called: f, name: of = "", heads = false, onClose, ...places }: { called: Called | null; name?: string; heads?: boolean; onClose: () => void } & Places) {
   const all = useCallers(), explore = useInExplore(), box = useRef<HTMLDivElement>(null), close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -44,6 +44,7 @@ export function WhoCalls({ called: f, name: of = "", onClose, ...places }: { cal
   return (
     <div className="sl-who" role="status" ref={box}>
       <button type="button" className="link" onClick={onClose}>Close</button>
+      {heads && (f || of) && <h4>Who calls <b>{spell(f?.name ?? of)}()</b>?</h4>}
       {!f ? <p>{all === undefined ? "Looking for the callers…" : `Nothing is known of who calls ${of ? `${spell(of)}()` : "it"}.`}</p> : <>
         {f.entry === "main" && <p>The program starts in {name}.</p>}
         {f.entry === "name" && <p>By its name, {name} is called from outside this code, as a callback or an interrupt handler is.</p>}
