@@ -262,8 +262,15 @@ export const api = {
   rewriteText: (id: number, batch: string, topic: TopicName, wish: string, tag: string) => call<Scenes>("POST", `/api/reviews/${id}/texts/${batch}/${topic}/rewrite`, { wish, tag }),
   /** What the creator answers on a changelist; `point`: the key of the one that asks, else it goes by `about`. `queued`: whether the
    * explanation is made anew with it. */
-  giveReason: (id: number, cl: number, answer: { text: string; point?: string; about?: About }) =>
+  /** `message`: the words of the changelist's message that they were asked about. */
+  giveReason: (id: number, cl: number, answer: { text: string; point?: string; about?: About; message?: string }) =>
     call<{ by: string; text: string; queued: boolean }>("PUT", `/api/reviews/${id}/reasons/${cl}`, answer),
+  unshare: (id: number) => call<{ shared_at: null }>("DELETE", `/api/reviews/${id}/share`),
+  /** The creator takes one back: what they answered to this point, or as a quote of the slides has it. */
+  takeReasonBack: (id: number, cl: number, which: { point: string } | { kind: About; about: string }) =>
+    call<{ queued: boolean }>("DELETE", `/api/reviews/${id}/reasons/${cl}?${new URLSearchParams(which)}`),
+  /** What they have answered. */
+  reasons: (id: number) => call<{ cl: number; kind: About; about: string; text: string }[]>("GET", `/api/reviews/${id}/reasons`),
   /** How far the explanation being made is, for the creator; null: none is being made. */
   making: (id: number) => call<Told | null>("GET", `/api/reviews/${id}/making`),
   /** Who calls the functions they show; seconds when nobody asked since the explanation was made. */

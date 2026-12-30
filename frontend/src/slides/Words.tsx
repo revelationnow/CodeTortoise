@@ -6,9 +6,9 @@ import { useOnce } from "./useOnce";
 
 /** A box for the creator's own words, in the place of a point's buttons. They are kept under `draft` until the server has them: a refusal, a new
  * explanation or another point take none away, and while they are on their way the box takes no others, wherever it is drawn by then. `post` sends
- * them; `onDone`: they are sent, or given up, and whether by the keyboard. */
+ * them, and says at once when they `arrived`, where it does more after that; `onDone`: they are sent, or given up, and whether by the keyboard. */
 export default function Words({ draft, label, hint, start = "", send, cancel = "Cancel", most, focus, post, onDone }:
-  { draft: string; label: string; hint: string; start?: string; send: string; cancel?: string; most: number; focus: boolean; post: (text: string) => Promise<unknown>; onDone: (sent: boolean, byKeys: boolean) => void }) {
+  { draft: string; label: string; hint: string; start?: string; send: string; cancel?: string; most: number; focus: boolean; post: (text: string, arrived: () => void) => Promise<unknown>; onDone: (sent: boolean, byKeys: boolean) => void }) {
   const [text, write] = useDraft(draft, start), { busy, refused, run } = useOnce(draft), box = useRef<HTMLTextAreaElement>(null), drafts = useContext(DraftsContext);
   useEffect(() => { if (focus) box.current!.focus({ preventScroll: true }); }, []);        // eslint-disable-line react-hooks/exhaustive-deps
   const went = useRef(busy), done = useRef(onDone), byKeys = useRef(false);
@@ -21,7 +21,7 @@ export default function Words({ draft, label, hint, start = "", send, cancel = "
   const over = [...text.trim()].length - most;             // nothing that they paste is cut without a word
   const go = () => {
     const words = text.trim();
-    if (words && over <= 0) void run(() => post(words).then(() => { drafts?.landed(draft, words); }), "It could not be saved.");
+    if (words && over <= 0) void run(() => post(words, () => drafts?.arrived(draft, words)).then(() => { drafts?.landed(draft, words); }), "It could not be saved.");
   };
   return (
     <form className="sl-words" onSubmit={(e) => { e.preventDefault(); go(); }}>

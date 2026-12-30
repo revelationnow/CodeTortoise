@@ -112,16 +112,15 @@ export const became = (v: SlidesView, b: { key: string } & Did): SlidesView => e
 export const marked = (v: SlidesView, keys: string[], on: boolean): SlidesView => each(v, (s) => (s.more
   ? { ...s, more: { ...s.more, marked: [...s.more.marked.filter((k) => !keys.includes(k)), ...(on ? keys : [])] } } : s));
 
-/** Whether an explanation has what the creator answered: it quotes the words. That it doesn't ask any more says nothing: an edited description
- * can take the question and the answer away. */
-export const hasAnswer = (v: SlidesView, p: Pick<Point, "cl" | "said">): boolean => v.batches.some((b) => [b.issue, b.solution].some((t) => t?.quotes.some((q) => q.cl === p.cl && q.text.trim() === p.said.trim())));
-
 /** The page on the screen, with what was done with its points since: a new explanation never swaps in, but nobody settles anything twice. */
 export function withDone(shown: SlidesView, next: SlidesView): SlidesView {
   const did = new Map(allPoints(next).map((p) => [p.key, p])), marks = new Set(next.batches.flatMap((b) => b.more?.marked ?? []));
   const more = new Map(next.batches.flatMap((b) => b.more?.unjudged ?? []).map((u) => [u.finding, u.state])), known = new Set(next.batches.flatMap((b) => (b.more ? placesOf(b.more).flatMap((p) => p.keys) : [])));
   const drawn = new Map(next.batches.map((b) => [b.key, b.scene]));
-  return each(shown, (s) => ({ ...s,
+  const told = new Map(next.batches.map((b) => [b.key, b.issue]));
+  /** What they answered stands in the issue, which their side doesn't show; no text of a model comes with it. */
+  const issue = (s: Slide) => { const now = told.get(s.key); return now === undefined || (now?.tag ?? "") !== (s.issue?.tag ?? "") ? s.issue : now && s.issue?.tag ? { ...s.issue, quotes: now.quotes, inferred: now.inferred } : now; };
+  return each(shown, (s) => ({ ...s, issue: shown.role === "creator" ? issue(s) : s.issue,
     scene: s.scene && sameScene(s.scene, drawn.get(s.key)) ? { ...s.scene, by: drawn.get(s.key)!.by } : s.scene,          // of another drawing it says nothing
     points: s.points && s.points.map((p) => { const d = did.get(p.key); return d ? { ...p, state: d.state, by: d.by, said: d.said, again: d.again } : p; }),
     more: s.more && { ...s.more, unjudged: s.more.unjudged.map((u) => ({ ...u, state: more.get(u.finding) ?? u.state })),

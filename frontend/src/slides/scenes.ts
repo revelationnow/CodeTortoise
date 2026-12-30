@@ -58,7 +58,7 @@ export function sceneSays({ row, how, here, tag, there, point, by, me, shared, l
   if (row?.state === "removed") return just("You removed the animation.", ["undo"]);
   const lacking = own || row?.why ? null : lacked();
   if (lacking) return lacking;
-  if (!own) return !point || !model ? just(row?.why || none) : just(off || row?.why || none, ["animate"], [], { again: !!row?.why });
+  if (!own) return !point || !model ? just(row?.why || none) : just([row?.why, off].filter(Boolean).join(" ") || none, ["animate"], [], { again: !!row?.why });
   if (!row?.key) return just(by ? confirmed(by) : plain);
   if (row.why) {
     const stands = used ? confirmed(row.by) : point ? "Only you see it." : "You haven't confirmed it.";

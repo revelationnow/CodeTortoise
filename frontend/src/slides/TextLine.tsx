@@ -2,7 +2,8 @@ import { type ReactNode, type RefObject, useContext, useRef, useState } from "re
 import { DraftsContext } from "../lib/drafts";
 import Press from "../lib/Press";
 import { notSent, textWishKey } from "./places";
-import { type Acted, Rare, Said, useActed } from "./SceneLine";
+import { Rare } from "./Rare";
+import { type Acted, Said, useActed } from "./SceneLine";
 import { MOST_WISH } from "./scenes";
 import { TEXT_NAMES, type TextDo } from "./texts";
 import type { OwnText } from "./useScenes";

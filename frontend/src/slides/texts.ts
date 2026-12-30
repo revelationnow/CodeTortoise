@@ -45,12 +45,18 @@ export const textTag = (v: SlidesView, at: TextAt): string => v.batches.find((b)
 
 /** The page with this one text as it is by now (`putIn` of guided/state.ts). */
 export function withText(shown: SlidesView, next: SlidesView, at: TextAt): SlidesView {
-  const now = next.batches.find((b) => b.key === at.slide)?.[at.topic];
-  return now ? { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) } : shown;
+  const there = next.batches.find((b) => b.key === at.slide), now = there?.[at.topic] ?? null, was = shown.batches.find((b) => b.key === at.slide)?.[at.topic] ?? null;
+  return now || (there && was && !was.tag) ? { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) } : shown;
 }
 /** The texts that are others by now. */
 export const changedTexts = (shown: SlidesView, next: SlidesView): TextAt[] => shown.batches.flatMap((b) => TOPICS.map((topic) => ({ slide: b.key, topic })))
   .filter((at) => { const now = textTag(next, at); return now !== "" && now !== textTag(shown, at); });
+
+/** The batches whose creators answered something since, or took it back, while no other text stands there. */
+export const changedAnswers = (shown: SlidesView, next: SlidesView): string[] => shown.batches.map((b) => b.key).filter((slide) => {
+  const [was, now] = [shown, next].map((v) => v.batches.find((b) => b.key === slide)), said = (s: Slide | undefined) => JSON.stringify([s?.issue?.quotes ?? [], s?.issue?.inferred ?? false]);
+  return !!now && (was?.issue?.tag ?? "") === (now.issue?.tag ?? "") && said(was) !== said(now);
+});
 
 /** Who the batch looks good to: `text` is a line, whose end may be cut, so names come last in it; `full`: all of it, where the line says less.
  * `before`: those who said so of another text than the one that stands, as its creator is told. */

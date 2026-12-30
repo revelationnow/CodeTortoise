@@ -88,7 +88,7 @@ for (const size of SIZES) test(`while it is being made the question on sharing s
   await expect(panel).toContainText("Only you see this review until you share it.");
   const share = panel.getByRole("button", { name: "Share with reviewers" }), was = await box(share), words = await box(panel.locator("textarea"));
   await share.click();
-  const group = panel.getByRole("group", { name: "Share with points open?" }), asks = group.locator("p"), no = group.getByRole("button", { name: "Not yet" });
+  const group = panel.getByRole("group", { name: "Share it as it is?" }), asks = group.locator("p"), no = group.getByRole("button", { name: "Not yet" });
   await expect(asks).toContainText("Still open: 4 reasons missing.");
   const [q, n] = [await box(asks), await box(no)];
   expect([n.x, n.y].map(Math.round)).toEqual([was.x, was.y].map(Math.round));
@@ -133,7 +133,7 @@ test("in Explore's header the whole question on sharing can be read on a phone",
   await page.setViewportSize(SIZES[2]);
   await page.goto(`${await draft(page)}/explore`);
   await page.getByRole("button", { name: "Share with reviewers" }).click();
-  const asks = page.getByRole("group", { name: "Share with points open?" }).locator("p");
+  const asks = page.getByRole("group", { name: "Share it as it is?" }).locator("p");
   await expect(asks).toContainText("Share anyway?");
   const b = await box(asks);
   expect(b.x + b.width).toBeLessThanOrEqual(SIZES[2].width);
@@ -203,28 +203,6 @@ test("a refusal of one place stays while another one is saved", async ({ page })
   goes[1](0);
   await expect(press(page, /^Reopen: /)).toHaveCount(1);
   await expect(foot.getByRole("alert")).toHaveText("Not now");
-});
-
-test("a new explanation without the reason is not said to have it", async ({ page }) => {
-  const base = await draft(page), reason = (await own(page, base)).find((p) => p.kind === "reason")!;
-  let newer = false, has = false;
-  await slides(page, (v) => {
-    if (v.role !== "creator") return;
-    const s = v.batches[0], p = s.points!.find((x) => x.key === reason.key)!;
-    Object.assign(p, { state: "answered", by: "demo", said: "A customer lost log lines." });
-    if (newer) v.headline = "Another headline";
-    if (has) { v.headline = "Yet another"; s.issue!.quotes = [{ text: "A customer lost log lines.", by: "demo", cl: reason.cl!, kind: "trigger", about: "" }]; }
-  });
-  await page.goto(`${base}/b/1#${reason.key}`);
-  const said = card(page).locator("blockquote"), look = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(said).toContainText("It is in the issue once the explanation is made again.");
-  newer = true;
-  await look();
-  await expect(page.getByRole("button", { name: /Show it/ })).toBeVisible();
-  await expect(said).toContainText("It is in the issue once the explanation is made again.");
-  has = true;
-  await look();
-  await expect(said).toContainText("It is in the new explanation.");
 });
 
 test("two callers are named, and each opens its place", async ({ page }) => {

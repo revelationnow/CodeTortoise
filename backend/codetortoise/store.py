@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS point_marks(review_id INTEGER, key TEXT, state TEXT, 
     again INTEGER NOT NULL DEFAULT 0, checks TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS reasons_given(review_id INTEGER, cl INTEGER, kind TEXT NOT NULL DEFAULT 'trigger',
     about TEXT NOT NULL DEFAULT '', user TEXT, at TEXT, text TEXT, points TEXT NOT NULL DEFAULT '[]',
-    places TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, cl, kind, about));
+    places TEXT NOT NULL DEFAULT '[]', question TEXT NOT NULL DEFAULT '', PRIMARY KEY(review_id, cl, kind, about));
 CREATE TABLE IF NOT EXISTS scene_marks(review_id INTEGER, key TEXT, state TEXT, user TEXT, at TEXT, wish TEXT NOT NULL DEFAULT '',
     drawn TEXT, before TEXT, PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS scene_requests(review_id INTEGER, key TEXT, job TEXT, state TEXT, why TEXT NOT NULL DEFAULT '',
@@ -98,7 +98,7 @@ _STAMPED = [                          # the name, the table, and which of its ro
     ("findings", "blobs", "{row}.key = 'reading'"), ("findings", "findings", "1"),
     ("ticks", "read_ticks", "{row}.kind = 'batch'"),       # who reviewed which batch
     ("marks", "check_marks", "1"), ("marks", "point_marks", "1"),
-    ("marks", "reasons_given", "1"), ("scenes", "scene_marks", "1")]
+    ("marks", "reasons_given", "1"), ("answers", "reasons_given", "1"), ("scenes", "scene_marks", "1")]
 
 
 def _stamping() -> str:
@@ -162,6 +162,8 @@ class Store:
                         ") SELECT review_id, cl, user, at, text") + " FROM reasons_given_before")
                     self._db.execute("DROP TABLE reasons_given_before")
                 self._db.executescript(_stamping())      # its triggers went with the table that was renamed
+            elif "question" not in reasons:          # databases made while an answer didn't keep what was asked
+                self._db.execute("ALTER TABLE reasons_given ADD COLUMN question TEXT NOT NULL DEFAULT ''")
             asked = {r[1] for r in self._db.execute("PRAGMA table_info(scene_requests)")}
             if "asked" not in asked:                 # databases made while a finished drawing didn't wait for its creator
                 self._db.execute("ALTER TABLE scene_requests ADD COLUMN asked TEXT NOT NULL DEFAULT '{}'")
@@ -762,18 +764,23 @@ class Store:
         self._db.execute("DELETE FROM check_marks WHERE review_id=? AND point=?", (rid, point))
 
     def give_reason(self, rid: int, user: str, text: str, cl: int, kind: str = "trigger", about: str = "",
-                    points: Collection[str] = (), places: Collection[list[str]] = ()) -> dict:
+                    points: Collection[str] = (), places: Collection[list[str]] = (), question: str = "") -> dict:
         """What a creator answers to a question on a changelist (`guided/answers.py` `Question`), in their own words; in place of
         what they answered to it before."""
         at = _now()
-        self._exec("INSERT OR REPLACE INTO reasons_given(review_id, cl, kind, about, user, at, text, points, places) "
-                   "VALUES(?,?,?,?,?,?,?,?,?)",
-                   (rid, cl, kind, about, user, at, text, json.dumps(list(points)), json.dumps(list(places))))
+        self._exec("INSERT OR REPLACE INTO reasons_given(review_id, cl, kind, about, user, at, text, points, places, question) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                   (rid, cl, kind, about, user, at, text, json.dumps(list(points)), json.dumps(list(places)), question))
         return {"cl": cl, "kind": kind, "about": about, "text": text, "by": user, "at": at}
+
+    def take_reason_back(self, rid: int, cl: int, kind: str, about: str) -> bool:
+        """Whether there was one."""
+        return self._exec("DELETE FROM reasons_given WHERE review_id=? AND cl=? AND kind=? AND about=?",
+                          (rid, cl, kind, about)).rowcount > 0
 
     def reasons_given(self, rid: int) -> list[dict]:
         return [r | {k: json.loads(r[k]) for k in ("points", "places")} for r in self._all(
-            "SELECT cl, kind, about, user, at, text, points, places FROM reasons_given WHERE review_id=? "
+            "SELECT cl, kind, about, user, at, text, points, places, question FROM reasons_given WHERE review_id=? "
             "ORDER BY cl, kind, about", (rid,))]
 
     # ---- read ticks (spec 2026-10-07-review-reading-phase2 §6) -----------

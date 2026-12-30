@@ -162,7 +162,7 @@ test("what is written on a point is told in the tab, on the overview and before 
   await expect(row).toContainText("Missing: what triggered it");
   await expect(page.locator(".sl-listhead a")).toHaveAccessibleName("Comments. 1 reason not sent");
   await page.getByRole("button", { name: "Share with reviewers" }).click();
-  await expect(page.getByRole("group", { name: "Share with points open?" })).toContainText("1 reason not sent.");
+  await expect(page.getByRole("group", { name: "Share it as it is?" })).toContainText("1 reason not sent.");
   await page.locator(".sl-listhead a").click();
   await page.locator(".sl-comments a", { hasText: "Precious words" }).click();
   await expect(card(page).locator("textarea")).toBeFocused();
@@ -346,7 +346,7 @@ test("sharing while it is being made asks for the reasons that are missing, and 
   const panel = page.getByRole("region", { name: "The explanation" });
   await expect(panel).toContainText("2 reasons are missing.");
   await panel.getByRole("button", { name: "Share with reviewers" }).click();
-  await expect(panel.getByRole("group", { name: "Share with points open?" })).toContainText("Still open: 2 reasons missing.");
+  await expect(panel.getByRole("group", { name: "Share it as it is?" })).toContainText("Still open: 2 reasons missing.");
   await seen(page);
   await panel.getByRole("button", { name: "Share anyway" }).click();
   await expect(panel.getByText("Shared. Reviewers can see the changes now, and the explanation when it is ready.")).toBeFocused();
@@ -555,14 +555,14 @@ test("a new explanation is offered when it is there, not while it is being writt
   await expect(page.getByRole("button", { name: /Show it/ })).toHaveCount(0);
 });
 
-test("a reason that a new explanation has is said to be in it", async ({ page }) => {
+test("a reason is said to stand in the issue, also once a new explanation has it", async ({ page }) => {
   const base = await draft(page), reason = (await own(page, base))[2];
   await page.goto(`${base}/b/1#${reason.key}`);
   await press(page, "Write the reason").click();
   await card(page).locator("textarea").fill("A customer lost log lines.");
   await press(page, "Post the reason").click();
   await expect(page.getByRole("button", { name: /Show it/ })).toBeVisible({ timeout: 60_000 });
-  await expect(card(page).locator("blockquote")).toContainText("It is in the new explanation.");
+  await expect(card(page).locator("blockquote")).toContainText("It stands in the issue.");
 });
 
 test.describe("in another time zone", () => {

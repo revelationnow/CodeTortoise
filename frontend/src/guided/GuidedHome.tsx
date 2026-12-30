@@ -9,7 +9,7 @@ import SlidesPage, { type Above } from "../slides/SlidesPage";
 import Making from "../slides/Making";
 import Share from "../slides/Share";
 import { ScenesContext, useScenes } from "../slides/useScenes";
-import { Asked, DidContext, type Guided, NewerContext } from "./useGuided";
+import { Asked, DidContext, type Guided } from "./useGuided";
 import "./guided.css";
 
 /** What a review opens on (spec 2026-12-24-guided-read §3): its slides, or its changes while there are none, at their own
@@ -30,9 +30,9 @@ export default function GuidedHome({ guided }: { guided: Guided }) {
   const coming = making || before.current !== undefined && before.current === guided.latest;
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
-    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.newer}><ScenesContext.Provider value={scenes}>
+    <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><ScenesContext.Provider value={scenes}>
       {guided.view ? <SlidesPage key={`${ws.side} ${guided.shown}`} view={guided.view} latest={guided.latest} coming={coming} line={line} asked={guided.shown > 0} />
         : <ChangesPage data={ws.data} above={<>{line(false, null)}{ai ? <Making /> : <div className="sl-alone"><Share room /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
-    </ScenesContext.Provider></NewerContext.Provider></DidContext.Provider></Asked.Provider>
+    </ScenesContext.Provider></DidContext.Provider></Asked.Provider>
   );
 }

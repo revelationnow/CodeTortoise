@@ -67,6 +67,8 @@
 .sl-left p { margin: 0; } .sl-told .ai-text { display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; }
 .sl-left blockquote { margin: 0; padding: 2px 0 2px 11px; border-left: 3px solid var(--line); color: var(--muted); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .sl-left blockquote small { display: block; margin-top: 2px; font-size: 12.5px; }
+.sl-asked { margin: 0 0 3px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; } .sl-answer { display: flex; align-items: flex-start; gap: 8px; } .sl-answer > div { flex: 1; min-width: 0; }
+.sl-answer .sl-others { flex: none; } .sl-answer .sl-others .rm-menu { inset: 100% 0 auto auto; }
 .sl-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .sl-left .gd-talk { margin: 0; max-width: none; }
 .sl-page .composer { flex-wrap: wrap; } .sl-page .composer .mention-box { flex: 1 1 200px; } .sl-page .composer textarea { width: 100%; }

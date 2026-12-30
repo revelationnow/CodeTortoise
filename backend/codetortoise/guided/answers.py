@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from codetortoise.guided.gaps import lines_of, rank
+from codetortoise.guided.gaps import lines_of, rank, with_given
 from codetortoise.guided.model import KIND_TOLD, Batch, Chapter, GuidedRead, Kind, Point, Reason
 from codetortoise.guided.parts import Run
+
+WORDED: dict[Kind, str] = {"trigger": "Why was it made?", "noticed": "Who noticed it?", "origin": "How did it come about?",
+                           "problem": "What went wrong before?"}
 
 
 class Question(BaseModel):
@@ -22,6 +25,7 @@ class Question(BaseModel):
     cl: int
     kind: Kind | Literal[""]          # what of why it was made; "": it is about words of its message instead
     about: str = ""                   # these words, which the code contradicts
+    question: str = ""                # in the words it was asked in; "": code has them (`worded`)
     points: list[str] = Field(default_factory=list)        # the keys of the points that ask it
     places: list[list[str]] = Field(default_factory=list)  # of each batch where it was asked, what `_made_of` says
 
@@ -29,6 +33,11 @@ class Question(BaseModel):
 def bare(words: str) -> str:
     """A quotation without what may differ between two of the same words."""
     return " ".join(words.replace("`", "").split())
+
+
+def worded(kind: Kind | Literal[""], about: str, question: str = "") -> str:
+    """A question for whoever reads its answer. One on a message has the author's words and nothing of what the code says."""
+    return f"Is “{about}” still right?" if about else question or WORDED[kind or "trigger"]
 
 
 def asks_for(p: Point) -> Kind | Literal[""]:
@@ -53,7 +62,7 @@ def _message(ch: Chapter, p: Point) -> str:
 
 
 def given_to(ch: Chapter, p: Point, given: Sequence[dict]) -> dict | None:
-    """What was answered to a point that still asks: since its read was made, for one made later doesn't ask again."""
+    """What was answered to a point, word for word on the same."""
     if p.kind != "reason" or p.cl is None:
         return None
     kind, about = asks_for(p), bare(_message(ch, p)) if p.cites else ""
@@ -68,16 +77,18 @@ def _made_of(b: Batch, runs: Sequence[Run]) -> list[str]:
 
 
 def questions(read: GuidedRead) -> list[Question]:
-    """The questions that a read asks its creator, each once: they are the same only when they are of one kind and on the very same
-    words."""
+    """The questions that a read asks its creator, or that they have answered, each once: they are the same only when they are of
+    one kind and on the very same words."""
     out: dict[tuple, Question] = {}
     chapters = {ch.batch: ch for ch in read.chapters}
     for b in read.batches:
-        for p in (ch := chapters.get(b.id) or Chapter(batch=b.id)).points:
+        ch = chapters.get(b.id) or Chapter(batch=b.id)
+        for p in (*ch.points, *ch.answered):
             if p.kind != "reason" or p.cl is None:
                 continue
             kind, about = ("", _message(ch, p)) if p.cites else (_kind(p), "")
-            q = out.setdefault((p.cl, kind, bare(about)), Question(cl=p.cl, kind=kind, about=about))
+            q = out.setdefault((p.cl, kind, bare(about)), Question(
+                cl=p.cl, kind=kind, about=about, question="" if about else p.ask))
             q.points += [p.key] * (p.key not in q.points)
             place = _made_of(b, read.runs)
             q.places += [place] * (place not in q.places)
@@ -94,6 +105,18 @@ def on_messages(given: Sequence[dict], batches: Sequence[Batch]) -> list[Reason]
 def settle(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence[Run], given: Sequence[dict]) -> None:
     """Once the chapters are written, takes out the points on messages that are answered, and leaves each answer in the chapters
     where its question is asked, or else was, or would be."""
+    at, settled = _homes(batches, chapters, runs, given)
+    for n, ch in enumerate(chapters):
+        mine = [p for (cl, _), words in settled.items() for p in _about(ch, cl, words)]
+        ch.points = [p for p in ch.points if not any(p is q for q in mine)]
+        ch.answered += mine
+        ch.why = [r for r in ch.why if r.source != "creator" or n in at.get((r.cl, "" if r.about else r.kind, r.about), ())]
+
+
+def _homes(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence[Run],
+           given: Sequence[dict]) -> tuple[dict[tuple, set[int]], dict[tuple[int, str], str]]:
+    """The batches where each answer stands, by its changelist, kind and `about`; and from `_answered`, what each on a message
+    settles."""
     lines, stands = lines_of(runs), {}
     said = {(r.cl, r.about) for r in on_messages(given, batches)}
     given = [g for g in given if not g["about"] or (g["cl"], g["about"]) in said]
@@ -102,7 +125,7 @@ def settle(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence
         its = [n for n, b in enumerate(batches) if g["cl"] in [c.cl for c in b.cls]]
         if not its:
             continue
-        at = {n for n in its if (words := answered.get((g["cl"], g["about"]))) and _settle(chapters[n], g["cl"], words)}
+        at = {n for n in its if (words := answered.get((g["cl"], g["about"]))) and _about(chapters[n], g["cl"], words)}
         again = bool(at)
         for place in g["places"]:
             made = {n: {*_made_of(batches[n], runs)} & {*place} for n in its}
@@ -110,8 +133,44 @@ def settle(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence
             best = max(its, key=lambda n: score[n])        # of equals the first
             at |= {best} if score[best][0 if again else 1] else set()            # a file in common is little to go by
         stands[g["cl"], g["kind"], g["about"]] = at or {min(its, key=lambda n: rank(batches[n], chapters[n], g["cl"], lines, n))}
-    for n, ch in enumerate(chapters):
-        ch.why = [r for r in ch.why if r.source != "creator" or n in stands.get((r.cl, "" if r.about else r.kind, r.about), ())]
+    return stands, answered
+
+
+class _Part(NamedTuple):
+    id: str
+    cls: list[int]
+
+
+def with_answers(read: GuidedRead, given: Sequence[dict]) -> tuple[GuidedRead, dict[str, dict]]:
+    """The read as it is to be shown now, and what was answered to each point, by the point's key: what its creators have answered
+    since it was made stands in its batches, and what they took back is gone. Its points are all that it asks or has asked, so
+    that an answer can be changed. The texts are those of the read. A copy; what is stored stays as it is."""
+    by = {ch.batch: ch for ch in reversed(read.chapters)}
+    mine = [ch.model_copy(update={"points": [*ch.points, *ch.answered], "answered": []})
+            for ch in (by.get(b.id) or Chapter(batch=b.id, source="none") for b in read.batches)]
+    at, settled = _homes(read.batches, mine, read.runs, given)
+    on = {(r.cl, r.about): r for r in on_messages(given, read.batches)}
+
+    def reason(g: dict) -> Reason:
+        return on[g["cl"], g["about"]] if g["about"] else Reason(
+            cl=g["cl"], kind=g["kind"], text="", quote=g["text"], source="creator", parts=[], by=g["user"])
+    answers = {}
+    for n, ch in enumerate(mine):
+        answers |= {p.key: g for p in ch.points if (g := given_to(ch, p, given)) is not None}
+        for g in given:
+            if g["about"] and (words := settled.get((g["cl"], g["about"]))):
+                answers |= {p.key: g for p in _about(ch, g["cl"], words)}
+        why = [reason(g) for g in given if n in at.get((g["cl"], g["kind"], g["about"]), ())]
+        ch.why = [*why, *(r for r in ch.why if r.source != "creator")]
+    parts: dict[str, list[int]] = {}
+    for r in read.runs:
+        if r.cl is not None and r.cl not in parts.setdefault(r.part, []):
+            parts[r.part].append(r.cl)
+    found = read.found or [c.model_copy(update={"reasons": [r for r in c.reasons if r.source != "creator"]}) for c in read.reasons]
+    known = {ch.batch for ch in mine}
+    return read.model_copy(update={
+        "chapters": [*mine, *(ch for ch in read.chapters if ch.batch not in known)],
+        "reasons": with_given(found, [_Part(i, cls) for i, cls in parts.items()], given)}), answers
 
 
 def _on_message(ch: Chapter) -> list[Point]:
@@ -135,8 +194,6 @@ def _answered(chapters: Sequence[Chapter], given: Sequence[dict]) -> dict[tuple[
     return out
 
 
-def _settle(ch: Chapter, cl: int, words: str) -> bool:
-    """Takes an answered question about these words of a message out of a chapter. Whether it was there."""
-    mine = [p for p in _on_message(ch) if p.cl == cl and bare(_message(ch, p)) == words]
-    ch.points = [p for p in ch.points if not any(p is q for q in mine)]
-    return bool(mine)
+def _about(ch: Chapter, cl: int, words: str) -> list[Point]:
+    """The points of a chapter that ask about these words of a message."""
+    return [p for p in _on_message(ch) if p.cl == cl and bare(_message(ch, p)) == words]

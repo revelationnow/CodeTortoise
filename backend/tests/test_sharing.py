@@ -165,7 +165,7 @@ def _calls(svc, cids):
     flow = (board["flows"] or [{"id": "C1"}])[0]["id"]
     query = {"fresh": "true", "cluster": clusters[0], "node": board["nodes"][0]["id"], "flow": flow, "finding": "F1", "limit": "5",
              "callers": "3", "as": "reviewer", "callees": "3", "path": file, "side": "before", "functions": "true", "call": "1",
-             "answers": ""}
+             "answers": "", "kind": "trigger", "about": "", "point": "point-x"}
     for r in svc.app.routes:
         if "{rid}" not in r.path and "{cid}" not in r.path:
             continue
@@ -751,7 +751,7 @@ SLIDES = {
     "Hunk": "cl rows", "Layout": "kind slots cells counts panel", "LineAt": "path side line says", "Mark": "from to n",
     "More": "rows effects unjudged look left_out unknown marked taken_out", "Move": "thing after takes do to",
     "Passes": "src dst text", "PointView": "key kind title what hit ask lines checks known scene state by said again cl about",
-    "Quote": "text by cl kind about", "Reached": "label path line changed how rows folds", "Row": "excerpt old new text",
+    "Quote": "text by cl kind about question", "Reached": "label path line changed how rows folds", "Row": "excerpt old new text",
     "Run": "after actor excerpt line thing stack", "Scene": "name pitch layout code before now confirm",
     "SceneView": "scene rows key stacks by tag",
     "Slide": "n key title short kind changelists files reached issue solution scene reviewed_by points more",

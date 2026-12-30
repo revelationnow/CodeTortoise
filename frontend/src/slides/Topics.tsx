@@ -9,6 +9,8 @@ import type { Comment } from "../api";
 import Press from "../lib/Press";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
+import Answer from "./Answer";
+import { answerKey } from "./answers";
 import { OTHER, topicsOf } from "./order";
 import { notSent, type Unsent } from "./places";
 import { toSlide } from "./Player";
@@ -16,7 +18,7 @@ import { wordsOf } from "./talked";
 import { Said } from "./SceneLine";
 import TextLine from "./TextLine";
 import { goodTo, topicAt } from "./texts";
-import type { Quote, Slide, TopicView } from "./types";
+import type { Slide, TopicView } from "./types";
 import { useOnce } from "./useOnce";
 import { useOwnText } from "./useScenes";
 import { useModel } from "./useModel";
@@ -54,11 +56,6 @@ export default function Topics({ slide: s, at, read, unsent, onTopic }: { unsent
   );
 }
 
-/** What a creator was asked, where their answer alone doesn't tell. */
-const ASKED: Record<Quote["kind"], string> = { "": "", trigger: "", noticed: " when asked who noticed it", origin: " when asked how it came about", problem: " when asked what went wrong before" };
-const whose = (q: Quote) => !q.by ? `From the description of CL ${q.cl}`
-  : `Written by ${spell(q.by)}${ASKED[q.kind]}, on ${q.about ? `“${spell(q.about)}” in the description of ` : ""}CL ${q.cl}`;
-
 function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
   const talk = useAsk(s, wordsOf(t)), ai = useModel(), which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
   const good = useGood(s, own?.before ?? []), names = last && good.names;
@@ -72,7 +69,7 @@ function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide;
     <div className="sl-told">
       {t.what && <AiText as="div"><p><Prose text={t.what} /></p>{t.hit && <p><Prose text={t.hit} /></p>}</AiText>}
       {t.inferred && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
-      {t.quotes.map((q, i) => <blockquote key={i}>{spell(q.text)}<small>{whose(q)}</small></blockquote>)}
+      {t.quotes.map((q) => <Answer key={`${q.by && answerKey(q)}|${q.by ? "" : q.text}`} slide={s} quote={q} />)}
       {first && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
       {own ? <TextLine own={own} names={names}>{acts}</TextLine> : <><div className="sl-acts">{acts}</div>{names}</>}
       <Under roots={roots} of={talk} />

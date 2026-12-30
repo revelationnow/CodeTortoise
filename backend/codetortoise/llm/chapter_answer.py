@@ -5,19 +5,22 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
+from codetortoise.guided.answers import asks_for
 from codetortoise.guided.facts import ChapterFacts, function_of, known_of
+from codetortoise.guided.gaps import gaps
 from codetortoise.guided.model import (
     ASKED,
     KIND_TOLD,
     Also,
     Ask,
     Chapter,
+    ClReasons,
     Connection,
     Dispute,
     More,
@@ -904,6 +907,13 @@ def contradicted(d: Dispute, facts: ChapterFacts) -> Point:
     cl = next((c.cl for c in facts.batch.cls if bare in _spaced(c.author_text.replace("`", ""))), None)
     return Point(key="", kind="reason", title="The code doesn't do what the message says", what=_fitted(sentences(d.text)),
                  ask=f"Is “{first_words(d.quote, QUOTED)}” still right?", cites=d.cites, cl=cl)
+
+
+def answered_reasons(facts: ChapterFacts, found: list[ClReasons], given: Collection[tuple[int, str]]) -> list[Point]:
+    """What the creator would be asked on why the batch was made, had they not answered these: the changelist and the kind of each.
+    `found`: the reasons without their answers."""
+    before = facts.model_copy(update={"why": [r for r in facts.why if r.source != "creator"], "gaps": gaps(facts.batch, found)})
+    return [p for p in missing_reasons(before, []) if (p.cl, asks_for(p)) in given]
 
 
 def missing_reasons(facts: ChapterFacts, disputes: list[Dispute]) -> Iterator[Point]:

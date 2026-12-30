@@ -223,11 +223,15 @@ def of_each_kind(user: str, said: dict) -> dict:
 AWAY = re.compile(r"Away with (\d+) after (\d+): (\w+)\.")  # in it too: that many animations are begun, then all are refused until POST /back
 REFUSED = re.compile(r"refused with (\d+)")                # in what the creator asks: the service refuses it so
 HELD = re.compile(r"Hold the animations of (\w+)\.")       # in it as well: none is drawn until POST /back
+NAMED = re.compile(r"The service of (\w+)\.")            # in it as well: from POST /away until POST /back it refuses everything
+away: set[str] = set()
 begun: dict[str, int] = {}                                 # by the name in AWAY or HELD
 
 
 def refusal(user: str) -> int:
     """The status that the service refuses this with, 0: it answers."""
+    if (m := NAMED.search(user)) and m[1] in away:
+        return 503
     if m := REFUSED.search(user):
         return int(m[1])
     if DRAWS[0] in user and (m := AWAY.search(user)):
@@ -319,8 +323,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send({"comment": {"id": len(POSTED)}})
             return
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/away":
+            away.add(req["name"])
+            self._send({})
+            return
         if self.path == "/back":
             begun[req["name"]] = -1000
+            away.discard(req["name"])
             self._send({})
             return
         msgs = req["messages"]

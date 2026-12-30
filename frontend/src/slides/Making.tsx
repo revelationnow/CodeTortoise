@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { DraftsContext, draftsOf } from "../lib/drafts";
 import { pollLoop } from "../lib/poll";
-import { reasonKey } from "./PointCard";
+import { ANSWER_HINT, MOST_ANSWER, reasonKey } from "./answers";
 import Share from "./Share";
 import type { Asked, Told } from "./types";
 import Words from "./Words";
@@ -30,6 +30,7 @@ export default function Making() {
     const look = () => api.making(data.id).then((t) => {
       if (!live) return;
       if (t) { setTold(t); setFar((was) => Math.max(was, ORDER.indexOf(t.step))); }
+      for (const a of t?.asks ?? []) if (a.said) drafts.landed(reasonKey(a.cl, a.about), a.said.trim());        // sent when the page was left
       if (t) setAsks((was) => { const now = [...was, ...t.asks.filter((a) => !was.some((b) => idOf(a) === idOf(b)))]; return now.length === was.length ? was : now; });       // one that is being answered stays
     });
     look().catch(() => { /* the next look */ });
@@ -52,7 +53,7 @@ export default function Making() {
         {ask && (
           <div>
             <p className="muted">{left.length > 1 ? `${left.length} reasons are missing.` : "One reason is missing."} Nothing waits for your answer.</p>
-            <Words key={idOf(ask)} draft={reasonKey(ask.cl, ask.about)} label={`CL ${ask.cl}: ${ask.text}`} hint="It goes into the issue as you write it, under your name." send="Post the reason" cancel="Skip" most={1000} focus={over.size > 0}
+            <Words key={idOf(ask)} draft={reasonKey(ask.cl, ask.about)} label={`CL ${ask.cl}: ${ask.text}`} hint={ANSWER_HINT} send="Post the reason" cancel="Skip" most={MOST_ANSWER} focus={over.size > 0}
                    post={(text) => api.giveReason(data.id, ask.cl, { text, about: ask.about })} onDone={next} />
             <p className="muted sl-thanks">{thanks && "Thank you, that goes into the issue."}</p>
           </div>)}

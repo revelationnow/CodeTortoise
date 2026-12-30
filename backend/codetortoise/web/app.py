@@ -188,6 +188,7 @@ class PointIn(BaseModel):
 class ReasonIn(BaseModel):
     point: str | None = None          # the key of the point that it answers; none: what is asked before there are any points,
     about: Kind = "trigger"           # which goes by this
+    message: str = Field(default="", max_length=20000)     # or by these words of its message, which it is about
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
@@ -777,6 +778,11 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         show the new one."""
         return made_anew(rid, request, a, rewriting.ask, "text", batch=batch, topic=topic, wish=body.wish, tag=body.tag)
 
+    @app.get("/api/reviews/{rid}/reasons")
+    def reasons_given(rid: int, a: Access = Depends(owner_in_review)):
+        """What its creator has answered, for the page to know which of their words are here already."""
+        return [{k: g[k] for k in ("cl", "kind", "about", "text")} for g in store.reasons_given(rid)]
+
     @app.put("/api/reviews/{rid}/reasons/{cl}", status_code=202)
     def give_reason(rid: int, cl: int, body: ReasonIn, request: Request, a: Access = Depends(owner_in_review)):
         """What its creator answers on a changelist: what triggered it, or whatever else a `point` asks: of why it was made, or
@@ -786,18 +792,39 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         reg.settle(a.ws)                             # waited for without its guard, as a re-run is
         with reg.guard(a.ws.id):
             a = owner_in_review(in_review(rid, request))
+            told = making.progress(a.ws.runner, rid) if a.ws.svc is not None else None
+            asked = next((q.text for q in (told.asks if told else ()) if (q.cl, q.about) == (cl, body.about)), "")
             try:                                     # kept first, so that whatever read comes next has it
-                said = points.answer(store, rid, cl, body.point, a.user, body.text, coming(a), body.about)
+                said = points.answer(store, rid, cl, body.point, a.user, body.text, coming(a), body.about, body.message, asked)
             except points.NoPoint:
                 raise HTTPException(404, NOT_ASKED) from None
             except points.NotOfIt:
                 raise HTTPException(422, NOT_ASKED) from None
-            svc = a.ws.svc
-            follows = svc is not None and read_follows(svc.cfg, svc) and store.review_mode(rid) != "changes"
-            status = store.get_review(rid)["status"]               # as it is since that was kept: a run may just have ended
-            if follows and status in TERMINAL and not a.ws.runner.run_waits(rid):
-                follows = status != "failed" and making.start(a.ws.runner, rid, a.user, anew=True)
-        return {**said, "queued": follows}
+            return {**said, "queued": told_anew(a)}
+
+    @app.delete("/api/reviews/{rid}/reasons/{cl}", status_code=202)
+    def take_reason_back(rid: int, cl: int, request: Request, point: str | None = None, kind: Kind | Literal[""] = "trigger",
+                         about: str = "", a: Access = Depends(owner_in_review)):
+        """The creator takes an answer back: it stands nowhere from now on, and its question is open again. `point`: which
+        that asked, or else `kind` and `about`, as the slides tell it. `queued`: as when it is given."""
+        cl_row(rid, cl)
+        reg.settle(a.ws)
+        with reg.guard(a.ws.id):
+            a = owner_in_review(in_review(rid, request))
+            try:
+                points.take_back(store, rid, cl, point, kind, about)
+            except points.NotOfIt:
+                raise HTTPException(404, "this answer isn't there any more") from None
+            return {"queued": told_anew(a)}
+
+    def told_anew(a: Access) -> bool:
+        """Has the review explained anew after what its creator answered; whether it will be."""
+        rid, svc = a.rid, a.ws.svc
+        follows = svc is not None and read_follows(svc.cfg, svc) and store.review_mode(rid) != "changes"
+        status = store.get_review(rid)["status"]     # as it is since that was kept: a run may just have ended
+        if follows and status in TERMINAL and not a.ws.runner.run_waits(rid):
+            follows = status != "failed" and making.start(a.ws.runner, rid, a.user, anew=True)
+        return follows
 
     @app.get("/api/reviews/{rid}/design-context")
     def get_design_context(rid: int, a: Access = Depends(in_review)):

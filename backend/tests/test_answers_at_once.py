@@ -1,0 +1,137 @@
+"""What the creator answers counts without the model (spec 2026-12-27-issue-then-solution; ruling R68): it stands under its
+batch for everybody at once, told with its question, and can be changed or taken back."""
+import sqlite3
+
+import pytest
+from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
+from test_guided_keeping import ANSWER, CL, FIRST, R, Stops, _open, _reads, _slides, _state, again, explained  # noqa: F401
+from test_points import FIRST as DISPUTE
+from test_points import LOGGER, _asking, _asks, _demo, _served
+
+from codetortoise.guided.blobs import BLOB
+from codetortoise.llm.client import LlmUnreachable
+from codetortoise.store import Store
+
+MESSAGE = "The code doesn't do what the message says"
+
+
+def _quotes(b):
+    return [(q["text"], q["by"], q["question"]) for q in (b["issue"] or {"quotes": []})["quotes"] if q["by"]]
+
+
+def _away(svc):
+    svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+    svc.big.answer = lambda system, user: LlmUnreachable("no route")
+
+
+def _reasons(svc, title):
+    """The creator's points on reasons in a batch: what each asks -> its state."""
+    return {p["ask"]: p["state"] for p in _slides(svc)[title]["points"] if p["kind"] == "reason"}
+
+
+def _put(svc, cl, text, **more):
+    r = svc.owner.put(f"{R}/reasons/{cl}", json={"text": text, **more})
+    assert r.status_code == 202, r.text
+    return r.json()
+
+
+def _back(svc, cl, status=202, who="owner", **which):
+    r = getattr(svc, who).delete(f"{R}/reasons/{cl}", params=which)
+    assert r.status_code == status, r.text
+
+
+@pytest.mark.parametrize("who", ["owner", "bob"])
+def test_an_answer_stands_for_everybody_while_the_model_is_away(again, who):  # noqa: F811
+    svc = again(Stops(0))
+    was, raw, before = _slides(svc, who)[FIRST], svc.store._raw(1, BLOB), _reads(svc, who)
+    asked = [*_reasons(svc, FIRST)]
+    _put(svc, CL, ANSWER)
+    now = _slides(svc, who)[FIRST]
+    assert [q[:2] for q in _quotes(now)] == [(ANSWER, "owner")] and _quotes(now)[0][2] == asked[0]
+    assert _reasons(svc, FIRST) == {asked[0]: "answered"} and _state(svc)["kept"]
+    assert _reads(svc, who) == before and svc.store._raw(1, BLOB) == raw         # and nothing else is another
+    assert now["key"] == was["key"]                        # so what people marked and said there stays
+
+
+@pytest.mark.parametrize("away", [True, False])
+def test_an_answer_is_changed_and_taken_back_after_its_point_is_gone(again, away):  # noqa: F811
+    svc = again()
+    [ask] = _reasons(svc, FIRST)
+    before = {who: _quotes(_slides(svc, who)[FIRST]) for who in ("owner", "bob")}
+    _put(svc, CL, ANSWER)
+    assert _reasons(svc, FIRST) == {ask: "answered"}       # it isn't asked any more, and can be changed where it was
+    assert ask not in str(svc.store.get_blob(1, BLOB)["chapters"][0]["points"])
+    if away:
+        _away(svc)
+    _put(svc, CL, "Two boards stopped.", about="trigger")
+    for who in ("owner", "bob"):
+        assert _quotes(_slides(svc, who)[FIRST]) == [("Two boards stopped.", "owner", ask)]
+    _back(svc, CL, kind="trigger")
+    assert {who: _quotes(_slides(svc, who)[FIRST]) for who in before} == before == {"owner": [], "bob": []}
+    assert _reasons(svc, FIRST) == {ask: "open"} and svc.store.reasons_given(1) == []
+    _back(svc, CL, 404, kind="trigger")
+    key = next(p["key"] for p in _slides(svc)[FIRST]["points"] if p["kind"] == "reason")
+    assert _put(svc, CL, "Three boards.", point=key)["kind"] == "trigger"            # and it can be answered again
+    assert _quotes(_slides(svc, "bob")[FIRST]) == [("Three boards.", "owner", ask)]
+
+
+@pytest.mark.parametrize("away", [True, False])
+def test_so_is_one_about_the_words_of_a_message(open_, away):  # noqa: F811
+    svc = _served(open_(_demo({LOGGER: {"disputes": [DISPUTE]}})))
+    key, was = _asks(svc, LOGGER)[MESSAGE, True], len(_asks(svc, LOGGER))
+    _put(svc, 103, "It counted from 1.", point=key)
+    if away:
+        _away(svc)
+    asked = f"Is “{DISPUTE['quote']}” still right?"
+    assert _quotes(_slides(svc, "bob")[LOGGER]) == [("It counted from 1.", "owner", asked)]
+    assert DISPUTE["text"] not in svc.bob.get(R + "/slides").text         # nothing of what the AI says of it
+    assert (MESSAGE, True) not in _asks(svc, LOGGER)
+    _put(svc, 103, "Nearly.", message=DISPUTE["quote"])
+    assert _quotes(_slides(svc, "bob")[LOGGER]) == [("Nearly.", "owner", asked)]
+    _back(svc, 103, 404, point="point-" + "0" * 20)
+    _back(svc, 103, **({"point": key} if away else {"kind": "", "about": DISPUTE["quote"]}))
+    assert _quotes(_slides(svc, "bob")[LOGGER]) == [] and len(_asks(svc, LOGGER)) == was
+    assert _asks(svc, LOGGER)[MESSAGE, True] == key
+    _put(svc, 103, "Nearly.", message=DISPUTE["quote"])    # as Undo has it
+    assert _quotes(_slides(svc, "bob")[LOGGER]) == [("Nearly.", "owner", asked)]
+    _back(svc, 103, kind="", about=DISPUTE["quote"])
+    r = svc.owner.put(f"{R}/points/{key}", json={"state": "fine"})                   # it can be settled like any other
+    assert r.status_code == 200
+    assert svc.owner.put(f"{R}/reasons/103", json={"text": "x", "message": "never asked"}).status_code == 422
+
+
+def test_each_answer_has_its_own_question(open_):  # noqa: F811
+    svc = _served(open_(_asking(cl103=["noticed"])))
+    points = {p["ask"]: p["key"] for p in _slides(svc)[LOGGER]["points"] if p["kind"] == "reason" and p["cl"] == 103}
+    assert len(points) == 2
+    for ask, key in points.items():
+        _put(svc, 103, f"To {ask}", point=key)
+    assert {q[0]: q[2] for q in _quotes(_slides(svc, "bob")[LOGGER])} == {f"To {ask}": ask for ask in points}
+    _back(svc, 103, kind="noticed")
+    [left] = _quotes(_slides(svc, "bob")[LOGGER])
+    assert left[0] == f"To {left[2]}" and left[2] in points
+
+
+def test_only_its_creator_takes_an_answer_back(again):  # noqa: F811
+    svc = again()
+    _put(svc, CL, ANSWER)
+    _back(svc, CL, 403, "bob", kind="trigger")
+    assert len(svc.store.reasons_given(1)) == 1
+
+
+def test_a_database_whose_answers_have_no_question_gets_them(tmp_path):
+    path = tmp_path / "old.db"
+    store = Store(path)
+    store.give_reason(1, "owner", "Because.", 7, "noticed")
+    store._db.close()
+    db = sqlite3.connect(path)
+    db.execute("ALTER TABLE reasons_given DROP COLUMN question")
+    db.commit()
+    db.close()
+    store = Store(path)
+    [g] = store.reasons_given(1)
+    assert (g["text"], g["question"]) == ("Because.", "")
+    was = store.stamps(1).get("answers")
+    store.give_reason(1, "owner", "Because!", 7, "noticed")
+    assert store.stamps(1)["answers"] != was
+    store._db.close()

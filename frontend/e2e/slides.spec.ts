@@ -144,29 +144,31 @@ test("the longest texts, names and call paths fit too", async ({ page }) => {
   }
 });
 
-const answer = (cl: number, text: string, about = "", kind: Quote["kind"] = about ? "" : "trigger"): Quote => ({ text, by: "owner", cl, kind, about });
+const answer = (cl: number, text: string, about = "", kind: Quote["kind"] = about ? "" : "trigger", question = ""): Quote => ({ text, by: "owner", cl, kind, about, question });
 
-test("an answer to another question than what triggered the change says in plain words what it answers", async ({ page }) => {
+test("an answer to another question than what triggered the change is told with what was asked", async ({ page }) => {
   await slides(page, (v) => Object.assign(v.batches[0].issue!, { inferred: false, quotes: [
-    answer(101, "The log was empty."), answer(101, "Ann from support.", "", "noticed"), answer(101, "It was copied.", "", "origin"), answer(101, "Lines were lost.", "", "problem")] }));
+    answer(101, "The log was empty."), answer(101, "Ann from support.", "", "noticed", "Who noticed it?"), answer(101, "Nearly: `x` is the exception.", "all callers", "", "Is “all callers” still right?")] }));
   await page.goto(`${await review(page)}/b/1`);
   await expect(page.locator(".sl-topic.open blockquote")).toHaveText(["The log was empty.Written by owner, on CL 101",
-    "Ann from support.Written by owner when asked who noticed it, on CL 101", "It was copied.Written by owner when asked how it came about, on CL 101",
-    "Lines were lost.Written by owner when asked what went wrong before, on CL 101"]);
+    "Ann from support.Written by owner, on CL 101", "Nearly: `x` is the exception.Written by owner, on the description of CL 101"]);
+  await expect(page.locator(".sl-asked")).toHaveText(["Who noticed it?", "Is “all callers” still right?"]);
+  await expect(page.getByRole("button", { name: "More for this answer" })).toHaveCount(await page.getByRole("link", { name: "Your points" }).count());
 });
 
 test("every answer of a batch's creators stands in its issue as text, with its name, its changelist and what it is about", async ({ page }) => {
   await slides(page, (v) => {
     const [first, second] = v.batches;
-    first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, kind: "trigger", about: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
-      answer(102, "It counts from 1.", "uart: `add` flags\u202e")];
+    first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, kind: "trigger", about: "", question: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
+      answer(102, "It counts from 1.", "uart: `add` flags", "", "Is “uart: add flags\u202e” still right?")];
     first.issue!.inferred = false;
     second.issue = { name: "The issue", title: "What the change's creator says", what: "", hit: "", quotes: [answer(103, "Users asked."), answer(105, "Users asked.")], inferred: false, lines: [], tag: "" };
   });
   await page.goto(`${await review(page)}/b/1`);
   const quotes = page.locator(".sl-topic.open blockquote");
   await expect(quotes).toHaveText(["Support reported it.From the description of CL 101", "<img src=x onerror=alert(1)> **Users** asked. Twice.Written by owner, on CL 101",
-    "It counts from 1.Written by owner, on “uart: `add` flags‹U+202E›” in the description of CL 102"]);
+    "It counts from 1.Written by owner, on the description of CL 102"]);
+  await expect(page.locator(".sl-asked")).toHaveText("Is “uart: add flags‹U+202E›” still right?");
   await expect(quotes.locator("img, strong")).toHaveCount(0);
   await next(page).click();
   await next(page).click();

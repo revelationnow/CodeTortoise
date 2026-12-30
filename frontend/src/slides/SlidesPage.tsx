@@ -21,7 +21,8 @@ import { type From, usePlaced } from "./CommentsPanel";
 import { OTHER, READING, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
 import Points from "./Points";
-import { isOpen, isSettled, placesSaid, SETTLING, worstOf } from "./points";
+import { dropStored, quoted } from "./answers";
+import { allPoints, isOpen, isSettled, placesSaid, SETTLING, worstOf } from "./points";
 import PointsOverview from "./PointsOverview";
 import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, type Unsent, unsentIn } from "./places";
 import SlideView, { type Shows } from "./SlideView";
@@ -87,6 +88,8 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   useEffect(() => { if (just) { setShared(here); navigate(here, { replace: true }); } }, [just]);          // eslint-disable-line react-hooks/exhaustive-deps
   if (shared !== null && shared !== here) setShared(null);                               // said once, until they go on
   useFresh();
+  const { drafts } = useTalk(), newest = latest ?? v;
+  useEffect(() => { if (newest.role === "creator") dropStored(drafts, allPoints(newest), quoted(newest)); }, [drafts, newest]);          // what was sent when the page was left
   const over = shows?.side;                                // the comment that is asked for stands on the other side
   useEffect(() => { if (over) navigate(ws.link(place({ kind: "guided", side: over, spot })), { replace: true, state }); }, [over]);        // eslint-disable-line react-hooks/exhaustive-deps
 

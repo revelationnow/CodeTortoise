@@ -93,8 +93,9 @@ describe("what the creator reads of an animation, and can do", () => {
     expect(spent.off).toBe("Not enough AI calls are left for changing an animation.");                // but for a text
     expect(all(row(), { how: how({ left: 1 }) }).off).toBe(SPENT);
     expect([...spent.first, ...spent.menu].filter((d) => isOff(spent, d))).toEqual(["wish", "other"]);
-    for (const r of [undefined, row({ key: "", tag: "", why: "The AI found nothing here that an animation would show." })])          // that reason alone
-      expect(says(r, { ...NOT, how: how({ left: 1 }), point: true, here: "batch" })).toEqual([SPENT, "animate", ""]);
+    const point = { ...NOT, how: how({ left: 1 }), point: true, here: "batch" as const }, nothing = "The AI found nothing here that an animation would show.";
+    expect(says(undefined, point)).toEqual([SPENT, "animate", ""]);
+    expect(says(row({ key: "", tag: "", why: nothing }), point)).toEqual([`${nothing} ${SPENT}`, "animate", ""]);       // how the last one ended, too
   });
   it("offers nothing until the server has told how things are", () => {
     expect(says(undefined, { how: null, by: "ana" })).toEqual(["Confirmed by you.", "", ""]);

@@ -4,14 +4,15 @@ import AiText from "../components/AiText";
 import Prose from "../guided/Prose";
 import { Under, useAskPoint, useTalk } from "../guided/talk";
 import { plain, spell } from "../guided/text";
-import { Asked, DidContext, NewerContext } from "../guided/useGuided";
+import { Asked, DidContext } from "../guided/useGuided";
 import { hereKey } from "../lib/drafts";
 import Press from "../lib/Press";
-import { useMenu } from "../lib/useMenu";
 import { useWs } from "../workspace/context";
+import { ANSWER_HINT, MOST_ANSWER, reasonKey, STANDS, TAKE_BACK, takenBack } from "./answers";
 import { Lines } from "./Lines";
 import type { At } from "./moment";
-import { hasAnswer, WORD } from "./points";
+import { WORD } from "./points";
+import { Rare } from "./Rare";
 import type { Became, Point, PointState, Slide } from "./types";
 import { useOnce } from "./useOnce";
 import Words from "./Words";
@@ -21,8 +22,6 @@ import { useModel } from "./useModel";
 export const BECAME: Record<Exclude<PointState, "open">, string> = { fixing: "You’ll fix it", fine: "Fine as it is", asked: "You asked the reviewers", answered: "Reason added" };
 
 type Form = "reason" | "why" | "ask";
-/** The keys that the creator's words on a point are kept under. A reason goes by what is asked, as while the explanation is being made. */
-export const reasonKey = (cl: number, about: string, point?: string) => hereKey("point", about ? { cl, about } : { cl, about, point });
 const keysOf = (p: Point): Record<Form, string> => ({ reason: reasonKey(p.cl ?? 0, p.about, p.key), why: hereKey("point", { key: p.key, on: "fine" }), ask: hereKey("point", { key: p.key, on: "ask" }) });
 /** Everywhere that words on a point may be kept. */
 export const keysOn = (p: Point): string[] => Object.values(keysOf(p));
@@ -42,7 +41,7 @@ export function unsentOn(p: Point, text: Texts): { key: string; text: string; no
 /** One point, open: what happens, whom it hurts, where, and what the creator does with it. Its buttons stand at the bottom of a card that is as high
  * for every point, so they are in one place. `onLine`: to a line in the code beside it. */
 export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide; point: Point; onLine: (at: At) => void }) {
-  const { data } = useWs(), { drafts } = useTalk(), ai = useModel(), did = useContext(DidContext), asked = useContext(Asked), newer = useContext(NewerContext), { busy, refused, run, clear } = useOnce(`point:${p.key}`);
+  const { data } = useWs(), { drafts } = useTalk(), ai = useModel(), did = useContext(DidContext), asked = useContext(Asked), { busy, refused, run, clear } = useOnce(`point:${p.key}`);
   const keys = useMemo(() => keysOf(p), [p.key, p.cl, p.about]), talk = useAskPoint(s, p.key, p.title);      // eslint-disable-line react-hooks/exhaustive-deps
   const [form, setForm] = useState<Form | null>(() => leftOpen(p, (k) => drafts.text(k))), [pressed, setPressed] = useState(false);
   const foot = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), held = useRef<string | null>(null), stands = [p.state, p.by, p.said].join("|");
@@ -59,17 +58,22 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
   const done = (b: Became) => { did.point(b); void data.refreshMarks(); };       // Explore shows the marks of its checks, which may stand with another point
   const settle = (state: "fixing" | "fine" | "asked", text = "") => api.settlePoint(data.id, p.key, state, text).then((b) => { done(b); if (b.comment) void data.loadComments().catch(() => { /* with the next */ }); });
   const undo = () => act(() => api.reopenPoint(data.id, p.key).then(done), "It could not be undone.");
-  const answer = (text: string) => api.giveReason(data.id, p.cl!, { text, ...(p.about === "trigger" ? {} : { point: p.key }) })
-    .then((r) => { did.point({ key: p.key, state: "answered", by: r.by, said: r.text, again: false }); return data.loadDetail().catch(() => { /* it is told with the next */ }); }).then(asked);
+  const answer = (text: string, arrived: () => void) => api.giveReason(data.id, p.cl!, { text, ...(p.about === "trigger" ? {} : { point: p.key }) })
+    .then((r) => { arrived(); did.point({ key: p.key, state: "answered", by: r.by, said: r.text, again: false }); return data.loadDetail().catch(() => { /* it is told with the next */ }); }).then(asked);
+  const takeBack = () => act(() => takenBack(data, { cl: p.cl!, text: p.said, which: { point: p.key }, again: p.about === "trigger" ? {} : { point: p.key } }, () => {
+    did.point({ key: p.key, state: "open", by: "", said: "", again: false });
+    return data.loadDetail().catch(() => { /* it is told with the next */ });
+  }).then(asked), "It could not be taken back.");
   const write = (f: Form) => { clear(); setPressed(true); setForm(f); };
   const shut = (sent: boolean) => { if (!sent) drafts.drop(keys[form!]); held.current = ""; setForm(null); };
   const line = p.lines[0], coming = ["waiting", "making"].includes(data.detail!.guided.state), can = p.kind === "reason" ? p.cl !== null : p.kind !== "note";
   const FORMS = {
-    reason: { label: p.ask || "Why was it made?", hint: "It goes into the issue as you write it, under your name.", send: "Post the reason", most: 1000, start: startOf(p, "reason"), post: answer },
+    reason: { label: p.ask || "Why was it made?", hint: ANSWER_HINT, send: "Post the reason", most: MOST_ANSWER, start: startOf(p, "reason"), post: answer },
     why: { label: "Why is it fine?", hint: "Reviewers don’t get this.", send: "Save", most: 4000, start: startOf(p, "why"), post: (t: string) => settle("fine", t) },
     ask: { label: "What do you want to ask?", hint: `Your comment on ${line ? `${line.path.split("/").at(-1)}, line ${line.line}` : "the code"}, for everybody in this review.`, send: "Ask the reviewers", most: 4000, start: "",
       post: (t: string) => settle("asked", t) },
   };
+  const told = p.state === "answered" && p.said !== "";     // the question stands with its answer then
   const question = p.ask && <p className="sl-does"><b><Prose text={p.ask} /></b></p>;
   return (
     <section className="sl-card" aria-label={`${WORD[p.kind]}: ${plain(p.title)}`}>
@@ -77,15 +81,15 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
       <div className="sl-cardin" ref={body} tabIndex={0} role="group" aria-label="What it is about">
         {p.again && p.state === "open" && <p className="sl-again">Still there after your last change.</p>}
         {(p.what || p.hit) && <AiText as="div" ai={p.about === ""}>{p.what && <p><Prose text={p.what} /></p>}{p.hit && <p><Prose text={p.hit} /></p>}</AiText>}
-        {form && form !== "reason" && question}
+        {((form && form !== "reason") || (!form && told)) && question}
         {p.known.map((k, i) => <p key={i} className="muted"><Prose text={k} /></p>)}
         <Lines lines={p.lines} onLine={onLine} />
-        {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small>{p.by}{p.state === "answered" ? (coming ? ". An explanation with this is being written." : newer && hasAnswer(newer, p) ? ". It is in the new explanation." : ". It is in the issue once the explanation is made again.") : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
+        {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small>{p.by}{p.state === "answered" ? `. ${STANDS}${coming ? " The texts are being written again with it." : ""}` : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
         {elsewhere && <p className="muted">Its checks were marked at another place, here or in Explore.</p>}
         {p.kind === "reason" && p.cl === null && <p className="muted">Nobody can be asked about it here.</p>}
         <Under roots={roots} of={talk} />
       </div>
-      {!form && question && <div className="sl-ask1">{question}</div>}
+      {!form && !told && question && <div className="sl-ask1">{question}</div>}
       <footer ref={foot}>
         {!form && refused && <p className="error" role="alert">{refused}</p>}
         {!form && !refused && p.state === "fine" && p.by && !p.said && <p className="muted"><button type="button" className="link" onClick={() => write("why")}>Say why</button> it is fine, for yourself.</p>}
@@ -102,7 +106,8 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
               {(p.kind !== "reason" || !can) && <Press what="fine" className="sl-btn" disabled={busy} onClick={() => void act(() => settle("fine"), "It could not be saved.")}>Fine as it is</Press>}
             </>}
             {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("", true)}>Ask AI</button>}
-            {line && p.kind !== "reason" && p.state !== "asked" && <Others onAsk={() => write("ask")} />}
+            {line && p.kind !== "reason" && p.state !== "asked" && <Rare name="More for this point" items={[{ what: "ask", name: "Ask the reviewers", off: false }]} off="" busy={false} onAct={() => write("ask")} />}
+            {p.state === "answered" && <Rare name="More for this answer" items={[{ what: "back", name: TAKE_BACK, off: false }]} off="" busy={busy} onAct={() => void takeBack()} />}
           </div>)}
       </footer>
     </section>
@@ -113,15 +118,4 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
 export function hasFocus(): boolean {
   const at = document.activeElement;
   return !!at && at !== document.body && at.isConnected && !at.matches(":disabled");
-}
-
-/** What is rarely wanted of a point. */
-function Others({ onAsk }: { onAsk: () => void }) {
-  const [open, setOpen] = useState(false), { button, menu } = useMenu<HTMLUListElement>(open, () => setOpen(false));
-  return (
-    <span className="sl-others">
-      <button ref={button} type="button" className="sl-btn" aria-label="More for this point" title="More for this point" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
-      {open && <ul ref={menu} className="rm-menu" role="menu" aria-label="More for this point"><li role="none"><button type="button" role="menuitem" onClick={() => { setOpen(false); onAsk(); }}>Ask the reviewers</button></li></ul>}
-    </span>
-  );
 }

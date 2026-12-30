@@ -49,6 +49,7 @@ from codetortoise.llm import batches as grouping
 from codetortoise.llm import chapter_prompt, chapters, opening, points, reason_check
 from codetortoise.llm import reasons as motives
 from codetortoise.llm.batches import by_story, make_batches
+from codetortoise.llm.chapter_answer import answered_reasons
 from codetortoise.llm.chapters import plain_chapter, write_chapter
 from codetortoise.llm.ledger import Counted, Refused
 from codetortoise.llm.opening import Opening, OpeningFacts, opening_facts, plain_opening, write_opening
@@ -421,7 +422,8 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
         raise ReadFailed(f"review {rid} changes nothing to explain")
     # what their creators were asked for joins them only here, so that neither the reasons nor the batches are asked about again
     given = svc.store.reasons_given(rid)
-    reasons, answers = with_given(reasons, r.c.parts, given), on_messages(given, batches)
+    found = reasons
+    reasons, answers = with_given(found, r.c.parts, given), on_messages(given, batches)
     draws = scenes_on(svc) or bool(svc.store.scene_marks(rid) or svc.store.scene_requests(rid))
     facts = [r.c.facts(b, reasons, paths=draws, answers=answers) for b in batches]
     if last is not None:
@@ -432,6 +434,9 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
         now.done += 1
     chapters = [done[b.id] for b in batches]
     ask_once(batches, chapters, r.c.runs)
+    for ch, f in zip(chapters, facts, strict=True):
+        ch.answered = answered_reasons(f, found, {(g["cl"], g["kind"]) for g in given if not g["about"]})
+    ask_once(batches, chapters, r.c.runs, "answered")
     now.step = "points"
     r.told("points", lambda: r.points(chapters, facts, last))        # before the opening, which rests on them
     settle(batches, chapters, r.c.runs, given)
@@ -443,7 +448,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
         raise ReadFailed(as_cause(r.asker.cause), r.lacks)           # what is there is the same, or whole while this one isn't
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))
     read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, reasons=reasons,
-                      batches=batches, chapters=chapters, runs=r.c.runs, notes=r.notes + r.stop_note() + _since(r.c),
+                      found=found, batches=batches, chapters=chapters, runs=r.c.runs, notes=r.notes + r.stop_note() + _since(r.c),
                       lacks=r.lacks, cause=as_cause(r.asker.cause) if r.lacks else "", calls=calls, tokens=tokens)
 
     def same_run() -> None:

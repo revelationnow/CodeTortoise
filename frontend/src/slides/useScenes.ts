@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { draftsOf } from "../lib/drafts";
 import { api, type GuidedState, type MissingScenes } from "../api";
 import type { ReadTicks } from "../reading/plan";
 import type { Guided } from "../guided/useGuided";
@@ -8,6 +9,7 @@ import { useWs } from "../workspace/context";
 import { type Do, type Place, rowAt, sceneSays, type Says, sceneAt } from "./scenes";
 import { type TextAt, type TextDo, textRowAt, textSays, type TextSays, textTag } from "./texts";
 import type { Scenes, SceneView, SlidesView } from "./types";
+import { textWishKey, wishKey } from "./places";
 import { useOnce, useWhile } from "./useOnce";
 
 /** The animations of the review, and its texts, for its creator. `there`: the explanation that the page can be updated to; null: there is a new one, which may be of
@@ -33,6 +35,12 @@ export function useScenes(id: number, guided: Guided, on: boolean, shared: boole
   }, [on, look, missing, held]);                            // eslint-disable-line react-hooks/exhaustive-deps
   const waits = on && (!how || how.scenes.some((r) => r.drawing) || how.texts.some((r) => r.writing));
   useEffect(() => (waits ? pollLoop(look, 1500) : undefined), [waits, look]);
+  const me = useViewer()?.user ?? "";
+  useEffect(() => {                                        // a wish that was sent when the page was left
+    const drafts = draftsOf(id, me);
+    for (const r of how?.scenes ?? []) drafts.asked(wishKey(r), r.asked);
+    for (const r of how?.texts ?? []) drafts.asked(textWishKey(r), r.asked);
+  }, [id, me, how]);
   const is = how && JSON.stringify([how.scenes.map((r) => [r.slide, r.point, r.tag, r.state]), how.texts.map((r) => [r.slide, r.topic, r.tag])]), was = useRef(is);
   useEffect(() => {                                        // something was done in another window
     if (was.current !== null && is !== was.current) load();

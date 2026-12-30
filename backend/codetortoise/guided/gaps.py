@@ -4,9 +4,10 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Literal, Protocol
 
 from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, Point, Reason, point_key
-from codetortoise.guided.parts import Part, Run
+from codetortoise.guided.parts import Run
 
 
 @dataclass
@@ -20,7 +21,15 @@ class Gap:
     of: list[int] = field(default_factory=list, compare=False)       # the changelists that it is about and don't explain themselves
 
 
-def with_given(found: list[ClReasons], parts: Sequence[Part], given: Sequence[dict]) -> list[ClReasons]:
+class _Part(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def cls(self) -> list[int]: ...
+
+
+def with_given(found: list[ClReasons], parts: Sequence[_Part], given: Sequence[dict]) -> list[ClReasons]:
     """What was found on each changelist, with what its creator says of why it was made (`Store.reasons_given`): word for word, of
     all its parts, and before anything else. What they answered isn't asked again, and the rest still is. What was answered about
     its message isn't among it. A new list; `found` stays as it is."""
@@ -63,22 +72,23 @@ def rank(b: Batch, ch: Chapter, cl: int | None, lines: Counter[tuple[int | None,
     return ch.kind == "cleanup", -sum(lines[(cl, i)] for i in b.parts), n
 
 
-def ask_once(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence[Run]) -> None:
+def ask_once(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence[Run],
+             slot: Literal["points", "answered"] = "points") -> None:
     """Leaves each question on a changelist's reason in one chapter alone, of those that ask it: where most of the changelist's
     changed lines are, of equals the first in reading order. A clean-up asks only when no other batch would. What `gaps` says
-    of a batch stays with each."""
+    of a batch stays with each. `slot`: which of the chapters' questions."""
     lines = lines_of(runs)
 
     def asks(p: Point) -> bool:
         return p.kind == "reason" and not p.cites and p.cl is not None         # one with cites is about a contradicted message
     best: dict[tuple[int | None, str], tuple] = {}
     for n, (b, ch) in enumerate(zip(batches, chapters, strict=True)):
-        for p in filter(asks, ch.points):
+        for p in filter(asks, getattr(ch, slot)):
             here = rank(b, ch, p.cl, lines, n)
             best[(p.cl, p.ask)] = min(here, best.get((p.cl, p.ask), here))
     for n, ch in enumerate(chapters):
-        ch.points = [p for p in ch.points if not asks(p) or best[(p.cl, p.ask)][2] == n]
-        for p in ch.points:
+        setattr(ch, slot, [p for p in getattr(ch, slot) if not asks(p) or best[(p.cl, p.ask)][2] == n])
+        for p in getattr(ch, slot):
             p.key = point_key(ch, p)                       # one that lost its like is known as if alone
 
 

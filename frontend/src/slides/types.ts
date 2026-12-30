@@ -7,8 +7,8 @@ import type { Row, Scene } from "../scenes/scene";
 /** A line a topic speaks of, and what is said there: "" when only its place matters. */
 export interface LineAt { path: string; side: Side; line: number; says: string }
 /** What somebody says of a changelist, word for word. `by`: its creator, who was asked; "": its description says it. `kind`: what of why it was
- * made; "": they were asked about these words of its description, `about`. */
-export interface Quote { text: string; by: string; cl: number; kind: "trigger" | "noticed" | "origin" | "problem" | ""; about: string }
+ * made; "": they were asked about these words of its description, `about`. `question`: what they were asked. */
+export interface Quote { text: string; by: string; cl: number; kind: "trigger" | "noticed" | "origin" | "problem" | ""; about: string; question: string }
 /** `what` is empty where nobody but the creators explains it. `inferred`: nobody says why, it was read from the code. `tag`:
  * of the text, "" where no model wrote it. */
 export interface TopicView { name: string; title: string; what: string; hit: string; quotes: Quote[]; inferred: boolean; lines: LineAt[]; tag: string }
@@ -35,7 +35,7 @@ export interface Reached { label: string; path: string; line: number | null; cha
 /** What stood in an explanation until a second look took it out, for the creator alone; "question": what a point asked. */
 export interface TakenOut { of: "batch" | "issue" | "solution" | "point" | "question" | "dispute" | "to_check" | "unknown"; text: string; why: string }
 export type PointKind = "fix" | "check" | "reason" | "note";
-/** "answered": `said` is what they answered, and an explanation with that is on its way. */
+/** "answered": `said` is what they answered, which stands in the issue. */
 export type PointState = "open" | "fixing" | "fine" | "asked" | "answered";
 /** What of why a change was made; "": words of its message that the code contradicts. */
 export type About = Quote["kind"];

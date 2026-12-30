@@ -41,7 +41,7 @@ from codetortoise.reading import Reading
 from codetortoise.store import Store
 
 MOST = 4                              # reviews whose read is kept; one of 100,000 changed lines takes some 13 MB
-_OF_SLIDES = ("read", "code", "scenes")                    # the stamps of what everybody gets of the slides,
+_OF_SLIDES = ("read", "code", "scenes", "answers")         # the stamps of what everybody gets of the slides,
 _OF_ADDED: dict[Role, tuple[str, ...]] = {"creator": ("findings", "marks"), "reviewer": ()}      # and of what is added to it
 _NOTHING = b'"points":null,"more":null'                 # what is added to a slide for a reviewer
 
@@ -122,7 +122,8 @@ def _whole_slides(store: Store, rid: int, role: Role, notes: list[str], made_of:
     found = store.get_blobs(rid, [BLOB, SCENES])
     if (read := shown(found.get(BLOB))) is None:
         return None
-    v, own = halves(read, stored_scenes(found.get(SCENES) or [], rid), role, People(notes=notes, scenes=_confirmed(store, rid)))
+    v, own = halves(read, stored_scenes(found.get(SCENES) or [], rid), role,
+                    People(notes=notes, scenes=_confirmed(store, rid), given=store.reasons_given(rid)))
     paths = paths_of(v)
     each = [(b.key, b.model_dump_json(by_alias=True, exclude={"reviewed_by", *Added.model_fields}).encode()) for b in v.batches]
     rest = v.model_dump_json(by_alias=True, exclude={"batches", "files"}).encode()

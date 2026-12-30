@@ -215,6 +215,7 @@ class Chapter(BaseModel):
     also: list[Also] = Field(default_factory=list)
     to_check: list[Said] = Field(default_factory=list)     # "Worth checking": where to look for what the model wasn't shown
     unknown: list[Said] = Field(default_factory=list)      # "Not known": what the changelists' descriptions leave unsaid
+    answered: list[Point] = Field(default_factory=list)    # what its creator was asked and has answered, for "Take it back"
     untested: list[Also] = Field(default_factory=list)     # the changed functions that no test calls directly
     rewritten: list[str] = Field(default_factory=list)
     left_out: list[str] = Field(default_factory=list)      # what the model wasn't shown: "12 more callers of `uart_send`"
@@ -307,6 +308,7 @@ class GuidedRead(BaseModel):
     systems: list[System] = Field(default_factory=list)
     passes: list[Passes] = Field(default_factory=list)
     reasons: list[ClReasons] = Field(default_factory=list)          # of each changelist that was looked at, in their order
+    found: list[ClReasons] = Field(default_factory=list)   # the same without what creators answered
     batches: list[Batch]
     chapters: list[Chapter]
     runs: list[Run]                   # every changed line, with the part that holds it

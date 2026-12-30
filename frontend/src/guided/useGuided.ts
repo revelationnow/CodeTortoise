@@ -27,8 +27,6 @@ export interface Guided {
   take: (at: Place | TextAt) => Promise<void>;
   /** Fetches what there is while the reader is on the other side, for this one to open on; nothing when it was never open. */
   renew: () => void;
-  /** The read that is offered, where another one is on the screen. */
-  newer: SlidesView | null;
   /** Counts the presses: another read is another page. */
   shown: number;
   /** A new read was made since the reader came to this address, and says what the one on the screen says. */
@@ -42,8 +40,6 @@ export interface Did { point: (b: Became) => void; checks: (keys: string[], on: 
 /** `did` of the page, for what settles something on it. */
 export const DidContext = createContext<Did>({ point: () => { /* no points here */ }, checks: () => { /* nor checks */ } });
 
-/** The newer explanation than the one on the page, while it is offered. */
-export const NewerContext = createContext<SlidesView | null>(null);
 /** `asked` of the page, for the buttons in its chapters. */
 export const Asked = createContext<() => void>(() => { /* outside the page nobody waits for a read */ });
 
@@ -145,5 +141,5 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const reading = asReader === "read";
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
            offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
-           newer: reading && newer === "read" ? latest : null, latest, show, take, renew, load, accept, update, shown, same, asked, did };
+           latest, show, take, renew, load, accept, update, shown, same, asked, did };
 }

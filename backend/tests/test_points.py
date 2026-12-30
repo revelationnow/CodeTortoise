@@ -378,15 +378,13 @@ def test_nobody_else_is_told_what_became_of_a_point(server):
     key, reason = _point(server)["key"], next(p["key"] for p in _points(server).values() if p["kind"] == "reason")
     _put(server, "fine", "HIDDEN sentence")
     _put(server, "fixing", "HIDDEN promise", key=reason)
-    server.cfg.analysis.guided_read = False                # it is kept, and not told yet
-    _give(server, 102, "HIDDEN reason")
-    server.cfg.analysis.guided_read = True
     said = _all_that(server, "bob")
     assert [u for u, text in said.items() if any(w in text for w in ("HIDDEN", key, reason))] == []
     assert said["/api/reviews/1/slides"] == before["/api/reviews/1/slides"]                  # not even that something changed
     assert "HIDDEN" in _all_that(server, "owner")["/api/reviews/1/slides"]
     _put(server, "asked", "ASKED")
     assert {u for u, text in _all_that(server, "bob").items() if "ASKED" in text} == {"/api/reviews/1/comments"}
+    server.cfg.analysis.guided_read = False                # no explanation follows, and it is told all the same (R68)
     _give(server, 102, "TOLD reason")
     assert {u for u, text in _all_that(server, "bob").items() if "TOLD" in text} == {"/api/reviews/1/slides"}
 
@@ -440,7 +438,7 @@ def test_a_reason_given_is_the_issues_quote_and_asks_only_for_its_batches(server
     now = _slides(server)[title]["issue"]
     assert (_quotes(now), now["inferred"]) == ([(ANSWER, "owner", cl, "")], False)
     assert _steps(server.big, n) == [*_batches_of(server.read, cl), "points", "opening"]              # none of them twice
-    assert not [p for p in _slides(server, "owner")[title]["points"] if p["kind"] == "reason"]
+    assert {p["state"] for p in _slides(server, "owner")[title]["points"] if p["kind"] == "reason"} == {"answered"}
     [prompt] = [p for p in server.big.prompts[n:] if read_step(p) == title]
     assert "We saw it on two boards; see “UART-7”." in prompt and "Nobody says why" not in prompt
 
@@ -514,7 +512,7 @@ def _quotes(issue):
 def _asks(svc, title):
     """The open questions of a batch's reason points: their keys, by changelist and whether they are about a message."""
     return {(p["title"].partition(",")[0], p["title"].startswith("The code doesn't")): p["key"]
-            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason"}
+            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason" and p["state"] != "answered"}
 
 
 def _answer(svc, cl, text, point):
@@ -697,7 +695,7 @@ def _asking(edit=None, **kinds):
 def _open(svc, cl, title=LOGGER):
     """What the creator of a changelist is still asked in a batch: the keys, by what code words the question as."""
     return {p["ask"] if p["title"].startswith("The code doesn't") else p["title"].partition("missing: ")[2]: p["key"]
-            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason" and (
+            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason" and p["state"] != "answered" and (
                 f"CL {cl}," in p["title"] or p["title"].startswith("The code doesn't"))}
 
 

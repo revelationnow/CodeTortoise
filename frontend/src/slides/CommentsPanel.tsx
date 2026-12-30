@@ -10,6 +10,7 @@ import { hereKey } from "../lib/drafts";
 import Press from "../lib/Press";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
+import { answerKey } from "./answers";
 import { type Spot, stopsOf } from "./order";
 import { itemAt, spotOfItem } from "./points";
 import { keysOn, unsentOn } from "./PointCard";
@@ -42,8 +43,9 @@ export function usePlaced(v: SlidesView): Placed {
       }
       const known = new Set(v.batches.flatMap((s) => (s.points ?? []).flatMap(keysOn)));
       for (const a of drafts.here("point")) {
-        const key = hereKey("point", a);
-        if (!known.has(key)) points.push({ key, text: drafts.text(key)!, noun: "about" in a ? "reason" : "sentence", at: null, kind: "point", anchor: a, gone: true });
+        const key = hereKey("point", a), home = v.batches.find((s) => s.issue?.quotes.some((q) => q.by && answerKey(q) === key));
+        if (!known.has(key) && home) points.push({ key, text: drafts.text(key)!, noun: "reason", at: { batch: home.n, topic: 0, side: "reviewers" }, kind: "batch", anchor: { key: home.key, text: home.issue!.name } });
+        else if (!known.has(key)) points.push({ key, text: drafts.text(key)!, noun: "about" in a ? "reason" : "sentence", at: null, kind: "point", anchor: a, gone: true });
       }
     }
     return { roots, drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...wishesOn(v, drafts.under("wish:")), ...replies, ...all] };       // a line of a file that is on its way isn't gone

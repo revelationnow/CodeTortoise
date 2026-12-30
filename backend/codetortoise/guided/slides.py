@@ -15,7 +15,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from codetortoise.guided import shapes
-from codetortoise.guided.answers import asks_for, given_to
+from codetortoise.guided.answers import asks_for, bare, with_answers, worded
 from codetortoise.guided.drawing import (
     _changelists,
     _effect,
@@ -99,11 +99,11 @@ class SceneMark(BaseModel):
 
 
 class People(BaseModel):
-    """What the store holds beside the read. For a reviewer only `reviewed`, `scenes` and `notes` are looked at."""
+    """What the store holds beside the read. For a reviewer only `reviewed`, `scenes`, `given` and `notes` are looked at."""
     reviewed: dict[str, list[str]] = Field(default_factory=dict)          # a slide's key -> who marked it "Looks good"
     points: dict[str, PointMark] = Field(default_factory=dict)            # by the point's key
     marked: set[str] = Field(default_factory=set)          # the checks that somebody marked "Looks fine"
-    given: list[dict] = Field(default_factory=list)        # what creators answered (`Store.reasons_given`)
+    given: list[dict] | None = None   # what creators answered (`Store.reasons_given`); None: what the read has of it
     unjudged: list[UnjudgedRow] = Field(default_factory=list)             # findings no model judged, which no batch's checks hold
     scenes: dict[str, SceneMark] = Field(default_factory=dict)            # by the scene's key
     checks: dict[str, Also] = Field(default_factory=dict)  # the review's open checks in words, by their keys
@@ -126,6 +126,7 @@ class Quote(BaseModel):
     cl: int
     kind: Kind | Literal[""]          # what of why it was made this says
     about: str                        # `kind` "": the words of the changelist's message that the creator was asked about
+    question: str = ""                # what they were asked; "": nobody was
 
 
 class TopicView(BaseModel):
@@ -171,7 +172,7 @@ class PointView(BaseModel):
     known: list[str]                  # what code knows of its lines, in sentences
     scene: SceneView | None
     state: PointState                 # "fine" without `by`: each of its checks was marked "Looks fine"; "answered": `said` is
-                                      # what its creator answered, and an explanation with that is on its way
+                                      # what its creator answered, which stands in the issue
     by: str
     said: str
     again: bool
@@ -247,14 +248,16 @@ def slides(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: Peo
 def halves(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: People) -> tuple[SlidesView, list[Own]]:
     """The slides without `points` and `more`, which stay as they are whatever becomes of findings, checks and marks; and for the
     creator what `added` makes these two from, for each slide."""
-    chapters = {c.batch: c for c in reversed(read.chapters)}
-    lines, seen, drawn = _Lines(read), set(), {(s.batch, s.point): s for s in scenes}
-    mine = [_Slide(read, n, b, chapters.get(b.id) or Chapter(batch=b.id, source="none"), lines)
+    now, answers = (read, {}) if people.given is None else with_answers(read, people.given)
+    lines, seen = _Lines(read), set()
+    drawn = {(s.batch, s.point): s for s in scenes}
+    chapters, stored = ({c.batch: c for c in reversed(x.chapters)} for x in (now, read))
+    mine = [_Slide(now, n, b, chapters.get(b.id) or Chapter(batch=b.id, source="none"), lines, stored.get(b.id))
             for n, b in enumerate(read.batches, 1)]
     out, own, notes = [s.shared(seen, drawn.get((s.b.id, "")), people) for s in mine], [], list(people.notes)
     if role == "creator":
         keys = chapter_keys(read, lines)                   # the batches' come first
-        own = [Own(s, v, drawn, key) for s, v, (_, key) in zip(mine, out, keys[:len(mine)], strict=True)]
+        own = [Own(s, v, drawn, key, answers) for s, v, (_, key) in zip(mine, out, keys[:len(mine)], strict=True)]
         for s, v in zip(mine, out, strict=True):
             if v.scene is not None:                        # with what it asks them to confirm
                 v.scene.scene = drawn[(s.b.id, "")].scene
@@ -315,8 +318,9 @@ def text_tag(t: Topic) -> str:
 class _Slide:
     """One batch being turned into its slide."""
 
-    def __init__(self, read: GuidedRead, n: int, b: Batch, ch: Chapter, lines: _Lines):
-        self.read, self.n, self.b, self.ch, self.lines = read, n, b, ch, lines
+    def __init__(self, read: GuidedRead, n: int, b: Batch, ch: Chapter, lines: _Lines, stored: Chapter | None = None):
+        """`stored`: the chapter without what was answered since, by which the slide is known."""
+        self.read, self.n, self.b, self.ch, self.lines, self.stored = read, n, b, ch, lines, stored or ch
         self.places = {p.id: p for p in ch.places}
         self.causes = {c.id: c for c in ch.causes}
 
@@ -325,16 +329,18 @@ class _Slide:
         """What every reader gets. `seen`: the keys given so far."""
         b, ch = self.b, self.ch
         paths = dict.fromkeys([*b.files, *(p for p in self.lines.runs if self.lines.of(p, self.n))])
-        issue = self.topic("The need" if ch.kind == "new" else "The issue", ch.issue, first=True)
+        name = "The need" if ch.kind == "new" else "The issue"
+        issue = self.topic(name, ch.issue, self.quotes(ch, people.given))
         solution = self.topic("The solution", ch.solution)
-        key = self.key(issue, solution, list(paths), seen)
+        known = issue if self.stored is ch else self.topic(name, ch.issue, self.quotes(self.stored))
+        key = self.key(known, solution, list(paths), seen)
         return Slide(n=self.n, key=key, title=b.title, short=b.short, kind=ch.kind, changelists=_changelists(self.read, b),
                      files=[self.lines.file(p, self.n) for p in paths], reached=self.reached(), issue=issue, solution=solution,
                      scene=_scene(drawn, people), reviewed_by=people.reviewed.get(key, []))
 
-    def topic(self, name: str, t: Topic | None, first: bool = False) -> TopicView | None:
-        """`first`: it says why the change was made, so it has the words of whoever says so."""
-        quotes = self.quotes() if first else []
+    def topic(self, name: str, t: Topic | None, why: list[Quote] | None = None) -> TopicView | None:
+        """`why`: from `quotes`, for the one that says why the change was made."""
+        first, quotes = why is not None, why or []
         tag = text_tag(t) if t is not None else ""
         if t is None:
             if not any(q.by for q in quotes):
@@ -345,18 +351,20 @@ class _Slide:
         return TopicView(name=name, title=t.title, what=t.what, hit=t.hit, quotes=quotes, inferred=unsaid,
                          lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first), tag=tag)
 
-    def quotes(self) -> list[Quote]:
-        """Why a description says the change was made, and then every answer of its creators."""
-        main = self.read.mostly(self.b)
-        why = self.ch.told(main)
+    def quotes(self, ch: Chapter, given: Iterable[dict] | None = None) -> list[Quote]:
+        """Why a description says the change was made, and then every answer of its creators, with what they were asked."""
+        main, asked = self.read.mostly(self.b), {(g["cl"], g["kind"], bare(g["about"])): g["question"] for g in given or ()}
+        why = ch.told(main)
         texts = [words(c.author_text) for c in self.b.cls if why and c.cl == why.cl]
         return [*([Quote(text=_quoted(why.quote, texts), by="", cl=why.cl, kind=why.kind, about="")] if why else []),
-                *(Quote(text=r.quote, by=r.by, cl=r.cl, kind="" if r.about else r.kind, about=r.about)
-                  for r in self.ch.answers(main))]
+                *(Quote(text=r.quote, by=r.by, cl=r.cl, kind=kind, about=r.about,
+                        question=worded(kind, r.about, asked.get((r.cl, kind, bare(r.about)), "")))
+                  for r in ch.answers(main) for kind in ["" if r.about else r.kind])]
 
     def key(self, issue: TopicView | None, solution: TopicView | None, paths: list[str], seen: set[str]) -> str:
         """Made from the kind, the texts, the quotes and the changed code: a mark lasts while these stay, and nothing that a
-        reviewer can't see ends it. A text that the creator had written again counts as it was before. Slides that say the
+        reviewer can't see ends it, nor what was answered since the read was made, before the next read. A text that the creator
+        had written again counts as it was before. Slides that say the
         same get one each."""
         first = self.ch.first
 
@@ -409,9 +417,11 @@ class Own:
     """What the creator's part of a slide is made from, as far as the read tells it. It is kept while people settle checks, so it
     holds none of the changed lines."""
 
-    def __init__(self, s: _Slide, v: Slide, drawn: dict[tuple[str, str], ChapterScene], key: str):
-        """`key`: the chapter's, from `chapter_keys`."""
+    def __init__(self, s: _Slide, v: Slide, drawn: dict[tuple[str, str], ChapterScene], key: str,
+                 answers: dict[str, dict]):
+        """`key`: the chapter's, from `chapter_keys`; `answers`: to its points, by theirs."""
         ch = self.ch = s.ch
+        self.answers = answers
         self.points = [(p, s.cited([*p.cites, *p.places], f"{p.title} {p.what} {p.hit} {p.ask}"), drawn.get((s.b.id, p.key)))
                        for p in sorted(ch.points, key=lambda p: ORDER.index(p.kind))]
         self.behind = [_unworded(k, s, c.place) for c in ch.connections for k in c.checks]   # by this if the review has no words
@@ -436,7 +446,8 @@ class Own:
             out = [k for k in dict.fromkeys(keys) if k not in taken]
             taken.update(out)
             return out
-        points = [_point(p, lines, left(p.checks), scene, people, given_to(ch, p, people.given)) for p, lines, scene in self.points]
+        points = [_point(p, lines, left(p.checks), scene, people, self.answers.get(p.key))
+                  for p, lines, scene in self.points]
         of_points = set(taken)
         unknown = [UnknownRow(at=f"unknown-{i}", text=s.text, checks=left(s.checks)) for i, s in enumerate(ch.unknown, 1)]
         untested = [a for a in ch.untested if left([a.check])]

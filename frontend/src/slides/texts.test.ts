@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { offered, offerOf, putIn } from "../guided/state";
 import { READING } from "./order";
 import { spotOf, textWishKey, wishesOn } from "./places";
-import { changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
+import { withDone } from "./points";
+import { changedAnswers, changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
 import type { Scenes, Slide, SlidesView, TextRow, TopicView } from "./types";
 
 const row = (more: Partial<TextRow> = {}): TextRow => ({ slide: "s", batch: "B1", topic: "issue", tag: "t", undo: false, step: "", writing: false, ready: "", asked: "", why: "", short: "", gone: "", before: [], ...more });
@@ -69,6 +70,21 @@ describe("a text among the slides", () => {
     expect(offerOf(was, now)).toBe("texts");
     expect(offerOf(was, view(slide(1, "Lost", "Kept longer"), { ...slide(2, "Slow", "Fast"), key: "slide-9" }))).toBe("read");
     expect(changedTexts(was, now)).toEqual([{ slide: "slide-1", topic: "solution" }]);
+  });
+  it("is the answer of a creator too, by itself: reviewers are offered it, its creator sees it at once", () => {
+    const said = { text: "It leaked.", by: "ana", cl: 7, kind: "trigger" as const, about: "", question: "Why?" };
+    const has = view({ ...slide(1, "Lost", "Kept"), issue: { ...topic("The issue", "Lost"), quotes: [said] } }, slide(2, "Slow", "Fast")), mine = (v: SlidesView): SlidesView => ({ ...v, role: "creator" });
+    expect([offerOf(was, has), offerOf(has, was)]).toEqual(["texts", "texts"]);
+    expect([changedAnswers(was, has), changedTexts(was, has), offered("texts", was, has)]).toEqual([["slide-1"], [], "The explanation of S1 has changed."]);
+    expect(putIn(was, has, { slide: "slide-1", topic: "issue" }).batches[0].issue!.quotes).toEqual([said]);
+    expect(offerOf(mine(was), mine(has))).toBeNull();
+    expect(withDone(mine(was), mine(has)).batches[0].issue!.quotes).toEqual([said]);
+  });
+  it("where nothing else explains the batch is an issue that comes and goes", () => {
+    const none = view({ ...slide(1, "", "Kept"), issue: null }), alone = view({ ...slide(1, "", "Kept"), issue: { ...topic("The issue", "What its creator says"), tag: "", quotes: [{ text: "It leaked.", by: "ana", cl: 7, kind: "trigger", about: "", question: "" }] } });
+    expect([offerOf(none, alone), offerOf(alone, none)]).toEqual([null, null].map(() => "texts"));
+    expect(putIn(alone, none, { slide: "slide-1", topic: "issue" }).batches[0].issue).toBeNull();
+    expect(putIn(none, alone, { slide: "slide-1", topic: "issue" }).batches[0].issue).not.toBeNull();
   });
   it("may cite code of a file that no slide named, and takes it along", () => {
     const file = (depot: string) => ({ depot, cls: [], maps: {} }), a = { ...was, files: { "a.c": file("//d/a.c") } } as unknown as SlidesView, more = { ...a.files, "b.c": file("//d/b.c") } as SlidesView["files"];

@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from codetortoise.guided.answers import Question, bare, questions
+from codetortoise.guided.answers import Question, bare, questions, with_answers
 from codetortoise.guided.blobs import ASKED, BLOB
 from codetortoise.guided.drawing import _Lines
 from codetortoise.guided.making import shown
@@ -62,7 +62,7 @@ class _Found:
 
 
 def _points(read: GuidedRead | None) -> dict[str, Point]:
-    return {p.key: p for ch in (read.chapters if read is not None else []) for p in ch.points}
+    return {p.key: p for ch in (read.chapters if read is not None else []) for p in (*ch.answered, *ch.points)}
 
 
 def _reading(store: Store, rid: int) -> Reading:
@@ -114,10 +114,12 @@ def reopen(store: Store, rid: int, key: str) -> Became:
     return Became(key=key, state=stands(rests, None, _marked(store, rid)))
 
 
-def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: str, coming: bool, kind: Kind = "trigger") -> dict:
-    """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: `kind` of why it was made. `coming`:
-    as for `settle`; what the read before asked is still known then. An answer to the same question goes. Raises NotOfIt, or
-    NoPoint when there is no read; nothing is changed then."""
+def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: str, coming: bool, kind: Kind = "trigger",
+           about: str = "", question: str = "") -> dict:
+    """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: `kind` of why it was made, in the
+    words `question` if the read being made has asked it, or, with `about`, what they were asked on these words of its
+    message. `coming`: as for `settle`; what the read before asked is still known then. An answer to the same question goes.
+    Raises NotOfIt, or NoPoint when there is no read; nothing is changed then."""
     read = shown(store.get_blob(rid, BLOB))
     kept = store.get_blob(rid, ASKED) if read is None else None                # None too after a read of an older version,
     if kept is not None and not all("kind" in q for q in kept):                 # or one that didn't tell its questions apart
@@ -126,16 +128,35 @@ def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: st
         raise NoPoint
     asked = [q for q in (questions(read) if read is not None else [Question.model_validate(q) for q in kept or []]) if q.cl == cl]
     before = [g for g in store.reasons_given(rid) if g["cl"] == cl]             # these aren't asked any more
-    if key is None:
-        q = next((q for q in asked if q.kind == kind), Question(cl=cl, kind=kind))
+    if key is None and about:
+        q = next((q for q in asked if q.about == about), None) or next(
+            (Question.model_validate(g) for g in before if g["about"] == about), None)
+        if q is None:
+            raise NotOfIt
+    elif key is None:
+        q = next((q for q in asked if q.kind == kind), Question(cl=cl, kind=kind, question=question))
     else:
         q = next((q for q in asked if key in q.points), None) or next(
             (Question.model_validate(g) for g in before if key in g["points"]), None)
         if q is None:
             raise NotOfIt
     if (had := next((g for g in before if (g["kind"], bare(g["about"])) == (q.kind, bare(q.about))), None)) is not None:
-        q = q.model_copy(update={"about": had["about"], **({} if q.places else {k: had[k] for k in ("points", "places")})})
-    return store.give_reason(rid, user, text, q.cl, q.kind, q.about, q.points, q.places)
+        q = q.model_copy(update={"about": had["about"], "question": q.question or had["question"],
+                                 **({} if q.places else {k: had[k] for k in ("points", "places")})})
+    return store.give_reason(rid, user, text, q.cl, q.kind, q.about, q.points, q.places, q.question)
+
+
+def take_back(store: Store, rid: int, cl: int, key: str | None, kind: str, about: str) -> None:
+    """What the creator of a changelist answered is gone, and asked again: the answer to the point `key`, or that of this kind and
+    `about`. Raises NotOfIt: they answered nothing there."""
+    if key is not None:
+        read = shown(store.get_blob(rid, BLOB))
+        g = with_answers(read, store.reasons_given(rid))[1].get(key) if read is not None else None
+        if g is None or g["cl"] != cl:
+            raise NotOfIt
+        kind, about = g["kind"], g["about"]
+    if not store.take_reason_back(rid, cl, kind, about):
+        raise NotOfIt
 
 
 def _marked(store: Store, rid: int) -> set[str]:
