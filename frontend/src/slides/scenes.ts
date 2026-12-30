@@ -9,8 +9,9 @@ export interface Place { slide: string; point: string }
 export type Do = "use" | "remove" | "undo" | "wish" | "other" | "animate" | "missing" | "show" | "update";
 export const NAMES: Record<Do, string> = { use: "Use this", remove: "Remove", undo: "Undo", wish: "Change something", other: "Another idea", animate: "Animate this point", missing: "Draw what is missing", show: "Show it", update: "Update" };
 /** `first`: what has a button; `menu`: what is behind the ⋯; `off`: why those that need the model can't be pressed, "": they can; `full`: the
- * text where it needn't be short; `lives`: something is being done; `again`: it was tried before; `waits`: a new one is ready, or the first. */
-export interface Says { text: string; full: string; first: Do[]; menu: Do[]; off: string; lives: boolean; again: boolean; waits: boolean }
+ * text where it needn't be short; `lives`: something is being done; `again`: it was tried before; `waits`: a new one is ready, or the first; `redone`: the one on the
+ * screen is what the creator asked for, so there are two to choose from. */
+export interface Says { text: string; full: string; first: Do[]; menu: Do[]; off: string; lives: boolean; again: boolean; waits: boolean; redone: boolean }
 
 export const MOST_WISH = 300;
 const NONE = "No animation";
@@ -20,7 +21,7 @@ export const SPENT = "This review has used its AI calls for changing animations 
 const TOO_FEW = "Not enough AI calls are left for changing an animation.";                          // but for a text, which needs fewer
 const DRAWS: ReadonlySet<Do> = new Set(["wish", "other", "animate"]);
 export const isOff = (s: Says, d: Do): boolean => s.off !== "" && DRAWS.has(d);
-export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? "Try again" : NAMES[d]);
+export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? "Try again" : d === "use" && !s.redone ? "Confirm" : NAMES[d]);
 
 /** `here`: what is on the screen: its own animation, its batch's in place of a point's, or none. `tag`: of its own, "" where that has none; `there`:
  * of the one that the page can be updated to, null where a new explanation has to be opened for it. What the creator reads and can do goes by the
@@ -28,9 +29,9 @@ export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? 
  * the screen; `shared`: whether reviewers have the review; `lacks`: set where this one couldn't be made, or is on its way. */
 export function sceneSays({ row, how, here, tag, there, point, by, me, shared, lacks = null }:
   { lacks?: MissingScenes | null; row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; tag: string; there: string | null; point: boolean; by: string; me: string; shared: boolean }): Says {
-  const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? (how.writes && how.left >= how.writing_needs ? TOO_FEW : SPENT) : "", present = row?.tag ?? "";
-  const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, waits: false, ...more });
-  const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. Reviewers read that you haven't confirmed it.";
+  const own = here === "own", redrawn = row?.state === "redrawn" && row.undo, model = !!how?.on, off = model && how.left < how.needs ? (how.writes && how.left >= how.writing_needs ? TOO_FEW : SPENT) : "", present = row?.tag ?? "";
+  const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, waits: false, redone: !!redrawn, ...more });
+  const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. If you press nothing, reviewers get it, marked as not confirmed.";
   const none = here === "batch" ? "This shows the whole batch." : NONE;
   const lacked = (): Says | null => {
     if (!lacks) return null;
@@ -45,7 +46,7 @@ export function sceneSays({ row, how, here, tag, there, point, by, me, shared, l
     return just(!present ? "This animation was removed." : own ? "This animation has changed." : "The animation is ready.", there === present ? ["update"] : [], [], { waits: !!present && !own && there === present });
   }
   if (row?.drawing) return just(`${own ? "Drawing it again" : "Drawing it"}. You can go on meanwhile.`, [], [], { lives: true });
-  const used = row?.state === "used", redrawn = row?.state === "redrawn" && row.undo, first: Do[] = used || point ? [] : ["use"];
+  const used = row?.state === "used", first: Do[] = used || point ? [] : ["use"];
   const menu: Do[] = own ? [...(model ? ["wish" as const, "other" as const] : []), "remove"] : [], undo: Do[] = row?.undo ? ["undo"] : [];
   if (row?.ready) {
     const others = own ? [...first, ...menu, ...undo] : undo, theirs = shared && !point;
@@ -65,8 +66,9 @@ export function sceneSays({ row, how, here, tag, there, point, by, me, shared, l
     if (!row.short) return just(`${row.why} This one stays.`, first, [...menu, ...undo], { full: `${row.why} This one stays. ${stands}` });
     return just(`${row.short}, so this one stays. ${stands}`, first, [...menu, ...undo], { full: `${row.why} This one stays. ${stands}` });
   }
-  const text = used ? confirmed(row.by) : !redrawn ? plain : row.wish ? `Changed as you asked: ${row.wish}` : "This is another idea, as you asked.";
-  return just(text, [...first, ...(redrawn ? undo : [])], [...menu, ...(redrawn ? [] : undo)]);
+  if (used || !redrawn) return just(used ? confirmed(row.by) : plain, first, [...menu, ...undo]);
+  const asked = row.wish ? `Changed as you asked: ${row.wish}` : "This is another idea, as you asked.";
+  return just(point ? asked : `If you press nothing, reviewers get this one, marked as not confirmed. ${asked}`, [...first, ...undo], menu);
 }
 
 /** A new drawing that waits where the creator isn't, and the batch that they find it in; null: none does. `at`: where they are. */

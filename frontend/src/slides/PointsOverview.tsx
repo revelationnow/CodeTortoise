@@ -57,7 +57,7 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
               return (
                 <li key={item.id} className={status || (item.more && !waits(item)) ? "done" : undefined}>
                   <Link to={to({ batch: b.n, topic })}>{item.point ? <span className={`sl-tag ${item.point.kind}`}>{WORD[item.point.kind]}</span> : <span className="sl-tag more" aria-hidden>+</span>}
-                    <span className="sl-what">{unsent.length > 0 && <><Pencil says={notSent(unsent)} /> </>}<Prose text={item.title} /></span><small>{status || <Prose text={b.short} />}</small></Link>
+                    <span className="sl-what">{unsent.length > 0 && <><Pencil says={notSent(unsent)} /> </>}<Prose text={item.title} /></span><small><Prose text={b.short} />{status && `. ${status}`}</small></Link>
                 </li>);
             })}
           </ol>}

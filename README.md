@@ -15,7 +15,8 @@ purpose. For each batch follow two topics:
 - **The solution**: what the code does now, and what that means for the code that uses it.
 
 Beside them stand the batch's **animation**, if it has one, its code as a diff, **Stacked** or **Side by side**, with the
-code it reaches below, and the **call stack**: how the line you look at is reached. **Who calls it?** lists the callers.
+code it reaches below, and the **call stack**: how the line you look at is reached. **Who calls it?**, beside
+the name of the function that you read, lists the callers; a click on a line asks the same of the functions it calls.
 
 Click any line of code to comment on it, or press **Comment** under a topic; **Ask AI** there, on a line or on a function
 posts your question as a comment that `@tortoise` answers below it. A comment notifies nobody: everyone who opens the
@@ -676,7 +677,7 @@ then one for each point that the creator has to fix. A second call checks each a
 back once. They are stored with the review.
 
 Reviewers read under a batch's animation *Suggested by AI. Not confirmed by the creator.* until its creator presses
-**Use this**; then it says who confirmed it. Beside that, or in its `⋯`, the creator has:
+**Confirm**, or **Use this** for one that they asked for; then it says who confirmed it. Beside that, or in its `⋯`, the creator has:
 
 - **Change something**: it is drawn again as they say, in at most 300 characters.
 - **Another idea**: it is drawn again in another way.

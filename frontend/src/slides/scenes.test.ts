@@ -16,13 +16,20 @@ const SPENT = "This review has used its AI calls for changing animations and tex
 
 describe("what the creator reads of an animation, and can do", () => {
   it("goes by what was done with it", () => {
-    expect(says(row())).toEqual(["Suggested by AI. Reviewers read that you haven't confirmed it.", "use", "wish,other,remove"]);
+    expect(says(row())).toEqual(["Suggested by AI. If you press nothing, reviewers get it, marked as not confirmed.", "use", "wish,other,remove"]);
     expect(says(row({ state: "used", by: "ana", undo: true }))).toEqual(["Confirmed by you.", "", "wish,other,remove,undo"]);
     expect(says(row({ state: "used", by: "bo", undo: true }))[0]).toBe("Confirmed by bo.");
-    expect(says(row({ state: "redrawn", undo: true, wish: "Show 65 bytes" }))).toEqual(["Changed as you asked: Show 65 bytes", "use,undo", "wish,other,remove"]);
-    expect(says(row({ state: "redrawn", undo: true }))[0]).toBe("This is another idea, as you asked.");
+    expect(says(row({ state: "redrawn", undo: true, wish: "Show 65 bytes" }))).toEqual(["If you press nothing, reviewers get this one, marked as not confirmed. Changed as you asked: Show 65 bytes", "use,undo", "wish,other,remove"]);
+    expect(says(row({ state: "redrawn", undo: true }))[0]).toBe("If you press nothing, reviewers get this one, marked as not confirmed. This is another idea, as you asked.");
     expect(says(row({ state: "removed", undo: true, tag: "" }), NOT)).toEqual(["You removed the animation.", "undo", ""]);
     expect(says(undefined, NOT)).toEqual(["No animation", "", ""]);
+  });
+  it("has Use this and Undo only for what the creator asked for; else Confirm", () => {
+    const named = (r: SceneRow, more: object = {}) => { const s = all(r, more); return [...s.first, ...s.menu].filter((d) => d === "use" || d === "undo").map((d) => nameOf(s, d)); };
+    expect(named(row())).toEqual(["Confirm"]);
+    expect(named(row({ ready: "n" }))).toEqual(["Confirm"]);
+    expect(named(row({ state: "redrawn", undo: true, wish: "Show 65 bytes" }))).toEqual(["Use this", "Undo"]);
+    expect(says(row({ point: "p", state: "redrawn", undo: true, wish: "Slower" }), { point: true })).toEqual(["Changed as you asked: Slower", "undo", "wish,other,remove"]);
   });
   it("tells of one that is missing why, with the way to have it drawn, and of no other", () => {
     const lacks = { at: [], why: "The AI couldn't be reached.", can: true, drawing: false, first: false }, no = { ...NOT, lacks };

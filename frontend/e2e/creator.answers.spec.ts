@@ -206,9 +206,9 @@ test("a comment and an answer whose page was left while they were sent are no dr
   await page.keyboard.press("Control+Enter");
   await expect(box).toHaveJSProperty("readOnly", true);
   await page.reload();
-  await expect(page.locator(".sl-comments")).toContainText("Not sent yet");
+  await expect(box).toHaveValue("And who counts?");
   await page.waitForTimeout(2000);                                                             // also once the list was asked for again
-  await expect(page.locator(".sl-comments")).toContainText("Not sent yet");
+  await expect(box).toHaveValue("And who counts?");
   expect(await said()).toBe(1);
 });
 

@@ -52,11 +52,12 @@ export function usePlaced(v: SlidesView): Placed {
   }, [comments, v, index, drafts, pending, written]);      // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** All that was said in the review: what the reader hasn't sent, what is on the whole of it, on each batch, with a link to where it stands, and
+/** All that was said in the review: what the reader hasn't sent elsewhere (what is written in this list itself stands there, and a line about it would move
+ * its button), what is on the whole of it, on each batch, with a link to where it stands, and
  * what no batch shows, which is told with what it was about. */
 export default function CommentsPanel({ view: v, placed }: { view: SlidesView; placed: Placed }) {
   const { data } = useWs(), others = placed.roots.filter(({ root, at }) => !at && root.anchor_kind !== "review");
-  const lost = placed.drafts.filter((d) => d.box && !d.at), gone = placed.drafts.filter((d) => d.gone), kept = placed.drafts.filter((d) => d.text && !d.gone && !lost.includes(d)), box = useRef<HTMLDivElement>(null);
+  const lost = placed.drafts.filter((d) => d.box && !d.at), gone = placed.drafts.filter((d) => d.gone), kept = placed.drafts.filter((d) => d.text && d.at), box = useRef<HTMLDivElement>(null);
   return (
     <div className="sl-comments" ref={box} tabIndex={-1}>
       {!data.commentsLoaded && <p className="muted" role="status">The comments are on their way.</p>}
@@ -123,7 +124,7 @@ function Gone({ draft: d, onDrop }: { draft: Unsent; onDrop: () => void }) {
 function Kept({ draft: d, view }: { draft: Unsent; view: SlidesView }) {
   const ws = useWs(), slide = d.at && stopsOf(view).find((b) => b.n === d.at!.batch), whole = d.kind === "review" && !d.to;
   const thing = slide ? `${thingOf({ anchor_kind: d.kind, anchor: d.anchor } as Comment, view)}, ${slide.short}` : d.kind === "review" ? "The whole review" : aboutHere({ anchor_kind: d.kind, anchor: d.anchor } as Comment);
-  const spot = whole ? "comments" : d.at && !d.to ? (d.kind === "point" ? spotOfItem(slide!, d.at.topic) : d.at.topic > 0 ? "solution" : undefined) : `comment-${d.to}`;
+  const spot = whole ? "comments" : d.at && !d.to ? (d.kind === "point" || (view.role === "creator" && !d.at.side) ? spotOfItem(slide!, d.at.topic) : d.at.topic > 0 ? "solution" : undefined) : `comment-${d.to}`;
   return (
     <li>
       <Link to={ws.link(guided(d.at ?? { batch: null, topic: 0 }, spot))} state={{ from: "comments", draft: d.key } satisfies From}><span><span aria-hidden>✎ </span>{startOf(d.text)}</span>

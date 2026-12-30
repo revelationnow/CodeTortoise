@@ -50,12 +50,13 @@ then the call stack in a split that can be dragged.
 
 - **Next** goes topic by topic, then batch by batch, then to the overview, and names where it leads. **Back** is its reverse.
 - Play is by the button, the picture or Space. Nothing starts by itself. With reduced motion it goes moment by moment.
-- The diff holds every file of the batch, and follows the animation. The function at the reading line is always named in the file's header. Unchanged lines
+- The diff holds every file of the batch, and follows the animation. The function of the first line under a file's header is named in it, with **Who calls it?** beside; between functions it names none. Unchanged lines
   open by 5, 10 or all, and close again. Stacked or Side by side is remembered. Full size enlarges the diff in place; Next then leaves full size.
+  The panel's bar stands at its foot, so its buttons are in one place in every batch; there **N files** lists the files and changed functions, and leads to them.
 - A line, old or new, takes a comment or a question to the AI. A topic has Comment and Ask AI; a function has Ask AI.
 - **The call stack** shows how the code got to the line now running, with names, arrows and places. A name leads to its line.
 - **Code this change reaches:** below the batch's own files in the diff, folded, stand the unchanged callers and readers the analysis found, by function,
-  with what each does with the result, as far as rules can tell. These are facts. No verdict stands there: a verdict is a finding (§5).
+  with what each does with the result, as far as rules can tell; what is outside the change and near it first, the places of one function in one row that opens. These are facts. No verdict stands there: a verdict is a finding (§5).
 
 **Many batches.** There are at most 12, as today; small ones join "Other changes". With more than 8, tabs other than the current one show only their number and
 mark, with the title on hover and to a screen reader. The overview's list scrolls inside its panel when it must.
@@ -114,8 +115,8 @@ happens, whom it hurts, the lines, and for some an animation.
 | Kind | When | Buttons |
 |---|---|---|
 | **Fix** | The code shown proves that something goes wrong | I'll fix it, Fine as it is, Ask AI |
-| **Check** | It may go wrong; what decides it isn't shown, or only a person can say | the same |
-| **Reason** | The description doesn't say why; or it says something the code contradicts | Write the reason |
+| **Check** | It may go wrong; what decides it isn't shown, or only a person can say; or the description says something the code contradicts | the same |
+| **Reason** | The description doesn't say why | Write the reason, Nothing to add |
 | **Note** | Good to know; nothing to do | Fine as it is |
 
 - **I'll fix it** keeps the point open but answered. After a re-run it is gone if the code no longer has it; otherwise it is open again and says so.
@@ -123,13 +124,13 @@ happens, whom it hurts, the lines, and for some an animation.
 - **Write the reason** goes into the batch's issue under the creator's name, word for word, and renews that batch's text.
 - **Ask the reviewers** (in the point's menu) turns a point into an ordinary comment by the creator, for the rare point they want an opinion on.
 - What no point covers (other open checks, "not judged" findings, "worth checking", "not known", untested functions) stands last in the slide as "12 more places to look over", in the groups of today's
-  "Also affected", each group settled with one press. The model still can't hide a check by not mentioning it.
+  "Also affected", what can be decided on first, more than three of a kind as one row that opens, each group settled with one press, which says how many places that are and how many weren't opened. The model still can't hide a check by not mentioning it.
 
 **See what reviewers see** shows the reviewer's side to the creator. After sharing, the creator lands on the reviewer's side, with a link back to their points.
 
 **While it is being made** the page shows progress, and the missing-reason questions as soon as they are known. Nothing waits for an answer.
 
-**Animations.** Reviewers see a scene as "Suggested by AI. Not confirmed by the creator" until the creator presses **Use this**, in the reviewer's side. **Change something**
+**Animations.** Reviewers see a scene as "Suggested by AI. Not confirmed by the creator" until the creator presses **Confirm** (**Use this** for one that they asked for), in the reviewer's side. **Change something**
 takes a sentence and redraws both acts; **Remove** takes the scene away. (The three ideas to choose from become one, with "Another idea": it costs a third.)
 
 ## 6. What the AI makes, and how it is held to the truth

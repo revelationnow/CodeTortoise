@@ -12,6 +12,7 @@ import type { Box } from "../lib/drafts";
 import { useAi } from "../lib/ai";
 import { TopLineContext } from "../lib/topLine";
 import { at as place } from "../workspace/address";
+import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import ReviewMenu from "../workspace/ReviewMenu";
 import { shortcutsOn, useShortcutsOn } from "../workspace/shortcuts";
@@ -193,6 +194,8 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   const waiting: Waits | null = ready ? { text: ready.text, what: "New animation", to: ws.link(place({ kind: "guided", batch: ready.batch, side: ready.at.point ? "points" : "reviewers", spot: ready.at.point || "solution" })), state: { film: true } }
     : text && { text: text.text, what: "New text", to: ws.link(place({ kind: "guided", batch: text.batch, side: "reviewers", ...(text.topic === "solution" ? { spot: "solution" } : {}) })), state: { told: true } };
   const onTopic = (i: number, byMouse: boolean) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide!.n, topic: i }); };
+  const me = useViewer()?.user, { index } = useTalk(), mine = useMemo(() => (creators || !slide ? [] : placed.roots.filter(({ root, at }) => root.author === me && root.anchor_kind === "line" && at?.batch === slide.n)
+    .map(({ root }) => lineAt(shownLine(root.anchor, v.files, index))).filter((a) => a !== null)), [creators, slide, placed, me, v, index]);
   const backs = from ? "Back to Comments" : "Back";
   const nav = (
     <div className="sl-nav">
@@ -226,7 +229,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
       <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].says}` : ""}` : "Overview"}</p>
       {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.n} slide={slide} topic={topic} shows={shown!} nav={nav} keys={keys} to={to} film={film}
           left={(onLine) => (creators ? <Points slide={slide} at={topic} read={(x) => read.has(x)} onTopic={onTopic} onLine={onLine} />
-            : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} onTopic={onTopic} />)} />
+            : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} mine={mine} onTopic={onTopic} onLine={onLine} />)} />
         : creators ? <PointsOverview view={v} to={link} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />
         : <Overview view={v} shared={shared === here} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />}
     </main>

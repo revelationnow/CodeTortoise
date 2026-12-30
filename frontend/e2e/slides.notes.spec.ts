@@ -33,6 +33,7 @@ test("whatever isn't sent has a pencil on its tab and its topic, and stands unde
   await expect(mark(page, SHORTS[0])).toHaveAttribute("title", "1 open comment, 1 comment not sent");
   expect(await lefts(page)).toEqual(were);                                        // the tabs stay where they are
   await tab(page, SHORTS[1]).click();                                             // so they do at the first mark that a tab gets
+  await expect(tab(page, SHORTS[1])).toHaveAttribute("aria-current", "page");       // the open one is bold, so wider
   await expect(tab(page, SHORTS[1])).toHaveAccessibleName(SHORTS[1]);
   const bare = await lefts(page);
   await button(page.locator(".sl-topic.open"), "Comment").click();
@@ -70,7 +71,10 @@ test("whatever isn't sent has a pencil on its tab and its topic, and stands unde
     await button(page, "Back to Comments").click();
   }
   await panel(page).getByPlaceholder("Leave a comment…").fill("On all of it");
-  await expect(unsent.getByRole("link", { name: "On all of it" })).toContainText("The whole review");
+  await expect(toList(page)).toHaveText("Back to the issues");
+  await expect(unsent.getByRole("link")).toHaveCount(3);                          // what is written in the list itself stands there already
+  await toList(page).click();
+  await expect(toList(page)).toHaveText("Comments 1, 4 not sent");
 });
 
 test("Back goes to the comments after a jump from their list, where it was, and after Next it is the usual Back", async ({ page }) => {
