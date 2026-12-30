@@ -6,7 +6,7 @@ import { withDone } from "./points";
 import { changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
 import type { Point, Quote, ReadOf, Scenes, Slide, SlidesView, TextRow, TopicView } from "./types";
 
-const row = (more: Partial<TextRow> = {}): TextRow => ({ slide: "s", batch: "B1", topic: "issue", tag: "t", undo: false, step: "", writing: false, ready: "", asked: "", why: "", short: "", gone: "", before: [], ...more });
+const row = (more: Partial<TextRow> = {}): TextRow => ({ slide: "s", batch: "B1", topic: "issue", tag: "t", undo: false, step: "", writing: false, ready: "", asked: "", why: "", short: "", gone: "", mine: "", before: [], ...more });
 const how = (more: Partial<Scenes> = {}): Scenes => ({ on: true, left: 20, needs: 4, of: 20, scenes: [], writes: true, writing_needs: 2, texts: [], ...more });
 const at = { how: how(), tag: "t", there: "t", shared: true };
 const all = (r: TextRow | undefined, more: object = {}) => textSays({ ...at, row: r, ...more });
@@ -14,28 +14,28 @@ const says = (r: TextRow | undefined, more: object = {}) => { const s = all(r, m
 
 describe("what the creator reads of a text, and can do", () => {
   it("has nothing to say of one that nobody touched, and lets them ask for another", () => {
-    expect(says(row())).toEqual(["", "", "again"]);
-    expect(says(row({ undo: true }))).toEqual(["", "", "again,undo"]);
+    expect(says(row())).toEqual(["", "", "edit,again"]);
+    expect(says(row({ undo: true }))).toEqual(["", "", "edit,again,undo"]);
     expect(says(row(), { how: null })).toEqual(["", "", ""]);
     expect(says(undefined, { tag: "", there: "" })).toEqual(["", "", ""]);            // no model wrote it
   });
-  it("offers nothing while it is written, and gives a sign of life", () => {
-    expect(says(row({ writing: true, undo: true }))).toEqual(["Writing it again. You can go on meanwhile.", "", ""]);
+  it("lets them correct it by hand while another is written, and gives a sign of life", () => {
+    expect(says(row({ writing: true, undo: true }))).toEqual(["Writing it again. You can go on meanwhile.", "", "edit"]);
     expect(all(row({ writing: true })).lives).toBe(true);
   });
   it("tells of a new text that reviewers have the old one until it is shown", () => {
-    expect(says(row({ ready: "n" }))).toEqual(["A new text is ready. Reviewers keep this one until you press Show it.", "show", "again"]);
-    expect(says(row({ ready: "n", undo: true }), { shared: false })).toEqual(["A new text is ready.", "show", "again,undo"]);
+    expect(says(row({ ready: "n" }))).toEqual(["A new text is ready. Reviewers keep this one until you press Show it.", "show", "edit,again"]);
+    expect(says(row({ ready: "n", undo: true }), { shared: false })).toEqual(["A new text is ready.", "show", "edit,again,undo"]);
     expect(all(row({ ready: "n" })).waits).toBe(true);
   });
   it("has no Show it of its own while a new explanation is offered with one", () => {
-    expect(says(row({ ready: "n" }), { there: null })).toEqual(["A new text is ready. It is in the new explanation.", "", "again"]);
+    expect(says(row({ ready: "n" }), { there: null })).toEqual(["A new text is ready. It is in the new explanation.", "", "edit,again"]);
   });
   it("says why nothing came, and that this text stays", () => {
     const s = all(row({ why: "The new text was not right when it was checked.", short: "The new text was wrong" }));
     expect([s.text, s.full]).toEqual(["The new text was wrong, so this text stays.", "The new text was not right when it was checked. This text stays."]);
     const untrue = "The code shown says otherwise, so this text stays.";
-    expect(all(row({ why: untrue, short: "The code shown says otherwise" }))).toMatchObject({ text: untrue, full: untrue, menu: ["again"] });
+    expect(all(row({ why: untrue, short: "The code shown says otherwise" }))).toMatchObject({ text: untrue, full: untrue, menu: ["edit", "again"] });
     const advice = "Nothing shown here says that. If you know it, give it as a reason under Your points.";
     expect(all(row({ why: advice, short: "" }))).toMatchObject({ text: advice, full: advice });              // which is all there is to say
     const twice = "That is about a problem in the new code, which reviewers aren't told of here. So this text stays.";
@@ -52,12 +52,18 @@ describe("what the creator reads of a text, and can do", () => {
   });
   it("tells that a rewrite went, and why", () => {
     const gone = "The code was changed, so your rewritten text is gone.";
-    expect(says(row({ gone }))).toEqual([gone, "", "again"]);
+    expect(says(row({ gone }))).toEqual([gone, "", "edit,again"]);
+  });
+  it("offers what they wrote by hand when a change of the code replaced it, until they decide", () => {
+    const gone = "The code was changed, so your text was replaced.";
+    expect(says(row({ gone, mine: "m" }))).toEqual([gone, "mine", "edit,again"]);
+    expect(says(row({ gone, mine: "m", ready: "n" }))).toEqual(["A new text is ready. Reviewers keep this one until you press Show it.", "show", "edit,again,mine"]);
+    expect(says(row({ gone, mine: "m", writing: true }))[2]).toBe("edit");
   });
   it("says that the calls are used, and leaves Undo", () => {
     const s = all(row({ undo: true }), { how: how({ left: 1 }) });
-    expect([s.off, s.menu]).toEqual(["This review has used its AI calls for changing animations and texts.", ["again", "undo"]]);
-    expect(says(row({ undo: true }), { how: how({ writes: false }) })).toEqual(["", "", "undo"]);
+    expect([s.off, s.menu]).toEqual(["This review has used its AI calls for changing animations and texts.", ["edit", "again", "undo"]]);
+    expect(says(row({ undo: true }), { how: how({ writes: false }) })).toEqual(["", "", "edit,undo"]);
   });
   it("goes by the text on the screen", () => {
     expect(says(row({ tag: "n" }), { there: "n" })).toEqual(["This text has changed.", "update", ""]);

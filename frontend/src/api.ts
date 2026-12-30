@@ -157,7 +157,7 @@ import type { Board, Overview, SourceText, StoryDetail, StorySet } from "./board
 import { quietBoard, quietFindings, quietStory, showSinks } from "./lib/sinks";
 import type { FnAt } from "./guided/types";
 import type { Callers } from "./slides/callers";
-import type { About, Became, PointState, Scenes, SlidesView, Told, TopicName } from "./slides/types";
+import type { About, Became, PointState, Scenes, SlidesView, Told, TextNow, TopicName } from "./slides/types";
 import type { ReadTicks } from "./reading/plan";
 import type { FileLines, Headline, Mark, Reading } from "./reading/types";
 export type { Headline, Mark, Reading } from "./reading/types";
@@ -176,6 +176,9 @@ export function errorText(e: unknown, fallback: string): string {
 
 /** What became of a point, or what was answered there, while the page showed something else, which is why the server refused; null: that isn't why. */
 export const meanwhile = (e: unknown): Became | null => (e instanceof ApiError && e.status === 409 && (e.body as { now?: Became } | null)?.now) || null;
+
+/** The same of a text that was corrected by hand. */
+export const textMeanwhile = (e: unknown): TextNow | null => (e instanceof ApiError && e.status === 409 && (e.body as { now?: TextNow } | null)?.now) || null;
 
 export const UNREACHED = "The server can’t be reached. Nothing was lost; try again.";
 /** The same of something the reader did, whose words stay with them. Of a server that can't be reached a browser says only "Failed to fetch". */
@@ -274,8 +277,10 @@ export const api = {
   /** Has those drawn that are missing, and no others. */
   drawMissing: (id: number) => call("POST", `/api/reviews/${id}/missing-scenes`),
   animatePoint: (id: number, key: string) => call<Scenes>("POST", `/api/reviews/${id}/points/${key}/scene`),
-  /** The same of a text of a batch, "B1": `tag` is of the text that they looked at, or that is offered to them ("show"). */
-  settleText: (id: number, batch: string, topic: TopicName, what: "show" | "undo", tag: string, step: string) => call<Scenes>("PUT", `/api/reviews/${id}/texts/${batch}/${topic}`, { do: what, tag, step }),
+  /** The same of a text of a batch, "B1": `tag` is of the text that they looked at, or that is offered to them ("show", "mine"); `over`: of the one on the screen, which that takes the place of. */
+  settleText: (id: number, batch: string, topic: TopicName, what: "show" | "undo" | "mine", tag: string, step: string, over: string) => call<Scenes>("PUT", `/api/reviews/${id}/texts/${batch}/${topic}`, { do: what, tag, step, over }),
+  /** What the creator wrote by hand in the place of the text with this `tag`. */
+  editText: (id: number, batch: string, topic: TopicName, title: string, text: string, tag: string) => call<Scenes>("PUT", `/api/reviews/${id}/texts/${batch}/${topic}/words`, { title, text, tag }),
   rewriteText: (id: number, batch: string, topic: TopicName, wish: string, tag: string) => call<Scenes>("POST", `/api/reviews/${id}/texts/${batch}/${topic}/rewrite`, { wish, tag }),
   /** What the creator answers on a changelist; `point`: the key of the one that asks, else it goes by `about`. `queued`: whether the
    * explanation is made anew with it. */

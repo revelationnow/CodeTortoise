@@ -37,7 +37,7 @@ export default function Share(p: Props) {
 function Ask({ lands = false, room = false, missing = 0, unsure, onShared }: Props) {
   const ws = useWs(), { data } = ws, me = useViewer(), navigate = useNavigate(), { busy, refused, run } = useOnce("share"), drafts = draftsOf(data.id, me?.user ?? "");
   const [open, setOpen] = useState<{ left: string; fixes: number; lacks: string } | null>(null), [done, setDone] = useState<string | null>(null), { pathname, search, hash } = useLocation(), here = pathname + search + hash, no = useRef<HTMLButtonElement>(null), button = useRef<HTMLButtonElement>(null), back = useRef(false);
-  const unsentNow = () => notSent(drafts.here("point").map((a) => ({ noun: "about" in a ? "reason" as const : "sentence" as const }))), unsent = useSyncExternalStore(drafts.subscribe, unsentNow);
+  const unsentNow = () => notSent([...drafts.here("point").map((a) => ({ noun: "about" in a ? "reason" as const : "sentence" as const })), ...drafts.under("text:").map(() => ({ noun: "edit" as const }))]), unsent = useSyncExternalStore(drafts.subscribe, unsentNow);
   const fresh = useRef(false);
   useEffect(() => { fresh.current = open !== null; if (open === null && back.current) { back.current = false; button.current?.focus(); } }, [open]);
   useEffect(() => { if (fresh.current && !busy) { fresh.current = false; no.current?.focus(); } }, [open, busy]);           // the answer that can be taken back has the focus

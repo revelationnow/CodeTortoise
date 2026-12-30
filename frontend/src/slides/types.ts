@@ -11,7 +11,9 @@ export interface LineAt { path: string; side: Side; line: number; says: string }
 export interface Quote { text: string; by: string; cl: number; kind: "trigger" | "noticed" | "origin" | "problem" | ""; about: string; question: string; sign: string }
 /** `what` is empty where nobody but the creators explains it. `inferred`: nobody says why, it was read from the code. `tag`:
  * of the text, "" where no model wrote it. */
-export interface TopicView { name: string; title: string; what: string; hit: string; quotes: Quote[]; inferred: boolean; lines: LineAt[]; tag: string }
+export interface TopicView { name: string; title: string; what: string; hit: string; quotes: Quote[]; inferred: boolean; lines: LineAt[]; tag: string; /** Who wrote it by hand; "": a model did. */ by?: string }
+/** The text that stands, as a refused edit is told of it. */
+export interface TextNow { title: string; what: string; hit: string; by: string; tag: string }
 /** One call on the way to a line. "3 more" stands for calls left out, with no path; "" is a place outside any function. `line`: where it
  * calls the next one; null in the last. */
 export interface Frame { name: string; path: string; line: number | null }
@@ -26,7 +28,7 @@ export interface SceneRow { slide: string; point: string; key: string; state: ""
 export type TopicName = "issue" | "solution";
 /** The same of the texts of a batch that a model wrote. `writing`: one is being written; `gone`: that a text they had written went with the explanation
  * before this one, and why; `taken_back`: an issue that was written with a reason which they took back since. */
-export interface TextRow { slide: string; batch: string; topic: TopicName; tag: string; undo: boolean; step: string; writing: boolean; ready: string; asked: string; why: string; short: string; gone: string; before: string[]; taken_back?: boolean }
+export interface TextRow { slide: string; batch: string; topic: TopicName; tag: string; undo: boolean; step: string; writing: boolean; ready: string; asked: string; why: string; short: string; gone: string; before: string[]; taken_back?: boolean; /** The tag of what they wrote by hand and a change of the code replaced; "": there is none. */ mine?: string }
 /** `on`: whether any can be drawn; `left`: AI calls that this may still take, of which a drawing `needs` some; `writes` and `writing_needs`: the same of
  * texts. */
 export interface Scenes { on: boolean; left: number; needs: number; of: number; scenes: SceneRow[]; writes: boolean; writing_needs: number; texts: TextRow[] }

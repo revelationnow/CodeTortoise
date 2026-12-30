@@ -8,7 +8,7 @@ import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import { type Do, type Place, rowAt, sceneSays, type Says, sceneAt } from "./scenes";
 import { type TextAt, type TextDo, textRowAt, textSays, type TextSays, textTag } from "./texts";
-import type { Scenes, SceneView, SlidesView } from "./types";
+import type { Scenes, SceneView, SlidesView, TopicView } from "./types";
 import { textWishKey, wishKey } from "./places";
 import { useOnce, useWhile } from "./useOnce";
 
@@ -74,8 +74,9 @@ export function useOwn(at: Place | null, scene: SceneView | null, here: "own" | 
   };
 }
 
-/** The same with a text of a batch. `before`: who reviewed the batch while another text stood there. */
-export interface OwnText extends TextSays { at: TextAt; busy: boolean; asked: string; before: string[]; run: (what: Exclude<TextDo, "again">) => Promise<boolean>; ask: (wish: string) => Promise<void> }
+/** The same with a text of a batch. `before`: who reviewed the batch while another text stood there; `there`: the text that the page can be updated to, null: the
+ * one on the screen is it; `edit`: what they wrote by hand in the place of the one with this tag. */
+export interface OwnText extends TextSays { at: TextAt; busy: boolean; asked: string; before: string[]; shared: boolean; there: TopicView | null; run: (what: Exclude<TextDo, "again" | "edit">) => Promise<boolean>; update: () => void; edit: (title: string, text: string, from: string) => Promise<void>; ask: (wish: string) => Promise<void> }
 
 /** `at` null: nobody does anything there. `tag`: of the text on the screen. */
 export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
@@ -84,12 +85,14 @@ export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
   if (!all || !at) return null;
   const { id, how, there, take, during, show, shared } = all, row = textRowAt(how, at, tag), says = textSays({ row, how, tag, there: there && textTag(there, at), shared });
   const failed = (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; };                     // another window was first
+  const other = there?.batches.find((b) => b.key === at.slide)?.[at.topic] ?? null, put = (act: Promise<Scenes>) => during(at, act.then(async (how) => { await take(at); all.tell(how); }, failed));
   return {
-    ...says, text: once.refused || says.text, full: once.refused || says.full, at, busy: once.busy, asked: row?.why || row?.gone ? row.asked : "", before: row?.tag === tag ? row.before : [],
+    ...says, text: once.refused || says.text, full: once.refused || says.full, at, busy: once.busy, asked: row?.why || row?.gone ? row.asked : "", before: row?.tag === tag ? row.before : [], shared, there: other?.tag && other.tag !== tag ? other : null, update: () => show(at),
     run: (what) => {
       if (what === "update") { once.clear(); show(at); return Promise.resolve(true); }
-      return once.run(() => during(at, api.settleText(id, row!.batch, at.topic, what, what === "show" ? row!.ready : tag, row!.step).then(async (how) => { await take(at); all.tell(how); }, failed)), "It could not be done.");
+      return once.run(() => put(api.settleText(id, row!.batch, at.topic, what, what === "show" ? row!.ready : what === "mine" ? row!.mine! : tag, row!.step, tag)), "It could not be done.");
     },
+    edit: (title, text, from) => { once.clear(); return row ? put(api.editText(id, row.batch, at.topic, title, text, from)) : Promise.reject(new Error("The present text is in the new explanation. Open that first. Your words stay here.")); },
     ask: (wish) => { once.clear(); return api.rewriteText(id, row!.batch, at.topic, wish, tag).then(all.tell, failed); },
   };
 }

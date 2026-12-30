@@ -10,6 +10,7 @@ import { itemAt, itemsOf } from "./points";
 import { showsLine } from "./talked";
 import { type Spot, stopsOf, topicsOf } from "./order";
 import type { Place } from "./scenes";
+import { editKeyAt, unpacked } from "./edits";
 import { type TextAt, TOPICS } from "./texts";
 import type { Slide, SlidesView } from "./types";
 
@@ -51,8 +52,8 @@ export function isOpen(root: Comment, answers: Comment[]): boolean {
 }
 
 /** Something that is written and not sent. `box`: a new comment, which can be drawn where nothing else shows it; `to`: the comment that a reply or
- * an edit is of. `at` null: no batch shows it. `noun`: it is on one of the creator's points, else a comment, or says what an animation should show or what is wrong with a text; `gone`: that isn't asked any more. */
-export interface Unsent { noun?: "reason" | "sentence" | "wish"; gone?: boolean; key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
+ * an edit is of. `at` null: no batch shows it. `noun`: it is on one of the creator's points, else a comment, or says what an animation should show or what is wrong with a text, or is a text itself; `gone`: that isn't there any more. */
+export interface Unsent { noun?: "reason" | "sentence" | "wish" | "edit"; gone?: boolean; key: string; text: string; at: Spot | null; kind: string; anchor: Record<string, unknown>; box?: Box; to?: number }
 /** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. What stands on the other side is told there. */
 export interface Placed {
   roots: { root: Comment; at: Spot | null; open: boolean }[];
@@ -83,9 +84,22 @@ export function wishesOn(v: SlidesView, written: { key: string; text: string }[]
   }))];
 }
 
+/** The texts that the creator is correcting, with their words. One whose text is gone is told of on their own side, whole. */
+export function editsOn(v: SlidesView, written: { key: string; text: string }[]): Unsent[] {
+  const creators = v.role === "creator", found = new Set<string>();
+  const here = v.batches.flatMap((s) => TOPICS.flatMap((topic): Unsent[] => {
+    const t = s[topic], key = editKeyAt(written, { slide: s.key, topic }, t?.tag ?? ""), e = unpacked(written.find((w) => w.key === key)?.text);
+    if (!t || !e || found.has(key)) return [];
+    found.add(key);
+    return [{ key, text: `${e.title.trim()}: ${e.text.trim()}`, noun: "edit", at: { batch: s.n, topic: topicsOf(s).indexOf(t), ...(creators ? { side: "reviewers" as const } : {}) }, kind: "batch", anchor: { key: s.key, text: t.name } }];
+  }));
+  const gone = creators ? written.flatMap(({ key, text }): Unsent[] => { const e = found.has(key) ? null : unpacked(text); return e ? [{ key, text: `${e.title}\n\n${e.text}`, noun: "edit", at: null, kind: "batch", anchor: {}, gone: true }] : []; }) : [];
+  return [...here, ...gone];
+}
+
 /** "1 comment, 2 reasons not sent"; "": nothing is. */
 export function notSent(some: Pick<Unsent, "noun">[]): string {
-  const said = (["reason", "sentence", "wish", undefined] as const).flatMap((noun) => { const n = some.filter((d) => d.noun === noun).length; return n ? [count(n, noun ?? "comment")] : []; });
+  const said = (["reason", "sentence", "wish", "edit", undefined] as const).flatMap((noun) => { const n = some.filter((d) => d.noun === noun).length; return n ? [count(n, noun ?? "comment")] : []; });
   return said.length ? `${said.join(", ")} not sent` : "";
 }
 

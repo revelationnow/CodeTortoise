@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from "react";
+import { Component, type ReactNode, useContext, useRef, useState, useSyncExternalStore } from "react";
 import AiText from "../components/AiText";
 import { aboutBatch, topicIn } from "../guided/anchors";
 import Again, { useAct } from "../guided/Again";
@@ -6,19 +6,22 @@ import Prose from "../guided/Prose";
 import { Under, useAsk } from "../guided/talk";
 import { clName, count, spell } from "../guided/text";
 import type { Comment } from "../api";
+import { DraftsContext } from "../lib/drafts";
 import Press from "../lib/Press";
 import { panelOf } from "../lib/reveal";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import Answer from "./Answer";
 import { answerKey } from "./answers";
+import { editKeyAt } from "./edits";
+import EditText from "./EditText";
 import { OTHER, topicsOf } from "./order";
 import { notSent, type Unsent } from "./places";
 import { toSlide } from "./Player";
 import { wordsOf } from "./talked";
-import { Said } from "./SceneLine";
+import { type Acted, Said } from "./SceneLine";
 import TextLine from "./TextLine";
-import { goodTo, topicAt } from "./texts";
+import { goodTo, type TextAt, topicAt } from "./texts";
 import type { Slide, TopicView } from "./types";
 import { useOnce } from "./useOnce";
 import { useOwnText } from "./useScenes";
@@ -59,7 +62,7 @@ export default function Topics({ slide: s, at, read, unsent, mine, onMine, onTop
 
 function Topic({ slide: s, topic: t, asks: first, last, roots, children }: { children: ReactNode; slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
   const mine = useWs().side !== null, talk = useAsk(s, wordsOf(t)), ai = useModel(), which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
-  const good = useGood(s, own?.before ?? []), names = last && good.names;
+  const good = useGood(s, own?.before ?? []), names = last && good.names, acted = useRef<Acted>(null), edit = useEdit(which && t.tag && own ? { slide: s.key, topic: which } : null, t.tag);
   const acts = (
     <>
       <button type="button" className="sl-btn" onClick={() => talk.ask("")}>Comment</button>
@@ -69,16 +72,28 @@ function Topic({ slide: s, topic: t, asks: first, last, roots, children }: { chi
     </>);
   return (
     <div className="sl-told">
-      {t.what && <AiText as="div"><p><Prose text={t.what} /></p>{t.hit && <p><Prose text={t.hit} /></p>}</AiText>}
-      {t.inferred && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
+      {edit.open && own ? <EditText key={edit.draft} draft={edit.draft} own={own} topic={t} focus={edit.pressed} onDone={(byKeys) => { acted.current = byKeys ? "line" : "slide"; edit.set(false); }} />
+        : t.what && <AiText as="div" ai={!t.by} className="sl-text"><p><Prose text={t.what} /></p>{t.hit && <p><Prose text={t.hit} /></p>}</AiText>}
+      {t.by && !edit.open && <p className="muted sl-edited">Edited by {spell(t.by)}</p>}
+      {t.inferred && !edit.open && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
       <Still said={JSON.stringify([t.quotes, t.inferred])} />
       {t.quotes.map((q) => <Answer key={`${q.by && answerKey(q)}|${q.by ? "" : q.text}`} slide={s} quote={q} />)}
-      {first && !mine && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
-      {own ? <TextLine own={own} names={names}>{acts}</TextLine> : <><div className="sl-acts">{acts}</div>{names}</>}
+      {first && !mine && !edit.open && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
+      {edit.open ? null : own ? <TextLine own={own} names={names} acted={acted} onEdit={() => edit.set(true)}>{acts}</TextLine> : <><div className="sl-acts">{acts}</div>{names}</>}
       <Under roots={roots} of={talk} />
     </div>
   );
 }
+
+/** Whether the creator is correcting the text at a place by hand: they opened it, or have words there that aren't saved. */
+function useEdit(at: TextAt | null, tag: string) {
+  const drafts = useContext(DraftsContext), [opened, setOpened] = useState<string | null>(null), [pressed, setPressed] = useState(false);
+  const found = useSyncExternalStore(drafts?.subscribe ?? none, () => (at && drafts ? editKeyAt(drafts.under("text:"), at, tag) : "")), written = useSyncExternalStore(drafts?.subscribe ?? none, () => !!drafts?.under(found || "-").length);
+  const draft = opened ?? found;
+  if (opened === null && at && written) setOpened(found);
+  return { open: at !== null && opened !== null, draft, pressed, set: (on: boolean) => { setPressed(on); setOpened(on ? found : null); } };
+}
+const none = () => () => { /* nothing to hear of */ };
 
 /** Keeps the box that somebody writes in where it is, when an answer of the creator's comes above it, changes or goes (`said`). */
 class Still extends Component<{ said: string }> {

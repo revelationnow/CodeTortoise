@@ -14,7 +14,7 @@ import { answerKey } from "./answers";
 import { type Spot, stopsOf } from "./order";
 import { itemAt, spotOfItem } from "./points";
 import { keysOn, unsentOn } from "./PointCard";
-import { isOpen, mayShow, type Placed, spotOf, thingOf, type Unsent, wishesOn } from "./places";
+import { editsOn, isOpen, mayShow, type Placed, spotOf, thingOf, type Unsent, wishesOn } from "./places";
 import type { SlidesView } from "./types";
 
 const NONE: Comment[] = [], WHOLE = {}, ON_ALL = hereKey("review", WHOLE);
@@ -22,7 +22,7 @@ const NONE: Comment[] = [], WHOLE = {}, ON_ALL = hereKey("review", WHOLE);
 /** Every comment that the reader may see here and draft of theirs, with the batch and topic that show it. */
 export function usePlaced(v: SlidesView): Placed {
   const { comments, commentsLoaded } = useWs().data, { index, drafts, pending } = useTalk();
-  const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify([drafts.written().map((b) => [b.key, drafts.own(b) ? drafts.text(b.key) : ""]), drafts.answers().map((a) => [a.key, drafts.text(a.key)]), drafts.text(ON_ALL), drafts.under("wish:"), drafts.here("point").map((a) => [a, drafts.text(hereKey("point", a))])]));
+  const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify([drafts.written().map((b) => [b.key, drafts.own(b) ? drafts.text(b.key) : ""]), drafts.answers().map((a) => [a.key, drafts.text(a.key)]), drafts.text(ON_ALL), drafts.under("wish:"), drafts.under("text:"), drafts.here("point").map((a) => [a, drafts.text(hereKey("point", a))])]));
   return useMemo(() => {
     const by = new Map(comments.map((c) => [c.id, c])), answers = new Map<number, Comment[]>();
     for (const c of comments) if (c.parent_id !== null) answers.set(c.parent_id, [...(answers.get(c.parent_id) ?? []), c]);
@@ -50,7 +50,7 @@ export function usePlaced(v: SlidesView): Placed {
         else if (!known.has(key)) points.push({ key, text: drafts.text(key)!, noun: "about" in a ? "reason" : "sentence", at: null, kind: "point", anchor: a, gone: true });
       }
     }
-    return { roots: roots.filter(({ root }) => !root.deleted), deleted: roots.filter(({ root }) => root.deleted), drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...wishesOn(v, drafts.under("wish:")), ...replies, ...all] };       // a line of a file that is on its way isn't gone
+    return { roots: roots.filter(({ root }) => !root.deleted), deleted: roots.filter(({ root }) => root.deleted), drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...wishesOn(v, drafts.under("wish:")), ...editsOn(v, drafts.under("text:")), ...replies, ...all] };       // a line of a file that is on its way isn't gone
   }, [comments, commentsLoaded, v, index, drafts, pending, written]);      // eslint-disable-line react-hooks/exhaustive-deps
 }
 
@@ -104,7 +104,7 @@ function Entry({ root: c, view, at }: { root: Comment; view: SlidesView; at: Spo
   );
 }
 
-/** What was written on a point or a question that a newer explanation doesn't have, or on a comment that was deleted while the page was shut: to be read, copied and thrown away. */
+/** What was written on a point or a question that a newer explanation doesn't have, on a text that isn't there any more, or on a comment that was deleted while the page was shut: to be read, copied and thrown away. */
 function Gone({ draft: d, onDrop }: { draft: Unsent; onDrop: () => void }) {
   const { drafts } = useTalk(), text = useRef<HTMLTextAreaElement>(null), [copied, setCopied] = useState(false), cl = Number(d.anchor.cl);
   const copy = () => {                                     // the browser's own clipboard is there only for a page with a certificate
@@ -114,7 +114,7 @@ function Gone({ draft: d, onDrop }: { draft: Unsent; onDrop: () => void }) {
   };
   return (
     <div className="sl-gone">
-      <p className="cm-about">{d.to ? (d.key.startsWith("edit:") ? "An edit of your comment. It was deleted." : "An answer. The comment it was for was deleted.") : <>{d.noun === "reason" && cl > 0 ? `A reason for CL ${cl}. ` : ""}This isn’t asked any more.</>}</p>
+      <p className="cm-about">{d.to ? (d.key.startsWith("edit:") ? "An edit of your comment. It was deleted." : "An answer. The comment it was for was deleted.") : d.noun === "edit" ? "Your edit of a text. A new explanation has another in its place." : <>{d.noun === "reason" && cl > 0 ? `A reason for CL ${cl}. ` : ""}This isn’t asked any more.</>}</p>
       <textarea ref={text} readOnly rows={2} value={d.text} aria-label="What you wrote" />
       <div className="sl-acts"><button type="button" className="sl-btn" onClick={copy}>Copy</button><Press what="drop" className="sl-btn" onClick={() => { drafts.drop(d.key); onDrop(); }}>Throw away</Press>
         <span role="status" className="muted">{copied ? "Copied" : ""}</span></div>

@@ -68,7 +68,9 @@ test("a text is written again as its creator asks, comes when they want it, and 
   await page.keyboard.type("Say it slowly");
   await button(page, "Write it again").click();
   await expect(line(page)).toHaveText(WRITING);
-  await expect(dots(page)).toBeDisabled();
+  await dots(page).click();                                // a correction by hand needs no model
+  await expect(card(page).getByRole("menuitem")).toHaveText(["Edit the text…"]);
+  await page.keyboard.press("Escape");
   await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
   await expect(title(page)).toHaveText(ISSUE);
   await page.reload();                                     // it waits on the server
@@ -127,7 +129,8 @@ test("what brings nothing says why, and the wish stands in the box again", async
   Object.assign(set, { left: 20, writes: false });
   await page.reload();
   await expect(line(page)).toHaveText(READY);
-  await expect(dots(page)).toHaveCount(0);
+  await dots(page).click();
+  await expect(card(page).getByRole("menuitem")).toHaveText(["Edit the text…"]);
 });
 
 /** Where Play, Back and Next stand; null: not there. */

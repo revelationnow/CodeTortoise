@@ -26,6 +26,7 @@ import Points from "./Points";
 import { dropStored, quoted } from "./answers";
 import { allPoints, fixesSaid, isOpen, isSettled, placesSaid, promised, SETTLING, worstOf } from "./points";
 import PointsOverview from "./PointsOverview";
+import { dropSaved } from "./edits";
 import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, type Unsent, unsentIn } from "./places";
 import SlideView, { type Shows } from "./SlideView";
 import { changedAt, readyElsewhere, rowAt, sceneAt } from "./scenes";
@@ -96,6 +97,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   if (shared !== null && shared !== here) setShared(null);                               // said once, until they go on
   useFresh();
   const { drafts } = useTalk(), newest = latest ?? v;
+  useEffect(() => dropSaved(drafts, newest), [drafts, newest]);
   useEffect(() => { if (newest.role === "creator") dropStored(drafts, allPoints(newest), quoted(newest)); }, [drafts, newest]);          // what was sent when the page was left
   const over = shows?.side;                                // the comment that is asked for stands on the other side
   useEffect(() => { if (over) navigate(ws.link(place({ kind: "guided", side: over, spot })), { replace: true, state }); }, [over]);        // eslint-disable-line react-hooks/exhaustive-deps
@@ -291,7 +293,7 @@ function useDraftAt(v: SlidesView, key: string | null, visit: string, on: Target
   const found = useRef<{ of: string; target: Target | null }>({ of: "", target: null });
   if (found.current.of !== visit && !pending) {
     const box = key === null ? undefined : drafts.boxes().find((b) => b.key === key);
-    found.current = { of: visit, target: key && /^(here:point|wish):/.test(key) ? { id: 0, line: null, draft: key } : box ? { id: 0, line: box.kind === "line" ? lineAt(shownLine(box.anchor, v.files, index)) : null, draft: box.key } : null };
+    found.current = { of: visit, target: key && /^(here:point|wish|text):/.test(key) ? { id: 0, line: null, draft: key } : box ? { id: 0, line: box.kind === "line" ? lineAt(shownLine(box.anchor, v.files, index)) : null, draft: box.key } : null };
   }
   return reply ?? (found.current.of === visit ? found.current.target : null);
 }

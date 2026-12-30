@@ -12,10 +12,10 @@ export const textPlace = (batch: number, topic: TopicName) => place({ kind: "gui
 /** Which of its texts stands at a stop of a slide; null: none does. */
 export const topicAt = (s: Slide, stop: number): TopicName | null => TOPICS.filter((t) => s[t] !== null)[stop] ?? null;
 
-/** "again" opens the box for what is wrong; "show": puts the new one, which waits on the server, in place; "update": the page gets what the server
+/** "edit" opens the text itself, and "again" the box for what is wrong; "mine" puts back what they wrote by hand before the code was changed; "show": puts the new one, which waits on the server, in place; "update": the page gets what the server
  * has. */
-export type TextDo = "again" | "undo" | "show" | "update";
-export const TEXT_NAMES: Record<TextDo, string> = { again: "Write it again…", undo: "Undo", show: "Show it", update: "Update" };
+export type TextDo = "edit" | "again" | "undo" | "show" | "mine" | "update";
+export const TEXT_NAMES: Record<TextDo, string> = { edit: "Edit the text…", mine: "Put mine back", again: "Write it again…", undo: "Undo", show: "Show it", update: "Update" };
 /** `text` "": there is nothing to say. `refused`: why the last wish brought nothing, and what works at a point; "": it wasn't refused. The rest is as in `Says` of
  * an animation. */
 export interface TextSays { text: string; full: string; refused: string; first: TextDo[]; menu: TextDo[]; off: string; lives: boolean; waits: boolean }
@@ -34,8 +34,8 @@ export function textSays({ row, how, tag, there, shared }: { row: TextRow | unde
     if (there === null) return just(`This is the text from before. ${row ? "The present one is in the new explanation." : "There is a new explanation."}`);
     return just("This text has changed.", row && there === row.tag ? ["update"] : []);
   }
-  if (row.writing) return just("Writing it again. You can go on meanwhile.", [], [], { lives: true });
-  const menu: TextDo[] = [...(how.writes ? ["again" as const] : []), ...(row.undo ? ["undo" as const] : [])];
+  if (row.writing) return just("Writing it again. You can go on meanwhile.", [], ["edit"], { lives: true });
+  const own: TextDo[] = ["edit", ...(how.writes ? ["again" as const] : []), ...(row.undo ? ["undo" as const] : [])], menu: TextDo[] = [...own, ...(row.mine ? ["mine" as const] : [])];
   if (row.ready) return there === null ? just("A new text is ready. It is in the new explanation.", [], menu, { waits: true })        // which has a "Show it" itself
     : just(`A new text is ready.${shared ? " Reviewers keep this one until you press Show it." : ""}`, ["show"], menu, { waits: true });
   if (row.why && !row.short) return just(row.why, [], menu, { refused: row.why });
@@ -43,6 +43,7 @@ export function textSays({ row, how, tag, there, shared }: { row: TextRow | unde
     const text = `${row.short}, so this text stays.`, full = row.why === `${row.short}.` ? text : /this text stays\.$/i.test(row.why) ? row.why : `${row.why} This text stays.`;
     return just(text, [], menu, { full, refused: `${full} ${WAY}` });
   }
+  if (row.mine) return just(row.gone, ["mine"], own);
   return just(row.gone || (row.taken_back ? TAKEN_BACK : ""), [], menu);
 }
 

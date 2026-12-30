@@ -64,7 +64,7 @@
 .sl-tag.issue { background: var(--sl-bad); color: var(--bad); } .sl-tag.need { background: var(--sl-soft); color: var(--accent); }
 .sl-told, .sl-bare { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; line-height: 1.42; overflow-wrap: anywhere; }
 .sl-bare { padding: 0; }
-.sl-left p { margin: 0; } .sl-told .ai-text { display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; }
+.sl-left p { margin: 0; } .sl-told :is(.ai-text, .sl-text) { display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; } .sl-edited { font-size: 13px; }
 .sl-left blockquote { margin: 0; padding: 2px 0 2px 11px; border-left: 3px solid var(--line); color: var(--muted); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .sl-left blockquote small { display: block; margin-top: 2px; font-size: 12.5px; }
 .sl-asked { margin: 0 0 3px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; } .sl-answer { display: flex; align-items: flex-start; gap: 8px; } .sl-answer > div { flex: 1; min-width: 0; }
@@ -249,6 +249,9 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-others { position: relative; } .sl-others .rm-menu { position: absolute; bottom: 100%; top: auto; right: auto; left: 0; }
 .sl-words { display: flex; flex-direction: column; gap: 6px; } .sl-words label > span { display: block; margin-bottom: 4px; font-weight: 600; } .sl-words textarea { width: 100%; box-sizing: border-box; resize: none; font: inherit; }
 .sl-words small { color: var(--muted); font-size: 12.5px; }
+.sl-topic:has(.sl-edit) > button b { visibility: hidden; }  /* its box is right under it */
+.sl-edit input { width: 100%; box-sizing: border-box; font: inherit; } .sl-edit label > small { display: block; margin-top: 2px; }
+.sl-other { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--sl-soft); }
 .sl-items { flex: 1; min-height: 0; margin: 0; padding: 0 2px 0 0; overflow: auto; list-style: none; font-size: 14px; }
 .sl-items li { border-top: 1px solid var(--line); } .sl-items li:first-child { border: 0; }
 .sl-items button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; min-height: 32px; padding: 3px 8px; border: 0; border-radius: 6px; background: none; text-align: left; }
@@ -405,4 +408,4 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   #root:has(> .sl-page) > .topbar { & > .top-line { flex: 1 0 140px; } & > .theme-switch { flex: none; } & > nav { flex-wrap: nowrap; min-width: 0; } & .account { min-width: 0; } & .account summary { display: flex; gap: 4px; } & .account summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } }
 }
 /* the box has room beside the longest text there is */
-@media (max-width: 820px) and (max-height: 800px) { .sl-owntext textarea { height: 46px; } }
+@media (max-width: 820px) and (max-height: 800px) { .sl-owntext textarea { height: 46px; } .sl-other ~ label textarea { height: 88px; } }
