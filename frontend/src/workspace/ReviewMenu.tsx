@@ -152,7 +152,7 @@ function StopSharing({ style, onDone }: { style: CSSProperties; onDone: () => vo
   return (
     <div className="rm-panel" role="dialog" aria-label="Stop sharing" tabIndex={-1} style={style}>
       <h2>Stop sharing</h2>
-      <p>Reviewers will read “Not shared yet”. Their comments stay, and are there again when you share it again.</p>
+      <p>Reviewers will read “Not shared”. Their comments stay, and are there again when you share it again.</p>
       <div className="sl-acts"><Press what="stop" className="sl-btn first" disabled={busy} onClick={() => void stop()}>Stop sharing</Press><button type="button" className="sl-btn" disabled={busy} onClick={onDone}>Cancel</button></div>
       {refused && <p className="error" role="alert">{refused}</p>}
     </div>

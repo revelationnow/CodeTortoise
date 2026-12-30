@@ -98,7 +98,7 @@ export default function Reviews() {
               <span className="sp" />
               {r.headline ? <HeadlinePill h={r.headline} className="rv-headline" />
                 : r.risk && <span className={`rv-risk ${r.risk}`}>{r.risk.toUpperCase()}</span>}
-              {r.shared_at === null && <span className="rv-draft">Not shared yet</span>}
+              {r.shared_at === null && <span className="rv-draft">Not shared</span>}
               <span className={`rv-status ${r.status}`}>{LIVE.has(r.status) ? `${r.status}…` : r.status}</span>
               <span className="when">{ago(r.created_at)} · {r.created_by}</span>
             </Link>

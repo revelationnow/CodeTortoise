@@ -17,7 +17,7 @@ from codetortoise.llm.tortoise import AUTHOR
 from codetortoise.store import PUBLIC_KINDS, Store, told_anchor
 
 CREATOR_ONLY = "Only the review's creator sees this."
-NOT_SHARED = "Not shared yet"
+NOT_SHARED = "Not shared"
 CLOSED = "This discussion is closed, since only the creator sees what it is on."
 KEPT = "This discussion is closed, so what was written in it stays as it is."
 KEPT_FOR_CREATOR = "Reviewers can read this comment, so it stays as it is. A reply under it is yours alone."

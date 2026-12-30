@@ -142,14 +142,14 @@ for (const size of TWO)
     await page.getByRole("button", { name: /^Review menu/ }).click();
     await item(page, "Stop sharing…").click();
     const stop = page.getByRole("dialog", { name: "Stop sharing" });
-    await expect(stop).toContainText("Reviewers will read “Not shared yet”. Their comments stay, and are there again when you share it again.");
+    await expect(stop).toContainText("Reviewers will read “Not shared”. Their comments stay, and are there again when you share it again.");
     await sees(stop.locator("p"));
     await shot(page, "stop-sharing", size);
     await stop.getByRole("button", { name: "Stop sharing" }).click();
     await expect(share(page)).toBeVisible();
     await shot(page, "stopped-creator", size);
     await ana.reload();
-    await expect(ana.getByRole("heading", { name: "Not shared yet" })).toBeVisible();
+    await expect(ana.getByRole("heading", { name: "Not shared" })).toBeVisible();
     await shot(ana, "stopped-reviewer", size);
     await seen(page);
     await share(page).click();
@@ -388,7 +388,7 @@ test("an answer that is being taken back says so where it stands, and moves noth
 for (const size of TWO)
   test(`a reviewer whose page is open reads that it isn't shared any more, and loses no word, at ${size.width}`, async ({ page, browser }) => {
     test.setTimeout(120_000);
-    const { base } = await draft(page), ana = await reviewer(browser, size), closed = ana.getByRole("heading", { name: "Not shared yet" });
+    const { base } = await draft(page), ana = await reviewer(browser, size), closed = ana.getByRole("heading", { name: "Not shared" });
     const sharing = async (on: boolean) => expect((await page.request[on ? "post" : "delete"](api(base, "/share"))).ok()).toBe(true);
     const returns = () => ana.evaluate(() => { window.dispatchEvent(new Event("focus")); });
     await sharing(true);
@@ -415,7 +415,7 @@ for (const size of TWO)
     await sharing(true);
     await returns();
     await expect(box).toHaveValue("Who resends it?");
-    await expect(ana.locator("main")).not.toContainText("Not shared yet");
+    await expect(ana.locator("main")).not.toContainText("Not shared");
     await box.press("Control+Enter");
     await expect(ana.locator(".sl-comments .comment")).toContainText("Who resends it?");
 

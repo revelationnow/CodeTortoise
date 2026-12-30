@@ -288,7 +288,7 @@ test("what is settled at a point is settled in Explore, without loading the page
 test("Share asks once while points are open, and then shows what reviewers get, with a way back", async ({ page, browser }) => {
   const base = await draft(page), ana = await guest(browser);
   await ana.goto(base);
-  await expect(ana.getByRole("heading", { name: "Not shared yet" })).toBeVisible();
+  await expect(ana.getByRole("heading", { name: "Not shared" })).toBeVisible();
   await page.goto(base);
   await share(page).click();
   const asks = page.getByRole("group", { name: "Share it as it is?" });

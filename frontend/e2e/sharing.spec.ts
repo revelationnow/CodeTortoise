@@ -19,15 +19,15 @@ test("a review is a draft until its creator shares it", async ({ page }) => {
   const title = `A draft ${Date.now()}`;
   const made = await page.request.post("/api/reviews", { data: { cls: [101], title, design_context: "" } }), { id } = await made.json();
   await page.goto("/");
-  await expect(row(page, title)).toContainText("Not shared yet");
+  await expect(row(page, title)).toContainText("Not shared");
   await login(page, "ana");
-  await expect(row(page, title)).toContainText("Not shared yet");
+  await expect(row(page, title)).toContainText("Not shared");
   await expect(page.getByRole("button", { name: /^High risk/ })).toHaveCount(0);                              // a reviewer isn't told of any
   await row(page, title).click();
   for (const path of ["", "/explore", "/f/F1", "/changes"]) {
     await page.goto(`/r/${id}${path}`);
-    await expect(page.getByRole("heading", { name: "Not shared yet" })).toBeVisible();
-    await expect(page.locator("main")).toContainText("demo hasn't shared this review with its reviewers.");
+    await expect(page.getByRole("heading", { name: "Not shared" })).toBeVisible();
+    await expect(page.locator("main")).toContainText("demo isn't sharing this review with its reviewers at the moment. When they do, it opens at this address.");
     await expect(page.locator("main")).not.toContainText(title);
   }
   await page.getByRole("link", { name: "All reviews" }).click();
@@ -37,9 +37,9 @@ test("a review is a draft until its creator shares it", async ({ page }) => {
   await login(page);
   expect((await page.request.post(`/api/reviews/${id}/share`)).ok()).toBe(true);
   await login(page, "ana");
-  await expect(row(page, title)).not.toContainText("Not shared yet");
+  await expect(row(page, title)).not.toContainText("Not shared");
   await row(page, title).click();
-  await expect(page.getByRole("heading", { name: "Not shared yet" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Not shared" })).toHaveCount(0);
   await expect(page.locator("main")).toContainText(title);
 });
 
@@ -47,7 +47,7 @@ test("who signs in from the link to a draft reads at once that it isn't shared, 
   await login(page);
   for (const again of ["comes back", "reloads"] as const) {
     const { id } = await (await page.request.post("/api/reviews", { data: { cls: [101], title: `Followed ${again}`, design_context: "" } })).json();
-    const theirs = await browser.newContext({ baseURL: GUIDED }), ana = await theirs.newPage(), closed = ana.getByRole("heading", { name: "Not shared yet" });
+    const theirs = await browser.newContext({ baseURL: GUIDED }), ana = await theirs.newPage(), closed = ana.getByRole("heading", { name: "Not shared" });
     await ana.goto(`/r/${id}`);
     await ana.getByLabel("P4 user").fill("ana");
     await ana.getByRole("button", { name: "Sign in" }).click();
@@ -213,7 +213,7 @@ for (const size of SIZES)
     await page.goto(`${base}/f/F1`);
     await expect(page.getByRole("link", { name: "Open the review" })).toBeInViewport();
     expect(await sideways(page)).toBeLessThanOrEqual(0);
-    await page.route(/\/api\/reviews\/\d+$/, (r) => r.fulfill({ status: 403, json: { detail: "Not shared yet", creator: "a.person.with.a.long.name.and.no.break@workspace-of-theirs" } }));
+    await page.route(/\/api\/reviews\/\d+$/, (r) => r.fulfill({ status: 403, json: { detail: "Not shared", creator: "a.person.with.a.long.name.and.no.break@workspace-of-theirs" } }));
     await page.goto(base);
     await expect(page.getByRole("link", { name: "All reviews" })).toBeInViewport();
     expect(await sideways(page)).toBeLessThanOrEqual(0);

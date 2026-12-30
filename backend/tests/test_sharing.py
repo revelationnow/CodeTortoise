@@ -339,7 +339,7 @@ def test_a_draft_is_its_creators_until_it_is_shared(open_):  # noqa: F811
     before = svc.store.list_comments(1)
     for method, path, url, query, body in calls:
         r = svc.bob.request(method, url, params=query, json=body)
-        assert (r.status_code, r.json()) == (403, {"detail": "Not shared yet", "creator": "owner"}), (method, path)
+        assert (r.status_code, r.json()) == (403, {"detail": "Not shared", "creator": "owner"}), (method, path)
     assert svc.store.list_comments(1) == before
     rows = svc.bob.get("/api/reviews").json()
     assert [r["id"] for r in rows] == [made["id"], 1]
@@ -349,7 +349,7 @@ def test_a_draft_is_its_creators_until_it_is_shared(open_):  # noqa: F811
     since = svc.owner.post("/api/reviews/1/share").json()["shared_at"]
     assert since and svc.owner.post("/api/reviews/1/share").json() == {"shared_at": since}
     assert svc.bob.get("/api/reviews/1").status_code == svc.bob.get("/api/reviews/1/slides").status_code == 200
-    assert svc.bob.post(f"/api/reviews/{made['id']}/share").json()["detail"] == "Not shared yet"
+    assert svc.bob.post(f"/api/reviews/{made['id']}/share").json()["detail"] == "Not shared"
 
 
 def test_a_rerun_leaves_a_shared_review_open_and_a_draft_closed(open_):  # noqa: F811
@@ -751,7 +751,7 @@ def test_a_review_that_is_no_longer_shared_is_closed_to_reviewers_and_opens_as_i
     before = svc.store.list_comments(1)
     for method, path, url, query, body in _calls(svc, [said]):
         r = svc.bob.request(method, url, params=query, json=body)
-        assert (r.status_code, r.json()) == (403, {"detail": "Not shared yet", "creator": "owner"}), (method, path)
+        assert (r.status_code, r.json()) == (403, {"detail": "Not shared", "creator": "owner"}), (method, path)
     assert svc.store.list_comments(1) == before and svc.owner.get("/api/reviews/1/comments").json()
     svc.owner.post("/api/reviews/1/share")
     now = {u: svc.bob.get("/api/reviews/1" + u).text for u in was}

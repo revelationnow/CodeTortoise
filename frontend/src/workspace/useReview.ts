@@ -48,7 +48,7 @@ export function useReview(id: number) {
     else if (e instanceof ApiError && e.status === 403 && (e.body as { creator?: string } | null)?.creator) setDraftOf((e.body as { creator: string }).creator);
     else setError(errorText(e, "The review could not be loaded."));
   }, []);
-  /** One answer takes the place of another: who signs in at the form may get "Not shared yet", or an error, and no form any more. */
+  /** One answer takes the place of another: who signs in at the form may get "Not shared", or an error, and no form any more. */
   const loadDetail = useCallback(() => api.review(id).then((d) => { setSignIn(null); setDraftOf(null); setGone(false); setRefused(false); setDetail(d); return d; })
     .catch((e) => { setSignIn(null); setDraftOf(null); fail(e); }), [id, fail]);
   const closed = draftOf !== null;

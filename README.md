@@ -35,7 +35,7 @@ get one, run the review again (**Re-run**), or make one with the `guided-read` c
 What the AI and the rules find in a change goes to the review's **creator**, the owner of its workspace, who can fix it
 before anybody else looks. Everybody else is a **reviewer**: they get the issue and the solution, the code, the map, who
 calls what, and the comments on those. A review that the AI explains is a **draft** until its creator shares it: until
-then others see it in the list, marked *Not shared yet*, and can't open it. **Stop sharing…** in the review's `⋯` makes
+then others see it in the list, marked *Not shared*, and can't open it. **Stop sharing…** in the review's `⋯` makes
 it a draft again; what reviewers said stays, and is there when it is shared again. A re-run changes nothing of this. A
 review without an explanation is open from the start.
 
@@ -659,7 +659,7 @@ Without a model there is none, and a review opens on its Changes page, or on Exp
 | | The creator | A reviewer |
 |---|---|---|
 | **Who** | The owner of the review's workspace | Everybody else who signs in |
-| **Before sharing** | Their points, and **What reviewers see** | *Not shared yet*, and whose review it is |
+| **Before sharing** | Their points, and **What reviewers see** | *Not shared*, and whose review it is |
 | **After sharing** | The same, and what reviewers get | The issue, the solution, the code and the comments on them |
 | **The issue and the solution** | Can have them written again | Read what the creator shows |
 | **Animations** | Can confirm, change and remove them | Can play them, and read whether the creator confirmed them |

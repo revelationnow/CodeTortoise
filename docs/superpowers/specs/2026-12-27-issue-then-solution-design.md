@@ -101,10 +101,10 @@ As today only the workspace's owner can post, so others don't see the button.
 
 The creator is the workspace's owner, as today the only person who can start a review.
 
-**Draft.** A review with AI is a draft until the creator shares it. Others who open it read "Not shared yet" and the creator's name, and it is marked so in the list of
+**Draft.** A review with AI is a draft until the creator shares it. Others who open it read "Not shared" and the creator's name, and it is marked so in the list of
 reviews. **Share with reviewers** is always available, also when the explanation failed. With points still open it asks once: "2 to fix are still open. Reviewers won't
 see them. Share anyway?" A review without AI is shared at once. Reviews made before this are shared. A re-run doesn't take a shared review back; its creator can, with
-**Stop sharing** in "⋯": reviewers read "Not shared yet" again, also on a page that is open, as soon as it asks the server for anything or they return to it, and their comments are there when it is shared again. The question before sharing begins with
+**Stop sharing** in "⋯": reviewers read "Not shared" again, also on a page that is open, as soon as it asks the server for anything or they return to it, and their comments are there when it is shared again. The question before sharing begins with
 what is written and not sent, and also counts batches without an explanation (R69). Animations that nobody confirmed are no question: a line under the button says at how
 many reviewers will read "Not confirmed by the creator" (R74).
 
@@ -215,5 +215,5 @@ Later, each with its own plan: renaming, merging and reordering batches; editing
 
 Names of fields and files beyond the plan's; exact wording of prompts; how a cut-off title is shown; how the split's size is remembered.
 
-Calls made here that the owner hasn't seen in the prototype: the draft and "Not shared yet"; that Explore gives reviewers code and structure without its AI texts and findings; "Code this change reaches" without verdicts; that "Looks good"
+Calls made here that the owner hasn't seen in the prototype: the draft and "Not shared"; that Explore gives reviewers code and structure without its AI texts and findings; "Code this change reaches" without verdicts; that "Looks good"
 shows the reviewer's name to all; one scene instead of three ideas; Next leaves full size.

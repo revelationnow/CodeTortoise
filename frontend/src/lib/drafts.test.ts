@@ -109,7 +109,7 @@ describe("drafts", () => {
   });
   it("say no more why they were refused once that is over", () => {
     const d = new Drafts("1.ana", shelf());
-    d.write("reply:4", "So"); d.refuse("reply:4", "Not shared yet");
+    d.write("reply:4", "So"); d.refuse("reply:4", "Not shared");
     d.pardon();
     expect([d.refused("reply:4"), d.text("reply:4")]).toEqual([null, "So"]);
   });
