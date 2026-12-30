@@ -184,11 +184,12 @@ for (const size of FOUR.slice(2))
   test(`on a phone the bar says in short what became of a new explanation, and a tap tells the whole, at ${size.width}x${size.height}`, async ({ page: mine, browser }) => {
     await mine.setViewportSize(size);
     const base = await review(mine), theirs = await guest(browser, size, base);
+    let kind: Kind = "nothing";
+    // One stand-in for as long as a page is used. Where they are taken away while two requests are with them, the one that is answered first makes
+    // Playwright send the other to the server, and its answer from here comes second: "Route is already handled!"
+    for (const page of [mine, theirs]) await tells(page, false, () => kind);
     for (const [who, page] of [["creator", mine], ["reviewer", theirs]] as const) for (const at of [base, `${base}/b/1`]) {
-      let kind: Kind = "nothing";
       await page.goto("about:blank");
-      await page.unrouteAll({ behavior: "wait" });
-      await tells(page, false, () => kind);
       await page.goto(at);
       await expect(tabs(page)).toBeVisible();
       await expect(state(page)).toHaveText("");
