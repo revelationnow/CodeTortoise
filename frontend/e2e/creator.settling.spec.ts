@@ -644,6 +644,7 @@ test("a reader without an animation sees how the function they read is reached; 
   await page.setViewportSize(SIZES[0]);                    // on a larger one there is nothing to scroll in this batch
   await page.goto(`${await review(page)}/b/3#solution`);
   await expect(stack(page)).toBeVisible();
+  await expect.poll(() => code(page).evaluate((e) => e.scrollHeight - e.clientHeight)).toBeGreaterThan(60);        // the code is there
   const at = async () => JSON.stringify([await code(page).boundingBox(), await stack(page).boundingBox()]), was = await at(), names = new Set<string>();
   for (let y = 0; y < 3000; y += 60) {
     const [top, most] = await code(page).evaluate((e, y) => { e.dispatchEvent(new WheelEvent("wheel")); e.scrollTop = y; return [e.scrollTop, e.scrollHeight - e.clientHeight]; }, y);
