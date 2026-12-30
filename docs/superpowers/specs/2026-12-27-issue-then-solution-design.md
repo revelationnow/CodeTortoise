@@ -143,7 +143,7 @@ happens, whom it hurts, the lines, and for some an animation.
 - **Edit the text…**, first in the ⋯ of an issue or a solution, lets its creator correct it by hand, in its place: a title of at most 60 characters and a text of at most 440. It needs no model and costs no call.
   "Save" puts it in place for everybody at once, "Undo" brings back the text before. Everybody reads "Edited by NAME" under it, and nowhere does it pass for the AI's.
   - Nothing replaces it unseen. When the batch is explained anew the new text waits ("A new text is ready", "Show it"). Only when the code was changed does the new one stand: "The code was changed, so your text was
-    replaced.", with "Put mine back". The server refuses an edit of a text that is another by now; the page shows that one above the draft, which is kept.
+    replaced.", with "Put mine back". Where the new explanation has no such text, the creator reads the same in its place and on their overview. The server refuses an edit of a text that is another by now; the page shows that one above the draft, which is kept.
   - It rests on the reasons that the text before rested on and that are still given. The lines at points stay for the sentences that it left word for word.
 - What no point covers (other open checks, "not judged" findings, "worth checking", "not known", untested functions) stands last in the slide as "12 more places to look over", in the groups of today's
   "Also affected", what can be decided on first, more than three of a kind as one row that opens, each group settled with one press, which says how many places that are and how many weren't opened, and has one Undo

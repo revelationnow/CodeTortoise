@@ -60,6 +60,14 @@ describe("what the creator reads of a text, and can do", () => {
     expect(says(row({ gone, mine: "m", ready: "n" }))).toEqual(["A new text is ready. Reviewers keep this one until you press Show it.", "show", "edit,again,mine"]);
     expect(says(row({ gone, mine: "m", writing: true }))[2]).toBe("edit");
   });
+  it("offers it also where no such text stands any more, and only what brings it back", () => {
+    const gone = "The code was changed, so your text was replaced.", lost = row({ tag: "", gone, mine: "m" });
+    expect(says(lost, { tag: "", there: "" })).toEqual([gone, "mine", ""]);
+    expect(says(lost, { tag: "", there: null })).toEqual(["", "", ""]);                    // the page has the explanation before that
+    expect(says(row({ tag: "n" }), { tag: "", there: "n" })).toEqual(["", "", ""]);        // it was put back in another window
+    expect(says(lost, { tag: "m", there: "" })).toEqual(["This text has changed.", "update", ""]);
+    expect(says(lost, { there: null })[0]).toBe("This is the text from before. There is a new explanation.");
+  });
   it("says that the calls are used, and leaves Undo", () => {
     const s = all(row({ undo: true }), { how: how({ left: 1 }) });
     expect([s.off, s.menu]).toEqual(["This review has used its AI calls for changing animations and texts.", ["edit", "again", "undo"]]);
@@ -69,6 +77,9 @@ describe("what the creator reads of a text, and can do", () => {
     expect(says(row({ tag: "n" }), { there: "n" })).toEqual(["This text has changed.", "update", ""]);
     expect(says(row({ tag: "n", ready: "m" }), { there: "t" })).toEqual(["This text has changed.", "", ""]);        // the page hasn't got it yet
     expect(says(row({ tag: "n" }), { there: null })).toEqual(["This is the text from before. The present one is in the new explanation.", "", ""]);
+    expect(says(undefined)).toEqual(["", "", ""]);         // it is the present one, and what can be done with it isn't known: the review is being run again
+    expect(says(undefined, { there: "n" })[0]).toBe("This text has changed.");
+    expect([all(undefined), all(undefined, { how: null }), all(undefined, { there: "n" }), all(row()), all(undefined, { tag: "", there: "" })].map((s) => s.comes)).toEqual([true, true, false, false, false]);
     expect(says(undefined, { there: null })[0]).toBe("This is the text from before. There is a new explanation.");
   });
 });
@@ -128,6 +139,14 @@ describe("a text among the slides", () => {
     const both = view(slide(1, "Lost at last", "Kept longer"), slide(2, "Slow", "Fast"));
     expect(withText(was, both, { slide: "slide-1", topic: "solution" })).toEqual(now);
     expect(withText(was, view(slide(3, "x", "y")), { slide: "slide-1", topic: "issue" })).toBe(was);
+  });
+  it("goes where its creator took theirs back and none was under it, and nowhere else", () => {
+    const on = slide(1, "Lost", "Mine"), byHand = view({ ...on, solution: { ...on.solution!, by: "ana" } }), none = view({ ...on, solution: null }), at = { slide: "slide-1", topic: "solution" } as const;
+    expect(changedTexts(byHand, none)).toEqual([at]);
+    expect(offerOf(byHand, none)).toBe("texts");
+    expect(putIn(byHand, none, at)).toEqual(none);
+    expect([changedTexts(none, byHand), putIn(none, byHand, at)]).toEqual([[at], byHand]);
+    expect([offerOf(view(on), none), withText(view(on), none, at).batches[0].solution]).toEqual(["read", on.solution]);           // a model's goes with its explanation
   });
   it("takes along what the creator is told that reviewers read of it, and no more", () => {
     const point = (...reads: ReadOf[]) => ({ key: "point-1", kind: "fix", title: "p", state: "open", scene: null, reads }) as unknown as Point, own = (v: SlidesView, ...reads: ReadOf[]): SlidesView => ({ ...v, role: "creator", batches: v.batches.map((b, i) => ({ ...b, points: i ? [] : [point(...reads)] })) });

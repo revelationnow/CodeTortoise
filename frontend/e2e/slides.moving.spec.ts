@@ -134,14 +134,14 @@ for (const size of FOUR) for (const many of [false, true])
   });
 
 for (const size of FOUR)
-  test(`no button of a card moves when it is known whether there is an AI, at ${size.width}x${size.height}`, async ({ page: mine, browser }) => {
+  test(`no button of a card moves or comes in when it is known whether there is an AI and what can be done with the text, at ${size.width}x${size.height}`, async ({ page: mine, browser }) => {
     test.setTimeout(120_000);
     await mine.setViewportSize(size);
     const base = await review(mine), theirs = await guest(browser, size, base);
     for (const [who, page, at, card] of [["creator", mine, `${base}/b/1?side=points`, ".sl-card"], ["creator-text", mine, `${base}/b/1?side=reviewers`, ".sl-topic.open .sl-told"], ["reviewer", theirs, `${base}/b/1`, ".sl-topic.open .sl-told"]] as const) {
       let go = () => { /* set below */ };
       const wait = new Promise<void>((done) => { go = done; });
-      await page.route(/\/api\/reviews\/\d+\/ai$/, async (r) => { await wait; await r.fallback(); });
+      await page.route(/\/api\/reviews\/\d+\/(ai|scenes)$/, async (r) => { await wait; await r.fallback(); });
       await page.goto(at);
       const buttons = `${card} :is(button, a)`, ask = page.locator(card).getByRole("button", { name: "Ask AI" });
       await expect(page.locator(buttons).first()).toBeVisible();
@@ -149,6 +149,7 @@ for (const size of FOUR)
       go();
       await answered;
       await expect(ask).toBeVisible();
+      if (who === "creator-text") await expect(page.locator(card).getByRole("button", { name: "More for this text" })).toBeEnabled();
       const { "Ask AI 0": its, ...now } = await places(page, buttons), { "Ask AI 0": before = its, ...others } = was;
       expect(now, who).toEqual(others);
       expect(before, who).toEqual(its);

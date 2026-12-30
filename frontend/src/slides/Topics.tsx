@@ -1,4 +1,4 @@
-import { Component, type ReactNode, useContext, useRef, useState, useSyncExternalStore } from "react";
+import { Component, type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AiText from "../components/AiText";
 import { aboutBatch, topicIn } from "../guided/anchors";
 import Again, { useAct } from "../guided/Again";
@@ -9,6 +9,7 @@ import type { Comment } from "../api";
 import { DraftsContext } from "../lib/drafts";
 import Press from "../lib/Press";
 import { panelOf } from "../lib/reveal";
+import { focusSoon } from "../lib/undo";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import Answer from "./Answer";
@@ -18,6 +19,7 @@ import EditText from "./EditText";
 import { OTHER, topicsOf } from "./order";
 import { notSent, type Unsent } from "./places";
 import { toSlide } from "./Player";
+import { Lost } from "./Reads";
 import { wordsOf } from "./talked";
 import { type Acted, Said } from "./SceneLine";
 import TextLine from "./TextLine";
@@ -56,13 +58,15 @@ export default function Topics({ slide: s, at, read, unsent, mine, onMine, onTop
           {s.n !== OTHER ? <Bare slide={s}><Mine n={mine} onGo={onMine} /><Again act={again} /></Bare> : mine > 0 && <div className="sl-acts"><Mine n={mine} onGo={onMine} /></div>}
         </div>
       )}
+      {s.n !== OTHER && <Lost slides={[s]} />}
     </div>
   );
 }
 
 function Topic({ slide: s, topic: t, asks: first, last, roots, children }: { children: ReactNode; slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
-  const mine = useWs().side !== null, talk = useAsk(s, wordsOf(t)), ai = useModel(), which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
+  const mine = useWs().side !== null, talk = useAsk(s, wordsOf(t)), ai = useModel(), which = topicAt(s, topicsOf(s).indexOf(t)), found = useOwnText(which && { slide: s.key, topic: which }, t.tag), own = t.tag || found?.first.length ? found : null;       // of answers alone, only that their text went
   const good = useGood(s, own?.before ?? []), names = last && good.names, acted = useRef<Acted>(null), edit = useEdit(which && t.tag && own ? { slide: s.key, topic: which } : null, t.tag);
+  useEffect(() => () => { if (acted.current) focusSoon(() => document.querySelector<HTMLElement>(".sl-slide")); }, []);          // Undo took the topic with it: none was under it
   const acts = (
     <>
       <button type="button" className="sl-btn" onClick={() => talk.ask("")}>Comment</button>

@@ -12,7 +12,7 @@ import Words from "./Words";
 /** The buttons under a text of a batch, with what its creator can do with the text, and what they read of it. `onEdit`: they correct it by hand, in its own place; `acted`: outlasts
  * this line, which isn't there meanwhile. `children`: the buttons that everybody
  * has; `names`: who said that it looks good, last, so that nothing the creator presses moves when somebody does. From the moment they ask, the line keeps its height
- * and the ⋯ its place, so nothing under them moves when the new text comes. */
+ * and the ⋯ its place, so nothing under them moves when the new text comes. It stands there from the start, off until it is known what it holds. */
 export default function TextLine({ own, names, children, acted, onEdit }: { acted: RefObject<Acted>; onEdit: () => void; own: OwnText; names: ReactNode; children: ReactNode }) {
   const drafts = useContext(DraftsContext), draft = textWishKey(own.at), can = own.menu.includes("again") && !own.off, begun = !!drafts?.text(draft)?.trim();
   const [open, setOpen] = useState<boolean | null>(null), [pressed, setPressed] = useState(false), box = useRef<HTMLDivElement>(null);
@@ -33,7 +33,7 @@ export default function TextLine({ own, names, children, acted, onEdit }: { acte
   const text = own.text || (begun ? own.off : "");
   return (
     <div className="sl-owntext" ref={box}>
-      <div className="sl-acts">{children}{(own.menu.length > 0 || own.lives) && <Rare name="More for this text" items={own.menu.map((x) => ({ what: x, name: TEXT_NAMES[x], off: own.off !== "" && x === "again" }))} off={own.off} busy={own.busy || !own.menu.length} onAct={act} />}</div>
+      <div className="sl-acts">{children}{(own.menu.length > 0 || own.lives || own.comes) && <Rare name="More for this text" items={own.menu.map((x) => ({ what: x, name: TEXT_NAMES[x], off: own.off !== "" && x === "again" }))} off={own.off} busy={own.busy || !own.menu.length} onAct={act} />}</div>
       {(text || begun) && (
         <div className="sl-anew">
           <Said text={text} full={own.text ? own.full : text} lives={own.lives} unsent={begun ? notSent([{ noun: "wish" }]) : ""} />

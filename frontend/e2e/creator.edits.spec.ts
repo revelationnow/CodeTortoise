@@ -1,5 +1,6 @@
 /** The creator corrects the issue or the solution of a batch by hand (spec 2026-12-27-issue-then-solution §5): in place at once, under their name, and nothing
  * takes its place unseen. The strong model is a fake one (backend/tests/scripted_llm.py). */
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { type Browser, expect, type Page } from "@playwright/test";
 import type { SlidesView } from "../src/slides/types";
 import { login, SCENES, seen } from "./helpers";
@@ -20,8 +21,8 @@ async function draft(page: Page, share = false): Promise<string> {
   return base;
 }
 const made = (page: Page, base: string) => expect.poll(async () => (await (await page.request.get(api(base))).json()).guided, { timeout: 90_000 }).toMatchObject({ state: "ready", read: true, scenes: "ready" });
-const window2 = async (browser: Browser, user = "demo"): Promise<Page> => {
-  const page = await (await browser.newContext({ baseURL: SCENES, viewport: DESK })).newPage();
+const window2 = async (browser: Browser, user = "demo", baseURL = SCENES): Promise<Page> => {
+  const page = await (await browser.newContext({ baseURL, viewport: DESK })).newPage();
   await login(page, user);
   return page;
 };
@@ -227,3 +228,110 @@ for (const size of [DESK, PHONE])
     await expect(card(page).locator(".sl-anew")).toContainText("There is no text of yours to put back any more.");
     expect(sent).toEqual([expect.objectContaining({ do: "mine", tag: "m1" })]);
   });
+
+/** Runs the review again, and waits for what comes of it. */
+async function rerun(page: Page, base: string) {
+  const ran = async () => (await (await page.request.get(api(base))).json()).guided;
+  expect((await page.request.post(api(base, "/rerun"))).ok()).toBe(true);
+  await expect.poll(async () => (await ran()).state, { intervals: [50], timeout: 60_000 }).not.toBe("ready");
+  await expect.poll(ran, { timeout: 90_000 }).toMatchObject({ state: "ready", read: true, scenes: "ready" });
+}
+
+for (const box of ["open", "shut"])
+  test(`a page that stays open while the review runs again on the same code can edit its text, the box being ${box} meanwhile`, async ({ page }) => {
+    const base = await draft(page);
+    await open(page, base);
+    if (box === "open") {
+      await more(page, EDIT);
+      await field(page, "Title").fill("Written while it ran");
+    } else await expect(dots(page)).toBeEnabled();
+    await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(); if ((await res.json()).texts.length) await page.waitForTimeout(1500); await r.fulfill({ response: res }); });          // Save is pressed before the page knows what can be done
+    await rerun(page, base);
+    await expect(page.locator(".gd-state")).toContainText("It says the same as this one.", { timeout: 15_000 });
+    if (box === "shut") {
+      await expect(card(page)).not.toContainText("This text has changed");
+      await more(page, EDIT);
+      await field(page, "Title").fill("Written while it ran");
+    }
+    await button(page, "Save").click();
+    await expect(title(page)).toHaveText("Written while it ran");
+    await expect(card(page).getByText("Edited by demo")).toBeVisible();
+  });
+
+test("of an edited issue whose reason was taken back the overview says what can be done", async ({ page }) => {
+  const base = await draft(page), points = (await view(page, base)).batches.flatMap((b) => (b.points ?? []).filter((p) => p.kind === "reason" && p.about === "trigger").map((p) => ({ n: b.n, p })));
+  const [{ n, p }] = points, issue = async () => (await view(page, base)).batches[n - 1].issue!;
+  expect((await page.request.put(api(base, `/reasons/${p.cl}`), { data: { point: p.key, about: p.about, text: "Support reported it.", was: p.sign } })).ok()).toBe(true);
+  await expect.poll(async () => (await issue()).hit, { timeout: 90_000 }).toContain("wrote to support");
+  await made(page, base);
+  const row = async () => (await (await page.request.get(api(base, "/scenes"))).json()).texts.find((t: { batch: string; topic: string }) => t.batch === `B${n}` && t.topic === "issue");
+  expect((await page.request.put(api(base, `/texts/B${n}/issue/words`), { data: { title: "By hand", text: "It was lost.", tag: (await issue()).tag } })).ok()).toBe(true);
+  const sign = (await issue()).quotes.find((q) => q.by)!.sign;
+  expect((await page.request.delete(api(base, `/reasons/${p.cl}?${new URLSearchParams({ kind: "trigger", was: sign })}`))).ok()).toBe(true);
+  await expect.poll(async () => { const r = await row(); return [r?.taken_back, !!r?.ready]; }, { timeout: 90_000 }).toEqual([true, true]);
+  await made(page, base);
+  await page.goto(`${base}?side=points`);
+  const told = page.locator(".sl-foot .sl-reads");
+  await expect(told).toContainText(`Batch ${n}: its issue was written with a reason that you took back. Reviewers still read that text, which you edited. Show the new text, or edit yours once more.`);
+  await expect(told).not.toContainText("run the review again");
+  await page.route(/\/scenes$/, async (r) => { const res = await r.fetch(), j = await res.json(); for (const t of j.texts) t.ready = ""; await r.fulfill({ response: res, json: j }); });
+  await page.reload();
+  await expect(told).toContainText("which you edited. Edit it once more to have it without that reason.");
+});
+
+test.describe("on code that really changes", () => {
+  const PORT = 8789, own = `http://127.0.0.1:${PORT}`;
+  let server: ChildProcess, dir = "";
+  test.describe.configure({ mode: "serial" });
+  test.beforeAll(async () => {
+    dir = execFileSync("mktemp", ["-d"], { encoding: "utf8" }).trim();
+    server = spawn("bash", ["e2e/serve-scenes.sh"], { env: { ...process.env, SCENES_DIR: dir, SCENES_PORT: String(PORT) }, stdio: "ignore" });
+    await expect.poll(() => fetch(`${own}/api/me`).then(() => true, () => false), { timeout: 60_000 }).toBe(true);
+  });
+  test.afterAll(() => { server.kill(); });
+
+  test("a text that the new explanation lacks is told of where it would stand and on the overview, and can be put back from both", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const page = await window2(browser, "demo", own), ana = await window2(browser, "ana", own), base = await draft(page, true);
+    for (const [topic, text] of [["issue", "My issue"], ["solution", "My solution"]] as const) {
+      const tag = (await view(page, base)).batches[0][topic]!.tag;
+      expect((await page.request.put(api(base, `/texts/B1/${topic}/words`), { data: { title: text, text: "My own words.", tag } })).ok()).toBe(true);
+    }
+    execFileSync("bash", ["e2e/recode.sh", `${dir}/ws`, "driver/uart.c", "s/len > 64/len > 99/"], { stdio: "pipe" });
+    await rerun(page, base);
+    expect((await view(page, base)).batches[0].solution).toBeNull();                       // the fake model's names 64, which the check refuses
+    const GONE = "The code was changed, so your text was replaced.", lost = page.locator(".sl-lost");
+    for (const size of [PHONE, DESK]) {
+      await page.setViewportSize(size);
+      await page.goto(`${base}?side=points`);
+      await expect(lost).toContainText(`Batch 1, the solution: ${GONE}`);
+      expect(await fits(page)).toEqual([]);
+      await shot(page, "lost-overview");
+      await lost.getByRole("link", { name: "Go to it" }).click();
+      await expect(page).toHaveURL(/\/b\/1#solution$/);
+      await expect(lost).toContainText("The solution");
+      await expect(lost).toContainText(GONE);
+      expect(await fits(page)).toEqual([]);
+      await shot(page, "lost");
+    }
+    await ana.goto(`${base}/b/1`);
+    await expect(title(ana)).toHaveText(ISSUE);
+    expect(await ana.locator("body").innerText()).not.toMatch(/your text|Put mine back|My solution/);
+    await seen(page);
+    await lost.getByRole("button", { name: "Put mine back" }).click();
+    await expect(page.locator(".sl-topic > button b").last()).toHaveText("My solution");
+    await expect(lost).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+    await page.locator(".sl-topic > button").last().click();
+    await expect(card(page).getByText("Edited by demo")).toBeVisible();
+    await more(page, "Undo");                              // no text is under it, so it is offered again
+    await expect(lost).toContainText(GONE);
+    await page.goto(`${base}?side=points`);
+    await seen(page);
+    await lost.getByRole("button", { name: "Put mine back" }).click();
+    await expect(lost).toHaveCount(0);
+    await ana.goto(`${base}/b/1#solution`);
+    await ana.reload();                                    // from the same batch the address alone loads nothing
+    await expect(title(ana)).toHaveText("My solution");
+  });
+});

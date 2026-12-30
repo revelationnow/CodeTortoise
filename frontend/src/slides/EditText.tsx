@@ -7,18 +7,19 @@ import { DraftsContext } from "../lib/drafts";
 import Press from "../lib/Press";
 import { asNow, type Edit, fieldOf, leftSaid, MOST_TEXT, MOST_TITLE, packed, sameWords, sizeOf, unpacked } from "./edits";
 import type { TextNow, TopicView } from "./types";
-import { useOnce } from "./useOnce";
+import { useOnce, useWhile } from "./useOnce";
 import type { OwnText } from "./useScenes";
 
 /** The box in which the creator corrects a text by hand, in the place of that text. What they write is kept under `draft` until it is saved. Another text that
  * comes meanwhile stands above it, and is replaced only when they have pressed something since they could see it. `focus`: they have just opened it. */
 export default function EditText({ draft, own, topic: t, focus, onDone }: { draft: string; own: OwnText; topic: TopicView; focus: boolean; onDone: (byKeys: boolean) => void }) {
-  const drafts = useContext(DraftsContext)!, { busy, refused, run, clear } = useOnce(draft), title = useRef<HTMLInputElement>(null), text = useRef<HTMLTextAreaElement>(null);
+  const drafts = useContext(DraftsContext)!, once = useOnce(draft), { busy, refused, run, clear } = once, title = useRef<HTMLInputElement>(null), text = useRef<HTMLTextAreaElement>(null);
   const [first] = useState<Edit>(() => ({ base: t.tag, from: t.tag, title: t.title, text: fieldOf(t) })), [start, setStart] = useState(asNow(t));
   const e = unpacked(drafts.text(draft)) ?? { ...first, base: start.tag, from: start.tag };
   const [told, setTold] = useState<TextNow | null>(null), came = own.there?.tag ?? t.tag, last = useRef(came);
   useEffect(() => { if (last.current !== came) { last.current = came; setTold(null); } }, [came]);            // the page knows more by now than the refusal said
   const now = told ?? asNow(own.there ?? t), other = now.tag !== e.base && !sameWords(e, now);
+  useWhile(once, String(own.comes), null);                 // the review was run again, or is through with it
   useEffect(() => { if (focus) title.current!.focus({ preventScroll: true }); }, []);      // eslint-disable-line react-hooks/exhaustive-deps
   const keep = (next: Edit) => { if (next.from === start.tag && sameWords(next, start) && next.title === start.title && next.text === fieldOf(start)) drafts.drop(draft); else drafts.write(draft, packed(next)); };
   const mine = () => { clear(); setStart(now); if (own.there) setTold(null); drafts.write(draft, packed({ ...e, base: now.tag, from: now.tag })); own.update(); title.current!.focus({ preventScroll: true }); };

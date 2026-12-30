@@ -23,6 +23,8 @@ export interface Guided {
   update: () => void;
   /** The last one that the server gave, for one animation or text of it: `show` puts it on the page; `take` asks the server first. */
   latest: SlidesView | null;
+  /** Counts the server's answers, also that `latest` is still the one: the review may have been run again, and what goes with it is asked for anew. */
+  heard: number;
   show: (at: Place | TextAt) => void;
   take: (at: Place | TextAt) => Promise<void>;
   /** The same for the side that they aren't on, for it to open on; nothing when it was never open. They may have come to it by now: what they did is no news there. */
@@ -56,6 +58,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(0);
   const [tries, setTries] = useState(0);
+  const [heard, setHeard] = useState(0);
   const [same, setSame] = useState(false);
   /** How this visit opened: on the read, or on the changes, which stay until the reader asks for the read. */
   const [opened, setOpened] = useState<"read" | "changes" | null>(null);
@@ -82,6 +85,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
       if (!live) return;
       const { view: mine, asReader: reads, g: how } = now.current;
       setError(null);
+      setHeard((n) => n + 1);
       let other = now.current.newer;                       // nothing came: what is here is what there is, and was compared before
       if (got) {
         const v = got.value;
@@ -147,5 +151,5 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const reading = asReader === "read";
   return { view: reading ? mine : null, opening: reading && !mine, error: mine ? null : error,
            offer: !read ? null : reading ? newer : mine && "read",        // one the review has no more isn't offered: its state is told
-           latest, show, take, renew, during, load, accept, update, shown, same, asked, did };
+           latest, heard, show, take, renew, during, load, accept, update, shown, same, asked, did };
 }

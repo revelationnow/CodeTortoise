@@ -17,15 +17,15 @@ import { useOnce, useWhile } from "./useOnce";
 export interface Changing { state: GuidedState["scenes"]; how: Scenes | null; latest: SlidesView | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; during: Guided["during"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
 export const ScenesContext = createContext<Changing | null>(null);
 
-/** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn or written; and when somebody may have
+/** Asks how far they are when the page opens, when another explanation or its animations come or the same one does again (`heard`), and while one is being drawn or written; and when somebody may have
  * approved a batch: the creator (`ticks`, their own), or others while they were away, for
  * which `ticks` are fetched again at their return. The slides don't say when who had approved it before does so again. */
 export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, ticks: ReadTicks | null, missing: MissingScenes | null, state: GuidedState["scenes"], drawMissing: () => Promise<unknown>): Changing | null {
-  const [how, setHow] = useState<Scenes | null>(null), asked = useRef(0), { latest, load, take, during, show, offer } = guided;
+  const [how, setHow] = useState<Scenes | null>(null), asked = useRef(0), { latest, heard, load, take, during, show, offer } = guided;
   const last = useRef<Promise<void>>(Promise.resolve()), tell = useCallback((how: Scenes) => { asked.current++; last.current = Promise.resolve(); setHow(how); }, []);
   /** An answer that was overtaken is old: who waits for it waits for the one that overtook it. */
   const look = useCallback((): Promise<void> => { const n = ++asked.current; return (last.current = api.scenes(id).then((how) => { if (n !== asked.current) return last.current; setHow(how); })); }, [id]);
-  useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest, ticks]);
+  useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest, heard, ticks]);
   const [lacks, setLacks] = useState(missing);             // those that come stand as on their way until it is told what came
   const held = !!lacks?.drawing && !missing?.drawing;
   useEffect(() => {
@@ -92,7 +92,13 @@ export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
       if (what === "update") { once.clear(); show(at); return Promise.resolve(true); }
       return once.run(() => put(api.settleText(id, row!.batch, at.topic, what, what === "show" ? row!.ready : what === "mine" ? row!.mine! : tag, row!.step, tag)), "It could not be done.");
     },
-    edit: (title, text, from) => { once.clear(); return row ? put(api.editText(id, row.batch, at.topic, title, text, from)) : Promise.reject(new Error("The present text is in the new explanation. Open that first. Your words stay here.")); },
+    edit: async (title, text, from) => {
+      once.clear();
+      let to = row;
+      if (!to && says.comes) { const now = await api.scenes(id); all.tell(now); to = textRowAt(now, at, tag); }        // it was run again a moment ago
+      if (!to) throw new Error(says.comes ? "The review is being run again. Save this when that is done. Your words stay here." : "The present text is in the new explanation. Open that first. Your words stay here.");
+      await put(api.editText(id, to.batch, at.topic, title, text, from));
+    },
     ask: (wish) => { once.clear(); return api.rewriteText(id, row!.batch, at.topic, wish, tag).then(all.tell, failed); },
   };
 }

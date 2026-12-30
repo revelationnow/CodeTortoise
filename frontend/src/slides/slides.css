@@ -56,6 +56,7 @@
 .sl-left { min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; padding: 1px; margin: -1px; }
 .sl-left h1 { font-size: 23px; }
 .sl-topic { flex: none; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.sl-topic.sl-lost { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px; } .sl-lost > .sl-anew { width: 100%; }
 .sl-topic.open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .sl-topic > button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; padding: 8px 12px; border: 0; border-radius: 10px;
   background: none; line-height: 1.3; text-align: left; }

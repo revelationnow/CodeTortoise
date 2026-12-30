@@ -27,7 +27,8 @@ export interface SceneView { scene: Scene; rows: Row[]; key: string; stacks: Sta
 export interface SceneRow { slide: string; point: string; key: string; state: "" | "used" | "removed" | "redrawn"; by: string; wish: string; undo: boolean; tag: string; step: string; drawing: boolean; ready: string; asked: string; why: string; short: string }
 export type TopicName = "issue" | "solution";
 /** The same of the texts of a batch that a model wrote. `writing`: one is being written; `gone`: that a text they had written went with the explanation
- * before this one, and why; `taken_back`: an issue that was written with a reason which they took back since. */
+ * before this one, and why; `taken_back`: an issue that was written with a reason which they took back since; `tag` "": no text
+ * stands there, but `mine` did. */
 export interface TextRow { slide: string; batch: string; topic: TopicName; tag: string; undo: boolean; step: string; writing: boolean; ready: string; asked: string; why: string; short: string; gone: string; before: string[]; taken_back?: boolean; /** The tag of what they wrote by hand and a change of the code replaced; "": there is none. */ mine?: string }
 /** `on`: whether any can be drawn; `left`: AI calls that this may still take, of which a drawing `needs` some; `writes` and `writing_needs`: the same of
  * texts. */

@@ -1,10 +1,12 @@
-import { useContext } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import Prose from "../guided/Prose";
+import Press from "../lib/Press";
+import { focusSoon } from "../lib/undo";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { sameBatch } from "./points";
-import { textPlace } from "./texts";
+import { TEXT_NAMES, textPlace, TOPICS } from "./texts";
 import type { ReadOf, Slide, TopicName } from "./types";
 import { type OwnText, ScenesContext, useOwnText } from "./useScenes";
 import { wishedAt } from "./wished";
@@ -42,11 +44,26 @@ function Text({ slide, point, topic, onAgain }: Of & { topic: TopicName; onAgain
 /** The batches whose issue was written with a reason that the creator took back, which nothing could write anew since: at one of its points, or on the
  * overview (`each`), where each is named. */
 export function TakenBack({ slides, each = false }: { slides: Slide[]; each?: boolean }) {
-  const ws = useWs(), all = useContext(ScenesContext), stale = slides.filter((s) => { const key = all?.latest ? sameBatch(all.latest, s)?.key : s.key; return all?.how?.texts.some((r) => r.slide === key && r.taken_back); });
+  const ws = useWs(), all = useContext(ScenesContext), rowOf = (s: Slide) => { const key = all?.latest ? sameBatch(all.latest, s)?.key : s.key; return all?.how?.texts.find((r) => r.slide === key && r.taken_back); };
   if (["waiting", "making"].includes(ws.data.detail!.guided.state)) return null;             // it is being written anew
-  return stale.map((s) => (
+  /** What one they edited themselves needs: no run replaces it. */
+  const way = (s: Slide) => (rowOf(s)!.ready ? "Show the new text, or edit yours once more." : "Edit it once more to have it without that reason.");
+  return slides.filter(rowOf).map((s) => (
     <p key={s.key} className="sl-reads" role={each ? undefined : "status"}>
-      {each ? `Batch ${s.n}: its` : "Its"} issue was written with a reason that you took back. Reviewers still read that text. Try again, or run the review again, to have it written without it.{" "}
+      {each ? `Batch ${s.n}: its` : "Its"} issue was written with a reason that you took back. Reviewers still read that text{s.issue?.by ? `, which you edited. ${way(s)}` : ". Try again, or run the review again, to have it written without it."}{" "}
       <Link to={ws.link(textPlace(s.n, "issue"))} state={{ told: true }}>Go to it</Link>
     </p>));
+}
+
+/** Of each text that the creator wrote by hand and that the explanation of the changed code has no place for: that it went, with the way to put it back.
+ * On the overview (`each`) with its batch; in a batch under what stands there, so nothing moves when it comes. */
+export const Lost = ({ slides, each = false }: { slides: Slide[]; each?: boolean }) => slides.flatMap((s) => TOPICS.filter((t) => s[t] === null).map((t) => <LostText key={`${s.key} ${t}`} slide={s} topic={t} each={each} />));
+function LostText({ slide: s, topic, each }: { slide: Slide; topic: TopicName; each: boolean }) {
+  const own = useOwnText({ slide: s.key, topic }, ""), ws = useWs(), pressed = useRef(false);
+  useEffect(() => () => { if (pressed.current) focusSoon(() => document.querySelector<HTMLElement>(".sl-slide, .sl-overview")); }, []);          // the button goes with the line
+  if (!own?.first.includes("mine")) return null;
+  const name = topic === "solution" ? "solution" : s.kind === "new" ? "need" : "issue";
+  const back = <Press what="mine" className={each ? "link" : "sl-btn first"} disabled={own.busy} onClick={() => { pressed.current = true; void own.run("mine").then((done) => { pressed.current = done; }); }}>{TEXT_NAMES.mine}</Press>;
+  return each ? <p className="sl-reads sl-lost">Batch {s.n}, the {name}: {own.text} {back} <Link to={ws.link(textPlace(s.n, topic))} state={{ told: true }}>Go to it</Link></p>
+    : <article className="sl-topic sl-lost"><span className={`sl-tag ${name}`}>The {name}</span><div className="sl-anew"><p role="status">{own.text}</p>{back}</div></article>;
 }

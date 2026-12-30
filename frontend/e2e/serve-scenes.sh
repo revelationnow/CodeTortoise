@@ -2,9 +2,9 @@
 # Starts a CodeTortoise whose guided reads get animated scenes, and whose creator can have them drawn again (spec
 # 2026-12-27-issue-then-solution §5): the fake model of fake_llm.py is the strong model too.
 set -euo pipefail
-DIR=$(mktemp -d)
+DIR=${SCENES_DIR:-$(mktemp -d)} PORT=${SCENES_PORT:-8790}          # a test whose code changes has a server of its own
 CMD=${TORTOISE_CMD:-"uv run --project ../backend codetortoise"}
-$CMD fixture-demo --dir "$DIR" --port 8790 >/dev/null
+$CMD fixture-demo --dir "$DIR" --port "$PORT" >/dev/null
 cat >> "$DIR/tortoise.yaml" <<YAML
 llm:
   base_url: http://127.0.0.1:8797/v1

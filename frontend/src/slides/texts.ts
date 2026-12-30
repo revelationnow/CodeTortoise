@@ -18,7 +18,7 @@ export type TextDo = "edit" | "again" | "undo" | "show" | "mine" | "update";
 export const TEXT_NAMES: Record<TextDo, string> = { edit: "Edit the text…", mine: "Put mine back", again: "Write it again…", undo: "Undo", show: "Show it", update: "Update" };
 /** `text` "": there is nothing to say. `refused`: why the last wish brought nothing, and what works at a point; "": it wasn't refused. The rest is as in `Says` of
  * an animation. */
-export interface TextSays { text: string; full: string; refused: string; first: TextDo[]; menu: TextDo[]; off: string; lives: boolean; waits: boolean }
+export interface TextSays { text: string; full: string; refused: string; first: TextDo[]; menu: TextDo[]; off: string; lives: boolean; waits: boolean; /** What can be done with it isn't known yet. */ comes: boolean }
 
 /** What works at a point, which a text can't tell of. */
 const WAY = "Ask for a sentence that is true and leaves the problem out.";
@@ -28,10 +28,12 @@ export const TAKEN_BACK = "It was written with a reason that you took back.";
  * to be opened for it. As with the animations all goes by what is on the screen, and nobody acts on a text that isn't there. */
 export function textSays({ row, how, tag, there, shared }: { row: TextRow | undefined; how: Scenes | null; tag: string; there: string | null; shared: boolean }): TextSays {
   const off = how?.writes && how.left < how.writing_needs ? SPENT : "";
-  const just = (text: string, first: TextDo[] = [], menu: TextDo[] = [], more: Partial<TextSays> = {}): TextSays => ({ text, full: text, refused: "", first, menu, off, lives: false, waits: false, ...more });
-  if (!how || !tag) return just("");
+  const just = (text: string, first: TextDo[] = [], menu: TextDo[] = [], more: Partial<TextSays> = {}): TextSays => ({ text, full: text, refused: "", first, menu, off, lives: false, waits: false, comes: false, ...more });
+  if (!how) return just("", [], [], { comes: tag !== "" });
+  if (!tag) return row?.mine && !row.tag && there === "" ? just(row.gone, ["mine"]) : just("");        // the changed code's explanation has no such text
   if (tag !== row?.tag) {
-    if (there === null) return just(`This is the text from before. ${row ? "The present one is in the new explanation." : "There is a new explanation."}`);
+    if (there === null) return just(`This is the text from before. ${row?.tag ? "The present one is in the new explanation." : "There is a new explanation."}`);
+    if (!row && there === tag) return just("", [], [], { comes: true });                 // the review is being run again
     return just("This text has changed.", row && there === row.tag ? ["update"] : []);
   }
   if (row.writing) return just("Writing it again. You can go on meanwhile.", [], ["edit"], { lives: true });
@@ -52,14 +54,14 @@ export const textRowAt = (how: Scenes | null, at: TextAt, tag: string): TextRow 
   ?? how?.texts.find((r) => r.topic === at.topic && tag !== "" && r.tag === tag);
 export const textTag = (v: SlidesView, at: TextAt): string => v.batches.find((b) => b.key === at.slide)?.[at.topic]?.tag ?? "";
 
-/** The page with this one text as it is by now (`putIn` of guided/state.ts). */
+/** The page with this one text as it is by now (`putIn` of guided/state.ts). It goes where its creator took theirs back and none was under it. */
 export function withText(shown: SlidesView, next: SlidesView, at: TextAt): SlidesView {
   const there = next.batches.find((b) => b.key === at.slide), now = there?.[at.topic] ?? null, was = shown.batches.find((b) => b.key === at.slide)?.[at.topic] ?? null;
-  return now || (there && was && !was.tag) ? { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) } : shown;
+  return now || (there && was && (!was.tag || was.by)) ? { ...shown, batches: shown.batches.map((b) => (b.key === at.slide ? { ...b, [at.topic]: now } : b)) } : shown;
 }
 /** The texts that are others by now. */
 export const changedTexts = (shown: SlidesView, next: SlidesView): TextAt[] => shown.batches.flatMap((b) => TOPICS.map((topic) => ({ slide: b.key, topic })))
-  .filter((at) => { const now = textTag(next, at); return now !== "" && now !== textTag(shown, at); });
+  .filter((at) => { const now = textTag(next, at), was = shown.batches.find((b) => b.key === at.slide)![at.topic]; return now !== (was?.tag ?? "") && (now !== "" || (!!was!.by && next.batches.some((b) => b.key === at.slide))); });
 
 /** Who the batch looks good to: `text` is a line, whose end may be cut, so names come last in it; `full`: all of it, where the line says less.
  * `before`: those who said so of another text than the one that stands, as its creator is told. */
