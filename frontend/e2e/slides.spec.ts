@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { Scene } from "../src/scenes/scene";
 import type { Quote, SceneView, SlidesView } from "../src/slides/types";
 import { expectNamed, GUIDED, reviewMenu } from "./helpers";
-import { animated, back, bare, change, code, COMMENTS, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, resized, review, said, SHORTS, SIZES, SLIDES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
+import { asksWho, animated, back, bare, change, code, COMMENTS, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, resized, review, said, SHORTS, SIZES, SLIDES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
 import { densest, longest, LONG_WRITE, signs, timeline } from "./slides.scenes";
 
 /** A review with AI opens on one screen: each batch tells its issue, then its solution, beside its animation, its code and its call stack
@@ -457,11 +457,11 @@ test("a topic without any known path has one row for it, and the code gets the r
   await moment(page, 2).click();
   await expect(stack(page)).toContainText("In uart_send() uart.c:15. Known callers: logger_write or logger_flush.");
   expect(await linesSeen(page)).toBeGreaterThanOrEqual(8);
-  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  await asksWho(page).click();
   const who = page.locator(".sl-who");
   await expect(who).toContainText("2 functions outside tests are known to call uart_send().");
   await expect(who).toContainText("would not be among them");                    // it isn't said to be the whole list
-  await expect(who.locator("li")).toHaveText(["logger_writelogger.c:12", "logger_flushlogger.c:21"]);
+  await expect(who.locator("li")).toHaveText(["logger_writelogger.c:13", "logger_flushlogger.c:22"]);
   await moment(page, 3).click();
   await expect(who).toHaveCount(0);
 });
@@ -479,9 +479,9 @@ test("a function nobody is known to call says so, and one where the program star
   });
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  await expect(stack(page).getByRole("listitem")).toHaveText(["no known caller outside tests", "→uart_senduart.c:15"]);
-  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
-  await expect(page.locator(".sl-who")).toContainText("No function outside tests is known to call uart_send(). It may be called through a pointer");
+  await expect(stack(page).getByRole("listitem")).toHaveText(["no known caller outside testsa call through a pointer isn’t seen", "→uart_senduart.c:15"]);
+  await asksWho(page).click();
+  await expect(page.locator(".sl-who")).toContainText("The program starts in uart_send().");                    // as the code is now, whose first line stands under the header
   await next(page).click();
   await moment(page, 2).click();
   await expect(stack(page).getByRole("listitem")).toHaveText(["uart_senduart.c:17", "the program starts here"]);
@@ -492,7 +492,7 @@ test("a callback isn't where the program starts, and who is known to call it is 
   await slides(page, bare);
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  const who = page.locator(".sl-who"), ask = stack(page).getByRole("button", { name: "Who calls it?" });
+  const who = page.locator(".sl-who"), ask = asksWho(page);
   await expect(stack(page)).not.toContainText(/program starts/);
   await ask.click();
   await expect(who).toContainText("By its name, uart_send() is called from outside this code");
@@ -511,7 +511,7 @@ test("functions that call are counted, and one that does so on several lines say
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
   await expect(stack(page).getByRole("listitem")).toHaveText(["mainmain.c:11 and 2 more", "→uart_senduart.c:15"]);
-  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  await asksWho(page).click();
   const who = page.locator(".sl-who");
   await expect(who).toContainText("1 function outside tests is known to call uart_send(). A call through a pointer would not be among them.");
   await expect(who.locator("li")).toHaveText(["mainmain.c:11 and 2 more"]);
@@ -546,7 +546,7 @@ test("the call stack keeps its height when its callers come late, and they are a
   expect(await high()).toBe(was);
 });
 
-test("the call stack is always called that, with Who calls it? in one place", async ({ page }) => {
+test("the call stack is always called that, and has one place", async ({ page }) => {
   await slides(page, (v) => {
     const s = structuredClone(LONG_WRITE), [, second, third, last] = s.scene.now.steps;
     delete second.runs![0].stack;                                                // the callers alone are known
@@ -556,7 +556,7 @@ test("the call stack is always called that, with Who calls it? in one place", as
     v.batches[0].scene = s;
   });
   await page.goto(`${await review(page)}/b/1#solution`);
-  const ask = stack(page).getByRole("button", { name: "Who calls it?" }), places = new Set<string>(), said = new Set<string>();
+  const places = new Set<string>(), said = new Set<string>();
   for (const size of SIZES) {
     await page.setViewportSize(size);
     if (size.width < 821) await page.getByRole("button", { name: "Animation", exact: true }).click();
@@ -567,11 +567,9 @@ test("the call stack is always called that, with Who calls it? in one place", as
       if (size.width < 821) await page.getByRole("button", { name: "Code", exact: true }).click();
       await expect(stack(page).getByRole("heading")).toHaveText("Call stack");
       said.add((await when(page).textContent())!);
-      await expect(ask).toBeInViewport({ ratio: 1 });
-      const at = (await ask.boundingBox())!, all = (await stack(page).boundingBox())!;
-      expect(at.y >= all.y && at.y + at.height <= all.y + all.height, `${size.width}, moment ${n}`).toBe(true);
+      const all = (await stack(page).boundingBox())!;
       await expect(stack(page).locator(".sl-frame").last()).toBeInViewport({ ratio: 0.9 });
-      places.add(JSON.stringify([at, all]));
+      places.add(JSON.stringify(all));
     }
     expect([...places], `at ${size.width}`).toHaveLength(1);
     if (size.width > 820) expect(await linesSeen(page)).toBeGreaterThanOrEqual(7);
@@ -580,21 +578,21 @@ test("the call stack is always called that, with Who calls it? in one place", as
   expect([...said].sort()).toEqual(["comes next", "last ran", "new code"]);
   await page.setViewportSize(SIZES[0]);
   await moment(page, 1).click();
-  const x = async () => [(await stack(page).getByRole("heading").boundingBox())!.x, (await ask.boundingBox())!.x], left = await x();
+  const x = async () => (await stack(page).getByRole("heading").boundingBox())!.x, left = await x();
   await page.goto("about:blank");
   await page.unroute(SLIDES);
   await slides(page, bare);                                                       // one row, where no path is known: the same column
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
   await expect(stack(page)).toContainText("In uart_send()");
-  expect(await x()).toEqual(left);
+  expect(await x()).toBe(left);
 });
 
 test("the answer to Who calls it? is closed with Close and with Escape, and the callers that are counted open it", async ({ page }) => {
   await slides(page, bare);
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  const who = page.locator(".sl-who"), ask = stack(page).getByRole("button", { name: "Who calls it?" });
+  const who = page.locator(".sl-who"), ask = asksWho(page);
   await ask.click();
   await who.getByRole("button", { name: "Close" }).click();
   await expect(who).toHaveCount(0);
@@ -610,7 +608,7 @@ test("the answer to Who calls it? is closed with Close and with Escape, and the 
   await slides(page, (v) => { v.batches[0].scene = structuredClone(LONG_WRITE); delete v.batches[0].scene!.scene.before!.steps[1].runs![1].stack; });
   await page.reload();
   await moment(page, 2).click();
-  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  await asksWho(page).click();
   await expect(who.locator("li")).toHaveCount(2);
 });
 
@@ -729,7 +727,7 @@ for (const size of [...SIZES, { width: 390, height: 844 }])
     for (const where of ["issue", "solution"]) {
       await page.goto(`${base}/b/2#${where}`);
       if (phone) await page.getByRole("button", { name: "Code", exact: true }).click();
-      await expect(stack(page).locator(".sl-frame.here")).toBeVisible();
+      await expect(stack(page)).toBeVisible();
       for (const top of [0, 200, 5000]) {
         await code(page).evaluate((e, top) => { e.scrollTop = top; }, top);
         await page.waitForTimeout(150);
@@ -955,7 +953,7 @@ test("Ask AI asks: about the line that runs, or the one that is read, and says w
   await expect(box.getByPlaceholder("Ask about uart_send()")).toBeFocused();
   await expect(box.getByRole("button", { name: "Ask", exact: true })).toBeVisible();
   await expect(box).toContainText("Everyone in this review sees the question and the answer.");
-  await expect(stack(page).getByRole("button", { name: "Who calls it?" })).toBeVisible();
+  await expect(asksWho(page)).toBeVisible();
   await expect(box.getByRole("button", { name: "Who calls it?" })).toHaveCount(0);
   expect(await fits(page)).toEqual([]);
   const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/comments"));
@@ -975,13 +973,13 @@ test("Ask AI asks: about the line that runs, or the one that is read, and says w
   await expect(card.getByPlaceholder("Leave a comment…")).toBeVisible();
 });
 
-test("where no call stack stands under the code, a question about a line has Who calls it?", async ({ page }) => {
+test("where no call stack stands under the code, a line that begins a function can be asked who calls that", async ({ page }) => {
   await page.goto(`${await review(page)}/b/1#solution`);
   await expect(stack(page)).toHaveCount(0);
-  await page.locator('.gd-line[data-new="18"]').click();
+  await page.locator(".gd-line[data-new]", { hasText: "int uart_send(" }).first().click();
   const box = page.locator(".gd-thread .gd-box");
   await box.getByRole("button", { name: "Ask AI" }).click();
-  await box.getByRole("button", { name: "Who calls it?" }).click();
+  await box.getByRole("button", { name: "Who calls uart_send()?" }).click();
   await expect(box.locator(".sl-who li")).toHaveText(["logger_writelogger.c:13", "logger_flushlogger.c:22"]);
   expect(await fits(page)).toEqual([]);
 });
@@ -1119,7 +1117,7 @@ for (const size of DESKTOP)
     expect((await box(page.locator(".sl-picture"))).height).toBeGreaterThan(200);
   });
 
-for (const [who, words] of [["guest", "Suggested by AI. Not confirmed by the creator."], ["demo", "Suggested by AI. Reviewers read that you haven't confirmed it."]])
+for (const [who, words] of [["guest", "Suggested by AI. Not confirmed by the creator."], ["demo", "Suggested by AI. If you press nothing, reviewers get it, marked as not confirmed."]])
  test(`the words of a picture are large enough to read in a small window, and the code keeps seven lines, for ${who}`, async ({ page }) => {
   test.setTimeout(240_000);
   const scenes = readdirSync(SAMPLES).filter((f) => f.endsWith(".json")).map((f) => [f, JSON.parse(readFileSync(SAMPLES + f, "utf8")).scene as Scene] as const);
@@ -1328,7 +1326,7 @@ test("Who calls it? asked while the callers are looked for is answered when they
   await slides(page, bare);
   await page.goto(`${await review(page)}/b/1`);
   await moment(page, 2).click();
-  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  await asksWho(page).click();
   const who = page.locator(".sl-who");
   await expect(who).toContainText("Looking for the callers…");
   go();
@@ -1539,7 +1537,7 @@ test("a function with a name of 80 characters, and a batch of 30 files, fit and 
     await expect(uart.locator(".sl-fn")).toHaveAttribute("title", NAME);
     await uart.getByRole("button", { name: "Ask AI" }).click();
     await expect(page.locator(".gd-box textarea")).toHaveAttribute("placeholder", `Ask about ${NAME}()`);
-    await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+    await asksWho(page).click();
     expect(await fits(page), `${size.width}`).toEqual([]);
     expect(await code(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
     await page.locator(".gd-box").getByRole("button", { name: "Cancel" }).click();

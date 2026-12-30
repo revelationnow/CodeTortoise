@@ -21,10 +21,12 @@ export interface Shelf {
 export interface FileProps {
   path: string; lit: At[]; marked: At[]; keep: At[]; split: boolean; shut: boolean; onShut: () => void;
   tip: (at: { path: string; row: CodeRow }) => ReactNode;
-  /** The function at the reading line; `asking`: the key of the line that a question is about: the one that
-   * is lit, if it is in sight, else that one. */
+  /** The function that the first line under the header is in; `asking`: the key of the line that a question is about: the one that
+   * is lit, if it is in sight, else the one at the reading line. */
   name: string; asking: () => string | null;
   register: (path: string, shelf: Shelf | null) => void;
+  /** Answers who calls the function that the header names, under the button that was pressed; `asked`: that stands open. null: nobody can tell of such a file. */
+  onWho: ((button: HTMLElement) => void) | null; asked: boolean;
 }
 
 const NO_HUNKS: number[] = [];
@@ -71,7 +73,7 @@ export function Guest({ rows: parts, ...p }: { rows: CodeRow[][] } & FileProps) 
   );
 }
 
-function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, marked, keep, split, shut, onShut, tip, name, asking, register }:
+function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, marked, keep, split, shut, onShut, tip, name, asking, register, onWho, asked }:
   FileProps & { rows: CodeRow[]; whole: boolean; hunks?: number[]; several: boolean; note: ReactNode; hover: string }) {
   const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), ask = useLineBox(path, of.holder), ai = useModel();
   const [shown, setShown] = useState<Range[]>([]);
@@ -106,6 +108,7 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
         <span className="sl-counts">{note}</span>
         {shown.length > 0 && <button type="button" className="link" onClick={() => setShown([])}>Collapse lines</button>}
         <span className="sl-fn" title={name || undefined}>{name && <>in <b>{spell(name)}()</b></>}</span>
+        {onWho && !shut && <button type="button" className={`link sl-whob${name ? "" : " none"}`} aria-expanded={asked} title={name ? `Who calls ${name}()? From the code, without the AI` : undefined} onClick={(e) => onWho(e.currentTarget)}>Who calls it?</button>}
         {ai && !shut && <button type="button" className="link sl-ask" title={now.length ? "Ask about the line that stands out" : "Ask about the line you are reading"} onClick={(e) => {
           ask.toggle(rows[at.get(asking() ?? "") ?? now[0] ?? 0], e.currentTarget, true, true);
         }}>Ask AI</button>}

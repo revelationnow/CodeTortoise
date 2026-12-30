@@ -83,6 +83,8 @@ export const code = (page: Page) => page.locator(".sl-scroll");
 export const lit = (page: Page) => page.locator(".gd-line.lit:not([aria-hidden])"), marked = (page: Page) => page.locator(".gd-line.marked:not([aria-hidden])");
 export const play = (page: Page) => page.locator(".sl-play"), moment = (page: Page, n: number) => page.getByRole("button", { name: new RegExp(`^Moment ${n} of `) });
 export const stack = (page: Page) => page.getByRole("region", { name: "Call stack", exact: true }), when = (page: Page) => stack(page).locator("h3 + small");
+/** Who calls the function that a file's header names: the first one in sight that names any. */
+export const asksWho = (page: Page) => page.locator(".sl-file .sl-head .sl-whob:not(.none)").first();
 export const said = (page: Page) => page.locator(".sl-said");
 export const theme = (page: Page, name: "light" | "dark") => page.evaluate((t) => { document.documentElement.dataset.theme = t; }, name);
 

@@ -287,7 +287,7 @@ test("on a phone the call stack is as high as what it says where nothing plays",
     await page.waitForTimeout(300);
     const [empty, end] = await stack(page).evaluate((e) => {
       const low = Math.max(...[...e.querySelectorAll("div > *, p, .sl-frame")].map((x) => x.getBoundingClientRect().bottom)), r = e.getBoundingClientRect();
-      return [r.bottom - low, r.bottom - e.closest(".sl-change")!.getBoundingClientRect().bottom];
+      return [r.bottom - low, r.bottom - e.closest(".sl-change")!.querySelector(".sl-bar2")!.getBoundingClientRect().top];
     });
     expect(empty, at).toBeLessThan(14);
     expect(Math.abs(end), at).toBeLessThan(3);

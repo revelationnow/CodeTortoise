@@ -19,7 +19,10 @@ import Words from "./Words";
 import { useModel } from "./useModel";
 
 /** What became of a point, in a word or two. */
-export const BECAME: Record<Exclude<PointState, "open">, string> = { fixing: "You’ll fix it", fine: "Fine as it is", asked: "You asked the reviewers", answered: "Reason added" };
+const BECAME: Record<Exclude<PointState, "open">, string> = { fixing: "You’ll fix it", fine: "Fine as it is", asked: "You asked the reviewers", answered: "Reason added" };
+const NOTHING = "Nothing to add";
+/** "": it still waits. */
+export const becameOf = (p: Point): string => (p.state === "open" ? "" : p.state === "fine" && p.kind === "reason" ? NOTHING : p.state === "answered" && p.kind !== "reason" ? "Answered" : BECAME[p.state]);
 
 type Form = "reason" | "why" | "ask";
 const keysOf = (p: Point): Record<Form, string> => ({ reason: reasonKey(p.cl ?? 0, p.about, p.key), why: hereKey("point", { key: p.key, on: "fine" }), ask: hereKey("point", { key: p.key, on: "ask" }) });
@@ -67,12 +70,14 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
   const write = (f: Form) => { clear(); setPressed(true); setForm(f); };
   const shut = (sent: boolean) => { if (!sent) drafts.drop(keys[form!]); held.current = ""; setForm(null); };
   const line = p.lines[0], coming = ["waiting", "making"].includes(data.detail!.guided.state), can = p.kind === "reason" ? p.cl !== null : p.kind !== "note";
+  const says = p.kind === "check" && p.cl !== null;         // what the message says that the code contradicts, which stays to be read
   const FORMS = {
-    reason: { label: p.ask || "Why was it made?", hint: ANSWER_HINT, send: "Post the reason", most: MOST_ANSWER, start: startOf(p, "reason"), post: answer },
+    reason: { label: p.ask || "Why was it made?", hint: ANSWER_HINT, send: says ? "Post the answer" : "Post the reason", most: MOST_ANSWER, start: startOf(p, "reason"), post: answer },
     why: { label: "Why is it fine?", hint: "Reviewers don’t get this.", send: "Save", most: 4000, start: startOf(p, "why"), post: (t: string) => settle("fine", t) },
     ask: { label: "What do you want to ask?", hint: `Your comment on ${line ? `${line.path.split("/").at(-1)}, line ${line.line}` : "the code"}, for everybody in this review.`, send: "Ask the reviewers", most: 4000, start: "",
       post: (t: string) => settle("asked", t) },
   };
+  const more: [Form, string][] = [...(says && p.state === "open" ? [["reason", "Write an answer"] as [Form, string]] : []), ...(line && p.kind !== "reason" && p.state !== "asked" ? [["ask", "Ask the reviewers"] as [Form, string]] : [])];
   const taking = busy && p.state === "answered";            // there is nothing else to press then
   const told = p.state === "answered" && p.said !== "";     // the question stands with its answer then, and nothing says any more that there is none
   const question = p.ask && <p className="sl-does"><b><Prose text={p.ask} /></b></p>;
@@ -81,10 +86,10 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
       <header><span className={`sl-tag ${p.kind}`}>{WORD[p.kind]}</span><b><Prose text={p.title} /></b></header>
       <div className="sl-cardin" ref={body} tabIndex={0} role="group" aria-label="What it is about">
         {p.again && p.state === "open" && <p className="sl-again">Still there after your last change.</p>}
-        {((p.what && !told) || p.hit) && <AiText as="div" ai={p.about === ""}>{p.what && !told && <p><Prose text={p.what} /></p>}{p.hit && <p><Prose text={p.hit} /></p>}</AiText>}
+        {((p.what && (!told || says)) || p.hit) && <AiText as="div" ai={p.about === ""}>{p.what && (!told || says) && <p><Prose text={p.what} /></p>}{p.hit && <p><Prose text={p.hit} /></p>}</AiText>}
         {((form && form !== "reason") || (!form && told)) && question}
         {p.known.map((k, i) => <p key={i} className="muted"><Prose text={k} /></p>)}
-        <Lines lines={p.lines} onLine={onLine} />
+        <Lines slide={s} scene={p.scene ?? s.scene} lines={p.lines} onLine={onLine} />
         {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small role={taking ? "status" : undefined}>{taking ? TAKING : p.by}{!taking && p.state === "answered" ? `.${stands(s, p) ? ` ${STANDS}` : ""}${coming ? " The texts are being written again with it." : ""}` : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
         {elsewhere && <p className="muted">Its checks were marked at another place, here or in Explore.</p>}
         {p.kind === "reason" && p.cl === null && <p className="muted">Nobody can be asked about it here.</p>}
@@ -93,21 +98,22 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
       {!form && !told && question && <div className="sl-ask1">{question}</div>}
       <footer ref={foot}>
         {!form && refused && <p className="error" role="alert">{refused}</p>}
-        {!form && !refused && p.state === "fine" && p.by && !p.said && <p className="muted"><button type="button" className="link" onClick={() => write("why")}>Say why</button> it is fine, for yourself.</p>}
+        {!form && !refused && p.state === "fine" && p.by && !p.said && p.kind !== "reason" && <p className="muted"><button type="button" className="link" onClick={() => write("why")}>Say why</button> it is fine, for yourself.</p>}
         {!form && !refused && p.state === "asked" && line && <p className="muted">If you undo this, <button type="button" className="link" onClick={() => onLine(line)}>your comment</button> stays.</p>}
         {form ? <Words key={form} draft={keys[form]} {...FORMS[form]} focus={pressed} onDone={shut} /> : (
           <div className="sl-acts">
             {p.state !== "open" ? <>
-              <b className="sl-became">{elsewhere ? "Settled" : BECAME[p.state]}</b>
+              <b className="sl-became">{elsewhere ? "Settled" : becameOf(p)}</b>
               {p.state === "answered" ? <button type="button" className="sl-btn" onClick={() => write("reason")}>Change it</button>
                 : <Press what={elsewhere ? "reopen" : "undo"} className="sl-btn" disabled={busy} onClick={() => void undo()}>{elsewhere ? "Reopen its checks" : "Undo"}</Press>}
             </> : <>
               {p.kind === "reason" ? can && <button type="button" className="sl-btn first" onClick={() => write("reason")}>Write the reason</button>
                 : can ? <Press what="fixing" className="sl-btn first" disabled={busy} onClick={() => void act(() => settle("fixing"), "It could not be saved.")}>I’ll fix it</Press> : null}
               {(p.kind !== "reason" || !can) && <Press what="fine" className="sl-btn" disabled={busy} onClick={() => void act(() => settle("fine"), "It could not be saved.")}>Fine as it is</Press>}
+              {p.kind === "reason" && can && <Press what="fine" className="sl-btn" title="Settles the point. Reviewers read nothing of it." disabled={busy} onClick={() => void act(() => settle("fine"), "It could not be saved.")}>{NOTHING}</Press>}
             </>}
             {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("", true)}>Ask AI</button>}
-            {line && p.kind !== "reason" && p.state !== "asked" && <Rare name="More for this point" items={[{ what: "ask", name: "Ask the reviewers", off: false }]} off="" busy={false} onAct={() => write("ask")} />}
+            {more.length > 0 && <Rare name="More for this point" items={more.map(([what, name]) => ({ what, name, off: false }))} off="" busy={false} onAct={write} />}
             {p.state === "answered" && <Rare name="More for this answer" items={[{ what: "back", name: TAKE_BACK, off: false }]} off="" busy={busy} onAct={() => void takeBack()} />}
           </div>)}
       </footer>

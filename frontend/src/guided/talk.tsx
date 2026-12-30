@@ -157,8 +157,9 @@ export function Threads({ roots, boxes }: { roots: Comment[]; boxes: Box[] }) {
   );
 }
 
-/** What a page says of a question to the AI: `about`: what it is about; `more`: what stands under its box. */
-export const AskContext = createContext<((b: Box) => { about: string; more: ReactNode }) | null>(null);
+/** What a page says of a question to the AI: `about`: what it is about; `more`: what stands under its box;
+ * `names`: what stands under any box there, also one that asks nothing. */
+export const AskContext = createContext<((b: Box) => { about: string; more: ReactNode; names?: ReactNode }) | null>(null);
 
 /** A box for a new comment. Sent or given up, it gives the focus back to what had it, unless the reader has gone on. */
 function DraftBox({ box: b }: { box: Box }) {
@@ -181,6 +182,7 @@ function DraftBox({ box: b }: { box: Box }) {
       <NewComment reviewId={data.id} box={b} onChange={data.loadComments} onClose={close} own={() => drafts.own(b)} autoFocus={fresh} about={under?.about}
                   onSent={sent} onTurn={b.kind === "line" && ai ? turn : undefined} />
       {b.asks && under?.more}
+      {under?.names}
       {known && !b.asks && <p className="muted small">Posted as a comment on this batch. The author sees it when they open this review.</p>}
     </div>
   );

@@ -3,7 +3,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Point, SlidesView } from "../src/slides/types";
 import { GUIDED, login, seen } from "./helpers";
-import { back, code, fits, marked, next, review, SHORTS, SIZES, slides, stack, tabs, test } from "./slides.helpers";
+import { asksWho, back, code, fits, marked, next, review, SHORTS, SIZES, slides, stack, tabs, test } from "./slides.helpers";
 
 test.use({ baseURL: GUIDED, viewport: SIZES[1] });
 
@@ -631,7 +631,7 @@ test("beside a point the split shows how the code reaches the function of its fi
   await expect(stack(page).locator(".sl-frame.here")).toContainText("uart.c:18");
   await expect(stack(page)).toContainText(/logger_write\s*logger\.c:\d+\s*or\s*logger_flush/);
   await expect(stack(page)).not.toContainText("No line runs yet");
-  await stack(page).getByRole("button", { name: "Who calls it?" }).click();
+  await asksWho(page).click();
   await expect(page.locator(".sl-who")).toContainText("known to call uart_send()");
   await page.locator(".sl-who").getByRole("button", { name: /logger_write/ }).click();
   await expect(marked(page)).toHaveAttribute("data-key", /logger/);

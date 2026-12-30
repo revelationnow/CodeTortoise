@@ -52,8 +52,7 @@ test("a line's box has Ask AI, which makes a question of what was written, as un
   await expect(box.locator("textarea")).toHaveValue("Who reads this?");
   await expect(box.locator("textarea")).toBeFocused();
   await expect(box).toContainText("Everyone in this review sees the question and the answer.");
-  await expect(button(stack(page), "Who calls it?")).toBeVisible();
-  await expect(button(box, "Who calls it?")).toHaveCount(0);                       // it is offered under the code
+  await expect(button(box, "Who calls it?")).toHaveCount(0);                       // it is offered above the code
   await expect.poll(() => wholly(box.locator("form"))).toBe(true);
   await button(box, "Comment instead").click();                                    // the same button takes it back
   await expect(button(box, "Comment")).toBeVisible();

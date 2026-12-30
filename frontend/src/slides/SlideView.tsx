@@ -34,9 +34,10 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
   const told = useOwnText(shows.text?.at ?? null, shows.text?.tag ?? "");
   const drawn = useMemo(() => JSON.stringify(view?.scene ?? null), [view]), play = usePlay(act, `${view?.key ?? s.key} ${side} ${drawn}`), { shown, toggle, send } = play, callers = useCallers();
   const [line, setLine] = useState<{ topic: number; asked: Target | null; to: Target } | null>(null);              // one that was pressed on the left, until the reader goes on
-  const to = line && line.topic === topic && line.asked === asked ? line.to : asked, onLine = useCallback((at: At) => setLine({ topic, asked, to: { id: 0, line: at } }), [topic, asked]);
-  const [full, setFull] = useState(false), opens: Part = film ? "film" : to?.line || s.n === OTHER ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to });
-  if (of.topic !== topic || (to && of.to !== to)) { setOf({ topic, to }); setFull(false); setPart(opens); }                  // another topic opens as every slide does
+  const about = shows.still, opened = useMemo((): Target | null => (about && { id: 0, line: about }), [topic]);               // eslint-disable-line react-hooks/exhaustive-deps
+  const led = line && line.topic === topic && line.asked === asked ? line.to : asked, to = led ?? opened, onLine = useCallback((at: At) => setLine({ topic, asked, to: { id: 0, line: at } }), [topic, asked]);
+  const [full, setFull] = useState(false), opens: Part = film ? "film" : led?.line || s.n === OTHER ? "code" : "left", [part, setPart] = useState<Part>(opens), [of, setOf] = useState({ topic, to: led });
+  if (of.topic !== topic || (led && of.to !== led)) { setOf({ topic, to: led }); setFull(false); setPart(opens); }                  // another topic opens as every slide does
 
   const runs = useMemo(() => (view ? linesOf(view, side) : []), [view, side]);
   const known = useMemo(() => !!view && anyPath(view, side, callers), [view, side, callers]), waits = callers === undefined, topicKey = `${s.key} ${side}`;
@@ -92,7 +93,7 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
       {left(onLine)}
       <div className="sl-right">
         <Player view={view} side={side} play={play} nav={nav} none={shows.none} own={own} place={has} />
-        <Change slide={s} lines={lines} runs={runs} ways={ways} before={side === "before"} now={same.current.now} still={act ? undefined : shows.still} full={full} onFull={onFull} to={to} comment={comment}
+        <Change slide={s} scene={shows.scene} lines={lines} runs={runs} ways={ways} before={side === "before"} now={same.current.now} still={act ? undefined : shows.still} full={full} onFull={onFull} to={to} comment={comment}
           title={shows.title} />
       </div>
     </div>

@@ -7,11 +7,11 @@ import type { At } from "./moment";
 import MorePlaces from "./MorePlaces";
 import { type Item, itemsOf, waits, WORD } from "./points";
 import { notSent } from "./places";
-import PointCard, { BECAME, unsentOn } from "./PointCard";
+import PointCard, { becameOf, unsentOn } from "./PointCard";
 import type { Slide } from "./types";
 
 /** What became of a point, in the words that its row has room for; "": it still waits. The other places say it in their title. */
-export const statusOf = (i: Item): string => (i.point && i.point.state !== "open" ? BECAME[i.point.state] : "");
+export const statusOf = (i: Item): string => (i.point ? becameOf(i.point) : "");
 
 /** That something was written there and not sent. */
 export const Pencil = ({ says }: { says: string }) => <span className="sl-mark unsent" title={says}><span aria-hidden>✎</span><span className="vh">{says}</span></span>;

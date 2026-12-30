@@ -136,8 +136,13 @@
 
 /* the code */
 .sl-change { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
-.sl-bar2 { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.sl-bar2 b { font-size: 14px; } .sl-bar2 > span { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* at the panel's foot, which is the page's: so what stands in it is in one place in every batch, and in Full size */
+.sl-bar2 { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 8px 4px 12px; border-top: 1px solid var(--line); font-size: 13px; }
+.sl-bar2 small { flex: none; font-size: 13px; color: var(--muted); } .sl-page .sl-bar2 .link { flex: none; padding: 0; font-weight: 600; } .sl-page .sl-bar2 .sl-filesb::after { content: " ▴"; }
+.sl-files { position: absolute; z-index: 7; bottom: 34px; left: 8px; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); max-height: calc(100% - 50px); overflow: auto; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: 0 4px 14px rgb(0 0 0 / .16); list-style: none; }
+.sl-files ul { margin: 0; padding: 0 0 4px 16px; list-style: none; } .sl-files button { display: block; width: 100%; min-height: 26px; padding: 2px 8px; border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; font: 600 12.5px/1.5 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-files .sl-in { font-weight: 400; } .sl-files small { font: 12.5px var(--sans); color: var(--muted); } .sl-files button:is(:hover, :focus-visible) { background: var(--sl-soft); color: var(--accent); }
+.sl-bar2 b { font-size: 14px; } .sl-bar2 b:empty { display: none; } .sl-bar2 > span { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sl-bar2 .sl-btn { padding: 2px 9px; }
 .sl-scroll { position: relative; flex: 1 1 0; min-height: calc(29px + 7 * 1.55 * 13px); overflow: auto; overflow-anchor: none; scroll-padding-top: 29px; }
 .sl-page .sl-scroll:focus-visible { outline-offset: -2px; }
@@ -174,7 +179,7 @@
 .gd-tip b { font: 700 12.5px/1.6 var(--mono); }
 .sl-reached > button { width: 100%; padding: 6px 12px; border: solid var(--line); border-width: 1px 0; border-radius: 0; background: var(--gap-bg); text-align: left; font-weight: 600; font-size: 13px; }
 .sl-reached small { margin-left: 6px; color: var(--muted); font-weight: 400; font-size: 13px; }
-.sl-reached .sl-head { background: var(--surface); position: static; } .sl-how { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--muted); }
+.sl-reached .sl-head { background: var(--surface); position: static; } .sl-reached h3 button { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; } .sl-reached h3 small { margin: 0; font-family: var(--sans); } .sl-how { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--muted); }
 
 /* how the line was reached */
 .sl-split { position: relative; flex: none; height: 7px; border-top: 1px solid var(--line); background: var(--gap-bg); cursor: row-resize; touch-action: none; }
@@ -202,7 +207,10 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-page .link.sl-whob { flex: none; padding: 0; font-size: 12px; line-height: 15px; }
 .sl-who { padding: 5px 12px 7px; background: var(--sl-soft); font: 13px/1.4 var(--sans); overflow-wrap: anywhere; } .sl-who p { margin: 0; } .sl-page .sl-who > .link { float: right; margin-left: 10px; padding: 0; font-size: 12.5px; }
 .sl-who ul { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; margin: 5px 0 0; padding: 0; list-style: none; } .sl-who li { min-width: 0; max-width: 100%; }
-.gd-tip > .sl-who { padding-left: 116px; } .gd-box .sl-who { margin-top: 5px; border-radius: 7px; } .gd-box .sl-whob { margin-top: 5px; padding: 2px 9px; font-size: 13px; } .gd-box .small { margin: 4px 0 0; }
+/* the answer stands over the code, which stays where it is */
+.sl-told-who { position: absolute; z-index: 6; right: 0; left: 0; max-height: 50%; overflow: auto; border: solid var(--line); border-width: 0 0 1px; box-shadow: 0 6px 14px rgb(0 0 0 / .14); } .sl-told-who.up { border-width: 1px 0 0; box-shadow: 0 -6px 14px rgb(0 0 0 / .14); }
+.sl-head .sl-whob.none { visibility: hidden; } .sl-file .sl-head > * { scroll-margin-top: -48px; }          /* in sight already: the code doesn't move when one of them gets the keyboard */
+ .sl-names-on { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 5px; } .sl-names-on > .sl-who { flex: 1 0 100%; border-radius: 7px; } .sl-page .sl-names-on .sl-whob { font-size: 13px; line-height: 20px; } .gd-box .small { margin: 4px 0 0; }
 .sl-also { padding-left: 12px; color: var(--muted); font-size: 12.5px; }
 
 /* the code alone */
@@ -241,7 +249,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-items button[aria-current] { background: var(--sl-soft); } .sl-items button:hover .sl-what { color: var(--accent); } .sl-items .sl-what { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sl-items li:has(> button > .sl-what:first-child) .sl-what { grid-column: 1 / 3; }
 .sl-items .done .sl-what { color: var(--muted); text-decoration: line-through; } .sl-items small { color: var(--muted); font-size: 12.5px; }
-.sl-group h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 2px; font-size: 14px; } .sl-group h3 .sl-btn { margin-left: auto; }
+.sl-group h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 2px; font-size: 14px; } .sl-group h3 .sl-btn { margin-left: auto; } .sl-page .sl-group h3 .sl-fold { flex: 0 1 auto; min-width: 0; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; } .sl-group h3 .sl-fold:hover { color: var(--accent); } .sl-group > .sl-settles { margin: 0 0 3px; font-size: 13px; line-height: 1.35; color: var(--muted); }
 .sl-group ul, .sl-out ul { margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.38; } .sl-group li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); } .sl-group li > div { flex: 1; min-width: 0; }
 .sl-group .sl-btn { flex: none; padding: 2px 9px; font-size: 13px; font-weight: 400; } .sl-group a.sl-btn { border: 1px solid var(--line); color: inherit; text-decoration: none; } .sl-group a:not(.sl-btn) { font: 600 12.5px var(--mono); }
 .sl-fine { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 12.5px; } .sl-page .sl-fine .link { font: 13px var(--sans); }
@@ -327,7 +335,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-tabs { height: 45px; padding: 0 8px; }
   .sl-missing { min-height: 5.6em; }
   /* the mark alone, always: beside it is the room for an offer, whose button says what it is of and is as high as the bar */
-  #root:has(> .sl-page) > .topbar { flex-wrap: nowrap; column-gap: 12px; } #root:has(> .sl-page) > .topbar.open { flex-wrap: wrap; } #root:has(> .sl-page) > .topbar .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #root:has(> .sl-page) > .topbar { flex-wrap: nowrap; column-gap: 12px; } #root:has(> .sl-page) > .topbar .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .top-line > .gd-state { gap: 8px; font-size: 12px; } .top-line > .gd-state.offer > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .top-line > .gd-state :is(button, a) { box-sizing: border-box; min-height: 33px; } .top-line > .gd-state.offer :is(button, a) { display: grid; align-content: center; padding: 0 12px; line-height: 1.2; text-align: center; } .top-line > .gd-state.offer small { display: block; font-weight: 400; font-size: 11.5px; }
   .top-line > .gd-state:has(> .gd-short) > [role="status"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -350,19 +358,20 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-own.alone { height: auto; flex-direction: column; justify-content: center; text-align: center; } .sl-own.alone > p { font-size: 14.5px; line-height: inherit; } .sl-own.alone > p > span, .sl-own.alone .sl-cut > span { -webkit-line-clamp: 5; } .show-film .sl-nofilm { flex: 1; min-height: 0; display: flex; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); } .show-film.still .sl-ctl { display: none; }
   .sl-picture { flex: 1; } .sl-tell { flex: none; max-height: 60%; padding: 8px 10px; gap: 6px; border: solid var(--line); border-width: 1px 0 0; } .sl-said { flex: none; min-height: 2.8em; font-size: 14px; }
   .sl-change { flex: 1; } .sl-scroll { min-height: 0; scroll-padding-top: 48px; } #root:has(> .sl-page) > .undo-note { bottom: 62px; } .sl-bar2 .sl-btn { display: none; }
-  .sl-head { flex-wrap: wrap; row-gap: 0; } .sl-head h3 { flex: 1 1 0; } .sl-fn { order: 2; flex: 1 1 60%; min-height: 19px; text-align: left; } .sl-ask { order: 3; }
+  .sl-head { flex-wrap: wrap; row-gap: 0; } .sl-head h3 { flex: 1 1 0; } .sl-fn { order: 2; flex: 1 1 60%; min-height: 19px; text-align: left; } .sl-head :is(.sl-whob, .sl-ask) { order: 3; }
+  .sl-reached .sl-head h3 { flex: 1 0 100%; } .sl-reached .sl-counts { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .sl-gap { padding-inline: 10px; gap: 8px; } .sl-gap button { min-width: 30px; line-height: 26px; }
   .look.gd-code { font-size: 12px; } .look .gd-line { grid-template-columns: 42px 12px minmax(0, 1fr); } .look .gd-line > .was { display: none; } .look .gd-line > .no.gone { color: var(--muted); }
-  .gd-tip > :is(span, .sl-who) { padding-left: 54px; }
+  .gd-tip > span { padding-left: 54px; }
   .sl-split { display: none; } .sl-stack { height: min(124px, var(--need, 50px)) !important; max-height: 34%; } .sl-stack[data-row] { height: 50px !important; }
   /* the way to more of a path stands under what is left of it, and takes no room from it */
-  .sl-stack.tall:not([data-row]) > div { width: 104px; } .sl-page .link.sl-up { min-height: 32px; } .sl-page .sl-stack:not([data-row]) .link.sl-up { position: static; } .sl-stack:not([data-row]) ol { row-gap: 4px; padding: 3px 0 2px; }
-  .sl-stack.line { height: 60px !important; } .sl-stack.line p { flex-direction: column; gap: 0; white-space: normal; overflow-wrap: anywhere; } .sl-stack.line p > span:first-child { white-space: nowrap; }
+  .sl-stack.tall:not([data-row]) > div { width: 104px; } .sl-page .link.sl-up { min-height: 32px; } .sl-page .sl-stack .link.sl-up { position: static; } .sl-page .sl-stack[data-row] .link.sl-up { min-height: 15px; } .sl-stack:not([data-row]) ol { row-gap: 4px; padding: 3px 0 2px; }
+  .sl-stack.line { height: 76px !important; } .sl-stack.line p { flex-direction: column; gap: 0; white-space: normal; overflow-wrap: anywhere; } .sl-stack.line p > span:first-child { white-space: nowrap; }
   .sl-overview { display: flex; flex-direction: column; gap: 12px; padding: 14px 12px 60px; } .sl-about { padding: 0; min-height: 0; } .sl-about h1 { font-size: 21px; } .sl-about p { font-size: 14px; line-height: 1.4; }
   .sl-overview .sl-start { left: 95px; right: 12px; bottom: 8px; height: 44px; display: flex; } .sl-start .sl-nav { flex: 1; }
   .sl-map { display: none; } .with-map .sl-map { display: flex; flex: 1; padding: 10px; } .with-map .sl-list { display: none; }
-  .sl-list { flex: 1; } .sl-list li a { grid-template-columns: 26px minmax(0, 1fr); font-size: 14.5px; } .sl-list ol small { display: none; } .sl-list .sl-comments li a { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 6px; }
-  .sl-card { flex-basis: 62%; } .sl-items button { min-height: 44px; } .sl-side { box-sizing: border-box; display: grid; align-items: center; max-width: 104px; font-size: 12.5px; line-height: 1.15; white-space: normal; text-align: center; padding: 3px 6px; }
+  .sl-list { flex: 1; } .sl-list li a { grid-template-columns: 26px minmax(0, 1fr); font-size: 14.5px; } .sl-list ol small { display: none; } .sl-list ol a:has(> .sl-tag) > small { display: block; grid-column: 2; } .sl-list .sl-comments li a { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 6px; }
+  .sl-card { flex-basis: 62%; } .sl-card > footer > .sl-acts { gap: 6px; } .sl-card > footer > .sl-acts > .sl-btn { padding-inline: 8px; font-size: 14px; } .sl-items button { min-height: 44px; } .sl-side { box-sizing: border-box; display: grid; align-items: center; max-width: 104px; font-size: 12.5px; line-height: 1.15; white-space: normal; text-align: center; padding: 3px 6px; }
   .sl-list li a:has(> .sl-tag) { grid-template-columns: 66px minmax(0, 1fr); }
   .sl-grid { grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr); } .sl-sys { padding: 7px 9px; font-size: 14px; } .sl-sys small { display: none; } .sl-join { font-size: 11.5px; }
   .sl-showmap { display: block; flex: none; }
@@ -370,6 +379,10 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-owntext .sl-words { gap: 4px; } .sl-owntext .sl-words label > span { margin-bottom: 2px; }
   /* what a finger presses; the bars in the code stay low, for its lines */
   .sl-page button:not(.sl-head *, .sl-gap *, .sl-stack *, .gd-line *, .sl-bar, .sl-cut), .sl-page .sl-listhead a, .sl-page .sl-side { min-width: 44px; min-height: 44px; }
+}
+/* the menu opens under the bar, over the page: its button and the page stay where they are */
+@media (max-width: 600px) {
+  #root:has(> .sl-page) > .topbar.open nav { position: absolute; z-index: 41; top: 100%; right: 0; left: 0; box-sizing: border-box; margin: 0; padding: 8px 12px 14px; border-bottom: 1px solid var(--line); background: var(--surface); box-shadow: 0 8px 16px rgb(0 0 0 / .16); }
 }
 /* a long user name leaves an offer its room, always: nothing moves when one comes */
 @media (min-width: 601px) and (max-width: 820px) {

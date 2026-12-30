@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { count, spell } from "../guided/text";
 import { type Called, type Caller, known, useCallers } from "./callers";
+import { at as place } from "../workspace/address";
+import { useWs } from "../workspace/context";
 import type { At } from "./moment";
 import type { Frame } from "./types";
 
@@ -18,12 +20,17 @@ export function FrameBox({ frame: f, side, line = f.line, here = false, to, canS
     : at && to ? <Link className={cls} title={`${hover}, in Explore`} to={to}>{words}</Link> : <span className={cls} title={hover}>{words}</span>;
 }
 
+/** Where Explore shows a caller; null: it has the new code only. */
+export function useInExplore() {
+  const ws = useWs();
+  return (f: Called, c: Caller) => (f.side === "after" && c.path && c.line !== null ? ws.link(place({ kind: "whole" }, { open: { file: c.path, line: c.line } })) : null);
+}
+
 /** "Who calls it?", answered from what was read in the code, without a model. It names functions, not calls, and never says that these are all.
- * Escape closes it before anything else. */
-export function WhoCalls({ called: f, onClose, ...places }: { called: Called | null; onClose: () => void } & Places) {
-  const all = useCallers(), box = useRef<HTMLDivElement>(null), close = useRef(onClose);
+ * `name`: of the function, where nothing is known of it. Escape closes it before anything else. */
+export function WhoCalls({ called: f, name: of = "", onClose, ...places }: { called: Called | null; name?: string; onClose: () => void } & Places) {
+  const all = useCallers(), explore = useInExplore(), box = useRef<HTMLDivElement>(null), close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => { box.current!.scrollIntoView({ block: "nearest" }); }, [f]);            // it was asked for: all of it is in sight
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.target instanceof HTMLTextAreaElement) return;
@@ -37,13 +44,13 @@ export function WhoCalls({ called: f, onClose, ...places }: { called: Called | n
   return (
     <div className="sl-who" role="status" ref={box}>
       <button type="button" className="link" onClick={onClose}>Close</button>
-      {!f ? <p>{all === undefined ? "Looking for the callers…" : "Nothing is known of who calls it."}</p> : <>
+      {!f ? <p>{all === undefined ? "Looking for the callers…" : `Nothing is known of who calls ${of ? `${spell(of)}()` : "it"}.`}</p> : <>
         {f.entry === "main" && <p>The program starts in {name}.</p>}
         {f.entry === "name" && <p>By its name, {name} is called from outside this code, as a callback or an interrupt handler is.</p>}
         {n > 0 ? <p>{count(n, "function")} outside tests {n === 1 ? "is" : "are"} known to call {name}. {f.others ? "There may be others." : "A call through a pointer would not be among them."}</p>
-          : !f.entry ? <p>No function outside tests is known to call {name}. It may be called through a pointer, or from code that isn’t here.</p>
+          : !f.entry ? <p>No function outside tests is known to call {name}.{f.pointer !== false && " It may be called through a pointer, which isn’t seen, or from code that isn’t here."}</p>
           : f.entry === "name" && <p>No function outside tests is known to call it.</p>}
-        {n > 0 && <ul>{f.callers.map((c, i) => <li key={i}><FrameBox frame={c} side={f.side} {...places} /></li>)}{f.more > 0 && <li>and {count(f.more, "more function")}</li>}</ul>}
+        {n > 0 && <ul>{f.callers.map((c, i) => <li key={i}><FrameBox frame={c} side={f.side} to={explore(f, c)} {...places} /></li>)}{f.more > 0 && <li>and {count(f.more, "more function")}</li>}</ul>}
       </>}
     </div>
   );

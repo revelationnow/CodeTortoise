@@ -28,6 +28,8 @@ export const keys = {
   /** How high the call stack is under the slides' code, and the topics that were read. */
   stackH: "ct.slides.stackH",
   topicsRead: (reviewId: number) => `ct.slides.${reviewId}.read`,
+  /** The lines of the other places that the creator went to. */
+  placesOpened: (reviewId: number) => `ct.slides.${reviewId}.opened`,
   lens: "ct.lens",
   /** The workspace's rail and detail panel widths and which rail sections are open (review workspace §2.2). */
   railW: "ct.ws.railW",

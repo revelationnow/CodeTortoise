@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Act, Scene } from "../scenes/scene";
-import { type Called, calledAt, type Callers } from "./callers";
+import { type Called, calledAt, calledOn, type Callers } from "./callers";
 import { placed } from "./map";
 import { FIRST, linesAt, linesOf, press, shownAt, valuesAt } from "./moment";
 import { anyPath, reachAt, readReach } from "./reach";
@@ -77,8 +77,16 @@ describe("the map", () => {
   });
 });
 
+it("knows which functions a line names, of its own file first", () => {
+  const f = (name: string, path: string, first = 1, side: "before" | "after" = "after") => ({ name, path, side, first, last: first + 5 }) as Called;
+  const all: Callers = { included: {}, functions: [f("send", "a.c", 1), f("send", "a.c", 9), f("send", "b.c"), f("ns::flush", "b.c"), f("open", "x.c"), f("open", "y.c"), f("send", "a.c", 1, "before")] };
+  const on = (text: string, path = "a.c", side: "before" | "after" = "after") => calledOn(all, { path, side, line: 3 }, text).map((x) => `${x.path}:${x.first}`);
+  expect(on("  if (send(1) || send (2)) free(p);")).toEqual(["a.c:1", "a.c:9"]);
+  expect([on("return flush(send(x));", "b.c"), on("open(1);"), on("send = 1;"), on("send(1);", "a.c", "before")]).toEqual([["b.c:1", "b.c:1"], ["x.c:1", "y.c:1"], [], ["a.c:1"]]);
+});
+
 describe("how a line is reached", () => {
-  const fn = (over: Partial<Called>): Called => ({ name: "send", path: "a.c", side: "after", first: 10, last: 23, entry: "", callers: [], more: 0, others: false, way: [], goes_on: false, cut: false, ...over });
+  const fn = (over: Partial<Called>): Called => ({ name: "send", path: "a.c", side: "after", first: 10, last: 23, entry: "", callers: [], more: 0, others: false, pointer: true, way: [], goes_on: false, cut: false, ...over });
   const all = (...functions: Called[]) => ({ functions, included: {} });
   const bare: SceneView = { ...view, scene: { ...scene, now: { ...now, steps: now.steps.map((s) => ({ ...s, runs: s.runs?.map(({ stack: _, ...r }) => r) })) } } };
   const reach = (v: SceneView, m: typeof FIRST, known: Callers | null) => { const s = shownAt(v.scene.now, m); return reachAt(v, "now", s.told, s.t, known); };

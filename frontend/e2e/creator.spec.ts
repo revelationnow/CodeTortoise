@@ -82,7 +82,7 @@ test("each of the four kinds says what happens, whom it hurts and where, with it
       await next(page).click();
     }
     const both = ["I’ll fix it", "Fine as it is", "Ask AI", "More for this point"];
-    expect(names).toEqual([both, both, ["Write the reason", "Ask AI"], ["Fine as it is", "Ask AI", "More for this point"]]);
+    expect(names).toEqual([both, both, ["Write the reason", "Nothing to add", "Ask AI"], ["Fine as it is", "Ask AI", "More for this point"]]);
     expect([...places], `at ${size.width}`).toHaveLength(1);
   }
 });
@@ -138,7 +138,7 @@ test("I'll fix it and Fine as it is settle a point, a sentence can say why, and 
   expect(first.checks.every((k) => marks[k]?.user === "demo")).toBe(true);
   await page.goto(base);
   await expect(head(page)).toHaveText("5 reasons missing");
-  await expect(page.locator(".sl-list li.done")).toHaveText([new RegExp(`${CHECK}\\s*Fine as it is`)]);
+  await expect(page.locator(".sl-list li.done")).toHaveText([new RegExp(`${CHECK}\\s*${SHORTS[0]}\\. Fine as it is`)]);
 });
 
 test("a reason goes into the issue word for word; the new explanation is offered and never swapped in", async ({ page }) => {
@@ -240,8 +240,7 @@ test("a group of places is settled with one press, a single one too, and Explore
   await expect(card(page)).toContainText("The changelist description doesn't say why the limit is 64.");
   await card(page).getByText("1 sentence of the AI taken out by its second look").click();
   await expect(card(page)).toContainText("Nobody confirmed these");
-  await expect(card(page).getByRole("button", { name: /^Looks fine: / })).toHaveCount(3);
-  await press(page, "Show 1 more").click();
+  await expect(card(page).getByRole("button", { name: /^Looks fine: / })).toHaveCount(4);
   await press(page, "All look fine: Something here may go wrong").click();
   await expect(card(page).getByText("Looks fine to you")).toHaveCount(3);
   await expect(card(page).locator("footer")).toHaveText("1 to look over, 1 only to know");

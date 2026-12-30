@@ -6,13 +6,20 @@ import { type Index, lineOf, shownLine, topicIn } from "../guided/anchors";
 import { count } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import type { At } from "./moment";
-import { itemAt } from "./points";
+import { itemAt, itemsOf } from "./points";
+import { showsLine } from "./talked";
 import { type Spot, stopsOf, topicsOf } from "./order";
 import type { Place } from "./scenes";
 import { type TextAt, TOPICS } from "./texts";
 import type { Slide, SlidesView } from "./types";
 
 const last = (s: Slide) => Math.max(0, topicsOf(s).length - 1);
+
+/** The point beside which a line stands: the first, but for one that only another point's animation shows, or only the batch's. */
+function besideOf(s: Slide, key: string): number {
+  const shown = [s.scene, ...(s.points ?? []).map((p) => p.scene)].some((x) => showsLine(s, x, key));
+  return shown ? Math.max(0, itemsOf(s).findIndex((i) => showsLine(s, i.point?.scene ?? s.scene, key))) : 0;
+}
 
 /** The batch and topic that show a comment; null: none does. `own`: a draft, whose topic has to be there. */
 export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesView, index: Index, own = false): Spot | null {
@@ -23,7 +30,7 @@ export function spotOf(kind: string, anchor: Record<string, unknown>, v: SlidesV
   }
   if (kind === "line") {
     const key = shownLine(anchor, v.files, index), n = key === null ? null : index.get(key)!.n, s = stopsOf(v).find((b) => b.n === n);
-    return s ? { batch: s.n, topic: creators || /\|old\|\d+$/.test(key!) ? 0 : last(s) } : null;
+    return s ? { batch: s.n, topic: creators ? besideOf(s, key!) : /\|old\|\d+$/.test(key!) ? 0 : last(s) } : null;
   }
   const s = kind === "batch" ? v.batches.find((b) => b.key === anchor.key) : undefined;
   if (!s) return null;

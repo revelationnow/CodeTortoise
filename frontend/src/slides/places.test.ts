@@ -39,6 +39,15 @@ describe("where a comment stands", () => {
   });
 });
 
+it("leads the creator to the point whose animation shows a line that no other does, and to the batch's for one that only that shows", () => {
+  const scene = (path: string) => ({ scene: { code: [{ path, old: null, new: [4, 4] }] }, rows: [{ excerpt: 0, old: null, new: 4, text: "x" }] });
+  const point = (key: string, own: unknown) => ({ key, title: key, kind: "check", scene: own });
+  const s = { n: 1, key: "slide-1", files: [{ path: "a.c" }], scene: scene("of/batch.c"), points: [point("p1", scene("of/one.c")), point("p2", scene("of/two.c")), point("p3", null)], more: null } as unknown as Slide;
+  const v = { role: "creator", stray: [], batches: [s], files: Object.fromEntries(["a.c", "of/one.c", "of/two.c", "of/batch.c"].map((p) => [p, { depot: `//d/${p}`, cls: [], maps: {}, functions: [] }])) } as unknown as SlidesView;
+  const to = (path: string) => spotOf("line", { path: `//d/${path}`, side: "new", line: 4 }, v, new Map([[`${path}|new|4`, { text: "x", n: 1 }]]))?.topic;
+  expect(["a.c", "of/one.c", "of/two.c", "of/batch.c"].map(to)).toEqual([0, 0, 1, 2]);
+});
+
 it("shows a reviewer comments on what a review tells everybody, and the creator those on findings too", () => {
   const one = (anchor_kind: string) => ({ anchor_kind }) as Comment, kinds = ["line", "file", "review", "batch", "scene", "finding", "check", "story", "flow", "chapter", "function", "hidden", "of a later version"];
   expect(kinds.filter((k) => mayShow(one(k), "reviewer"))).toEqual(["line", "file", "review", "batch", "scene", "hidden"]);
