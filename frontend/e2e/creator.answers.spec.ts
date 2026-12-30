@@ -91,10 +91,12 @@ for (const size of TWO)
     await card(page).locator("textarea").fill("Not sure yet");
     await page.goto(base);
     await share(page).click();
-    await expect(asks(page).locator("p")).toHaveText(new RegExp(`^Still open: .*${left.length} reasons? missing\\. 1 reason not sent\\. Reviewers won’t see any of it\\. You haven’t confirmed \\d+ animations?\\. Share anyway\\?$`));
+    await expect(asks(page).locator("p")).toHaveText(new RegExp(`^1 reason not sent\\. ?Still open: .*${left.length} reasons? missing\\. Reviewers won’t see any of it\\. Share anyway\\?$`));
+    const [first, rest] = await asks(page).locator("p > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+    expect(rest.top).toBeGreaterThanOrEqual(first.bottom - 1);                                // what isn't sent has a line of its own
     await sees(asks(page).locator("p"));
     expect(await fits(page)).toEqual([]);
-    await shot(page, "share-open-unsent-animations", size);
+    await shot(page, "share-open-unsent", size);
     await seen(page);
     await asks(page).getByRole("button", { name: "Share anyway" }).click();
     await expect(page.locator(".sl-shared")).toBeVisible();
@@ -234,13 +236,27 @@ test("the share dialog says what applies and nothing else, and moves nothing und
   };
   await says("points", "Still open: 1 to fix. Reviewers won’t see any of it. Share anyway?", [1, 0, 0]);
   await says("no-explanation", "2 batches have no explanation. Share anyway?", [0, 2, 0]);
-  await says("animations", "You haven’t confirmed 1 animation. Share anyway?", [0, 0, 1]);
-  await says("all", "Still open: 1 to fix. Reviewers won’t see any of it. 1 batch has no explanation. You haven’t confirmed 2 animations. Share anyway?", [1, 1, 2]);
-  await page.setViewportSize(TWO[0]);
-  [points, bare, unsure] = [0, 0, 0];
-  await page.goto(base);
-  await share(page).click();
-  await expect(page.locator(".sl-shared")).toBeVisible();                                      // there is nothing to ask
+  await says("all", "Still open: 1 to fix. Reviewers won’t see any of it. 1 batch has no explanation. Share anyway?", [1, 1, 2]);
+  const quiet = page.locator(".sl-unsure"), told = "Reviewers will read “Not confirmed by the creator” at 3 animations.";
+  for (const size of [TWO[1], TWO[0]])
+    for (const at of ["", "?side=reviewers"]) {
+      await page.setViewportSize(size);
+      const places = [];
+      for (const n of [0, 3]) {
+        [points, bare, unsure] = [0, 0, n];
+        await page.goto("/");
+        await page.goto(base + at);
+        await seen(page);
+        await share(page).scrollIntoViewIfNeeded();
+        if (n) { await expect(quiet).toHaveText(told); await sees(quiet); await shot(page, `line-animations${at && "-side"}`, size); } else await expect(quiet).toHaveText("");
+        expect(await fits(page)).toEqual([]);
+        places.push(await share(page).boundingBox());
+      }
+      expect(places[1]).toEqual(places[0]);                // the line moves nothing
+    }
+  await share(page).click();                               // animations alone are nothing to ask about
+  await expect(page.locator(".sl-shared")).toBeVisible();
+  await expect(quiet).toHaveCount(0);
 });
 
 test("on a phone a tap closes the whole sentence of the bar and does nothing else, wherever it falls", async ({ page, browser }) => {
@@ -283,3 +299,123 @@ test("what is posted to Swarm from a draft says that its link opens for others o
   await expect(page.getByText("This will be posted to")).toBeVisible();
   await expect(says).toHaveCount(0);
 });
+
+const holds = (page: Page, inside: string) => expect.poll(() => page.evaluate((s) => { const at = document.activeElement; return !!at && at.matches(`:is(${s}) :not(:disabled)`); }, inside)).toBe(true);
+
+test("the keyboard stays with a reason that is posted, taken back and brought back by keys", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize(TWO[0]);
+  const { base, away } = await draft(page), [one] = await reasons(page, base), undo = page.locator(".undo-note").getByRole("button", { name: "Undo" });
+  await page.goto(`${base}/b/${one.n}#${one.p.key}`);
+  await press(page, "Write the reason").press("Enter");
+  await page.keyboard.type("Support reported it.");
+  await page.keyboard.press("Control+Enter");
+  await expect(became(page)).toHaveText("Reason added");
+  await holds(page, ".sl-card");
+  await settled(page, base);
+  await page.waitForTimeout(2500);                         // the new explanation is offered by now
+  await holds(page, ".sl-card");
+  await card(page).getByRole("button", { name: "More for this answer" }).press("Enter");
+  await item(page, "Take it back").press("Enter");
+  await expect(press(page, "Write the reason")).toBeFocused();
+  await undo.press("Enter");
+  await expect(became(page)).toHaveText("Reason added");
+  await holds(page, ".sl-card");
+
+  // the same where the answer stands; no new explanation comes between
+  await settled(page, base);
+  await away();
+  await page.goto(`${base}/b/${one.n}?side=reviewers`);
+  await more(page).press("Enter");
+  await item(page, "Change it").press("Enter");
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Twice.");
+  await page.keyboard.press("Control+Enter");
+  await expect(quotes(page).filter({ hasText: "Twice." })).toHaveCount(1);
+  await holds(page, ".sl-topic.open");
+  await more(page).press("Enter");
+  await item(page, "Take it back").press("Enter");
+  await expect(quotes(page).filter({ hasText: "Twice." })).toHaveCount(0);
+  await undo.press("Enter");
+  await expect(quotes(page).filter({ hasText: "Twice." })).toHaveCount(1);
+  await holds(page, ".sl-topic.open");
+
+  // and with what is settled by one press
+  await page.goto(`${base}/b/1`);
+  await press(page, "I’ll fix it").press("Enter");
+  await expect(press(page, "Undo")).toBeFocused();
+  await page.waitForTimeout(500);                          // a press that comes at once was meant for the button before
+  await page.keyboard.press("Enter");
+  await expect(press(page, "I’ll fix it")).toBeFocused();
+});
+
+test("an answer that is being taken back says so where it stands, and moves nothing", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { base } = await draft(page), [one] = await reasons(page, base), url = "**/reasons/*", text = "Support reported it.";
+  const give = async () => { expect((await page.request.put(api(base, `/reasons/${one.p.cl}`), { data: { text, ...(one.p.about === "trigger" ? {} : { point: one.p.key }) } })).ok()).toBe(true); await settled(page, base); };
+  for (const size of TWO) {
+    await page.setViewportSize(size);
+    for (const at of [`#${one.p.key}`, "?side=reviewers"]) {
+      await give();
+      await page.goto(`${base}/b/${one.n}${at}`);
+      const mine = page.locator(".sl-card blockquote, .sl-topic.open blockquote").filter({ hasText: text });
+      await expect(mine).toBeVisible();
+      const was = await mine.boundingBox();
+      let on = () => { /* set below */ };
+      const held = new Promise<void>((r) => { on = r; });
+      await page.route(url, async (r) => { if (r.request().method() === "DELETE") await held; await r.fallback(); });
+      await page.getByRole("button", { name: "More for this answer" }).first().click();
+      await item(page, "Take it back").click();
+      await expect(mine).toContainText("Taking it back…");
+      expect(await mine.boundingBox()).toEqual(was);
+      await shot(page, `taking-back${at.startsWith("?") ? "-side" : ""}`, size);
+      on();
+      await expect(mine).toHaveCount(0);
+      await page.unroute(url);
+    }
+  }
+});
+
+for (const size of TWO)
+  test(`a reviewer whose page is open reads that it isn't shared any more, and loses no word, at ${size.width}`, async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    const { base } = await draft(page), ana = await reviewer(browser, size), closed = ana.getByRole("heading", { name: "Not shared yet" });
+    const sharing = async (on: boolean) => expect((await page.request[on ? "post" : "delete"](api(base, "/share"))).ok()).toBe(true);
+    const returns = () => ana.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+    await sharing(true);
+    for (const at of ["/b/1", "/explore", "/changes"]) {
+      await ana.goto(base + at);
+      await expect(ana.locator("main")).toBeVisible();
+      await ana.waitForLoadState("networkidle");
+      await expect(closed).toHaveCount(0);
+      await sharing(false);
+      await returns();
+      await expect(closed, at).toBeVisible();
+      if (at === "/b/1") await shot(ana, "stopped-reviewer-open-page", size);
+      await sharing(true);
+      await returns();
+      await expect(closed, at).toHaveCount(0);
+    }
+    // what they send is refused, and is there again
+    const box = ana.locator(".sl-comments .composer textarea").first();
+    await ana.goto(`${base}#comments`);
+    await box.fill("Who resends it?");
+    await sharing(false);
+    await ana.keyboard.press("Control+Enter");
+    await expect(closed).toBeVisible();
+    await sharing(true);
+    await returns();
+    await expect(box).toHaveValue("Who resends it?");
+    await expect(ana.locator("main")).not.toContainText("Not shared yet");
+    await box.press("Control+Enter");
+    await expect(ana.locator(".sl-comments .comment")).toContainText("Who resends it?");
+
+    // the stream of a run that goes on ends
+    const told = await (await ana.request.get(api(base))).json(), url = new RegExp(`${api(base)}$`);
+    let opened = false;
+    await ana.route(url, (r) => (opened ? r.fallback() : r.fulfill({ json: { ...told, review: { ...told.review, status: "running" } } })));
+    await ana.route("**/events", async (r) => { opened = true; await sharing(false); await r.fallback(); });
+    await ana.goto(base);
+    await expect(closed).toBeVisible();
+    await ana.context().close();
+  });

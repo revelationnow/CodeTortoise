@@ -256,11 +256,14 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-post.sl-foot { position: sticky; bottom: 0; z-index: 1; margin: 12px 0 0; padding: 10px 2px 2px 0; background: var(--bg); border-top: 1px solid var(--line); }
 .sl-missing { display: flex; align-items: center; gap: 12px; min-height: 2.8em; margin: 0 0 8px; font-size: 13.5px; line-height: 1.4; } .sl-missing p { flex: 1; min-width: 0; margin: 0; } .sl-missing .sl-btn { flex: none; }
 /* its question opens beside the buttons and moves none of them */
-.sl-share { position: relative; } .sl-share p:not(.sl-shared) { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 3; box-sizing: border-box; width: max-content; max-width: min(430px, 100%); margin: 0; padding: 9px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px rgb(0 0 0 / .16); }
+.sl-share { position: relative; } .sl-share p:not(.sl-shared, .sl-unsure) { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 3; box-sizing: border-box; width: max-content; max-width: min(430px, 100%); margin: 0; padding: 9px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px rgb(0 0 0 / .16); }
 /* or in a line above them that is always there */
-.sl-share.room p:not(.sl-shared) { position: static; display: flex; align-items: flex-end; width: auto; max-width: none; min-height: 1.5em; margin: 0 0 8px; padding: 0; border: 0; box-shadow: none; line-height: 1.5; } .sl-share.room > p { color: var(--muted); }
-.sl-making .sl-share.room p:not(.sl-shared) { min-height: 3em; } .sl-thanks { min-height: 1.5em; line-height: 1.5; } .sl-making .sl-thanks { margin: 8px 0 0; }
-.ws-head .sl-share > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; } .ws-head .sl-share { min-width: 0; } .ws-head .sl-share p:not(.sl-shared) { order: 1; position: static; width: auto; white-space: normal; padding: 0; border: 0; box-shadow: none; max-width: none; }
+.sl-share.room p:not(.sl-shared, .sl-unsure) { position: static; display: flex; align-items: flex-end; width: auto; max-width: none; min-height: 1.5em; margin: 0 0 8px; padding: 0; border: 0; box-shadow: none; line-height: 1.5; } .sl-share > div > p > b { display: block; flex: 0 0 100%; } .sl-share.room div > p { flex-wrap: wrap; }
+/* what reviewers read at animations: under the buttons, in a place that is kept */
+.sl-page .sl-share > .sl-unsure { min-height: 1.4em; margin: 6px 0 0; font-size: 13px; line-height: 1.4; color: var(--muted); } @media (max-width: 600px) { .sl-page .sl-share > .sl-unsure { min-height: 2.8em; } }
+.sl-share.room > p { color: var(--muted); }
+.sl-making .sl-share.room p:not(.sl-shared, .sl-unsure) { min-height: 3em; } .sl-thanks { min-height: 1.5em; line-height: 1.5; } .sl-making .sl-thanks { margin: 8px 0 0; }
+.ws-head .sl-share > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; } .ws-head .sl-share { min-width: 0; } .ws-head .sl-share p:not(.sl-shared, .sl-unsure) { order: 1; position: static; width: auto; white-space: normal; padding: 0; border: 0; box-shadow: none; max-width: none; }
 .sl-alone { padding: 10px 28px; border-bottom: 1px solid var(--line); background: var(--surface); } .sl-alone:empty { display: none; }
 .sl-page .sl-about .sl-shared, .sl-shared { margin: 4px 0; color: var(--ok); font-weight: 650; } .sl-shared:focus { outline: none; }
 .sl-gone { padding: 6px 0 10px; } .sl-gone textarea { width: 100%; box-sizing: border-box; resize: none; font: inherit; margin: 4px 0; } .sl-gone p { margin: 0; } .sl-share .sl-btn { margin-right: 8px; } .sl-post > p { margin: 0; } a.sl-next { text-decoration: none; }

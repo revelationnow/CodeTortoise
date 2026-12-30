@@ -45,8 +45,8 @@ a **reason** nobody gave, or a **note**. **I'll fix it** or **Fine as it is** se
 reviewers** (in the point's `⋯`) makes a comment of it. Whatever no point covers stands after them as **more places to
 look over**. While the explanation is being written, the page asks for the reasons it misses; nothing waits for an
 answer. **What reviewers see** shows the review as the server gives it to a reviewer, and **Your points** leads back.
-**Share with reviewers** asks once if points are still open, or if batches have no explanation or animations aren't
-confirmed. A reason can be changed or taken back later, in the `⋯` beside it under **What reviewers see**, or at its
+**Share with reviewers** asks once if something you wrote isn't sent, points are still open or batches have no
+explanation. A line under it says at how many animations reviewers will read *Not confirmed by the creator*. A reason can be changed or taken back later, in the `⋯` beside it under **What reviewers see**, or at its
 point.
 
 The server leaves the findings, checks, verdicts, risk, stories' texts and points out of everything it sends a reviewer, on

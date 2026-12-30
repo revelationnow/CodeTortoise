@@ -23,17 +23,18 @@ export function Shared() {
   return <p ref={box} role="status" tabIndex={-1} className="sl-shared">{coming ? "Shared. Reviewers can see the changes now, and the explanation when it is ready." : "Shared. Reviewers can see this review now."}</p>;
 }
 
-interface Props { lands?: boolean; room?: boolean; missing?: number; onShared?: () => void }
+interface Props { lands?: boolean; room?: boolean; missing?: number; unsure?: string; onShared?: () => void }
 /** "Share with reviewers", for the creator of a draft (§5). It asks once, and only when points are open, words on them aren't sent, or reviewers will miss
  * something. It asks the server: the page may be older, or there may be none yet. `lands`: the slides are on the screen, and show what reviewers get then; else
  * it says here that it is shared, until they go on. `room`: a line above the button says who sees the review, and gives its place to the question, so
- * that this covers nothing. `missing`: how many reasons are known to be missing before there are points. */
+ * that this covers nothing. `unsure`: what is said under the button of the animations, whose place is kept while there is nothing to say.
+ * `missing`: how many reasons are known to be missing before there are points. */
 export default function Share(p: Props) {
   const { data } = useWs(), me = useViewer(), drafts = useMemo(() => draftsOf(data.id, me?.user ?? ""), [data.id, me?.user]);
   return <DraftsContext.Provider value={drafts}><Ask {...p} /></DraftsContext.Provider>;
 }
 
-function Ask({ lands = false, room = false, missing = 0, onShared }: Props) {
+function Ask({ lands = false, room = false, missing = 0, unsure, onShared }: Props) {
   const ws = useWs(), { data } = ws, me = useViewer(), navigate = useNavigate(), { busy, refused, run } = useOnce("share"), drafts = draftsOf(data.id, me?.user ?? "");
   const [open, setOpen] = useState<{ left: string; lacks: string } | null>(null), [done, setDone] = useState<string | null>(null), { pathname, search, hash } = useLocation(), here = pathname + search + hash, no = useRef<HTMLButtonElement>(null), button = useRef<HTMLButtonElement>(null), back = useRef(false);
   const unsentNow = () => notSent(drafts.here("point").map((a) => ({ noun: "about" in a ? "reason" as const : "sentence" as const }))), unsent = useSyncExternalStore(drafts.subscribe, unsentNow);
@@ -61,12 +62,13 @@ function Ask({ lands = false, room = false, missing = 0, onShared }: Props) {
       {room && open === null && <p>Only you see this review until you share it.</p>}
       {open !== null ? (
         <div role="group" aria-label="Share it as it is?">
-          <p>{open.left && `Still open: ${open.left}. `}{unsent && `${unsent}. `}{(open.left || unsent) && "Reviewers won’t see any of it. "}{open.lacks && `${open.lacks} `}Share anyway?</p>
+          <p>{unsent && <b>{`${unsent}. `}</b>}<span>{open.left && `Still open: ${open.left}. `}{(open.left || unsent) && "Reviewers won’t see any of it. "}{open.lacks && `${open.lacks} `}Share anyway?</span></p>
           <Press what="no" ref={no} className="sl-btn" disabled={busy} onClick={() => { back.current = true; setOpen(null); }}>Not yet</Press>
           <Press what="yes" className="sl-btn first" disabled={busy} onClick={() => void run(share, failed)}>Share anyway</Press>
         </div>
       ) : <Press what="share" ref={button} className="sl-btn" disabled={busy} onClick={() => void run(ask, failed)}>Share with reviewers</Press>}
       {refused && <span className="error" role="alert">{refused}</span>}
+      {unsure !== undefined && <p className="sl-unsure">{unsure}</p>}
     </div>
   );
 }
