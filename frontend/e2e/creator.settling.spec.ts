@@ -286,7 +286,7 @@ test("on the reviewers' side a double click on Looks good keeps it", async ({ pa
   const good = page.locator(".sl-told").getByRole("button", { name: "Looks good" }), undo = page.locator(".sl-told").getByRole("button", { name: "Undo" });
   await twice(page, good, 200);
   await expect(undo).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(500);                        // Undo takes no press in the 400 ms after it has come
   await expect(undo).toBeVisible();
   await undo.click();
   await expect(good).toBeVisible();
