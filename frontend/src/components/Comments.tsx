@@ -5,7 +5,7 @@ import { useAi } from "../lib/ai";
 import { aiAvailability } from "../lib/aiState";
 import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
 import { minuteOf } from "../lib/day";
-import { writingOn } from "../lib/deleted";
+import { deletedHere, writingOn } from "../lib/deleted";
 import Press from "../lib/Press";
 import { reveal } from "../lib/reveal";
 import { focusComment, folding, leaving, undoable } from "../lib/undo";
@@ -216,7 +216,7 @@ function CommentView({ c, reviewId, answers, onChange, written, under, onSent }:
     setAsks(false);
     kept.clear();
     let late = false;
-    const gone = await act.run(() => api.deleteComment(c.id, answers).catch((e) => { late = e instanceof ApiError && e.status === 409; throw e; }), "The comment could not be deleted.");
+    const gone = await act.run(() => api.deleteComment(c.id, answers).then(() => deletedHere([c.id, ...answers]), (e) => { late = e instanceof ApiError && e.status === 409; throw e; }), "The comment could not be deleted.");
     if (gone && editing) { setEditing(false); drafts?.drop(draft); }
     if (late) await Promise.resolve().then(onChange).then(() => setAsks(true), () => { /* it says why nothing was deleted */ });
     return gone;

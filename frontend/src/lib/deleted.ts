@@ -10,8 +10,13 @@ export function writingOn(id: number): () => void {
   return () => { const n = open.get(id)! - 1; if (n) open.set(id, n); else open.delete(id); };
 }
 
+const mine = new Set<number>();
+/** The reader deleted these here: they know, so they go at once. */
+export const deletedHere = (ids: number[]) => { for (const id of ids) mine.add(id); };
+
 /** Whether the reader writes on a comment: a box is open, or words are kept from one. */
 export function writesOn(c: Comment, drafts: Drafts | null): boolean {
+  if (mine.has(c.id)) return false;
   const edit = drafts?.text(`edit:${c.id}`);
   return open.has(c.id) || !!drafts?.text(`reply:${c.id}`)?.trim() || (!!edit?.trim() && edit !== c.body);
 }

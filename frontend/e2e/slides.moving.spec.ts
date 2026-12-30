@@ -9,6 +9,7 @@ import { LONG_WRITE } from "./slides.scenes";
 const FOUR = [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 390, height: 760 }];
 test.use({ baseURL: GUIDED, viewport: FOUR[0] });
 declare const process: { env: Record<string, string | undefined> };
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));      // the stream may have asked for the slides once more
 const SHOTS = process.env.SCENE_SHOTS;
 
 type Rect = [number, number, number, number];
