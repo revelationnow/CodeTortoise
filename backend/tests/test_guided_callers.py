@@ -81,6 +81,14 @@ def test_a_function_says_whether_a_call_through_a_pointer_can_be_missing(tmp_pat
     assert one(callers_of(s.facts, s.src, {"idle.c": ({3}, {3})}, whole=False), "idle").pointer
 
 
+def test_the_file_of_a_function_that_is_shown_is_looked_through_first_for_its_address(tmp_path, monkeypatch):
+    monkeypatch.setattr("codetortoise.guided.callers.TEXTS", 1)
+    code = "static int idle(void)\n{\n    return 1;\n}\nstruct ops o = { idle };\n"
+    s = ws(tmp_path, {"a.c": "int a(void)\n{\n    return 1;\n}\n", "z.c": code}, {"a.c": "int a(void)\n{\n    return 2;\n}\n"})
+    f = one(callers_of(s.facts, s.src, {"z.c": ({3}, {3})}), "idle")
+    assert f.others and f.pointer
+
+
 def test_a_name_in_a_comment_or_a_string_takes_no_address(tmp_path):
     main = 'int main(void)\n{\n    /* send, then */ // send\n    puts("send");\n    return send(1);\n}\n'
     f = of_send(ws(tmp_path, {**SEND, "a.c": USE + main}, EDIT))

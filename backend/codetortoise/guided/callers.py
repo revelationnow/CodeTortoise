@@ -40,7 +40,7 @@ UP = 6                                # functions of a way
 FUNCTIONS = 3000                      # of one version that are looked up, those with a line shown first
 NAMES = 1000                          # of one version, called on the lines shown, that are looked up too
 TEXTS = 400                           # files looked through for a function whose address is taken
-MADE = 2                              # which version of this module found them: those of another are found again
+MADE = 3                              # which version of this module found them: those of another are found again
 AGAIN = 60.0                          # seconds until what failed is tried again
 
 Shown = dict[str, tuple[set[int], set[int]]]              # by path, the lines shown of the old version and of the new
@@ -119,10 +119,11 @@ def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str
         some = [*sorted(ends), *sorted(rest)][:FUNCTIONS]
         try:
             calls.near(some)
+            first = [*files.values(), *sorted(calls.known)]                  # those that the names below bring come after all these
             more = _named_on(calls, {f: None if p in changed else shown[p][n] for p, f in files.items()}) - {*some}
             calls.near(more)
             some += sorted(more)
-            taken, looked = _taken(calls, src)
+            taken, looked = _taken(calls, src, first)
             out.functions += [_called(calls, at, taken, looked, whole) for at in some]
         finally:
             calls.forget_code()
@@ -177,10 +178,11 @@ _ASIDE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)
 _NAMED = re.compile(r"[A-Za-z_]\w*(?!\w)(?!\s*\()")
 
 
-def _taken(calls: _Calls, src: Sources) -> tuple[set[str], set[str]]:
+def _taken(calls: _Calls, src: Sources, first: Iterable[str]) -> tuple[set[str], set[str]]:
     """The names of functions that code uses without calling them, in the files read so far, which come too: who has the address may
-    call it."""
-    names, out, looked = {f.name for f in calls.fns.values()}, set(), sorted(calls.known)[:TEXTS]
+    call it. There may be more files than are looked through, so they begin with `first`."""
+    names, out = {f.name for f in calls.fns.values()}, set()
+    looked = [p for p in dict.fromkeys([*first, *sorted(calls.known)]) if p in calls.known][:TEXTS]
     for path in looked:
         out |= names & set(_NAMED.findall(_ASIDE.sub(" ", src.text(path, calls.side))))
     return out, set(looked)
