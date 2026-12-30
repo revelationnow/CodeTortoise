@@ -41,14 +41,13 @@ test("whatever isn't sent has a pencil on its tab and its topic, and stands unde
   await expect(mark(page, SHORTS[1])).toHaveAttribute("title", "1 comment not sent");
   expect(await lefts(page)).toEqual(bare);
   await button(page.locator(".sl-topic.open"), "Discard").click();
-  await tab(page, SHORTS[0]).click();
-  await next(page).click();
+  await tab(page, SHORTS[0]).click();                                              // at the solution, where they were
   await button(page.locator(".sl-topic.open"), "Comment").click();
   await page.locator(".sl-topic.open .gd-box textarea").fill("Is 64 enough");
   await button(thread(page, "Good."), "Reply").click();
   await thread(page, "Good.").getByPlaceholder("Reply…").fill("Half a repl");
   await expect(mark(page, SHORTS[0])).toHaveAttribute("title", "1 open comment, 3 comments not sent");
-  await tab(page, SHORTS[0]).click();
+  await page.locator(".sl-topic:not(.open) > button").click();
   await expect(topic(page)).toHaveText(STOPS[0][0]);
   await expect(page.locator(".sl-topic:not(.open) > button")).toHaveAccessibleName(/3 comments not sent$/);
   await expect(page.locator(".sl-topic:not(.open) > button small")).toContainText("✎");
@@ -205,7 +204,7 @@ test("names that don't fit give way to numbers, at one width and whatever is ope
 
 test("tabs whose names stopped fitting while one wrote become numbers when the writing ends, and not under the click that ends it", async ({ page }) => {
   await slides(page, (v) => { seven(v); v.batches.forEach((b, i) => { b.key = `slide-${String(i).padStart(20, "0")}`; }); });     // as one that takes comments
-  const base = await review(page), box = page.locator(".sl-topic.open .gd-box textarea");
+  const base = await review(page, "ana"), box = page.locator(".sl-topic.open .gd-box textarea");
   const write = async () => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto(`${base}/b/2`);

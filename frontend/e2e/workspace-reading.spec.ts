@@ -309,6 +309,7 @@ test.describe("desktop", () => {
     });
     const words = comment.locator(".comment-body"), reopen = thread.getByRole("button", { name: "Reopen", exact: true });
     expect(await shown(words), "a resolved thread fades its words").toBe(0.6);
+    await seen(page);                                      // a button that has just come is dimmed until it takes a press
     expect(await shown(reopen), "…and its buttons").toBe(0.6);
     await refuseWrites(page);
     await seen(page);

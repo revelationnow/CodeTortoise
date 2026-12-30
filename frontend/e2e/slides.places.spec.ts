@@ -392,7 +392,7 @@ test("a missing reason has a second answer, and a message that the code contradi
   await page.goto(`${await review(page)}/b/1?side=points`);
   await expect(card(page).locator("footer .sl-acts > button").first()).toHaveText("Write the reason");
   const asked: unknown[] = [];
-  await page.route("**/points/point-*", async (r) => { asked.push([r.request().method(), r.request().postDataJSON()]); const key = r.request().url().split("/").pop()!; states[key] = r.request().method() === "PUT" ? "fine" : "open"; await r.fulfill({ json: { key, state: states[key], by: "demo", said: "", again: false, comment: null } }); });
+  await page.route("**/points/point-*", async (r) => { asked.push([r.request().method(), r.request().postDataJSON()]); const key = new URL(r.request().url()).pathname.split("/").pop()!; states[key] = r.request().method() === "PUT" ? "fine" : "open"; await r.fulfill({ json: { key, state: states[key], by: "demo", said: "", again: false, comment: null } }); });
   await press(page, "Nothing to add").click();
   await expect(card(page).locator(".sl-became")).toHaveText("Nothing to add");
   await expect(page.locator(".sl-items li").first()).toContainText("Nothing to add");
@@ -400,7 +400,7 @@ test("a missing reason has a second answer, and a message that the code contradi
   await seen(page);
   await press(page, "Undo").click();
   await expect(press(page, "Nothing to add")).toBeVisible();
-  expect(asked).toEqual([["PUT", { state: "fine", text: "" }], ["DELETE", null]]);
+  expect(asked).toEqual([["PUT", { state: "fine", text: "", was: "" }], ["DELETE", null]]);
   await next(page).click();
   await expect(card(page).locator(".sl-tag")).toHaveText("Check");
   await expect(card(page)).toContainText("The message says “at most 64 bytes”.");

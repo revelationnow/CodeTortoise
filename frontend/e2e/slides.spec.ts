@@ -1222,7 +1222,7 @@ test("the overview fits with six systems and its legend, and seven tabs whose na
     v.systems = [...four, ...["storage/engine", "top level"].map((name, i) => ({ ...four[1], name, does: "Keeps what the others hand over, for as long as anybody may still ask for it", batches: [1 + i, 3, 4] }))];
     v.batches.push(...[5, 6, 7].map((n) => ({ ...v.batches[0], n, key: `more-${n}`, short: `One more batch, no. ${n}` })));
   });
-  await page.goto(await review(page));
+  await page.goto(await review(page, "ana"));
   const map = page.locator(".sl-map"), nav = tabs(page);
   expect(await map.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
   await expect(map.getByText("Green: you have reviewed it.")).toBeInViewport({ ratio: 1 });
@@ -1234,7 +1234,7 @@ test("the overview fits with six systems and its legend, and seven tabs whose na
 });
 
 test("Start goes on with the first batch that isn't reviewed, and steps back when all are", async ({ page }) => {
-  const base = await review(page);
+  const base = await review(page, "ana");
   let done: string[] = [];
   await page.route("**/api/reviews/*/ticks", async (route) => {
     const res = await route.fetch(), j = await res.json();
