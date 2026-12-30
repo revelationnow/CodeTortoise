@@ -468,7 +468,7 @@ def _draw(svc: Services, rid: int, key: str, read: GuidedRead, facts: dict[str, 
         _put(store, rid, _Stored(state="ready", why=lacks or f"{OF_SCENES}: {type(e).__name__}: {e}"[:300], key=key, lost="broke"))
         return
 
-    placer = Placer(facts)
+    placer = Placer(facts, read)
 
     def with_creators(raw: Any, marks: Rows, asked: Rows) -> tuple[list[ChapterScene] | None, Rows, Rows]:
         all_ = {(s.batch, s.point): s for s in drawn}

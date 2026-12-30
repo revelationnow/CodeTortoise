@@ -237,13 +237,20 @@ def _newer(c: Change) -> list[str]:
     return found
 
 
-def _since(c: Change) -> list[str]:
-    """A note naming them."""
-    if not (found := _newer(c)):
+MAY = "these files outside the change may have changed since the review ran"
+AS_NOW = f"{MAY}, and were read as they are now: "
+OF_RUN, OF_FIRST = (f"{MAY}; the lines shown are those {of}: " for of in ("of the run", "that the first explanation read"))
+
+
+def _since(c: Change, last: Last | None) -> list[str]:
+    """A note naming them, and those whose lines aren't what the last read of the same run shows, whatever their date. It says whose
+    lines are shown: a read whose batches rest on what they did has those of the run, unless its first one came after the edit."""
+    held = last is not None and last.held
+    if not (found := sorted({*_newer(c), *(last.outside if held else ())})):
         return []
+    late = held and any(n.startswith((AS_NOW, OF_FIRST)) for n in last.read.notes)
     more = f" and {len(found) - NAMED} more" if len(found) > NAMED else ""
-    return ["these files outside the change may have changed since the review ran, and were read as they are now: "
-            + ", ".join(found[:NAMED]) + more]
+    return [(OF_FIRST if late else OF_RUN if held else AS_NOW) + ", ".join(found[:NAMED]) + more]
 
 
 # ------------------------------------------------------------------ the read
@@ -280,9 +287,13 @@ class _Reader:
         self.stays: set[str] = set()                       # the batches whose chapter is the one they had
         self.unasked: list[str] = []                       # what nothing was asked for, the budget or the model being gone
         self.notes: list[str] = []
-        # what stands of the same run, by the same model, is used again without asking (R71)
-        last = self.last
-        self.rests = self.reuses and not fresh and last is not None and last.same_run and last.read.model == self.model
+        # what stands of the same run is used again without asking (R71)
+        self.rests = self.reuses and not fresh and self.last is not None and self.last.same_run
+
+    @property
+    def alike(self) -> bool:
+        """Whether what was written stands too, for the same model would be asked. The batches do whatever model it is (R76)."""
+        return self.rests and self.last.read.model == self.model
 
     def told[T](self, name: str, step: Callable[[], T]) -> T:
         """A step's result. Whoever waits is told that it starts, and when no model was asked: it needed none, or
@@ -297,7 +308,7 @@ class _Reader:
     def reasons(self) -> list[ClReasons]:
         """Why each changelist was made. Without it the read goes on, and says of no changelist that it gives no reason."""
         c, failed, last = self.c, self.asker.failed, self.last
-        if self.rests and last.read.found and REASONS not in last.read.lacks:
+        if self.alike and last.read.found and REASONS not in last.read.lacks:
             self.notes += _notes_of(last.read, "reasons")
             return last.read.found
         try:
@@ -350,7 +361,7 @@ class _Reader:
     def or_kept(self, facts: ChapterFacts, last: Last | None, reasons: Sequence[ClReasons]) -> Chapter:
         """The batch's chapter: written now, or the one it had, when that couldn't be, or when it says the same, or when nothing
         was answered since that it could say. `reasons`: those of now."""
-        if self.rests and last.told_alike(facts, reasons):
+        if self.alike and last.told_alike(facts, reasons):
             self.stays.add(facts.batch.id)
             return keep(last.of[facts.batch.id], facts)
         sent, failed, old = self.asker.sent, self.asker.failed, last.of.get(facts.batch.id) if last is not None else None
@@ -385,7 +396,7 @@ class _Reader:
         when there can't be another, or when nothing that it tells of could be written."""
         old = Opening(headline=last.read.headline, systems=last.read.systems, passes=last.read.passes) \
             if last is not None and whole and last.read.systems else None
-        if old is not None and {*last.of} == self.stays and (self.lacks or self.rests and OPENING not in last.read.lacks):
+        if old is not None and {*last.of} == self.stays and (self.lacks or self.alike and OPENING not in last.read.lacks):
             return old, False
         failed, noted = self.asker.failed, len(self.notes)
         out = self.opening(f())
@@ -466,8 +477,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     facts = [r.c.facts(b, reasons, paths=draws, answers=answers) for b in batches]
     if last is not None:
         last.meet(facts)
-        edited = {*_newer(r.c)}
-        facts = [last.facts(f, edited) for f in facts]
+        facts = [last.facts(f) for f in facts]
     if BATCHES in r.lacks and not any(ch.source != "none" for ch in last.of.values()):
         raise ReadFailed(r.no_batches())                   # they would be empty
     now.step, now.of, done = "chapters", len(facts), {}
@@ -490,8 +500,9 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
         raise ReadFailed(as_cause(r.asker.cause), r.lacks)           # what is there is the same, or whole while this one isn't
     calls, tokens = r.ledger.spent() if r.ledger is not None else (0, (0, 0))
     read = GuidedRead(version=VERSION, model=r.model, **{k: getattr(first, k) for k in Opening.model_fields}, reasons=reasons,
-                      found=found, batches=batches, chapters=chapters, runs=r.c.runs, notes=r.notes + r.stop_note() + _since(r.c),
-                      lacks=r.lacks, cause=as_cause(r.asker.cause) if r.lacks else "", calls=calls, tokens=tokens)
+                      found=found, batches=batches, chapters=chapters, runs=r.c.runs,
+                      notes=r.notes + r.stop_note() + _since(r.c, last), lacks=r.lacks,
+                      cause=as_cause(r.asker.cause) if r.lacks else "", calls=calls, tokens=tokens)
 
     def same_run() -> None:
         if _ready(svc, rid) != r.c.ran:
@@ -500,7 +511,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     # scenes are of the read they were drawn for, but those that its creator confirmed or changed stay with the lines they show
     from codetortoise.guided.marking import Placer, note_lines  # it imports this module
     note_lines(svc.store, rid)
-    placer = Placer(by)
+    placer = Placer(by, read if last is not None and last.same_run else None)
     kept = _kept_scenes(rid, read, placer, last, r.stays)
     # whole files are gone through here, not below
     kept(svc.store.get_blob(rid, SCENES), svc.store.scene_marks(rid), svc.store.scene_requests(rid))

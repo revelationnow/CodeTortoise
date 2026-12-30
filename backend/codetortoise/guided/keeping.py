@@ -39,6 +39,8 @@ class Last:
     scenes: list[ChapterScene]
     same_run: bool
     of: dict[str, Chapter] = field(default_factory=dict)   # by the id of the batch now: its chapter before
+    outside: set[str] = field(default_factory=set)         # the files whose lines aren't those that its chapters show any more
+    held: bool = False                                     # whether a batch rests on what it did, and not on what is there now
 
     def meet(self, facts: Sequence[ChapterFacts]) -> None:
         """Finds the batches again: on the same run by their parts, else those of which all that code knows is the same."""
@@ -56,18 +58,14 @@ class Last:
                 there.remove(ch)
                 self.of[f.batch.id] = ch
 
-    def facts(self, f: ChapterFacts, edited: Collection[str]) -> ChapterFacts:
-        """What the batch's chapter rests on. On the same run that is what it rested on, when a file outside the change says
-        something else by now: what the run found there isn't on those lines any more. `edited`: the files changed since."""
+    def facts(self, f: ChapterFacts) -> ChapterFacts:
+        """What the batch's chapter rests on: on the same run what it rested on."""
         old = self.of.get(f.batch.id)
-        if not self.same_run or old is None or _same(old, f):
+        if not self.same_run or old is None or (out := as_told(old, f)) is f:
             return f
-        places, behind = {p.id for p in old.places}, {s.id for s in old.behind}
-        return f.model_copy(update={
-            "causes": old.causes, "places": old.places,
-            "code": [s for s in old.snippets if s.id not in places], "around": [s for s in old.snippets if s.id in places],
-            "fuller": [s for s in f.fuller if s.path not in edited],
-            "behind": [*old.behind, *(s for s in f.behind if s.id not in behind and s.path not in edited)]})
+        self.held = True
+        self.outside |= f.texts.keys() - out.texts.keys()
+        return out
 
     def batch(self, ch: Chapter) -> Batch:
         return next(b for b in self.read.batches if b.id == ch.batch)
@@ -145,6 +143,30 @@ def put_aside(store: Store, rid: int) -> dict[str, Any]:
     """What a run of the review keeps of the read that it drops: the blob to store, if there is a read."""
     found = store.get_blobs(rid, [BLOB, SCENES])
     return {BEFORE: {"read": found[BLOB], "scenes": found.get(SCENES)}} if found.get(BLOB) is not None else {}
+
+
+def as_told(ch: Chapter, f: ChapterFacts) -> ChapterFacts:
+    """The facts that a chapter rests on, of the same run as `f`, which are those of now. They differ when a file outside the change
+    says something else by now: what the run found there isn't on those lines any more. The facts of the chapter have no text of
+    such a file, whatever its date, for by its lines another would be shown (`texts`)."""
+    if _same(ch, f):
+        return f
+    places, behind = {p.id: p for p in ch.places}, {s.id for s in ch.behind}
+    texts = {path: t for path, t in f.texts.items() if all(_fits(s, t) for s in (*ch.snippets, *ch.behind) if s.path == path)}
+
+    def round_it(s: Snippet) -> bool:
+        p = places.get(s.id)                               # another place may have its id by now
+        return p is not None and p.at.path == s.path and s.first <= p.at.line < s.first + len(s.rows)
+    return f.model_copy(update={
+        "causes": ch.causes, "places": ch.places, "texts": texts,
+        "code": [s for s in ch.snippets if s.id not in places], "around": [s for s in ch.snippets if s.id in places],
+        "fuller": [s for s in f.fuller if s.path in texts and round_it(s)],
+        "behind": [*ch.behind, *(s for s in f.behind if s.id not in behind and s.path in texts)]})
+
+
+def _fits(s: Snippet, texts: tuple[list[str], list[str]]) -> bool:
+    """Whether the lines are still where they were. `texts`: of its file, the old and the new lines."""
+    return texts[s.side == "after"][s.first - 1:s.first - 1 + len(s.rows)] == s.rows
 
 
 def _bare(some: Sequence[Any]) -> list[dict]:

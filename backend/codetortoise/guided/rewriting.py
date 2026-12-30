@@ -26,6 +26,7 @@ from codetortoise.guided.answers import on_messages
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.build import ReadFailed, _limit, gathered
 from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.keeping import as_told
 from codetortoise.guided.making import shown
 from codetortoise.guided.marking import BUSY, DOWN, CantDo, NoScene, Placer, _changed_texts, calls_kept
 from codetortoise.guided.model import Batch, Chapter, First, GuidedRead, Snippet, Topic
@@ -384,7 +385,8 @@ def _write(svc: Services, rid: int, job: str) -> str:
         if read is None or r is None or (at := _stands(read, r.batch, r.topic)) is None:
             return None
         b = next(b for b in read.batches if b.id == r.batch)
-        return stamp, r, at[0], c.facts(b, read.reasons, answers=on_messages(store.reasons_given(rid), read.batches))
+        f = c.facts(b, read.reasons, answers=on_messages(store.reasons_given(rid), read.batches))
+        return stamp, r, at[0], as_told(at[0], f)          # what its texts cite stands there
     if (at := look()) is None:
         return LOST
     _, r, chapter, facts = at

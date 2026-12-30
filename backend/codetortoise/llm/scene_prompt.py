@@ -396,6 +396,18 @@ class Subject:
         out.before = False if self.point else True if self.chapter.kind in ("fix", "changed") else None
         return out
 
+    @functools.cached_property
+    def shown(self) -> ChapterFacts:
+        """The facts without the lines of files that have no text any more: none of them can be in a scene."""
+        f = self.facts
+        return f.model_copy(update={k: [s for s in getattr(f, k) if s.path in f.texts]
+                                    for k in ("code", "around", "fuller", "behind")})
+
+    @property
+    def hidden(self) -> list[str]:
+        """Those files. Their places are listed all the same, each with its line."""
+        return sorted({p.at.path for p in self.facts.places} - self.facts.texts.keys())
+
     @property
     def before(self) -> str:
         """What a Before has to come to; "" when that isn't known, or nobody asks for one."""
@@ -493,13 +505,14 @@ def about_change(about: Subject, ask: str, rest: Sequence[str]) -> str:
     limit, same, stacks = about.limit, _same_lines(about.files), about.files.stacks
     same = same[:fitting(same, limit // 8)]
     more = f" There was no room for {cut} more." if (cut := len(about.facts.stacks) - len(stacks)) else ""
+    hidden = [f"No line of {', '.join(map(flat, about.hidden))} can be in \"code\"."] if about.hidden else []
     end = "\n".join([
-        "", "", f"{SAME}, of those shown above (the others were removed or added):", *(same or ["none"]), "",
+        "", "", *hidden, f"{SAME}, of those shown above (the others were removed or added):", *(same or ["none"]), "",
         f"{PATHS} to the functions whose lines you see, by the calls of that version, at most {MOST} for each function. Calls "
         "from tests, from outside this code, through pointers, and those that may mean several functions aren't listed. \"...\" "
         f"says that more calls may lead there.{more}",
         *([_path(s) for s in stacks] or ["none is listed"]), "", *about.show(), "", *rest])
-    return chapter_prompt(about.facts, max(limit - len(end), limit // 2), ask).text + end
+    return chapter_prompt(about.shown, max(limit - len(end), limit // 2), ask).text + end
 
 
 def prompt(about: Subject) -> str:

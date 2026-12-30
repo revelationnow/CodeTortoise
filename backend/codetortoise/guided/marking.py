@@ -26,6 +26,7 @@ from codetortoise.guided.answers import on_messages
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import Change, ReadFailed, gathered
 from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.keeping import as_told
 from codetortoise.guided.making import shown, state_of
 from codetortoise.guided.model import Batch, GuidedRead
 from codetortoise.guided.scenes import (
@@ -188,11 +189,19 @@ def _says(r: check.Row) -> tuple:
     return r.excerpt, r.old is not None, r.new is not None, r.text
 
 
+def _lines(at: Mapping[int | None, str]) -> list[str]:
+    """A file of which only these lines are known, by their numbers."""
+    return [at.get(n, "") for n in range(1, max((n for n in at if n), default=0) + 1)]
+
+
 class Placer:
     """Where drawings are in the code of a read. What it found it keeps: whoever asks before they take the store's lock is answered
     at once under it."""
 
-    def __init__(self, facts: Mapping[str, ChapterFacts]):
+    def __init__(self, facts: Mapping[str, ChapterFacts], same_run: GuidedRead | None = None):
+        """`same_run`: a read of the run that the drawings are of too. Then a line outside its change is where the drawing has it,
+        whatever became of its file since."""
+        self._changed = None if same_run is None else {r.path for r in same_run.runs}
         self._files = check.Files({}, {}, {})              # all that chapters show, as they are now, with the call paths
         for f in facts.values():
             for path, (old, new) in f.texts.items():
@@ -205,8 +214,19 @@ class Placer:
         """As `_moved`."""
         of = s.model_dump_json()
         if of not in self._moved:
-            self._moved[of] = _moved(s, self._files)
+            self._moved[of] = _moved(s, self._with_own(s))
         return self._moved[of]
+
+    def _with_own(self, s: ChapterScene) -> check.Files:
+        """The files, with those outside the change as the drawing has them."""
+        paths = {e.path for e in s.scene.code} - self._changed if s.scene is not None and self._changed is not None else ()
+        if not paths:
+            return self._files
+        old, new = dict(self._files.old), dict(self._files.new)
+        for path in paths:
+            rows = [r for r in s.rows if s.scene.code[r.excerpt].path == path]
+            old[path], new[path] = _lines({r.old: r.text for r in rows}), _lines({r.new: r.text for r in rows})
+        return check.Files(old, new, {}, stacks=self._files.stacks)
 
     def own(self, read: GuidedRead, b: Batch) -> list[str]:
         """As `ChapterScene.own`."""
@@ -515,8 +535,11 @@ def _work(svc: Services, rid: int, name: str, key: str, point: str, wish: str, j
 
 
 def _facts(c: Change, svc: Services, rid: int, read: GuidedRead, batch: str) -> ChapterFacts:
-    return c.facts(next(b for b in read.batches if b.id == batch), read.reasons, paths=True,
-                   answers=on_messages(svc.store.reasons_given(rid), read.batches))
+    """Those that the batch's chapter rests on, for what is drawn stands beside it."""
+    f = c.facts(next(b for b in read.batches if b.id == batch), read.reasons, paths=True,
+                answers=on_messages(svc.store.reasons_given(rid), read.batches))
+    ch = next((ch for ch in read.chapters if ch.batch == batch), None)
+    return as_told(ch, f) if ch is not None else f
 
 
 def _slot(read: GuidedRead | None, raw: Any, rid: int, key: str, point: str) -> tuple[str, ChapterScene | None] | None:
@@ -549,8 +572,9 @@ def _draw(svc: Services, rid: int, name: str, key: str, point: str, wish: str, j
     while not store.keep_scene(rid, name, job, new, stamp):          # the numbers of its lines are of the read before
         stamp = store.stamps(rid).get("read")
         if (read := shown(store.get_blob(rid, BLOB))) is not None:   # without one the next finds them (`carried`)
-            c = gathered(svc, rid)
-            if (moved := Placer({b.id: _facts(c, svc, rid, read, b.id) for b in read.batches}).moved(new)) is None:
+            ran, c = c.ran, gathered(svc, rid)
+            placer = Placer({b.id: _facts(c, svc, rid, read, b.id) for b in read.batches}, read if c.ran == ran else None)
+            if (moved := placer.moved(new)) is None:
                 return GONE
             new = moved
     return ""

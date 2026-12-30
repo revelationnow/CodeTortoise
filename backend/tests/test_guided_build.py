@@ -413,7 +413,7 @@ def test_only_the_replies_of_the_model_asked_first_are_used_again(open_):
     svc.strong = None
     read = _read(svc)
     assert read.model == "small" and sorted(_steps(small, 1)) == sorted(
-        {"reasons", "check", "batches", *READ_TITLES, "opening"} - {ENGINE})     # it says the same, which was judged
+        {"reasons", "check", *READ_TITLES, "opening"} - {ENGINE})     # the batches stay (R76); it says the same, which was judged
 
 
 def test_a_first_reply_is_kept_when_its_retry_is_stopped(open_):
