@@ -9,21 +9,21 @@ import functools
 import json
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import get_args
+from dataclasses import dataclass, replace
+from typing import Literal, get_args
 
-from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.facts import ChapterFacts, fits
 from codetortoise.guided.model import Chapter, Point, Snippet, Topic
 from codetortoise.guided.stacks import MOST, Stack
 from codetortoise.linediff import matched_opcodes
 from codetortoise.llm.batches import LIMIT
-from codetortoise.llm.chapter_prompt import flat
+from codetortoise.llm.chapter_prompt import _row, flat
 from codetortoise.llm.chapter_prompt import prompt as chapter_prompt
 from codetortoise.llm.style import STYLE
 from codetortoise.llm.texts import fitting, quoted, shorten
 from codetortoise.scenes import check, room
-from codetortoise.scenes.check import Files
-from codetortoise.scenes.model import Look
+from codetortoise.scenes.check import Files, Row
+from codetortoise.scenes.model import Look, Scene
 
 SAID = 600                            # characters shown of a text that the scene has to show
 FAULT = 500                           # and of what is wrong with a scene
@@ -377,6 +377,8 @@ class Subject:
     chapter: Chapter
     point: Point | None = None
     limit: int = LIMIT                # characters of a prompt
+    drawn: tuple[Snippet, ...] = ()   # lines that only the drawing to be changed shows, as it has them (`with_drawing`)
+    alone: tuple[str, ...] = ()       # the files of which nothing else can be shown, for they aren't what they were
 
     @property
     def name(self) -> str:
@@ -391,21 +393,21 @@ class Subject:
     @functools.cached_property
     def files(self) -> Files:
         """What the scene is checked against. It has the call paths that there is room for, and the prompts list these."""
-        out = files_of(self.facts)
+        out = files_of(self.shown, self.drawn)
         out.stacks = self.facts.stacks[:fitting([_path(s) for s in self.facts.stacks], self.limit // 8)]
         out.before = False if self.point else True if self.chapter.kind in ("fix", "changed") else None
         return out
 
     @functools.cached_property
     def shown(self) -> ChapterFacts:
-        """The facts without the lines of files that have no text any more: none of them can be in a scene."""
+        """The facts without the lines that aren't where their file has them: a scene would show others in their place."""
         f = self.facts
-        return f.model_copy(update={k: [s for s in getattr(f, k) if s.path in f.texts]
+        return f.model_copy(update={k: [s for s in getattr(f, k) if s.path not in self.alone and fits(s, f.texts)]
                                     for k in ("code", "around", "fuller", "behind")})
 
     @property
     def hidden(self) -> list[str]:
-        """Those files. Their places are listed all the same, each with its line."""
+        """The files that have no text any more. Their places are listed all the same, each with its line."""
         return sorted({p.at.path for p in self.facts.places} - self.facts.texts.keys())
 
     @property
@@ -449,10 +451,39 @@ def pairs(old: list[str], new: list[str]) -> list[tuple[int, int]]:
             for i, j in zip(range(i1, i2), range(j1, j2), strict=True)]
 
 
-def files_of(facts: ChapterFacts) -> Files:
-    """The files of a chapter, and the lines of them that its facts show."""
+def with_drawing(about: Subject, scene: Scene, rows: Sequence[Row], stacks: Sequence[Stack]) -> Subject | None:
+    """For a drawing that is to be changed: it goes on with the lines that it shows, also where the facts don't give them. Of a
+    file outside the change that has others there by now, these are all that can be shown, as if nobody had edited it. `rows`,
+    `stacks`: of the drawing. None: it shows lines of the change that are others now, so it can't be changed."""
+    texts, given, drawn, alone = about.facts.texts, about.files.given, [], []
+    by: dict[str, list[Row]] = {}
+    for r in rows:
+        by.setdefault(scene.code[r.excerpt].path, []).append(r)
+
+    def line(path: str, r: Row, side: Literal["before", "after"]) -> Snippet:
+        return Snippet(id="", path=path, side=side, first=r.old if side == "before" else r.new, rows=[r.text], cls=[None])
+    for path, mine in by.items():
+        there = [line(path, r, side) for r in mine for side, n in (("before", r.old), ("after", r.new)) if n is not None]
+        if not all(fits(s, texts) for s in there):
+            if path in texts and texts[path][0] != texts[path][1]:
+                return None
+            alone.append(path)
+        elif all(s.first in given[path][s.side == "after"] for s in there):
+            continue
+        drawn += [line(path, r, "before" if r.new is None else "after") for r in mine]
+    if not drawn:
+        return about
+    known = {s.id for s in stacks}                         # by these names its lines have them
+    facts = about.facts.model_copy(update={"texts": texts | {p: check.texts_of(by[p]) for p in alone},
+                                           "stacks": [*stacks, *(s for s in about.facts.stacks if s.id not in known)]})
+    out = replace(about, facts=facts, drawn=tuple(drawn), alone=tuple(alone))
+    return out if check.rows(scene, out.files) == [*rows] else None
+
+
+def files_of(facts: ChapterFacts, more: Sequence[Snippet] = ()) -> Files:
+    """The files of a chapter, and the lines of them that its facts show, and `more`."""
     return Files({p: old for p, (old, _) in facts.texts.items()}, {p: new for p, (_, new) in facts.texts.items()},
-                 lines_of(facts, [*facts.code, *facts.around, *facts.fuller, *facts.behind]))
+                 lines_of(facts, [*facts.code, *facts.around, *facts.fuller, *facts.behind, *more]))
 
 
 def lines_of(facts: ChapterFacts, snippets: Sequence[Snippet]) -> dict[str, tuple[set[int], set[int]]]:
@@ -507,12 +538,25 @@ def about_change(about: Subject, ask: str, rest: Sequence[str]) -> str:
     more = f" There was no room for {cut} more." if (cut := len(about.facts.stacks) - len(stacks)) else ""
     hidden = [f"No line of {', '.join(map(flat, about.hidden))} can be in \"code\"."] if about.hidden else []
     end = "\n".join([
-        "", "", *hidden, f"{SAME}, of those shown above (the others were removed or added):", *(same or ["none"]), "",
+        "", "", *hidden, *_only_drawn(about),
+        f"{SAME}, of those shown above (the others were removed or added):", *(same or ["none"]), "",
         f"{PATHS} to the functions whose lines you see, by the calls of that version, at most {MOST} for each function. Calls "
         "from tests, from outside this code, through pointers, and those that may mean several functions aren't listed. \"...\" "
         f"says that more calls may lead there.{more}",
         *([_path(s) for s in stacks] or ["none is listed"]), "", *about.show(), "", *rest])
     return chapter_prompt(about.shown, max(limit - len(end), limit // 2), ask).text + end
+
+
+def _only_drawn(about: Subject) -> list[str]:
+    """The lines that only the drawing to be changed shows, under their files."""
+    out = []
+    for path in dict.fromkeys(s.path for s in about.drawn):
+        out.append(f"Of {flat(path)} only these lines can be in \"code\":" if path in about.alone else
+                   f"More lines of {flat(path)}, which the scene shows:")
+        for side, name in (("before", "OLD"), ("after", "NEW")):
+            if rows := {s.first: s.rows[0] for s in about.drawn if (s.path, s.side) == (path, side)}:
+                out += [name, *(f"{n:>5}   | {_row(text)}".rstrip() for n, text in sorted(rows.items()))]
+    return [*out, ""] if out else []
 
 
 def prompt(about: Subject) -> str:

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from codetortoise.guided.blobs import BEFORE, BLOB, SCENES
-from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.facts import ChapterFacts, fits
 from codetortoise.guided.gaps import answered, gaps
 from codetortoise.guided.model import Batch, Chapter, ClReasons, First, GuidedRead, Snippet
 from codetortoise.guided.parts import Part, Run
@@ -149,10 +149,13 @@ def as_told(ch: Chapter, f: ChapterFacts) -> ChapterFacts:
     """The facts that a chapter rests on, of the same run as `f`, which are those of now. They differ when a file outside the change
     says something else by now: what the run found there isn't on those lines any more. The facts of the chapter have no text of
     such a file, whatever its date, for by its lines another would be shown (`texts`)."""
-    if _same(ch, f):
+    if _same(ch, f) and all(fits(s, f.texts) for s in ch.behind):
         return f
-    places, behind = {p.id: p for p in ch.places}, {s.id for s in ch.behind}
-    texts = {path: t for path, t in f.texts.items() if all(_fits(s, t) for s in (*ch.snippets, *ch.behind) if s.path == path)}
+    places = {p.id: p for p in ch.places}
+    texts = {path: t for path, t in f.texts.items() if all(fits(s, f.texts) for s in (*ch.snippets, *ch.behind) if s.path == path)}
+
+    there = {(s.id, s.path, s.first, *s.rows) for s in f.behind if s.path in texts}
+    moved = {s.id for s in ch.behind if (s.id, s.path, s.first, *s.rows) not in there}         # the others name what they did
 
     def round_it(s: Snippet) -> bool:
         p = places.get(s.id)                               # another place may have its id by now
@@ -161,12 +164,8 @@ def as_told(ch: Chapter, f: ChapterFacts) -> ChapterFacts:
         "causes": ch.causes, "places": ch.places, "texts": texts,
         "code": [s for s in ch.snippets if s.id not in places], "around": [s for s in ch.snippets if s.id in places],
         "fuller": [s for s in f.fuller if s.path in texts and round_it(s)],
-        "behind": [*ch.behind, *(s for s in f.behind if s.id not in behind and s.path in texts)]})
-
-
-def _fits(s: Snippet, texts: tuple[list[str], list[str]]) -> bool:
-    """Whether the lines are still where they were. `texts`: of its file, the old and the new lines."""
-    return texts[s.side == "after"][s.first - 1:s.first - 1 + len(s.rows)] == s.rows
+        "behind": [*(s for s in ch.behind if s.id in moved),
+                   *(s for s in f.behind if s.id not in moved and s.path in texts)]})
 
 
 def _bare(some: Sequence[Any]) -> list[dict]:

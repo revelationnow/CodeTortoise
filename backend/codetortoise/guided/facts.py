@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -341,6 +341,11 @@ def _round(rows: _Rows, places: list[Place], whole: list[str]) -> tuple[list[Sni
         if fn.end_line - fn.start_line < SMALL and not (p.changed and p.label in whole):
             fuller.append(rows.cut(p.id, p.at.path, "after", min(first, fn.start_line), max(last, fn.end_line)))
     return near, fuller, extra
+
+
+def fits(s: Snippet, texts: Mapping[str, tuple[list[str], list[str]]]) -> bool:
+    """Whether its lines are where it says, in the text there is of its file. `texts`: as `ChapterFacts.texts`."""
+    return s.path in texts and texts[s.path][s.side == "after"][s.first - 1:s.first - 1 + len(s.rows)] == s.rows
 
 
 def _texts(rows: _Rows, snippets: list[Snippet]) -> dict[str, tuple[list[str], list[str]]]:

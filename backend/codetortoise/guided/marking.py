@@ -33,6 +33,7 @@ from codetortoise.guided.scenes import (
     CALLS,
     NO_CALLS,
     OFF,
+    OTHER_CODE,
     TOO_FEW,
     ChapterScene,
     declined,
@@ -69,6 +70,7 @@ MAKING = "The animations are still being made. The new one waits until that is d
 ENDED = "The server was started again before the drawing was done. Ask for it once more."
 BROKE = "Something went wrong while it was drawn; the server's log says what."
 RERUN = "The review is being run again, so nothing was drawn."
+MOVED = "The code that this animation shows has changed, so it can't be drawn again."
 GONE = "The code was changed, so the new drawing isn't right any more."
 LOST = "What it was asked for is gone."
 DOWN = "The AI can't be reached."
@@ -79,7 +81,8 @@ WRONG = "The new drawing was not right when it was checked."
 # what each says at the start of a sentence, where there is no more room; "": it is read whole
 SHORT = dict.fromkeys(REFUSED.values(), "") | {
          ENDED: "The server was started again", BROKE: "Something went wrong", RERUN: "The review is being run again",
-         GONE: "The code was changed", LOST: "What it was asked for is gone", DOWN: "The AI can't be reached",
+         GONE: "The code was changed", MOVED: "Its code has changed",
+         LOST: "What it was asked for is gone", DOWN: "The AI can't be reached",
          SAME: "The AI drew the same again", UNTRUE: "The AI found no true way to show that",
          NOTHING: "The AI found nothing to show", UNUSABLE: "The AI gave no usable answer", WRONG: "The new drawing was wrong",
          NO_CALLS: "No AI calls are left for this"}
@@ -189,11 +192,6 @@ def _says(r: check.Row) -> tuple:
     return r.excerpt, r.old is not None, r.new is not None, r.text
 
 
-def _lines(at: Mapping[int | None, str]) -> list[str]:
-    """A file of which only these lines are known, by their numbers."""
-    return [at.get(n, "") for n in range(1, max((n for n in at if n), default=0) + 1)]
-
-
 class Placer:
     """Where drawings are in the code of a read. What it found it keeps: whoever asks before they take the store's lock is answered
     at once under it."""
@@ -224,8 +222,7 @@ class Placer:
             return self._files
         old, new = dict(self._files.old), dict(self._files.new)
         for path in paths:
-            rows = [r for r in s.rows if s.scene.code[r.excerpt].path == path]
-            old[path], new[path] = _lines({r.old: r.text for r in rows}), _lines({r.new: r.text for r in rows})
+            old[path], new[path] = check.texts_of([r for r in s.rows if s.scene.code[r.excerpt].path == path])
         return check.Files(old, new, {}, stacks=self._files.stacks)
 
     def own(self, read: GuidedRead, b: Batch) -> list[str]:
@@ -589,6 +586,8 @@ def _why(asker: Asker, new: ChapterScene) -> str:
         return DOWN
     if asker.refused:
         return NO_CALLS
+    if OTHER_CODE in said:
+        return MOVED
     if "came back unchanged" in said:
         return SAME
     if "was given up" in said:

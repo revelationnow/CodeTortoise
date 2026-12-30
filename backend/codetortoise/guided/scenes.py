@@ -18,7 +18,7 @@ from codetortoise.llm.client import REFUSED, UNREACHED, UNUSABLE
 from codetortoise.llm.ledger import REDRAWS
 from codetortoise.llm.replies import Asker
 from codetortoise.llm.scene_judge import Drawn, checked
-from codetortoise.llm.scene_prompt import Subject
+from codetortoise.llm.scene_prompt import Subject, with_drawing
 from codetortoise.scenes import check
 from codetortoise.scenes.model import Scene
 from codetortoise.services import Services
@@ -30,6 +30,7 @@ NO_ISSUE = "What was wrong before could not be confirmed, so there is nothing fo
 NO_CALLS = "This review has used its AI calls for changing animations and texts."
 TOO_FEW = "Not enough AI calls are left for changing an animation."                # but for a text, which needs fewer
 LASTING = ("key", "credit", "model")  # those that would meet each further call too
+OTHER_CODE = "its lines of the change aren't what they were"               # a note
 OFF = "No animations are drawn here now."
 # why an animation is missing, by `ChapterScene.missing`
 MISSING = REFUSED | {"down": UNREACHED, "calls": "This run of the review has used its AI calls for animations.",
@@ -100,7 +101,8 @@ def redraw(asker: Asker, facts: ChapterFacts, chapter: Chapter, scene: ChapterSc
     lost = "its point is gone" if scene.point and point is None else "there is no scene to draw again"
     if scene.point and point is None or scene.scene is None:
         return ChapterScene(batch=scene.batch, point=scene.point, key=scene.key, notes=[f"scene of {scene.batch}: {lost}"])
-    about = Subject(facts, chapter, point)
+    if (about := with_drawing(Subject(facts, chapter, point), scene.scene, scene.rows, scene.stacks)) is None:
+        return ChapterScene(batch=scene.batch, point=scene.point, key=scene.key, notes=[f"scene of {scene.batch}: {OTHER_CODE}"])
     new = _kept(asker, about, lambda: checked(asker, about, was=scene.scene, wish=wish))
     return new.model_copy(update={"key": scene.key, "own": scene.own})
 

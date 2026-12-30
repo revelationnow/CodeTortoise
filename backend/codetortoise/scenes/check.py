@@ -67,6 +67,17 @@ def rows(scene: Scene, files: Files) -> list[Row]:
     return [r for n, e in enumerate(scene.code) for r in _rows(n, e, files)]
 
 
+def texts_of(rows: Iterable[Row]) -> tuple[list[str], list[str]]:
+    """A file, old and new, of which only these rows are known: each at its numbers, and nothing on the lines between."""
+    out: tuple[list[str], list[str]] = [], []
+    for r in rows:
+        for lines, n in zip(out, (r.old, r.new), strict=True):
+            if n is not None:
+                lines += [""] * (n - len(lines))
+                lines[n - 1] = r.text
+    return out
+
+
 def _rows(n: int, e: Excerpt, files: Files) -> Iterator[Row]:
     old, new = files.old.get(e.path, []), files.new.get(e.path, [])
     i = j = 0

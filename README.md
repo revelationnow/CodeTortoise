@@ -651,7 +651,7 @@ whose text couldn't be written keeps the one it had. An answer or **Try again** 
 also when another model is configured by then, which may write the texts otherwise; a re-run of the review may, and so may
 `guided-read --fresh`. Only a re-run takes in a changed design context or changed callers: when a file outside the change was
 edited since, the page goes on showing its lines as the run found them, and a note names it. Where they aren't in the file as they
-were, new animations show none of its lines.
+were, new animations show none of its lines, and one that is changed goes on with those that it has.
 Without a model there is none, and a review opens on its Changes page, or on Explore with `analysis.without_ai: full`.
 
 #### Its two sides
