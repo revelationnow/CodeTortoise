@@ -262,7 +262,47 @@ test("so it is in a file that is gone, and in one that isn't C nobody is asked f
     await asks(page).click();
     await expect(who(page)).toContainText("known to call twice()");
     await expect(who(page).locator(".sl-frame")).toHaveText(/caller_of_1/);
+    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls twice() in the old code?");
+    await scrollTo(page, 45, "old");
+    await expect.poll(async () => (await top(page)).name).toBe("in alpha()");
+    await asks(page).click();
+    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls alpha() in the old code?");         // which nobody is known to call
+    await page.keyboard.press("Escape");
+    await page.locator(`.gd-line[data-key="${name}|old|100"]`).click();
+    await change(page).locator(".gd-box .sl-whob").nth(1).click();                                               // asked under a line, where the button above says of whom
+    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText(/^1 function outside tests is known to call twice\(\) in the old code\./);
+    await change(page).locator(".gd-box .sl-whob").nth(2).click();
+    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText(/^No function outside tests is known to call alpha\(\) in the old code\./);
   }
+});
+
+test("of a function that is in the old code and in the new, each is asked for by itself, and the answer says which", async ({ page }) => {
+  const own = [41, 90] as const;
+  await slides(page, (v) => {
+    const b = v.batches[0], gone = (n: number) => n >= 55 && n < 85;
+    b.files = [{ path: UART, also: [], hunks: [{ cl: b.changelists[0].cl, rows: Array.from({ length: 150 }, (_, i) => i + 1).map((n) => ({ old: n, new: gone(n) ? null : n < 55 ? n : n - 30, text: `    step(${n});`, mark: gone(n) ? "del" as const : "" as const, cl: b.changelists[0].cl, marks: [] })) }] }];
+    b.reached = [];
+    b.scene = null;
+    for (const t of [b.issue!, b.solution!]) t.lines = [];
+    v.files[UART] = { ...v.files[UART], functions: [{ side: "before", name: "alpha", first: own[0], last: own[1] }, { side: "after", name: "alpha", first: own[0], last: own[1] - 30 }] };
+  });
+  await page.route("**/api/reviews/*/file?*", (r) => r.fulfill({ status: 404, json: { detail: "gone" } }));
+  await page.route("**/api/reviews/*/callers", (r) => r.fulfill({ json: { included: {}, functions: (["before", "after"] as const).map((side) => ({ name: "alpha", path: UART, side, first: own[0], last: side === "after" ? own[1] - 30 : own[1], entry: "", more: 0,
+    others: false, pointer: false, way: [], goes_on: false, callers: [{ name: `caller_${side}`, path: UART, line: 120, lines: 1 }] })) } }));
+  await page.goto(`${await review(page)}/b/1#solution`);
+  const first = who(page).locator("> :is(h4, p)").first();
+  await scrollTo(page, 45);
+  await expect.poll(async () => (await top(page)).name).toBe("in alpha()");
+  await asks(page).click();
+  await expect(first).toHaveText("Who calls alpha()?");
+  await expect(who(page).locator(".sl-frame")).toHaveText(/caller_after/);
+  await scrollTo(page, 60, "old");
+  await expect(asks(page)).toHaveAttribute("aria-expanded", "false");                                           // that answer isn't of this one
+  await expect(first).toHaveText("Who calls alpha()?");
+  await asks(page).click();
+  await expect(asks(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(first).toHaveText("Who calls alpha() in the old code?");
+  await expect(who(page).locator(".sl-frame")).toHaveText(/caller_before/);
 });
 
 for (const size of TWO) test(`a caller is gone to, and one press leads back to the line that was read, at ${size.width}`, async ({ page }) => {

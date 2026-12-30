@@ -50,7 +50,7 @@ then the call stack in a split that can be dragged.
 
 - **Next** goes topic by topic, then batch by batch, then to the overview, and names where it leads. **Back** is its reverse.
 - Play is by the button, the picture or Space. Nothing starts by itself. With reduced motion it goes moment by moment.
-- The diff holds every file of the batch, and follows the animation. A file's header names the function of the line that was gone to, and once the reader scrolls that of the first line under it, with **Who calls it?** beside; between functions it names none. Unchanged lines
+- The diff holds every file of the batch, and follows the animation. A file's header names the function of the line that was gone to, and once the reader scrolls that of the first line under it, with **Who calls it?** beside; between functions it names none. The answer is for the version that line is of, and its first line says "in the old code" where that is the old one. Unchanged lines
   open by 5, 10 or all, and close again. Stacked or Side by side is remembered. Full size enlarges the diff in place; Next then leaves full size.
   The panel's bar stands at its foot, so its buttons are in one place in every batch; there **N files** lists the files and changed functions, and leads to them.
 - A line, old or new, takes a comment or a question to the AI. A topic has Comment and Ask AI; a function has Ask AI.

@@ -42,7 +42,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
   const [mode, setMode] = useDiffMode(), named = useShortcutsOn(), phone = useMedia(PHONE), wide = useMedia(WIDE), split = mode === "split" && !phone && (wide || full);
   const byMode = useRef(false);                            // Side by side opened Full size, which goes with it
   if (!full) byMode.current = false;
-  const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set()), [names, setNames] = useState<Record<string, string>>({});
+  const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set()), [names, setNames] = useState<Record<string, string>>({}), [olds, setOlds] = useState<Record<string, boolean>>({});       // whether it is the function in the old code
   // a call that was clicked, or the line of the comment that was asked for, until something else runs
   const [picked, setPicked] = useState<{ at: At; when: string } | null>(() => to?.line ? { at: to.line, when: now?.key ?? "" } : null), came = useRef(to);
   const [who, setWho] = useState<Who | null>(null);                   // who calls a function, which the reader asked: until they shut it, go on or something else runs
@@ -105,14 +105,15 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
     if (!box.current) return;                              // its last scroll may be told after it is gone
     const { still, functions } = read.current, here = still === null && box.current.clientHeight ? went.current?.at.path ?? fileAt(0) : undefined, on = here ? readIn(here) : null, fn = on && fnAt(functions(on.path), on);
     if (still === null) setReads((was) => (fn ? (was && was.path === on!.path && was.fn.name === fn.name ? was : { fn, path: on!.path, on: on! }) : null));
-    const { top, bottom, left } = box.current.getBoundingClientRect(), next: Record<string, string> = {};
+    const { top, bottom, left } = box.current.getBoundingClientRect(), next: Record<string, string> = {}, old: Record<string, boolean> = {};
     for (const [path, shelf] of shelves.current) {
       const at = box.current.querySelector(`[data-path="${CSS.escape(path)}"]`)?.getBoundingClientRect();
-      if (at && at.bottom > top && at.top < bottom) { const at = readIn(path), key = at && shelf.keyOf(at); next[path] = key ? shelf.nameAt(key) : ""; }
+      if (at && at.bottom > top && at.top < bottom) { const at = readIn(path), key = at && shelf.keyOf(at); next[path] = key ? shelf.nameAt(key) : ""; old[path] = at?.side === "before"; }
     }
     const el = (writes(box.current) ? document.activeElement : document.elementFromPoint(left + 60, top + parseFloat(getComputedStyle(box.current).scrollPaddingTop) + 2))?.closest("[data-key], .gd-box, .gd-said");
     held.current = el && box.current.contains(el) ? { el, y: deep(el) } : null;
     setNames((was) => (Object.entries(next).some(([k, v]) => was[k] !== v) ? { ...was, ...next } : was));
+    setOlds((was) => (Object.entries(old).some(([k, v]) => was[k] !== v) ? { ...was, ...old } : was));
   }, [readIn, fileAt]);
   /** A scroll that is neither on its way to the line that was gone to nor its end is the reader's; so are lines opened above it that move it away. */
   const onScroll = useCallback(() => {
@@ -187,7 +188,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
   /** The same function asked again shuts the answer. `el`: what was pressed, at which it stands. */
   const ask = useCallback((at: At, name: string, el: Element, up = false) => {
     const { top, bottom, height } = panel.current!.getBoundingClientRect(), b = el.getBoundingClientRect();
-    setWho((was) => (was?.of === asksAt && was.name === name && was.path === at.path && was.up === up ? null
+    setWho((was) => (was?.of === asksAt && was.name === name && was.path === at.path && was.at.side === at.side && was.up === up ? null
       : { called: calledAt(callers, at), at, name, path: at.path, of: asksAt, up, y: Math.round(up ? bottom - b.top : Math.min(b.bottom - top, height / 2)) }));
   }, [callers, asksAt]);
   const shutWho = useCallback(() => {
@@ -241,7 +242,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
   }, [now, still, reads, callers, functions, s]);
 
   const files = (path: string) => ({ path, lit, marked, keep, split, shut: shut.has(path), tip, name: names[path] ?? "", register,
-    asking: () => outAt(path) ?? readAt(path), asked: !!told && !told.up && told.path === path && told.name === names[path],
+    asking: () => outAt(path) ?? readAt(path), asked: !!told && !told.up && told.path === path && told.name === names[path] && (told.at.side === "before") === !!olds[path],
     onWho: SOURCES.test(path) ? (button: HTMLElement) => { const at = readIn(path); if (at) ask(at, names[path] ?? "", button); } : null, onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
   /** To a file without a line that can stand out. */
   const toFile = (path: string) => {
@@ -267,7 +268,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
       </div>
       {now && <CallStack reach={now.reach} ways={ways} line={!now.paths} before={before} canShow={canShow} onPick={away} onWho={(el) => ask(now.reach!.at, now.reach!.called!.name, el, true)} />}
       {quiet !== undefined && <CallStack reach={quiet} line={false} before={false} canShow={canShow} onPick={away} none="No function at this line." onWho={(el) => ask(quiet!.at, quiet!.called!.name, el, true)} />}
-      {told && <div className={`sl-told-who${told.up ? " up" : ""}`} style={{ [told.up ? "bottom" : "top"]: told.y }}><WhoCalls heads called={told.called ?? calledAt(callers, told.at)} name={told.name} canShow={canShow} onPick={away} onClose={shutWho} /></div>}
+      {told && <div className={`sl-told-who${told.up ? " up" : ""}`} style={{ [told.up ? "bottom" : "top"]: told.y }}><WhoCalls heads called={told.called ?? calledAt(callers, told.at)} name={told.name} side={told.at.side} canShow={canShow} onPick={away} onClose={shutWho} /></div>}
       <div className="sl-bar2">
         {s.files.length > 1 ? <Contents slide={s} onPick={onPick} onFile={toFile} /> : <small>{count(s.files.length, "file")}</small>}
         <b aria-hidden={!full || undefined}>{full && <Prose text={title} />}</b>

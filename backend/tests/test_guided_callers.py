@@ -1,5 +1,6 @@
 """Who calls a function that the slides show (guided/callers.py): facts of the code, never said to be all there are where something
 says otherwise."""
+import subprocess
 import threading
 
 import pytest
@@ -41,6 +42,24 @@ def test_a_function_has_the_callers_that_are_known_in_each_version(shop):  # noq
     assert not any(f.name == "uart_errors" for f in found.functions)         # none of its lines is shown
     more = callers_of(shop.facts, shop.src, {"driver/uart.c": ({15}, {17})}, ["driver/uart.c"])
     assert any(f.name == "uart_errors" for f in more.functions)              # a reader can open the rest of a changed file
+
+
+@pytest.mark.parametrize("indexed", ["old", "new"])
+def test_the_callers_in_the_old_code_are_those_that_it_had(tmp_path, indexed):
+    """Not those of the new code told as old ones: calls that the change removes, adds or leaves alone, in files that it changes
+    or not, whichever version the index has."""
+    def fn(name, call="0"):
+        return f"int {name}(int n)\n{{\n    return {call};\n}}\n"
+    calls = "send(n)"
+    base = {**SEND, "a.c": USE + fn("dropped", calls) + fn("added") + fn("kept", calls), "b.c": USE + fn("apart", calls),
+            "gone.c": USE + fn("removed", calls)}
+    s = ws(tmp_path, base, {**EDIT, "a.c": USE + "\n" + fn("dropped") + fn("added", calls) + fn("kept", calls), "gone.c": None})
+    if indexed == "new":
+        subprocess.run(["git", "-C", str(tmp_path / "ws"), "checkout", "-q", "-"], check=True)
+        s.index.build(tmp_path / "ws")
+    found = callers_of(s.facts, s.src, {"send.c": ({4}, {4})})
+    assert names(one(found, "send", "before").callers) == ["dropped 4", "kept 12", "apart 4", "removed 4"]
+    assert names(one(found, "send").callers) == ["added 9", "kept 13", "apart 4"]
 
 
 def test_the_way_goes_up_as_long_as_one_call_is_known(tmp_path):
