@@ -50,6 +50,7 @@ test("two people talk on a new line, an old line and a topic: they answer, chang
   await box(page).fill("Was this wrong?");
   await page.locator(".gd-box").getByRole("button", { name: "Comment" }).click();
   await expect(thread(page, "Was this wrong?")).toBeVisible();
+  await expect(box(page)).toHaveCount(0);                  // the page may be told of a comment before the answer to who sent it, which shuts its box
   await card(page).getByRole("button", { name: "Comment", exact: true }).click();
   await box(page).fill("Good.");
   await page.locator(".gd-box").getByRole("button", { name: "Comment" }).click();

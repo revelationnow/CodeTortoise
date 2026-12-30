@@ -284,6 +284,7 @@ for (const size of FOUR)
 
     await page.goto(`${base}/b/1?side=points`);            // on the creator's own side
     if (phone) await onPhone(page, "Animation");
+    await expect(page.locator(".sl-play")).toBeVisible();
     await page.waitForTimeout(400);
     Object.assign(first, await places(page)); Object.assign(room!, await page.locator(".sl-film").boundingBox());
     await look("point");
