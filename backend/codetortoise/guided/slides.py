@@ -9,13 +9,15 @@ Texts are data, raw, and shown as text, as `shapes.py` says."""
 from __future__ import annotations
 
 import hashlib
+import re
+from collections import Counter
 from collections.abc import Iterable, Set
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from codetortoise.guided import shapes
-from codetortoise.guided.answers import asks_for, bare, described, with_answers, worded
+from codetortoise.guided.answers import asks_for, bare, described, message, with_answers, worded
 from codetortoise.guided.drawing import (
     _changelists,
     _effect,
@@ -32,10 +34,12 @@ from codetortoise.guided.drawing import (
     code_round,
     folds_of,
     met_by,
+    named_in,
     own_keys,
     system_rows,
     told_notes,
     words,
+    words_of,
 )
 from codetortoise.guided.facts import no_test_line
 from codetortoise.guided.gaps import read_from_code
@@ -71,6 +75,7 @@ from codetortoise.guided.shapes import (
     UnknownRow,
 )
 from codetortoise.guided.stacks import Stack
+from codetortoise.llm.texts import shorten
 from codetortoise.reading import KIND_LABEL
 from codetortoise.scenes.model import Scene
 
@@ -81,6 +86,7 @@ ORDER: tuple[PointKind, ...] = ("fix", "check", "reason", "note")
 ANSWERED = "What the change's creator says"                 # the title of an issue that is only that
 FAR_OFF = 3                           # `Own.far` of a finding that nothing of the batch is near
 TOLD = 3                              # functions without a test named in a line
+CODE = 60                             # characters of a line of code that tells two links apart
 
 
 # ------------------------------------------------------------------ what people did
@@ -176,7 +182,8 @@ class PointView(BaseModel):
     by: str
     said: str
     again: bool
-    cl: int | None                    # of a "reason": the changelist whose creator is asked; None: nobody can answer it
+    cl: int | None                    # of a "reason", and of a "check" of a message that the code contradicts: the changelist whose
+                                      # creator is asked; None: nobody can answer it
     about: Kind | Literal[""]         # and what of the reason; "": words of its message that the code contradicts
 
 
@@ -315,6 +322,14 @@ def text_tag(t: Topic) -> str:
 
 
 # ------------------------------------------------------------------ one slide
+class _Cited:
+    """A line that a text rests on, with what stands there."""
+
+    def __init__(self, at: LineAt, code: str, label: str):
+        self.at, self.code = at, code
+        self.has = words_of(f"{code} {label}")   # what it names, and what it is in
+
+
 class _Slide:
     """One batch being turned into its slide."""
 
@@ -396,20 +411,46 @@ class _Slide:
         the text names. `old`: the text tells of the old code, so its lines go first."""
         out: dict[tuple, LineAt] = {}
         for i in dict.fromkeys(cites):
-            if (p := self.places.get(i)) is not None:
-                how = self.how(i)
-                found = [LineAt(path=p.at.path, side="after", line=p.at.line, says=_named(p.label) + (f": {how}" if how else ""))]
-            elif (c := self.causes.get(i)) is not None:
-                found = [LineAt(path=c.at.path, side="before" if c.kind == "removed" else "after", line=c.at.line, says=_effect(c))]
-            else:
-                found = []
-                for s in (s for s in (*self.ch.snippets, *self.ch.behind) if s.id == i):
-                    names = [n for n in s.label.split(", ") if n]
-                    if at := _line_of(self.lines.rows(s, self.n), text, set(names), old):
-                        found.append(LineAt(path=s.path, side=at[0], line=at[1], says=", ".join(map(_named, names))))
-            for x in found:
-                out.setdefault((x.path, x.side, x.line), x)
+            for c in self.facts(i, [text], old):
+                out.setdefault((c.at.path, c.at.side, c.at.line), c.at)
         return list(out.values())
+
+    def facts(self, i: str, texts: list[str], old: bool) -> list[_Cited]:
+        """The lines of one fact. A piece of code may be in several stretches, with one line in each: the one with most
+        of what the first of the `texts` names that names any of it."""
+        if (p := self.places.get(i)) is not None:
+            how = self.how(i)
+            return [_Cited(LineAt(path=p.at.path, side="after", line=p.at.line, says=_named(p.label) + (f": {how}" if how else "")),
+                           p.at.text, p.label)]
+        if (c := self.causes.get(i)) is not None:
+            side: Side = "before" if c.kind == "removed" else "after"
+            return [_Cited(LineAt(path=c.at.path, side=side, line=c.at.line, says=_effect(c)), c.at.text, "")]
+        out = []
+        for s in (s for s in (*self.ch.snippets, *self.ch.behind) if s.id == i):
+            names = [n for n in s.label.split(", ") if n]
+            if at := _line_of(self.lines.rows(s, self.n), texts, set(names), old):
+                out.append(_Cited(LineAt(path=s.path, side=at[0], line=at[1], says=", ".join(map(_named, names))), at[2], s.label))
+        return out
+
+    def about(self, p: Point) -> list[LineAt]:
+        """The lines of a point, one for each fact, and the one it is about first: in the batch's own code if it has any, the one
+        with most of what its title names, or else of what it says happens. What it asks may name code that is right, so that
+        counts only where nothing else names any. No two say the same: where they would, each says what stands there."""
+        told, mine = [p.title, p.what, p.hit], set(self.b.files)
+
+        def fits(x: _Cited) -> tuple:
+            title, what, hit = (len(named_in(t) & x.has) for t in told)
+            return x.at.path not in mine, -title, -what, -hit, x.at.side == "before"
+        found: dict[tuple, _Cited] = {}
+        for i in dict.fromkeys([*p.cites, *p.places]):
+            if some := self.facts(i, [" ".join(told), p.ask], False):
+                x = min(some, key=fits)
+                found.setdefault((x.at.path, x.at.side, x.at.line), x)
+        out, says = sorted(found.values(), key=fits), Counter(x.at.says for x in found.values())
+        for x in out:
+            if (says[x.at.says] > 1 or not x.at.says) and (code := shorten(" ".join(x.code.replace("`", "'").split()), CODE)):
+                x.at.says += f"{': ' if x.at.says else ''}`{code}`"
+        return [x.at for x in out]
 
 
 # ------------------------------------------------------------------ for the creator alone
@@ -422,8 +463,8 @@ class Own:
         """`key`: the chapter's, from `chapter_keys`; `answers`: to its points, by theirs."""
         ch = self.ch = s.ch
         self.answers = answers
-        self.points = [(p, s.cited([*p.cites, *p.places], f"{p.title} {p.what} {p.hit} {p.ask}"), drawn.get((s.b.id, p.key)))
-                       for p in sorted(ch.points, key=lambda p: ORDER.index(p.kind))]
+        self.points = [(p, s.about(p), drawn.get((s.b.id, p.key)))
+                       for p in sorted(ch.points, key=lambda p: ORDER.index(kind_of(p)))]
         self.behind = [_unworded(k, s, c.place) for c in ch.connections for k in c.checks]   # by this if the review has no words
         named = {i for p in ch.points for i in p.places}   # what a point only cites is not said to do harm there (R18)
         self.effects = [_effect_row(k, c, s.places.get(c.place)) for c, k in zip(ch.connections, own_keys(ch, key), strict=True)
@@ -446,7 +487,7 @@ class Own:
             out = [k for k in dict.fromkeys(keys) if k not in taken]
             taken.update(out)
             return out
-        points = [_point(p, lines, left(p.checks), scene, people, self.answers.get(p.key))
+        points = [_point(ch, p, lines, left(p.checks), scene, people, self.answers.get(p.key))
                   for p, lines, scene in self.points]
         of_points = set(taken)
         unknown = [UnknownRow(at=f"unknown-{i}", text=s.text, checks=left(s.checks)) for i, s in enumerate(ch.unknown, 1)]
@@ -482,7 +523,13 @@ def stands(checks: Iterable[str], mark: PointMark | None, marked: Set[str]) -> P
     return "fine" if (rests := set(checks)) and marked >= rests else "open"
 
 
-def _point(p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene | None, people: People,
+def kind_of(p: Point) -> PointKind:
+    """What a point is to its creator. Of a message that the code contradicts no reason is missing: one of the two is wrong, which
+    they check. In the read it stands with the reasons, for its answer is kept as theirs are."""
+    return "check" if p.kind == "reason" and p.cites else p.kind
+
+
+def _point(ch: Chapter, p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene | None, people: People,
            answer: dict | None) -> PointView:
     if not lines:
         lines = [LineAt(path=k.path, side="after", line=k.line, says=k.text) for key in p.checks
@@ -494,23 +541,33 @@ def _point(p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene
     state, by, said = stands(p.checks, mark, people.marked), mark.user if mark else "", mark.text if mark else ""
     if answer is not None:
         state, by, said = "answered", answer["user"], answer["text"]
-    return PointView(key=p.key, kind=p.kind, title=p.title, what=p.what, hit=p.hit, ask=p.ask, lines=lines, checks=checks,
+    what, hit = p.what, p.hit
+    if kind_of(p) != p.kind:                               # the point has only as much of either as there was room for
+        quote, text = message(ch, p)
+        what, hit = f"The message says “{quote}”" + "." * (quote[-1:] not in ".!?"), text
+    return PointView(key=p.key, kind=kind_of(p), title=p.title, what=what, hit=hit, ask=p.ask, lines=lines, checks=checks,
                      known=p.known, scene=scene, state=state, by=by, said=said,
                      again=bool(mark and mark.again),
                      cl=p.cl if p.kind == "reason" else None, about=asks_for(p))
 
 
 # ------------------------------------------------------------------ lines and scenes
-def _line_of(rows: list[CodeRow], text: str, names: set[str], old: bool) -> tuple[Side, int] | None:
-    """The line of some code that a text is about: a changed one where there is any, and on the side it tells of where the code has
-    one there."""
+_REMARK = re.compile(r"\s*(/[/*]|\*)")     # how a line that is only a comment begins
+
+
+def _line_of(rows: list[CodeRow], texts: list[str], names: set[str], old: bool) -> tuple[Side, int, str] | None:
+    """The line of some code that a text is about, and what it is: a changed one where there is any, and on the side it tells of
+    where the code has one there. The first of the `texts` that names any of it says which."""
     for changed in (True, False):
         for side in ("before", "after") if old else ("after", "before"):
             mark = "del" if side == "before" else "add"
             some = [(r.text, n) for r in rows if (n := r.old if side == "before" else r.new) is not None and r.text.strip()
                     and (r.mark == mark or not changed)]
             if some:
-                return side, some[closest(text, [(code, names) for code, _ in some]) or 0][1]
+                has = [(code, names) for code, _ in some]
+                code, n = some[next((i for t in texts if (i := closest(t, has)) is not None),
+                                   next((i for i, (code, _) in enumerate(some) if not _REMARK.match(code)), 0))]
+                return side, n, code
     return None
 
 

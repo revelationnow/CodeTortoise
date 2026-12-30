@@ -292,12 +292,20 @@ def _note(text: str, number: dict[str, int]) -> str:
 _WORDS = re.compile(r"[A-Za-z_]\w*")
 
 
+def named_in(text: str) -> set[str]:
+    """What a text names in code."""
+    return {n for said in re.findall(r"`([^`\n]+)`", text) for n in _WORDS.findall(said)} - {"NULL"}
+
+
+def words_of(code: str) -> set[str]:
+    return set(_WORDS.findall(code))
+
+
 def closest(text: str, lines: list[tuple[str, set[str]]]) -> int | None:
     """Which of these lines has most of what a text names in code; a name that few of them have says more. The first of equals;
     None: none has any. Each comes with the names in it that don't count, such as the function it stands in."""
-    has = [set(_WORDS.findall(code)) - of for code, of in lines]
-    names = {n for said in re.findall(r"`([^`\n]+)`", text) for n in _WORDS.findall(said)} - {"NULL"}
-    rare = {n: 1 / k for n in names if (k := sum(n in there for there in has))}
+    has = [words_of(code) - of for code, of in lines]
+    rare = {n: 1 / k for n in named_in(text) if (k := sum(n in there for there in has))}
     score, i = max(((sum(rare.get(n, 0) for n in there), -i) for i, there in enumerate(has)), default=(0, 0))
     return -i if score else None
 

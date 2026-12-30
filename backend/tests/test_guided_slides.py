@@ -345,6 +345,80 @@ def test_a_point_names_its_lines(demo):
     assert [(x.path, x.line) for x in p.lines] == [("far.c", 3)]                              # else those of its checks
 
 
+def _long(read, rows, *points, behind=()):
+    """The first batch with this code in a.c, every line of it changed, and these points."""
+    ch, read.batches[0].files = read.chapters[0], ["a.c", "z.c"]
+    ch.snippets[0] = _snip("C1", "a.c", 1, rows, range(1, len(rows) + 1), label="send")
+    ch.behind = list(behind)
+    ch.points = list(points)
+    return [[(x.path, x.side, x.line, x.says) for x in p.lines] for p in _of(read, role="creator").batches[0].points]
+
+
+def _about(title, what="W", hit="", ask="", cites=("C1",), **more):
+    return Point(key=f"point-{title}", kind="check", title=title, what=what, hit=hit, ask=ask, cites=list(cites), **more)
+
+
+def test_the_first_line_of_a_point_is_the_one_it_is_about_not_the_first_it_cites():
+    rows = ["int send(int n)", "{", "    size_t left = n;", "    left -= skip;", "    return left;", "}"]
+    head = _snip("H1", "far.h", 9, ["#define LIMIT 64"])
+    drop = _snip("H2", "z.c", 40, ["void drop(void)", "{", "    left = 0;", "}"], label="drop")
+    waits = _about("`drop` waits no longer", "It keeps `LIMIT`.", cites=["H1", "C1", "H2"])
+    [got] = _long(_read(), rows, waits, behind=[head, drop])
+    assert got[0][:3] == ("z.c", "after", 40) and {x[0] for x in got} == {"far.h", "a.c", "z.c"}       # the rest stay
+    [got] = _long(_read(), rows, _about("`LIMIT` wraps", "`skip` may be more than `left`.", cites=["H1", "C1"]), behind=[head])
+    assert got[0][:3] == ("a.c", "after", 4)                                  # the page has the batch's own code
+
+
+def test_what_a_point_asks_moves_it_only_when_nothing_else_names_its_line():
+    rows = ["int copy(void)", "{", "    if (!right)", "        return -1;", "    if (!input->name)", "        return 0;", "}"]
+    ask = "Should it fail, as it does for `right`?"
+    [got] = _long(_read(), rows, _about("The check is on the input", "It tests `input`.", ask=ask))
+    assert got[0][2] == 5
+    [got] = _long(_read(), rows, _about("One is unsafe", ask=ask))
+    assert got[0][2] == 3
+
+
+def test_no_two_lines_of_a_point_have_the_same_words():
+    rows = ["int send(int n)", "{", "    a(n);", "    b(n);", "}"]
+    parts = [_snip("H1", "far.c", n, [f"    x = {n};"], label="reset, writes `x`") for n in (9, 20, 31)]
+    other = _snip("C9", "a.c", 4, ["    b(n);"], [4], label="send")
+    bare = [_snip("C7", "one.cmake", 3, ["set(ONE 1)"]), _snip("C8", "one.cmake", 8, ["set(TWO 1)"])]
+    about = _about("It is `x`", "`a` runs.", cites=["H1", "C1", "C9", "C7", "C8"])
+    [got] = _long(_read(), rows, about, behind=[*parts, other, *bare])
+    assert [x[0] for x in got].count("far.c") == 1                            # one fact is one link
+    says = [x[3] for x in got]
+    assert len(set(says)) == len(says) == 5 and all(says)
+    assert {"`send`: `a(n);`", "`send`: `b(n);`", "`set(ONE 1)`", "`set(TWO 1)`"} <= set(says)
+
+
+def _wrong(read, **more):
+    ch = read.chapters[0]
+    text = "`send` drops all beyond 64. " + "It says so nowhere. " * 14 + "The caller loses them."
+    ch.disputes = [Dispute(quote="keeps every byte", text=text, cites=["C1"])]
+    ch.points = [Point(key="point-m", kind="reason", title="The code doesn't do what the message says",
+                       what="`send` drops all beyond 64.", ask="Is “keeps every byte” still right?", cites=["C1"], cl=7),
+                 Point(key="point-r", kind="reason", title="Missing: what triggered it", what="No reason given.", ask="Why?", cl=7),
+                 Point(key="point-c", kind="check", title="T", what="W")]
+    return {p.key: p for p in _of(read, role="creator", **more).batches[0].points}
+
+
+def test_a_message_that_the_code_contradicts_is_a_check_that_names_both():
+    points = _wrong(_read())
+    p = points["point-m"]
+    assert (p.kind, p.cl, p.about, p.what) == ("check", 7, "", "The message says “keeps every byte”.")
+    assert p.hit.startswith("`send` drops all beyond 64.") and p.hit.endswith("The caller loses them.")
+    assert p.ask == "Is “keeps every byte” still right?" and p.lines
+    assert (points["point-r"].kind, [*points]) == ("reason", ["point-m", "point-c", "point-r"])
+
+
+def test_a_contradicted_message_whose_words_the_read_has_not_kept_says_what_the_point_has():
+    read = _read()
+    read.chapters[0].points = [Point(key="point-m", kind="reason", title="T", what="It drops them.",
+                                     ask="Is “keeps every byte” still right?", cites=["C1"], cl=7)]
+    [p] = _of(read, role="creator").batches[0].points
+    assert (p.kind, p.what, p.hit) == ("check", "The message says “keeps every byte”.", "It drops them.")
+
+
 def test_what_was_taken_out_stands_apart():
     read = _read()
     read.chapters[0].taken_out = [TakenOut(of="issue", text="It was slow.", why="It wasn't.")]

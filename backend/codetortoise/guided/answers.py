@@ -51,21 +51,22 @@ def _kind(p: Point) -> Kind:
     return next((k for k, t in KIND_TOLD.items() if t.lower() == told.lower()), "trigger")
 
 
-def _message(ch: Chapter, p: Point) -> str:
-    """The author's words that a point on a contradicted message is about. It quotes only the beginning of long ones."""
+def message(ch: Chapter, p: Point) -> tuple[str, str]:
+    """The author's words that a point on a contradicted message is about, and what the code shows instead, both whole. The point
+    has only the beginning of long ones."""
     asked = bare(p.ask.partition("“")[2].rpartition("”")[0])
     mine = [d for d in ch.disputes if d.cites == p.cites]
     same = [d for d in mine if bare(d.quote) == asked] or [
         d for d in mine if asked.endswith("…") and bare(d.quote).startswith(asked.rstrip("… "))]
     same.sort(key=lambda d: not bare(d.text).startswith(bare(p.what)))           # of long ones that begin alike: what it says of it
-    return same[0].quote if same else asked
+    return (same[0].quote, same[0].text) if same else (asked, p.what)
 
 
 def given_to(ch: Chapter, p: Point, given: Sequence[dict]) -> dict | None:
     """What was answered to a point, word for word on the same."""
     if p.kind != "reason" or p.cl is None:
         return None
-    kind, about = asks_for(p), bare(_message(ch, p)) if p.cites else ""
+    kind, about = asks_for(p), bare(message(ch, p)[0]) if p.cites else ""
     return next((g for g in given if (g["cl"], g["kind"], bare(g["about"])) == (p.cl, kind, about)), None)
 
 
@@ -86,7 +87,7 @@ def questions(read: GuidedRead) -> list[Question]:
         for p in (*ch.points, *ch.answered):
             if p.kind != "reason" or p.cl is None:
                 continue
-            kind, about = ("", _message(ch, p)) if p.cites else (_kind(p), "")
+            kind, about = ("", message(ch, p)[0]) if p.cites else (_kind(p), "")
             q = out.setdefault((p.cl, kind, bare(about)), Question(
                 cl=p.cl, kind=kind, about=about, question="" if about else p.ask))
             q.points += [p.key] * (p.key not in q.points)
@@ -187,7 +188,7 @@ def _answered(chapters: Sequence[Chapter], given: Sequence[dict]) -> dict[tuple[
     """Which question about a message each of these answers is for: its changelist and `about` -> the words asked about now. These
     are the same, or, since a model may quote more or less of a message the next time, the only ones that hold them or are held by
     them. An answer that would fit several questions is for none, and so is one whose question another answers word for word."""
-    asked = {(p.cl, bare(_message(ch, p))) for ch in chapters for p in _on_message(ch)}
+    asked = {(p.cl, bare(message(ch, p)[0])) for ch in chapters for p in _on_message(ch)}
     exact = {(g["cl"], bare(g["about"])) for g in given} & asked
     out = {}
     for g in given:
@@ -202,4 +203,4 @@ def _answered(chapters: Sequence[Chapter], given: Sequence[dict]) -> dict[tuple[
 
 def _about(ch: Chapter, cl: int, words: str) -> list[Point]:
     """The points of a chapter that ask about these words of a message."""
-    return [p for p in _on_message(ch) if p.cl == cl and bare(_message(ch, p)) == words]
+    return [p for p in _on_message(ch) if p.cl == cl and bare(message(ch, p)[0]) == words]

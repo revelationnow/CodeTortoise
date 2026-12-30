@@ -514,7 +514,7 @@ def _quotes(issue):
 def _asks(svc, title):
     """The open questions of a batch's reason points: their keys, by changelist and whether they are about a message."""
     return {(p["title"].partition(",")[0], p["title"].startswith("The code doesn't")): p["key"]
-            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason" and p["state"] != "answered"}
+            for p in _slides(svc, "owner")[title]["points"] if (p["kind"] == "reason" or p["cl"]) and p["state"] != "answered"}
 
 
 def _answer(svc, cl, text, point):
@@ -697,7 +697,7 @@ def _asking(edit=None, **kinds):
 def _open(svc, cl, title=LOGGER):
     """What the creator of a changelist is still asked in a batch: the keys, by what code words the question as."""
     return {p["ask"] if p["title"].startswith("The code doesn't") else p["title"].partition("missing: ")[2]: p["key"]
-            for p in _slides(svc, "owner")[title]["points"] if p["kind"] == "reason" and p["state"] != "answered" and (
+            for p in _slides(svc, "owner")[title]["points"] if (p["kind"] == "reason" or p["cl"]) and p["state"] != "answered" and (
                 f"CL {cl}," in p["title"] or p["title"].startswith("The code doesn't"))}
 
 

@@ -38,7 +38,9 @@ log = logging.getLogger(__name__)
 NAMED = 12                            # callers of one function that are named
 UP = 6                                # functions of a way
 FUNCTIONS = 3000                      # of one version that are looked up, those with a line shown first
+NAMES = 1000                          # of one version, called on the lines shown, that are looked up too
 TEXTS = 400                           # files looked through for a function whose address is taken
+MADE = 2                              # which version of this module found them: those of another are found again
 AGAIN = 60.0                          # seconds until what failed is tried again
 
 Shown = dict[str, tuple[set[int], set[int]]]              # by path, the lines shown of the old version and of the new
@@ -61,6 +63,7 @@ class Called(BaseModel):
     callers: list[Caller]             # the functions outside tests known to call it
     more: int                         # known callers beyond these
     others: bool                      # something says that there may be others
+    pointer: bool = True              # code uses its address, or may: a call through that is among no callers. False: nothing does
     way: list[Caller]                 # how it is reached, the outermost first, as long as one call alone is known; without itself
     goes_on: bool                     # of the way: its first function may be called by others, or by more than one
     cut: bool = False                 # it goes on only since it is followed no further: one call alone leads to its first function
@@ -101,8 +104,9 @@ def shown_in(v: SlidesView) -> Shown:
 
 # ------------------------------------------------------------------ the calls
 def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str] = (), whole: bool = True) -> Callers:
-    """The known calls of every function that has one of the lines `shown`, and of the other functions of the files `changed`, whose
-    lines a reader can open. `whole`: whether the index is; without, every function may have callers that nobody knows of."""
+    """The known calls of every function that has one of the lines `shown` or is called on one, and of the other functions of the
+    files `changed`, whose lines a reader can open. `whole`: whether the index is; without, every function may have callers that
+    nobody knows of."""
     root, out = facts.x.c.root.rstrip("/"), Callers()
     changed = set(changed)
     for n, side in ((1, "after"), (0, "before")):
@@ -115,8 +119,11 @@ def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str
         some = [*sorted(ends), *sorted(rest)][:FUNCTIONS]
         try:
             calls.near(some)
-            taken = _taken(calls, src)
-            out.functions += [_called(calls, at, taken, whole) for at in some]
+            more = _named_on(calls, {f: None if p in changed else shown[p][n] for p, f in files.items()}) - {*some}
+            calls.near(more)
+            some += sorted(more)
+            taken, looked = _taken(calls, src)
+            out.functions += [_called(calls, at, taken, looked, whole) for at in some]
         finally:
             calls.forget_code()
         for p, f in files.items():
@@ -125,7 +132,19 @@ def callers_of(facts: FactSet, src: Sources, shown: Shown, changed: Iterable[str
     return out
 
 
-def _called(calls: _Calls, at: At, taken: set[str], whole: bool) -> Called:
+def _named_on(calls: _Calls, lines: dict[str, set[int] | None]) -> set[At]:
+    """The functions that are called on these lines, by file; None: on any. A reader who sees such a name may ask who else calls it.
+    Only where it is sure which function is meant."""
+    edges = {(e.file, e.callee): e for es in calls.sites.values() for e in es
+             if e.file in lines and ((of := lines[e.file]) is None or e.line in of) and calls._caller(e) is not None}
+    out: set[At] = set()
+    for e in [e for _, e in sorted(edges.items())][:NAMES]:
+        some, sure = calls._called(e)
+        out.update(some if sure else ())
+    return out
+
+
+def _called(calls: _Calls, at: At, taken: set[str], looked: set[str], whole: bool) -> Called:
     f, known = calls.fns[at], calls.callers(at)
 
     def others(of: At) -> bool:
@@ -149,6 +168,7 @@ def _called(calls: _Calls, at: At, taken: set[str], whole: bool) -> Called:
     return Called(name=f.qualname, path=rel_path(calls.x, at[0]), side=calls.side, first=at[1], last=f.end_line, entry=entry(at),
                   callers=[caller(at, *c) for c in known[:NAMED]], more=max(0, len(known) - NAMED),
                   others=entry(at) != "main" and (entry(at) == "name" or others(at)), way=way,
+                  pointer=not (whole and f.is_static and not is_header(at[0]) and at[0] in looked) or f.name in taken,
                   goes_on=entry(top) != "main" and (entry(top) == "name" or others(top) or bool(beyond)),
                   cut=len(way) == UP and entry(top) == "" and not others(top) and len(beyond) == 1)
 
@@ -157,12 +177,13 @@ _ASIDE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)
 _NAMED = re.compile(r"[A-Za-z_]\w*(?!\w)(?!\s*\()")
 
 
-def _taken(calls: _Calls, src: Sources) -> set[str]:
-    """The names of functions that code uses without calling them, in the files read so far: who has the address may call it."""
-    names, out = {f.name for f in calls.fns.values()}, set()
-    for path in sorted(calls.known)[:TEXTS]:
+def _taken(calls: _Calls, src: Sources) -> tuple[set[str], set[str]]:
+    """The names of functions that code uses without calling them, in the files read so far, which come too: who has the address may
+    call it."""
+    names, out, looked = {f.name for f in calls.fns.values()}, set(), sorted(calls.known)[:TEXTS]
+    for path in looked:
         out |= names & set(_NAMED.findall(_ASIDE.sub(" ", src.text(path, calls.side))))
-    return out
+    return out, set(looked)
 
 
 # ------------------------------------------------------------------ kept with the review
@@ -191,7 +212,8 @@ def callers(svc: Services, rid: int) -> Callers:
 
 def _of(svc: Services, rid: int) -> str:
     """What the answer hangs on: the read and the index. While that is being built it is another one than what it ends as."""
-    return f"{svc.store.stamps(rid).get('read') or ''} {svc.index.generation()} {'whole' if _whole(svc.index) else 'building'}"
+    whole = "whole" if _whole(svc.index) else "building"
+    return f"{MADE} {svc.store.stamps(rid).get('read') or ''} {svc.index.generation()} {whole}"
 
 
 def _whole(index: SymbolIndex) -> bool:

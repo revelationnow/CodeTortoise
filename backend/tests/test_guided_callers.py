@@ -70,6 +70,17 @@ def test_a_function_whose_address_is_taken_may_have_other_callers(tmp_path, use)
     assert f.others and f.way == [] and f.goes_on and [c.name for c in f.callers] == ["go"]
 
 
+@pytest.mark.parametrize("code, unseen", [
+    ("static int idle(void)\n{\n    return 1;\n}\n", False),                                     # whatever uses it is in its file
+    ("int idle(void)\n{\n    return 1;\n}\n", True),                                             # another file may take its address
+    ("static int idle(void)\n{\n    return 1;\n}\nint (*hook)(void) = idle;\n", True)])
+def test_a_function_says_whether_a_call_through_a_pointer_can_be_missing(tmp_path, code, unseen):
+    s = ws(tmp_path, {"idle.c": code}, {"idle.c": code.replace("return 1", "return 2")})
+    f = one(callers_of(s.facts, s.src, {"idle.c": ({3}, {3})}), "idle")
+    assert (f.callers, f.pointer) == ([], unseen)
+    assert one(callers_of(s.facts, s.src, {"idle.c": ({3}, {3})}, whole=False), "idle").pointer
+
+
 def test_a_name_in_a_comment_or_a_string_takes_no_address(tmp_path):
     main = 'int main(void)\n{\n    /* send, then */ // send\n    puts("send");\n    return send(1);\n}\n'
     f = of_send(ws(tmp_path, {**SEND, "a.c": USE + main}, EDIT))
@@ -129,6 +140,18 @@ def test_many_callers_are_counted(tmp_path):
     base = {**SEND, "a.c": USE + "".join(f"int f{n}(void)\n{{\n    return send({n});\n}}\n" for n in range(20))}
     f = of_send(ws(tmp_path, base, EDIT))
     assert (len(f.callers), f.more) == (module.NAMED, 20 - module.NAMED)
+
+
+def test_a_function_that_is_called_on_a_line_that_is_shown_has_its_callers_too(tmp_path):
+    """Its name stands there, so a reader may ask who else calls it."""
+    base = {**SEND, "low.c": "int low(int n)\n{\n    return n;\n}\n",
+            "a.c": "int low(int n);\nint puts(const char *s);\nint one(void)\n{\n    puts(\"x\");\n    return low(1);\n}\n"
+                   "int two(void)\n{\n    return low(2);\n}\n"}
+    s = ws(tmp_path, base, EDIT)
+    found = callers_of(s.facts, s.src, {"a.c": (set(), {5, 6})})
+    assert names(one(found, "low").callers) == ["one 6", "two 10"] and one(found, "low").path == "low.c"
+    assert [f.name for f in found.functions if f.side == "after"] == ["one", "low"]              # not `puts`, which nobody has here
+    assert not any(f.name == "low" for f in callers_of(s.facts, s.src, {"a.c": (set(), {5})}).functions)
 
 
 def test_a_header_names_a_file_that_includes_it_and_a_build_file_has_no_functions(shop):  # noqa: F811

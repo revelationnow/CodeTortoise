@@ -28,7 +28,7 @@ def _away(svc):
 
 def _reasons(svc, title):
     """The creator's points on reasons in a batch: what each asks -> its state."""
-    return {p["ask"]: p["state"] for p in _slides(svc)[title]["points"] if p["kind"] == "reason"}
+    return {p["ask"]: p["state"] for p in _slides(svc)[title]["points"] if (p["kind"] == "reason" or p["cl"])}
 
 
 def _put(svc, cl, text, **more):
@@ -97,7 +97,7 @@ def test_an_answer_is_changed_and_taken_back_after_its_point_is_gone(again, away
     assert {who: _quotes(_slides(svc, who)[FIRST]) for who in before} == before == {"owner": [], "bob": []}
     assert _reasons(svc, FIRST) == {ask: "open"} and svc.store.reasons_given(1) == []
     _back(svc, CL, 404, kind="trigger")
-    key = next(p["key"] for p in _slides(svc)[FIRST]["points"] if p["kind"] == "reason")
+    key = next(p["key"] for p in _slides(svc)[FIRST]["points"] if (p["kind"] == "reason" or p["cl"]))
     assert _put(svc, CL, "Three boards.", point=key)["kind"] == "trigger"            # and it can be answered again
     assert _quotes(_slides(svc, "bob")[FIRST]) == [("Three boards.", "owner", ask)]
 
@@ -143,7 +143,7 @@ def test_one_about_words_that_a_description_no_longer_says_stands_nowhere(open_)
 
 def test_each_answer_has_its_own_question(open_):  # noqa: F811
     svc = _served(open_(_asking(cl103=["noticed"])))
-    points = {p["ask"]: p["key"] for p in _slides(svc)[LOGGER]["points"] if p["kind"] == "reason" and p["cl"] == 103}
+    points = {p["ask"]: p["key"] for p in _slides(svc)[LOGGER]["points"] if (p["kind"] == "reason" or p["cl"]) and p["cl"] == 103}
     assert len(points) == 2
     for ask, key in points.items():
         _put(svc, 103, f"To {ask}", point=key)
