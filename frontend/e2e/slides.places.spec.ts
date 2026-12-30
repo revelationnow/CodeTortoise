@@ -1,6 +1,6 @@
 /** What a batch has more of than a page can show at once is in order, is counted, and can all be reached: the other places, the code that the change
  * reaches, its files, and the reader's own comments. And what is pressed stays where it is. */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { FileRow } from "../src/guided/types";
 import type { Reached, SlidesView } from "../src/slides/types";
 import { GUIDED } from "./helpers";
@@ -208,6 +208,117 @@ for (const size of TWO) test(`one Undo takes back what "All look fine" settled, 
   await expect(undo).toBeFocused();
   expect(asked).toHaveLength(3);
   expect(await fits(page)).toEqual([]);
+});
+
+/** The checks that the creator marks, kept here as the server keeps them, for a page with `groups` of other places alone. `refuse`: the server says no. */
+async function marking(page: Page, groups: { label: string; text: string; keys: string[] }[]) {
+  const it = { marks: new Set<string>(), asked: [] as [string, string[]][], refuse: false };
+  await slides(page, (v) => {
+    more(v);
+    if (v.role === "creator") Object.assign(v.batches[0].more!, { marked: [...it.marks], unjudged: [], effects: [], unknown: [],
+      rows: groups.map(({ label, text, keys }) => ({ label, text, at: "", shown: 3, rows: keys.map((check, i) => ({ at: "", check, text: `${check} here`, path: "service/logger.c", line: 10 + i })) })) });
+  });
+  await page.route(/\/checks\/(un)?marks$/, async (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ json: Object.fromEntries([...it.marks].map((k) => [k, { user: "demo", at: "2026-12-28T10:00:00" }])) });
+    if (it.refuse) return r.fulfill({ status: 500, json: { detail: "No room." } });
+    const { keys } = r.request().postDataJSON(), on = !/unmark/.test(r.request().url()) && r.request().method() !== "DELETE";
+    it.asked.push([on ? "fine" : "open", [...keys].sort()]);
+    for (const k of keys) if (on) it.marks.add(k); else it.marks.delete(k);
+    await r.fulfill({ json: { marked: [] } });
+  });
+  await page.goto(`${await review(page)}/b/1?side=points#more`);
+  await expect(card(page).locator(".sl-group")).toHaveCount(groups.length + 1);                                // and what the AI wasn't shown
+  return it;
+}
+const A = ["a|0", "a|1", "a|2"], B = ["b|0", "b|1", "b|2", "b|3", "b|4"];
+const undoOf = (g: Locator) => g.getByRole("button", { name: /^Undo: / }), allOf = (g: Locator) => g.getByRole("button", { name: /^All look fine/ });
+
+for (const order of ["the first and then the second", "the second and then the first"]) test(`two groups of one name each take back their own, pressed ${order}`, async ({ page }) => {
+  const it = await marking(page, [{ label: "Hazard", text: "", keys: A }, { label: "Hazard", text: "These say the same.", keys: B }]);
+  const both = card(page).locator(".sl-group"), turns = [[both.nth(0), A], [both.nth(1), B]] as [Locator, string[]][];
+  if (order.startsWith("the second")) turns.reverse();
+  const [[one, its], [two, others]] = turns;
+  await allOf(one).click();
+  await expect(undoOf(one)).toBeFocused();
+  await expect(one).toContainText(`${its.length} places settled.`);
+  await expect(allOf(two)).toBeVisible();
+  await expect(undoOf(two)).toHaveCount(0);
+  await allOf(two).click();
+  await expect(undoOf(two)).toBeFocused();
+  await expect(two).toContainText(`${others.length} places settled.`);
+  await expect(one).toContainText(`${its.length} places settled.`);
+  await page.waitForTimeout(700);
+  await undoOf(one).click();
+  await expect(allOf(one)).toBeFocused();
+  await expect(two).toContainText(`${others.length} places settled.`);
+  await undoOf(two).click();
+  await expect(allOf(two)).toBeVisible();
+  expect(it.asked).toEqual([["fine", its], ["fine", others], ["open", its], ["open", others]]);
+});
+
+test("a group with one open place has no Undo for what another of its name settled", async ({ page }) => {
+  const it = await marking(page, [{ label: "Hazard", text: "", keys: ["a|0"] }, { label: "Hazard", text: "These say the same.", keys: B }]);
+  const both = card(page).locator(".sl-group");
+  await allOf(both.nth(1)).click();
+  await expect(undoOf(both.nth(1))).toBeVisible();
+  await expect(both.nth(0).getByRole("button", { name: /^Looks fine: / })).toBeVisible();
+  await expect(undoOf(both.nth(0))).toHaveCount(0);
+  expect(it.asked).toEqual([["fine", B]]);
+});
+
+test("while the places of one group are on their way, another of its name can be pressed", async ({ page }) => {
+  await marking(page, [{ label: "Hazard", text: "", keys: A }, { label: "Hazard", text: "These say the same.", keys: B }]);
+  const both = card(page).locator(".sl-group");
+  let go = () => { /* set below */ };
+  const wait = new Promise<void>((done) => { go = done; });
+  await page.route(/\/checks\/marks$/, async (r) => { if (r.request().method() !== "GET") await wait; await r.fallback(); });
+  await allOf(both.nth(0)).click();
+  await expect(allOf(both.nth(0))).toHaveAttribute("aria-disabled", "true");
+  await expect(allOf(both.nth(1))).not.toHaveAttribute("aria-disabled", "true");
+  go();
+  await expect(undoOf(both.nth(0))).toBeVisible();
+});
+
+test("a press that is refused has no Undo, also when its places are settled in Explore later", async ({ page }) => {
+  const it = await marking(page, [{ label: "Hazard", text: "", keys: A }]), group = card(page).locator(".sl-group").first();
+  it.refuse = true;
+  await allOf(group).click();
+  await expect(card(page).getByRole("alert")).toBeVisible();
+  await expect(allOf(group)).toBeVisible();
+  it.refuse = false;
+  for (const k of A) it.marks.add(k);                                                                          // in another window
+  await page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await expect(group.locator(".sl-fine")).toHaveCount(3);
+  await expect(undoOf(group)).toHaveCount(0);
+});
+
+test("what was opened again elsewhere is no part of Undo, also when it is settled there once more", async ({ page }) => {
+  const it = await marking(page, [{ label: "Hazard", text: "", keys: A }]), group = card(page).locator(".sl-group").first(), look = () => page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await allOf(group).click();
+  await expect(group).toContainText("3 places settled.");
+  it.marks.delete("a|1");
+  await look();
+  await expect(group).toContainText("2 places settled.");
+  it.marks.add("a|1");
+  await look();
+  await expect(group.getByText(/^Looks fine to/)).toHaveCount(3);
+  await expect(group).toContainText("2 places settled.");
+});
+
+test("a place that couldn't be opened again stays in what Undo takes back", async ({ page }) => {
+  const it = await marking(page, [{ label: "Hazard", text: "", keys: A }]), group = card(page).locator(".sl-group").first();
+  await allOf(group).click();
+  await expect(group).toContainText("3 places settled.");
+  it.refuse = true;
+  await group.getByRole("button", { name: /^Reopen: a\|1/ }).click();
+  await expect(card(page).getByRole("alert")).toBeVisible();
+  await expect(group).toContainText("3 places settled.");
+  it.refuse = false;
+  await group.getByRole("button", { name: /^Reopen: a\|0/ }).click();
+  await expect(group).toContainText("2 places settled.");
+  await undoOf(group).click();
+  await expect(allOf(group)).toBeVisible();
+  expect(it.asked).toEqual([["fine", A], ["open", ["a|0"]], ["open", ["a|1", "a|2"]]]);
 });
 
 // ------------------------------------------------------------------ comments
