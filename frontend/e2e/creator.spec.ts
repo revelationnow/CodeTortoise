@@ -228,7 +228,7 @@ test("a group of places is settled with one press, a single one too, and Explore
     if (v.role !== "creator") return;
     const m = v.batches[0].more!;
     m.rows = [{ label: "Hazard", rows: m.rows.flatMap((g) => g.rows), shown: 2, at: "", text: "" }];
-    m.taken_out = [{ of: "point", text: "The count may overflow.", why: "no line shows it" }];
+    m.taken_out = [{ of: "solution", text: "The count may overflow.", why: "no line shows it", instead: "The count is one byte wide." }];
     m.effects = [{ key: "effect-1", label: "main", path: "app/main.c", line: 13, verdict: "unclear", text: "The exit code may confuse a script." }];
   });
   await page.goto(`${base}/explore`);
@@ -240,6 +240,7 @@ test("a group of places is settled with one press, a single one too, and Explore
   await expect(card(page)).toContainText("The changelist description doesn't say why the limit is 64.");
   await card(page).getByText("1 sentence of the AI taken out by its second look").click();
   await expect(card(page)).toContainText("Nobody confirmed these");
+  await expect(card(page)).toContainText("Put in its place: “The count is one byte wide.”");
   await expect(card(page).getByRole("button", { name: /^Looks fine: / })).toHaveCount(4);
   await press(page, "All look fine: Something here may go wrong").click();
   await expect(card(page).getByText("Looks fine to you")).toHaveCount(3);

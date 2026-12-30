@@ -12,8 +12,11 @@ import { ANSWER_HINT, MOST_ANSWER, reasonKey, STANDS, stands, TAKE_BACK, takenBa
 import { Lines } from "./Lines";
 import type { At } from "./moment";
 import { WORD } from "./points";
+import { textWishKey } from "./places";
 import { Rare } from "./Rare";
-import type { Became, Point, PointState, Slide } from "./types";
+import Reads, { useTextOf } from "./Reads";
+import { MOST_WISH } from "./scenes";
+import type { Became, Point, PointState, Slide, TopicName } from "./types";
 import { useOnce } from "./useOnce";
 import Words from "./Words";
 import { useModel } from "./useModel";
@@ -46,12 +49,12 @@ export function unsentOn(p: Point, text: Texts): { key: string; text: string; no
 export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide; point: Point; onLine: (at: At) => void }) {
   const { data } = useWs(), { drafts } = useTalk(), ai = useModel(), did = useContext(DidContext), asked = useContext(Asked), { busy, refused, run, clear } = useOnce(`point:${p.key}`);
   const keys = useMemo(() => keysOf(p), [p.key, p.cl, p.about]), talk = useAskPoint(s, p.key, p.title);      // eslint-disable-line react-hooks/exhaustive-deps
-  const [form, setForm] = useState<Form | null>(() => leftOpen(p, (k) => drafts.text(k))), [pressed, setPressed] = useState(false);
+  const [form, setForm] = useState<Form | null>(() => leftOpen(p, (k) => drafts.text(k))), [again, setAgain] = useState<TopicName | null>(null), own = useTextOf(s, again), [pressed, setPressed] = useState(false);
   const foot = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), held = useRef<string | null>(null), became = [p.state, p.by, p.said].join("|");
   const elsewhere = p.state === "fine" && !p.by;           // its checks were marked at another place, which is no word on the point
   const roots = data.comments.filter((c) => c.parent_id === null && c.anchor_kind === "point" && c.anchor.key === p.key);
   useEffect(() => {                                        // the button that was pressed is gone: the keyboard stays with the point
-    if (held.current === null || busy || form || (held.current === became && !refused)) return;          // what became of it may be drawn after the lock is gone, and so may the end of a form
+    if (held.current === null || busy || form || (again && own) || (held.current === became && !refused)) return;          // what became of it may be drawn after the lock is gone, and so may the end of a form
     held.current = null;
     if (hasFocus()) return;
     // what is offered now may undo more than what was pressed, so it isn't under the reader's finger
@@ -67,7 +70,7 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
     did.point({ key: p.key, state: again ? "answered" : "open", by: again?.by ?? "", said: again?.text ?? "", again: false });
     return data.loadDetail().catch(() => { /* it is told with the next */ });
   }, () => foot.current?.querySelector<HTMLElement>(".sl-became + button")).then(asked), "It could not be taken back.");
-  const write = (f: Form) => { clear(); setPressed(true); setForm(f); };
+  const write = (f: Form) => { clear(); setPressed(true); setAgain(null); setForm(f); };
   const shut = (sent: boolean) => { if (!sent) drafts.drop(keys[form!]); held.current = ""; setForm(null); };
   const line = p.lines[0], coming = ["waiting", "making"].includes(data.detail!.guided.state), can = p.kind === "reason" ? p.cl !== null : p.kind !== "note";
   const says = p.kind === "check" && p.cl !== null;         // what the message says that the code contradicts, which stays to be read
@@ -89,6 +92,7 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
         {((p.what && (!told || says)) || p.hit) && <AiText as="div" ai={p.about === ""}>{p.what && (!told || says) && <p><Prose text={p.what} /></p>}{p.hit && <p><Prose text={p.hit} /></p>}</AiText>}
         {((form && form !== "reason") || (!form && told)) && question}
         {p.known.map((k, i) => <p key={i} className="muted"><Prose text={k} /></p>)}
+        {p.state !== "fine" && <Reads slide={s} reads={p.reads} onAgain={(topic) => { clear(); setForm(null); setAgain(topic); }} />}
         <Lines slide={s} scene={p.scene ?? s.scene} lines={p.lines} onLine={onLine} />
         {p.said && p.state !== "open" && <blockquote>{spell(p.said)}<small role={taking ? "status" : undefined}>{taking ? TAKING : p.by}{!taking && p.state === "answered" ? `.${stands(s, p) ? ` ${STANDS}` : ""}${coming ? " The texts are being written again with it." : ""}` : ""}{p.state === "fine" && p.by && !form && <> <button type="button" className="link" onClick={() => write("why")}>Change why</button></>}</small></blockquote>}
         {elsewhere && <p className="muted">Its checks were marked at another place, here or in Explore.</p>}
@@ -100,7 +104,8 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
         {!form && refused && <p className="error" role="alert">{refused}</p>}
         {!form && !refused && p.state === "fine" && p.by && !p.said && p.kind !== "reason" && <p className="muted"><button type="button" className="link" onClick={() => write("why")}>Say why</button> it is fine, for yourself.</p>}
         {!form && !refused && p.state === "asked" && line && <p className="muted">If you undo this, <button type="button" className="link" onClick={() => onLine(line)}>your comment</button> stays.</p>}
-        {form ? <Words key={form} draft={keys[form]} {...FORMS[form]} focus={pressed} onDone={shut} /> : (
+        {again && own ? <Words key={again} draft={textWishKey(own.at)} label={`What is wrong with the ${again}?`} hint="One sentence. Reviewers keep the text they have until you show the new one." start={own.asked} send="Write it again" most={MOST_WISH} focus post={own.ask}
+          onDone={(sent) => { if (!sent) drafts.drop(textWishKey(own.at)); held.current = ""; setAgain(null); }} /> : form ? <Words key={form} draft={keys[form]} {...FORMS[form]} focus={pressed} onDone={shut} /> : (
           <div className="sl-acts">
             {p.state !== "open" ? <>
               <b className="sl-became">{elsewhere ? "Settled" : becameOf(p)}</b>

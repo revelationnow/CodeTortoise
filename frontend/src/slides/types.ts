@@ -33,7 +33,7 @@ export interface Scenes { on: boolean; left: number; needs: number; of: number; 
 /** Code that the change reaches and doesn't change. */
 export interface Reached { label: string; path: string; line: number | null; changed: boolean; how: string; rows: CodeRow[]; folds: CodeFold[] }
 /** What stood in an explanation until a second look took it out, for the creator alone; "question": what a point asked. */
-export interface TakenOut { of: "batch" | "issue" | "solution" | "point" | "question" | "dispute" | "to_check" | "unknown"; text: string; why: string }
+export interface TakenOut { of: "batch" | "issue" | "solution" | "point" | "question" | "dispute" | "to_check" | "unknown"; text: string; why: string; /** What the look put in its place; "": nothing. */ instead: string }
 export type PointKind = "fix" | "check" | "reason" | "note";
 /** "answered": `said` is what they answered, which stands in the issue. */
 export type PointState = "open" | "fixing" | "fine" | "asked" | "answered";
@@ -42,9 +42,13 @@ export type About = Quote["kind"];
 /** Something the creator should look at. `cl`: the changelist whose message lacks a reason, or says something that the code contradicts, which is a "check"; `about`: what of
  * it is missing. A "reason" without `cl` can be answered by nobody. */
 export interface Point {
+  /** What reviewers read, or see, of what it tells. */
+  reads: ReadOf[];
   key: string; kind: PointKind; title: string; what: string; hit: string; ask: string; lines: LineAt[]; checks: string[]; known: string[]; scene: SceneView | null;
   state: PointState; by: string; said: string; again: boolean; cl: number | null; about: About;
 }
+/** A sentence of a text of the batch, or of its animation's last step. */
+export interface ReadOf { of: TopicName | "animation"; text: string }
 /** What became of a point, as the server answers. `comment`: the one that asking the reviewers made. */
 export interface Became extends Pick<Point, "key" | "state" | "by" | "said" | "again"> { comment?: Comment | null }
 export interface CheckRow { at: string; check: string; text: string; path: string; line: number | null }

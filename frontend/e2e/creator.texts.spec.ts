@@ -3,7 +3,7 @@
 import { type Browser, expect, type Page } from "@playwright/test";
 import type { SlidesView } from "../src/slides/types";
 import { login, SCENES, seen } from "./helpers";
-import { fits, moment, next, play, tabs, test, theme } from "./slides.helpers";
+import { fits, moment, next, play, slides, tabs, test, theme } from "./slides.helpers";
 
 test.use({ baseURL: SCENES, viewport: { width: 1280, height: 720 } });
 const FOUR = [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 390, height: 760 }];
@@ -393,6 +393,53 @@ test("an open page knows at once who approved the text that stands, the creator 
   await back(page);
   await expect(names(page)).toHaveText("Looks good to you, ana");
 });
+
+for (const size of [FOUR[1], FOUR[2]])
+  test(`at a point its creator sees what reviewers read of it, and has it written again there, at ${size.width}`, async ({ page, browser }) => {
+    await page.setViewportSize(size);
+    const base = await draft(page, true), ana = await reviewer(browser), LAST = "The caller hears that all went well.";
+    let sentence = "";
+    await slides(page, (v) => {                            // the second look of the fake model finds nothing: what it would say of the first point
+      const b = v.batches[0], p = b.points?.[0];
+      sentence = b.solution!.title;
+      if (p) Object.assign(p, { lines: p.lines.slice(0, 1), reads: [{ of: "solution", text: sentence }, { of: "animation", text: LAST }] });
+    });
+    await page.goto(`${base}/b/1?side=points`);
+    const point = page.locator(".sl-card"), lines = point.locator(".sl-reads"), press = (name: string) => point.getByRole("button", { name, exact: true });
+    const look = async (name: string) => {
+      expect(await fits(page), name).toEqual([]);
+      if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/point-${size.width}-${name}-${t}.png` }); }
+      await theme(page, "light");
+    };
+    await expect(lines.first()).toContainText(`Reviewers read: “${SOLUTION}”`);
+    await expect(lines.nth(1)).toHaveText(`The animation reviewers see ends with: “${LAST}” Go to it`);
+    await expect(press("Write it again…")).toHaveCount(1);
+    await look("reads");
+    await press("Write it again…").click();
+    await expect(point.getByRole("textbox")).toBeFocused();
+    await expect(point.getByText("What is wrong with the solution?")).toBeVisible();
+    await look("box");
+    await press("Cancel").click();
+    await expect(press("I’ll fix it")).toBeVisible();
+    await press("Write it again…").click();
+    await point.getByRole("textbox").fill("Say less");
+    await press("Write it again").click();
+    await expect(lines.first()).toContainText(READY, { timeout: 30_000 });
+    await look("ready");
+    await seen(page); await press("Show it").click();
+    await expect(lines.first()).toContainText("Reviewers read: “Say less”");
+    await expect(press("I’ll fix it")).toBeVisible();
+    await press("Fine as it is").click();                  // then nothing of it is held against the text
+    await expect(lines).toHaveCount(0);
+    await seen(page); await press("Undo").click();
+    await expect(lines).toHaveCount(2);
+    await lines.nth(1).getByRole("link", { name: "Go to it" }).click();
+    await expect(page).toHaveURL(/\/b\/1(\?side=reviewers)?#solution$/);
+    await expect(page.locator(".sl-bar").first()).toBeVisible();                             // on a phone too, which shows one part
+    await ana.goto(`${base}/b/1`);
+    await expect(ana.locator(".sl-topic.open")).toBeVisible();
+    await expect(ana.locator("body")).not.toContainText("Reviewers read");
+  });
 
 const LONG = ["maximiliana.featherstonehaugh", "bartholomew.vandenberghe-smythe", "konstantina.papadopoulou-ross", "christopher.montgomery-wells"];
 for (const size of FOUR)

@@ -233,6 +233,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-cardin > * { flex: none; } .sl-page .sl-cardin:focus-visible { outline-offset: -2px; }
 .sl-card > footer { flex: none; margin-top: auto; padding: 9px 12px; border-top: 1px solid var(--line); } .sl-card > footer > .sl-acts { min-height: 32px; }
 .sl-cardin .ai-text { display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; } .sl-cardin :is(li, span).ai-text { display: revert; }
+.sl-reads { margin: 0; padding-left: 9px; border-left: 3px solid var(--line); font-size: 14px; } .sl-page .sl-reads :is(.link, a) { padding: 0; font-size: inherit; white-space: nowrap; } .sl-reads small { display: block; font-size: 13px; } .sl-reads small .link { margin-left: 6px; }
 .sl-again { align-self: flex-start; padding: 1px 8px; border-radius: 5px; background: var(--sl-lit); font-weight: 600; font-size: 14px; }
 .sl-lines { margin: 0; padding: 0; list-style: none; font-size: 14px; } .sl-page :is(.sl-lines, .sl-group, .sl-items) .link { padding: 0; font: 600 12.5px var(--mono); }
 .sl-btn.first { border-color: var(--accent); background: var(--sl-soft); color: var(--accent); font-weight: 600; }

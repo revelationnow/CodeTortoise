@@ -123,6 +123,7 @@ happens, whom it hurts, the lines, and for some an animation.
 - **Fine as it is** settles it, with an optional sentence why. It also marks the checks the point rests on, as "Looks fine" does today, so Explore agrees.
 - **Write the reason** goes into the batch's issue under the creator's name, word for word, and renews that batch's text.
 - **Ask the reviewers** (in the point's menu) turns a point into an ordinary comment by the creator, for the rare point they want an opinion on.
+- **"Reviewers read: “…”"** stands at a point that a sentence of the issue or the solution goes against, with **Write it again…** beside it, and "The animation reviewers see ends with: “…”" where its last step does. A text that the creator had written again and shown is never changed for a point; they only get this line. It is left out while the point is "Fine as it is".
 - What no point covers (other open checks, "not judged" findings, "worth checking", "not known", untested functions) stands last in the slide as "12 more places to look over", in the groups of today's
   "Also affected", what can be decided on first, more than three of a kind as one row that opens, each group settled with one press, which says how many places that are and how many weren't opened, and has one Undo
   for exactly those. What the AI suggests as an effect isn't folded, because each says something of its own. The model still can't hide a check by not mentioning it.
@@ -140,9 +141,9 @@ takes a sentence and redraws both acts; **Remove** takes the scene away. (The th
 |---|---|
 | Reasons, batches, opening | "Reason" points are made by code, from what today's rules find unsaid and from contradicted messages. Opening: headline and systems only. A batch also gets a short name of at most 22 characters for its tab |
 | Chapter, once a batch | Returns `kind`, `issue`, `solution` and at most 3 `points` in place of `before`, `now` and `questions`. Connections, disputes, "worth checking" and "not known" stay as they are and feed the points |
-| Point check, once a review | New. An independent look at all points against their code: true or not, and Fix or Check. One that isn't confirmed is dropped, but its checks go to "more places" |
+| Point check, once a review | New. An independent look at all points against their code: true or not, and Fix or Check. One that isn't confirmed is dropped, but its checks go to "more places". In the same call it says which sentences of the issue and the solution a point goes against, or claim more than the code bears out, and gives a true one for each. Code puts that in place only if it cites what is shown, keeps the field's limits, and has no word of the point, no judgement, question or hint; else the text stands and only the creator is told |
 | Scene, once a batch of kind fix, new or changed | One scene in place of three. Before must end in what the issue says, Now in what the solution says |
-| Scene check | As today; it is also asked whether each act shows its topic |
+| Scene check | As today; it is also asked whether each act shows its topic, and which points the end goes against, which only the creator is told |
 | Scene for a point | For "Fix" points while calls are left; for others on "Show it" |
 
 Limits, enforced by code: a title 60 characters, a topic's texts 2 sentences each and 220 characters together per text, a scene 3 to 6 steps an act with at most 90 characters each,

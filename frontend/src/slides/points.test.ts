@@ -5,7 +5,7 @@ import { saysOf } from "./kinds";
 import { backPoint, became, isSettled, itemAt, itemsOf, listOf, marked, nextPoint, openPlaces, placesSaid, spotOfItem, tally, waits, withDone, worstOf } from "./points";
 import type { More, Point, PointKind, Slide, SlidesView } from "./types";
 
-const point = (key: string, kind: PointKind, more: Partial<Point> = {}): Point => ({ key, kind, title: `Title ${key}`, what: "", hit: "", ask: "", lines: [], checks: [], known: [],
+const point = (key: string, kind: PointKind, more: Partial<Point> = {}): Point => ({ key, kind, title: `Title ${key}`, what: "", hit: "", ask: "", reads: [], lines: [], checks: [], known: [],
   scene: null, state: "open", by: "", said: "", again: false, cl: null, about: "", ...more });
 const NOTHING: More = { rows: [], effects: [], unjudged: [], look: [], left_out: [], unknown: [], marked: [], taken_out: [] };
 const row = (check: string) => ({ at: "", check, text: check, path: "a.c", line: 1 });

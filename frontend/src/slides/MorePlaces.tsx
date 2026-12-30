@@ -51,7 +51,7 @@ export default function MorePlaces({ slide: s, more: m, title, onLine }: { slide
         {m.taken_out.length > 0 && (
           <details className="sl-out"><summary>{count(m.taken_out.length, "sentence")} of the AI taken out by its second look</summary>
             <p className="muted">Nobody confirmed these, nor why they went.</p>
-            <ul>{m.taken_out.map((t, i) => <AiText as="li" key={i}><Prose text={t.text} />{t.why && <small>Taken out because: <Prose text={t.why} /></small>}</AiText>)}</ul>
+            <ul>{m.taken_out.map((t, i) => <AiText as="li" key={i}><Prose text={t.text} />{t.why && <small>Taken out because: <Prose text={t.why} /></small>}{t.instead && <small>Put in its place: “<Prose text={t.instead} />”</small>}</AiText>)}</ul>
           </details>)}
       </div>
       <footer><div className="sl-acts">{told.refused ? <span className="error" role="alert">{told.refused}</span> : <span className="muted">{said ? said[0].toUpperCase() + said.slice(1) : "Only to know"}</span>}</div></footer>

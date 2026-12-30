@@ -3,7 +3,7 @@ import type { GuidedState, ReviewDetail } from "../api";
 import type { Home } from "../workspace/address";
 import { changedAt, type Place, sceneAt, withScene } from "../slides/scenes";
 import { changedAnswers, changedTexts, type TextAt, withText } from "../slides/texts";
-import type { SlidesView } from "../slides/types";
+import type { ReadOf, SlidesView } from "../slides/types";
 
 /** What the review's own address opens: the guided read's page, which is the Changes page while there is no read. */
 export function homeOf(d: Pick<ReviewDetail, "mode" | "guided"> | null): Home {
@@ -65,8 +65,8 @@ const OFFERED: Record<Offer, { first: string; again: string }> = {
 };
 
 /** What people do while the page is open, which is shown without a word (`useGuided`): what became of a finding or a point, by whom and in what
- * words, which checks look fine, who reviewed a batch, who confirmed something. */
-const DONE = new Set(["state", "reviewed_by", "by", "said", "again", "marked"]);
+ * words, which checks look fine, who reviewed a batch, who confirmed something. What reviewers read of a point goes with the text or the animation that it is of. */
+const DONE = new Set(["state", "reviewed_by", "by", "said", "again", "marked", "reads"]);
 /** What the server says of the making. It changes while the old explanation is still all there is, and no page shows it. */
 const TOLD = "notes";
 
@@ -92,10 +92,19 @@ export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | nul
   return changedAt(shown, next).some((at) => sceneAt(shown, at)) ? "changed" : "scenes";
 }
 
+/** What reviewers read at each point, of the text or the animation that is another now. */
+function withReads(v: SlidesView, next: SlidesView, at: Place | TextAt): SlidesView {
+  if (!isText(at) && at.point) return v;                   // a point's own animation is the creator's alone
+  const of = isText(at) ? at.topic : "animation", now = new Map(next.batches.find((b) => b.key === at.slide)?.points?.map((p) => [p.key, p.reads.filter((r) => r.of === of)]));
+  const reads = (all: ReadOf[], key: string) => ORDER.flatMap((x) => (x === of ? now.get(key) ?? [] : all.filter((r) => r.of === x)));
+  return { ...v, batches: v.batches.map((b) => (b.key === at.slide && b.points ? { ...b, points: b.points.map((p) => ({ ...p, reads: reads(p.reads, p.key) })) } : b)) };
+}
+const ORDER: readonly ReadOf["of"][] = ["issue", "solution", "animation"];
+
 export const isText = (at: Place | TextAt): at is TextAt => "topic" in at;
 /** The page with this one text or animation as it is by now, and with the files that it names. While anything else differs, a new explanation too, the
  * slides on the screen keep theirs: by these their comments find their lines. */
 export function putIn(shown: SlidesView, next: SlidesView, at: Place | TextAt): SlidesView {
   const v = isText(at) ? withText(shown, next, at) : withScene(shown, next, at);
-  return v === shown ? v : { ...v, files: offerOf({ ...v, files: next.files }, next) ? { ...next.files, ...shown.files } : next.files };
+  return v === shown ? v : { ...withReads(v, next, at), files: offerOf({ ...v, files: next.files }, next) ? { ...next.files, ...shown.files } : next.files };
 }

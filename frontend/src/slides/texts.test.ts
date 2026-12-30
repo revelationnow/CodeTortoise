@@ -4,7 +4,7 @@ import { READING } from "./order";
 import { spotOf, textWishKey, wishesOn } from "./places";
 import { withDone } from "./points";
 import { changedAnswers, changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
-import type { Scenes, Slide, SlidesView, TextRow, TopicView } from "./types";
+import type { Point, ReadOf, Scenes, Slide, SlidesView, TextRow, TopicView } from "./types";
 
 const row = (more: Partial<TextRow> = {}): TextRow => ({ slide: "s", batch: "B1", topic: "issue", tag: "t", undo: false, step: "", writing: false, ready: "", asked: "", why: "", short: "", gone: "", before: [], ...more });
 const how = (more: Partial<Scenes> = {}): Scenes => ({ on: true, left: 20, needs: 4, of: 20, scenes: [], writes: true, writing_needs: 2, texts: [], ...more });
@@ -112,6 +112,17 @@ describe("a text among the slides", () => {
     const both = view(slide(1, "Lost at last", "Kept longer"), slide(2, "Slow", "Fast"));
     expect(withText(was, both, { slide: "slide-1", topic: "solution" })).toEqual(now);
     expect(withText(was, view(slide(3, "x", "y")), { slide: "slide-1", topic: "issue" })).toBe(was);
+  });
+  it("takes along what the creator is told that reviewers read of it, and no more", () => {
+    const point = (...reads: ReadOf[]) => ({ key: "point-1", kind: "fix", title: "p", state: "open", scene: null, reads }) as unknown as Point, own = (v: SlidesView, ...reads: ReadOf[]): SlidesView => ({ ...v, role: "creator", batches: v.batches.map((b, i) => ({ ...b, points: i ? [] : [point(...reads)] })) });
+    const old: ReadOf[] = [{ of: "issue", text: "Lost" }, { of: "solution", text: "Kept" }, { of: "animation", text: "All is well." }], then: ReadOf[] = [{ of: "issue", text: "Gone" }, { of: "solution", text: "Kept longer" }];
+    const a = own(was, ...old), b = own(now, ...then), of = (v: SlidesView) => v.batches[0].points![0].reads.map((r) => r.text);
+    expect(of(putIn(a, b, { slide: "slide-1", topic: "solution" }))).toEqual(["Lost", "Kept longer", "All is well."]);
+    expect(of(putIn(a, b, { slide: "slide-1", point: "" }))).toEqual(["Lost", "Kept"]);
+    expect(of(putIn(a, b, { slide: "slide-1", point: "point-1" }))).toEqual(["Lost", "Kept", "All is well."]);
+    expect(of(putIn(b, a, { slide: "slide-1", topic: "issue" }))).toEqual(["Lost", "Kept longer"]);
+    expect([offerOf(own(was, ...old), own(was)), of(withDone(own(was), own(was, ...old)))]).toEqual([null, ["Lost", "Kept", "All is well."]]);          // by itself it comes without a word
+    expect(of(withDone(a, b))).toEqual(["Lost", "Kept", "All is well."]);                  // of a text that isn't on the page it says nothing
   });
   it("is found by its slide, and in a new explanation by what it says", () => {
     const rows = how({ texts: [row({ slide: "slide-1" }), row({ slide: "slide-1", topic: "solution" }), row({ slide: "new", topic: "solution", tag: "Fast" })] });
