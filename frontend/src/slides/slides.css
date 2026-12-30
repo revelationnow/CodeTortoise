@@ -239,6 +239,8 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-btn.first { border-color: var(--accent); background: var(--sl-soft); color: var(--accent); font-weight: 600; }
 .sl-became { margin-right: 2px; } .sl-ask1 { flex: none; padding: 0 12px 10px; line-height: 1.42; overflow-wrap: anywhere; } .sl-card > footer > p { margin: 0 0 7px; font-size: 13.5px; line-height: 1.35; } .sl-page .sl-card > :is(footer, .sl-cardin) :is(p, blockquote) > .link, .sl-page .sl-card blockquote small .link { padding: 0; font-size: inherit; }
 .sl-cardin:has(+ .sl-ask1) { padding-bottom: 8px; }
+/* the text that a box is open for: the rest of the card makes room for it */
+.sl-ask1.quoted { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; } .sl-ask1.quoted > * { flex: none; } .sl-cardin:has(+ .quoted) { flex-shrink: 99; }
 /* there is more: the edge fades, so that a line that ends well there isn't taken for the last. Over what stays at a list's foot that does it */
 .sl-page :is(.sl-cardin, .sl-items, .sl-left, .sl-list, .sl-tell, .sl-map) { --up: 0px; --down: 0px; }
 .sl-page :is(.sl-cardin, .sl-items, .sl-left, .sl-tell, .sl-map)[data-more~="up"] { --up: 22px; } .sl-page :is(.sl-cardin, .sl-items, .sl-left, .sl-list, .sl-tell, .sl-map)[data-more~="down"] { --down: 26px; }
@@ -376,6 +378,9 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-overview .sl-start { left: 95px; right: 12px; bottom: 8px; height: 44px; display: flex; } .sl-start .sl-nav { flex: 1; }
   .sl-map { display: none; } .with-map .sl-map { display: flex; flex: 1; padding: 10px; } .with-map .sl-list { display: none; }
   .sl-list { flex: 1; } .sl-list li a { grid-template-columns: 26px minmax(0, 1fr); font-size: 14.5px; } .sl-list ol small { display: none; } .sl-list ol a:has(> .sl-tag) > small { display: block; grid-column: 2; } .sl-list .sl-comments li a { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 6px; }
+  /* what reviewers read stands before whom it hurts, so that it is in sight */
+  .sl-cardin:has(> .sl-reads) > .ai-text { display: contents; } .sl-cardin:has(> .sl-reads) > :is(.sl-does, .muted), .sl-cardin:has(> .sl-reads) > .ai-text > p + p { order: 1; } .sl-cardin > .sl-reads ~ :not(.sl-reads) { order: 2; }
+  .sl-page .sl-reads > button.link { margin-block: -12px; }                               /* what a finger presses parts no rows */
   .sl-card { flex-basis: 62%; } .sl-card > footer > .sl-acts { gap: 6px; } .sl-card > footer > .sl-acts > .sl-btn { padding-inline: 8px; font-size: 14px; } .sl-items button { min-height: 44px; } .sl-side { box-sizing: border-box; display: grid; align-items: center; max-width: 104px; font-size: 12.5px; line-height: 1.15; white-space: normal; text-align: center; padding: 3px 6px; }
   .sl-list li a:has(> .sl-tag) { grid-template-columns: 66px minmax(0, 1fr); }
   .sl-grid { grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr); } .sl-sys { padding: 7px 9px; font-size: 14px; } .sl-sys small { display: none; } .sl-join { font-size: 11.5px; }

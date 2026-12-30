@@ -1,7 +1,7 @@
 /** The creator has the issue or the solution of a batch written again, and what of it a reviewer gets (spec 2026-12-27-issue-then-solution §5). The strong
  * model is a fake one, which gives a text its creator's wish for a title, and refuses it when the wish says "untrue" (backend/tests/scripted_llm.py). */
 import { type Browser, expect, type Page } from "@playwright/test";
-import type { SlidesView } from "../src/slides/types";
+import type { Point, SlidesView } from "../src/slides/types";
 import { login, SCENES, seen } from "./helpers";
 import { fits, moment, next, play, slides, tabs, test, theme } from "./slides.helpers";
 
@@ -394,30 +394,42 @@ test("an open page knows at once who approved the text that stands, the creator 
   await expect(names(page)).toHaveText("Looks good to you, ana");
 });
 
-for (const size of [FOUR[1], FOUR[2]])
+/** At a point: what reviewers read of it, planted, since the second look of the fake model finds nothing. The first two points quote the solution. */
+const LAST = "The caller hears that all went well.", UNTOLD = "Reviewers aren’t told of this.", WAY = "Say what it should say instead.";
+async function atPoint(page: Page, base: string, more: Partial<Point> = {}) {
+  await slides(page, (v) => {
+    const b = v.batches[0], text = b.solution!.title;
+    b.points?.slice(0, 2).forEach((p, i) => Object.assign(p, { lines: p.lines.slice(0, 1), reads: [{ of: "solution", text }, ...(i ? [] : [{ of: "animation" as const, text: LAST }])], ...(i ? {} : more) }));
+  });
+  await page.goto(`${base}/b/1?side=points`);
+  const point = page.locator(".sl-card");
+  await expect(point.locator(".sl-reads").first()).toBeVisible();
+  return { point, lines: point.locator(".sl-reads"), press: (name: string) => point.getByRole("button", { name, exact: true }) };
+}
+const looksAt = (page: Page, size: { width: number }) => async (name: string) => {
+  expect(await fits(page), name).toEqual([]);
+  if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/point-${size.width}-${name}-${t}.png` }); }
+  await theme(page, "light");
+};
+
+for (const size of [FOUR[1], FOUR[2]]) {
   test(`at a point its creator sees what reviewers read of it, and has it written again there, at ${size.width}`, async ({ page, browser }) => {
     await page.setViewportSize(size);
-    const base = await draft(page, true), ana = await reviewer(browser), LAST = "The caller hears that all went well.";
-    let sentence = "";
-    await slides(page, (v) => {                            // the second look of the fake model finds nothing: what it would say of the first point
-      const b = v.batches[0], p = b.points?.[0];
-      sentence = b.solution!.title;
-      if (p) Object.assign(p, { lines: p.lines.slice(0, 1), reads: [{ of: "solution", text: sentence }, { of: "animation", text: LAST }] });
-    });
-    await page.goto(`${base}/b/1?side=points`);
-    const point = page.locator(".sl-card"), lines = point.locator(".sl-reads"), press = (name: string) => point.getByRole("button", { name, exact: true });
-    const look = async (name: string) => {
-      expect(await fits(page), name).toEqual([]);
-      if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/point-${size.width}-${name}-${t}.png` }); }
-      await theme(page, "light");
-    };
-    await expect(lines.first()).toContainText(`Reviewers read: “${SOLUTION}”`);
-    await expect(lines.nth(1)).toHaveText(`The animation reviewers see ends with: “${LAST}” Go to it`);
+    const base = await draft(page, true), ana = await reviewer(browser), look = looksAt(page, size), { point, lines, press } = await atPoint(page, base);
+    await expect(lines.first()).toContainText(`${UNTOLD} They read: “${SOLUTION}”`);
+    await expect(lines.nth(1)).toHaveText(`The animation they see ends with: “${LAST}” Go to it`);
     await expect(press("Write it again…")).toHaveCount(1);
     await look("reads");
+    const high = (await point.boundingBox())!.height, question = await point.locator(".sl-ask1").innerText();
     await press("Write it again…").click();
     await expect(point.getByRole("textbox")).toBeFocused();
-    await expect(point.getByText("What is wrong with the solution?")).toBeVisible();
+    await expect(point.getByText("What should the solution say instead?")).toBeVisible();
+    await expect(point.locator(".sl-words small")).toHaveText("Reviewers aren’t told of this point. They keep their text until you show the new one.");
+    await expect(point.locator(".sl-ask1")).toHaveText(`${UNTOLD} They read: “${SOLUTION}”`);         // in the place of what the point asks
+    await expect(point.locator(".sl-ask1 .sl-reads")).toBeInViewport({ ratio: 1 });
+    await expect(lines).toHaveCount(1);
+    await expect(point.locator(".sl-cardin")).toContainText(question);
+    expect((await point.boundingBox())!.height).toBe(high);
     await look("box");
     await press("Cancel").click();
     await expect(press("I’ll fix it")).toBeVisible();
@@ -426,9 +438,16 @@ for (const size of [FOUR[1], FOUR[2]])
     await press("Write it again").click();
     await expect(lines.first()).toContainText(READY, { timeout: 30_000 });
     await look("ready");
-    await seen(page); await press("Show it").click();
-    await expect(lines.first()).toContainText("Reviewers read: “Say less”");
-    await expect(press("I’ll fix it")).toBeVisible();
+    await expect(press("Show it")).toHaveCount(0);         // nobody puts a text in place that they haven't read
+    await expect(lines.first()).toContainText(`“${SOLUTION}”`);
+    await lines.first().getByRole("link", { name: "Go to it" }).click();
+    await expect(page).toHaveURL(/\/b\/1(\?side=reviewers)?#solution$/);
+    await expect(title(page)).toHaveText(SOLUTION);
+    await seen(page); await button(page, "Show it").click();
+    await expect(title(page)).toHaveText("Say less");
+    await expect(dots(page)).toBeVisible();                // where the way back is
+    await page.goto(`${base}/b/1?side=points`);
+    await expect(lines.first()).toContainText("They read: “Say less”");
     await press("Fine as it is").click();                  // then nothing of it is held against the text
     await expect(lines).toHaveCount(0);
     await seen(page); await press("Undo").click();
@@ -438,8 +457,73 @@ for (const size of [FOUR[1], FOUR[2]])
     await expect(page.locator(".sl-bar").first()).toBeVisible();                             // on a phone too, which shows one part
     await ana.goto(`${base}/b/1`);
     await expect(ana.locator(".sl-topic.open")).toBeVisible();
-    await expect(ana.locator("body")).not.toContainText("Reviewers read");
+    await expect(ana.locator("body")).not.toContainText("They read");
   });
+
+  test(`a wish that is refused at a point says why and what works, there alone, at ${size.width}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    const base = await draft(page, true), look = looksAt(page, size), { point, lines, press } = await atPoint(page, base);
+    await press("Write it again…").click();
+    await point.getByRole("textbox").fill("Say something untrue");
+    await press("Write it again").click();
+    await expect(lines.first().getByRole("status")).toHaveText(`${UNTRUE} ${WAY}`, { timeout: 30_000 });
+    await look("refused");
+    await page.reload();
+    await expect(lines.first().getByRole("status")).toHaveText(`${UNTRUE} ${WAY}`);
+    const next = page.locator(".sl-items button").nth(1);
+    await next.click();
+    await expect(lines).toHaveCount(1);                    // the second point, which quotes the same text
+    await expect(lines).toContainText(`“${SOLUTION}”`);
+    await expect(press("Write it again…")).toBeVisible();
+    await expect(lines.getByRole("status")).toHaveCount(0);
+    await press("Write it again…").click();
+    await expect(point.getByRole("textbox")).toHaveValue("");                               // nor is the wish of the other
+    await press("Cancel").click();
+    await page.locator(".sl-items button").first().click();
+    await expect(lines).toHaveCount(2);
+    await press("Write it again…").click();
+    await expect(point.getByRole("textbox")).toHaveValue("Say something untrue");
+  });
+
+  test(`at a point that reviewers are asked about nothing says that they aren't told, at ${size.width}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    const base = await draft(page, true), look = looksAt(page, size), { point, lines, press } = await atPoint(page, base);
+    await press("More for this point").click();
+    await point.getByRole("menuitem", { name: "Ask the reviewers" }).click();
+    await point.getByRole("textbox").fill("Is that right?");
+    await press("Ask the reviewers").click();
+    await expect(lines.first()).toContainText(`Reviewers read: “${SOLUTION}”`);
+    await expect(lines.nth(1)).toContainText(`The animation reviewers see ends with: “${LAST}”`);
+    await expect(point).not.toContainText(UNTOLD);
+    await look("asked");
+    await seen(page); await press("Undo").click();
+    await expect(press("I’ll fix it")).toBeVisible();
+    await expect(lines.first()).toContainText(`Reviewers read: “${SOLUTION}”`);            // the comment stays
+  });
+}
+
+test("on a phone the line stands in sight, in a card that is no higher for it", async ({ page }) => {
+  await page.setViewportSize(FOUR[2]);
+  const words = (n: number) => "The driver hands each byte of a long write to the port and counts what is left of it, ".repeat(4).slice(0, n - 1).trimEnd() + ".";
+  const base = await draft(page, true), { point, lines, press } = await atPoint(page, base, { what: words(140), hit: words(180), ask: "Should a long write wait for room, or tell its caller at once?" });
+  const inSight = await lines.first().evaluate((e) => { const body = e.closest(".sl-cardin")!.getBoundingClientRect(), r = e.getBoundingClientRect(); return r.top >= body.top && r.bottom <= body.bottom - 20; });
+  expect(inSight).toBe(true);
+  const where = async () => [(await point.boundingBox())!.height, (await press("I’ll fix it").boundingBox())!.y], now = await where();
+  await looksAt(page, FOUR[2])("long");
+  await point.locator(".sl-reads").evaluateAll((all) => { all.forEach((e) => { (e as HTMLElement).style.display = "none"; }); });
+  expect(await where()).toEqual(now);
+});
+test("on a phone the box leaves in sight what it is about, however long that is", async ({ page }) => {
+  await page.setViewportSize(FOUR[2]);
+  const base = await draft(page, true), text = "The driver hands each byte of a long write to the port and counts what is left of it, ".repeat(3).slice(0, 219).trimEnd() + ".";
+  const { point, press } = await atPoint(page, base, { what: text, hit: text, reads: [{ of: "solution", text }] }), high = (await point.boundingBox())!.height;
+  await press("Write it again…").click();
+  await expect(point.locator(".quoted")).toBeInViewport({ ratio: 1 });
+  expect(await point.locator(".quoted").evaluate((e) => e.clientHeight)).toBeGreaterThan(80);
+  const card = (await point.boundingBox())!, end = (await press("Cancel").boundingBox())!;
+  expect([card.height, end.y + end.height < card.y + card.height]).toEqual([high, true]);
+  await looksAt(page, FOUR[2])("long-box");
+});
 
 const LONG = ["maximiliana.featherstonehaugh", "bartholomew.vandenberghe-smythe", "konstantina.papadopoulou-ross", "christopher.montgomery-wells"];
 for (const size of FOUR)

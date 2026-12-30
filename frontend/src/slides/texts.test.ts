@@ -43,6 +43,13 @@ describe("what the creator reads of a text, and can do", () => {
     const again = "The AI wrote the same again, so this text stays.";
     expect(all(row({ why: "The AI wrote the same again.", short: "The AI wrote the same again" }))).toMatchObject({ text: again, full: again });
   });
+  it("says at a point also what works there, but where the reason has its own advice", () => {
+    const refused = (why: string, short: string) => all(row({ why, short })).refused;
+    expect(refused("That is about a problem in the new code, which reviewers aren't told of here. So this text stays.", "That is about a problem in the new code"))
+      .toBe("That is about a problem in the new code, which reviewers aren't told of here. So this text stays. Say what it should say instead.");
+    expect(refused("Nothing shown here says that. If you know it, give it as a reason under Your points.", "")).toBe("Nothing shown here says that. If you know it, give it as a reason under Your points.");
+    expect([all(row({ ready: "n" })), all(row({ gone: "It is gone." })), all(row({ writing: true }))].map((s) => s.refused)).toEqual(["", "", ""]);
+  });
   it("tells that a rewrite went, and why", () => {
     const gone = "The code was changed, so your rewritten text is gone.";
     expect(says(row({ gone }))).toEqual([gone, "", "again"]);

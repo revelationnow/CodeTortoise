@@ -29,7 +29,7 @@ import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, type Unsent, unsen
 import SlideView, { type Shows } from "./SlideView";
 import { changedAt, readyElsewhere, rowAt, sceneAt } from "./scenes";
 import { talkOf } from "./talked";
-import { changedTexts, textReady, topicAt } from "./texts";
+import { changedTexts, textPlace, textReady, topicAt } from "./texts";
 import Topics from "./Topics";
 import type { Just } from "./Share";
 import type { Slide, SlidesView } from "./types";
@@ -192,7 +192,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   const offered = others.length + words.length > 0 && others.every((x) => has && x.slide === shown?.at?.slide && x.point === shown.at.point) && words.every((x) => x.slide === shown?.text?.at.slide && x.topic === shown.text.at.topic);
   const ready = readyElsewhere(changing?.how ?? null, v, (has && shown?.at) || null), text = ready ? null : textReady(changing?.how ?? null, v, shown?.text?.at ?? null);              // one at a time
   const waiting: Waits | null = ready ? { text: ready.text, what: "New animation", to: ws.link(place({ kind: "guided", batch: ready.batch, side: ready.at.point ? "points" : "reviewers", spot: ready.at.point || "solution" })), state: { film: true } }
-    : text && { text: text.text, what: "New text", to: ws.link(place({ kind: "guided", batch: text.batch, side: "reviewers", ...(text.topic === "solution" ? { spot: "solution" } : {}) })), state: { told: true } };
+    : text && { text: text.text, what: "New text", to: ws.link(textPlace(text.batch, text.topic)), state: { told: true } };
   const onTopic = (i: number, byMouse: boolean) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide!.n, topic: i }); };
   const me = useViewer()?.user, { index } = useTalk(), mine = useMemo(() => (creators || !slide ? [] : placed.roots.filter(({ root, at }) => root.author === me && root.anchor_kind === "line" && at?.batch === slide.n)
     .map(({ root }) => lineAt(shownLine(root.anchor, v.files, index))).filter((a) => a !== null)), [creators, slide, placed, me, v, index]);

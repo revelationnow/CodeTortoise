@@ -1,35 +1,38 @@
 import { Link } from "react-router-dom";
 import Prose from "../guided/Prose";
-import Press from "../lib/Press";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
-import { type OwnText, useOwnText } from "./useScenes";
+import { textPlace } from "./texts";
 import type { ReadOf, Slide, TopicName } from "./types";
+import { type OwnText, useOwnText } from "./useScenes";
+import { wishedAt } from "./wished";
 
 /** What the creator can do with the text that a sentence at a point is of. */
 export const useTextOf = (s: Slide, topic: TopicName | null): OwnText | null => { const tag = (topic && s[topic]?.tag) || ""; return useOwnText(tag ? { slide: s.key, topic: topic! } : null, tag); };
 
-/** What reviewers read, or see at an animation's end, of what a point tells, for they aren't told of the point. Beside it the way to have it made again: a text here, by `onAgain`;
- * an animation where it stands. */
-export default function Reads({ slide: s, reads, onAgain }: { slide: Slide; reads: ReadOf[]; onAgain: (topic: TopicName) => void }) {
-  const ws = useWs();
+interface Of { slide: Slide; point: string; onAgain?: (topic: TopicName) => void }
+/** What reviewers read, or see at an animation's end, of what a point tells. `told`: whether they may know of the point itself, since its creator asked
+ * them. Beside it the way to have it made again: a text here, by `onAgain`; an animation where it stands. Without `onAgain` only what they read. */
+export default function Reads({ reads, told, ...of }: Of & { reads: ReadOf[]; told: boolean }) {
+  const ws = useWs(), { slide: s, onAgain } = of;
   return reads.map((r, i) => (
     <p key={i} className="sl-reads">
-      <span className="muted">{r.of === "animation" ? "The animation reviewers see ends with:" : "Reviewers read:"}</span> “<Prose text={r.text} />”{" "}
+      <span className="muted">{!told && i === 0 && "Reviewers aren’t told of this. "}{r.of === "animation" ? `The animation ${told ? "reviewers" : "they"} see ends with:` : `${told ? "Reviewers" : "They"} read:`}</span> “<Prose text={r.text} />”{" "}
       {r.of === "animation" ? <Link to={ws.link(place({ kind: "guided", batch: s.n, side: "reviewers", spot: "solution" }))} state={{ film: true }}>Go to it</Link>
         // a text has one button, after the last of its sentences here
-        : reads.slice(i + 1).every((x) => x.of !== r.of) && <Text slide={s} topic={r.of} onAgain={onAgain} />}
+        : onAgain && reads.slice(i + 1).every((x) => x.of !== r.of) && <Text {...of} topic={r.of} onAgain={onAgain} />}
     </p>));
 }
 
-function Text({ slide, topic, onAgain }: { slide: Slide; topic: TopicName; onAgain: (topic: TopicName) => void }) {
-  const own = useTextOf(slide, topic);
+/** Nothing is put in place here, where the new text can't be read whole: the way leads to it. Why a wish brought nothing stands where it was made. */
+function Text({ slide, point, topic, onAgain }: Of & { topic: TopicName; onAgain: (topic: TopicName) => void }) {
+  const own = useTextOf(slide, topic), ws = useWs();
   if (!own) return null;
-  const can = own.menu.includes("again") && !own.off;
+  const text = own.first.includes("show") ? "A new text is ready." : !own.refused ? own.text : wishedAt(ws.data.id, own.at, own.asked) === point ? own.refused : "";
   return (
     <>
-      {can && <button type="button" className="link" disabled={own.busy} onClick={() => onAgain(topic)}>Write it again…</button>}
-      {own.text && <small className="muted" role="status">{own.text}{own.first.map((x) => <Press key={x} what={`${x} ${own.text}`} className="link" disabled={own.busy} onClick={() => { if (x !== "again") void own.run(x); }}>{x === "show" ? "Show it" : "Update"}</Press>)}</small>}
+      {own.menu.includes("again") && !own.off && <button type="button" className="link" disabled={own.busy} onClick={() => onAgain(topic)}>Write it again…</button>}
+      {text && <small className="muted" role="status">{text}{own.first.length > 0 && <> <Link to={ws.link(textPlace(slide.n, topic))} state={{ told: true }}>Go to it</Link></>}</small>}
     </>
   );
 }
