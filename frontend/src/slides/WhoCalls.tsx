@@ -27,9 +27,9 @@ export function useInExplore() {
 }
 
 /** "Who calls it?", answered from what was read in the code, without a model. It names functions, not calls, and never says that these are all.
- * `name`: of the function, where nothing is known of it; `heads`: it stands away from what was asked, so it begins with whose it is. `side`: of the code that is asked about;
- * its first line says so where that is the old one, for most functions are in both. Escape closes it before anything else. */
-export function WhoCalls({ called: f, name: of = "", side = f?.side ?? "after", heads = false, onClose, ...places }: { called: Called | null; name?: string; side?: At["side"]; heads?: boolean; onClose: () => void } & Places) {
+ * `name`: of the function, where nothing is known of it; `side`: of the code that is asked about. Its first sentence names the
+ * function, for it stays when another is read, and says where it is the old code, for most functions are in both. Escape closes it before anything else. */
+export function WhoCalls({ called: f, name: of = "", side = f?.side ?? "after", onClose, ...places }: { called: Called | null; name?: string; side?: At["side"]; onClose: () => void } & Places) {
   const all = useCallers(), explore = useInExplore(), box = useRef<HTMLDivElement>(null), close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -41,12 +41,11 @@ export function WhoCalls({ called: f, name: of = "", side = f?.side ?? "after", 
     window.addEventListener("keydown", down, true);
     return () => window.removeEventListener("keydown", down, true);
   }, []);
-  const n = f ? known(f) : 0, old = side === "before" ? " in the old code" : "", titled = heads && !!(f || of), within = titled ? "" : old, name = f && <><b>{spell(f.name)}()</b>{within}</>;
+  const n = f ? known(f) : 0, name = <>{f || of ? <b>{spell(f?.name ?? of)}()</b> : "it"}{side === "before" && " in the old code"}</>;
   return (
     <div className="sl-who" role="status" ref={box}>
       <button type="button" className="link" onClick={onClose}>Close</button>
-      {titled && <h4>Who calls <b>{spell(f?.name ?? of)}()</b>{old}?</h4>}
-      {!f ? <p>{all === undefined ? "Looking for the callers…" : `Nothing is known of who calls ${of ? `${spell(of)}()` : "it"}${within}.`}</p> : <>
+      {!f ? <p>{all === undefined ? <>Looking for the callers of {name}…</> : <>Nothing is known of who calls {name}.</>}</p> : <>
         {f.entry === "main" && <p>The program starts in {name}.</p>}
         {f.entry === "name" && <p>By its name, {name} is called from outside this code, as a callback or an interrupt handler is.</p>}
         {n > 0 ? <p>{count(n, "function")} outside tests {n === 1 ? "is" : "are"} known to call {name}. {f.others ? "There may be others." : "A call through a pointer would not be among them."}</p>

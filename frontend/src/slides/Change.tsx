@@ -1,4 +1,4 @@
-import { Fragment, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useDiffMode } from "../board/useDiffMode";
 import Code, { type Look } from "../guided/Code";
 import Prose from "../guided/Prose";
@@ -18,6 +18,7 @@ import { lineAt } from "./places";
 import { type Reach, readReach } from "./reach";
 import { guestsOf, sceneRows } from "./talked";
 import type { LineAt, Reached, SceneView, Slide } from "./types";
+import { type Span, type Spot, spotOf } from "./spot";
 import { WhoCalls } from "./WhoCalls";
 
 /** Where in the panel a line that is gone to stands, and where the line that a comment is on is taken to be when none stands out. */
@@ -185,11 +186,10 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
     };
     return () => { comment.current = null; };
   }, [comment, goes, outAt, readAt, fileAt]);
-  /** The same function asked again shuts the answer. `el`: what was pressed, at which it stands. */
-  const ask = useCallback((at: At, name: string, el: Element, up = false) => {
-    const { top, bottom, height } = panel.current!.getBoundingClientRect(), b = el.getBoundingClientRect();
+  /** The same function asked again shuts the answer. `up`: it is asked at the call stack, under the code. */
+  const ask = useCallback((at: At, name: string, up = false) => {
     setWho((was) => (was?.of === asksAt && was.name === name && was.path === at.path && was.at.side === at.side && was.up === up ? null
-      : { called: calledAt(callers, at), at, name, path: at.path, of: asksAt, up, y: Math.round(up ? bottom - b.top : Math.min(b.bottom - top, height / 2)) }));
+      : { called: calledAt(callers, at), at, name, path: at.path, of: asksAt, up }));
   }, [callers, asksAt]);
   const shutWho = useCallback(() => {
     const el = panel.current!, path = told?.path;
@@ -243,7 +243,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
 
   const files = (path: string) => ({ path, lit, marked, keep, split, shut: shut.has(path), tip, name: names[path] ?? "", register,
     asking: () => outAt(path) ?? readAt(path), asked: !!told && !told.up && told.path === path && told.name === names[path] && (told.at.side === "before") === !!olds[path],
-    onWho: SOURCES.test(path) ? (button: HTMLElement) => { const at = readIn(path); if (at) ask(at, names[path] ?? "", button); } : null, onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
+    onWho: SOURCES.test(path) ? () => { const at = readIn(path); if (at) ask(at, names[path] ?? ""); } : null, onShut: () => { letGo(); setShut((was) => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; }); } });
   /** To a file without a line that can stand out. */
   const toFile = (path: string) => {
     const el = box.current!, at = el.querySelector(`[data-path="${CSS.escape(path)}"]`);
@@ -266,9 +266,9 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
           {s.reached.length > 0 && <ReachedCode all={s.reached} files={s.files.map((f) => f.path)} at={marked[0] && !s.files.some((f) => f.path === marked[0].path) && !guests.some((g) => g.path === marked[0].path) ? marked[0] : null} />}
         </div>
       </div>
-      {now && <CallStack reach={now.reach} ways={ways} line={!now.paths} before={before} canShow={canShow} onPick={away} onWho={(el) => ask(now.reach!.at, now.reach!.called!.name, el, true)} />}
-      {quiet !== undefined && <CallStack reach={quiet} line={false} before={false} canShow={canShow} onPick={away} none="No function at this line." onWho={(el) => ask(quiet!.at, quiet!.called!.name, el, true)} />}
-      {told && <div className={`sl-told-who${told.up ? " up" : ""}`} style={{ [told.up ? "bottom" : "top"]: told.y }}><WhoCalls heads called={told.called ?? calledAt(callers, told.at)} name={told.name} side={told.at.side} canShow={canShow} onPick={away} onClose={shutWho} /></div>}
+      {now && <CallStack reach={now.reach} ways={ways} line={!now.paths} before={before} canShow={canShow} onPick={away} onWho={() => ask(now.reach!.at, now.reach!.called!.name, true)} />}
+      {quiet !== undefined && <CallStack reach={quiet} line={false} before={false} canShow={canShow} onPick={away} none="No function at this line." onWho={() => ask(quiet!.at, quiet!.called!.name, true)} />}
+      {told && <Beside panel={panel} code={box} path={told.path} up={told.up}><WhoCalls called={told.called ?? calledAt(callers, told.at)} name={told.name} side={told.at.side} canShow={canShow} onPick={away} onClose={shutWho} /></Beside>}
       <div className="sl-bar2">
         {s.files.length > 1 ? <Contents slide={s} onPick={onPick} onFile={toFile} /> : <small>{count(s.files.length, "file")}</small>}
         <b aria-hidden={!full || undefined}>{full && <Prose text={title} />}</b>
@@ -284,8 +284,30 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
 
 const Fragmented = ({ text }: { text: string }) => <span><Prose text={text} /></span>;
 
-/** An answer to "Who calls it?": of which function, `of` which topic and moment, and how far from the top of the panel it stands, or from the bottom when it is asked at the call stack. */
-interface Who { called: Called | null; at: At; name: string; path: string; of: string; up: boolean; y: number }
+/** An answer to "Who calls it?": of which function, `of` which topic and moment, `up`: it was asked at the call stack. */
+interface Who { called: Called | null; at: At; name: string; path: string; of: string; up: boolean }
+
+/** Puts an answer over the code where it covers neither the line that runs, with what is said under it, nor the header of the file `path`: under that header,
+ * or over the call stack when it was asked there (`up`); else over the header; else wherever there is room. What has room nowhere scrolls in the widest place.
+ * It is put anew when it, or the panel, gets another size, not while the reader scrolls. */
+function Beside({ panel, code, path, up, children }: { panel: RefObject<HTMLElement | null>; code: RefObject<HTMLElement | null>; path: string; up: boolean; children: ReactNode }) {
+  const el = useRef<HTMLDivElement>(null), [at, setAt] = useState<Spot | null>(null);
+  useLayoutEffect(() => {
+    const put = () => {
+      if (!panel.current || !code.current) return;
+      const top = panel.current.getBoundingClientRect().top + panel.current.clientTop, area = code.current.getBoundingClientRect(), span = (e: Element): Span => { const b = e.getBoundingClientRect(); return { top: b.top - top, bottom: b.bottom - top }; };
+      const head = code.current.querySelector(`[data-path="${CSS.escape(path)}"] .sl-head`), lit = [...code.current.querySelectorAll(".gd-line.lit, .gd-tip > .lit")].map(span);
+      const next = spotOf(el.current!.firstElementChild!.getBoundingClientRect().height + 1, { top: area.top - top, bottom: area.bottom - top }, head && span(head), lit, up);
+      setAt((was) => (was && was.top === next.top && was.high === next.high && was.over === next.over ? was : next));
+    };
+    put();
+    const seen = new ResizeObserver(put);
+    seen.observe(panel.current!);
+    seen.observe(el.current!.firstElementChild!);
+    return () => seen.disconnect();
+  }, [panel, code, path, up]);
+  return <div ref={el} className={`sl-told-who${at?.over ? " up" : ""}`} style={at ? { top: at.top, height: at.high } : { visibility: "hidden" }}>{children}</div>;
+}
 
 /** The files of the batch and the functions that it changes in them, from the panel's own bar. Each leads to its first changed line. */
 function Contents({ slide: s, onPick, onFile }: { slide: Slide; onPick: (at: At) => void; onFile: (path: string) => void }) {

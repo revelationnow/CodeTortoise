@@ -31,6 +31,14 @@ const three = (v: SlidesView) => {
   b.more = null;
   v.files[BUS] = { depot: "//fixture/hal/bus.c", cls: [], maps: {}, functions: [] };                          // as the server tells of a file that the review leaves alone: its functions come with the callers alone
 };
+/** What an open answer covers of the line that runs, with what is said under it, and of the header of its file; and whether all of it is in the panel. */
+const covers = (page: Page) => page.evaluate(() => {
+  const a = document.querySelector(".sl-told-who")!.getBoundingClientRect(), box = document.querySelector(".sl-change")!.getBoundingClientRect(), bad: string[] = [];
+  const lit = [...document.querySelectorAll(".gd-line.lit, .gd-tip > .lit")], head = lit[0]?.closest("[data-path]")?.querySelector(".sl-head");
+  for (const e of [...lit, ...(head ? [head] : [])]) { const b = e.getBoundingClientRect(), over = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); if (over > 0.5) bad.push(`${Math.round(over)} px of ${e.className}`); }
+  if (a.top < box.top || a.bottom > box.bottom || a.height < 40) bad.push(`it is at ${Math.round(a.top)} to ${Math.round(a.bottom)}`);
+  return bad;
+});
 /** What the server knows of the function in that file, whose lines a slide shows. */
 const busCallers = (page: Page) => page.route("**/api/reviews/*/callers", async (r) => {
   const res = await r.fetch(), j = await res.json();
@@ -153,6 +161,48 @@ const top = (page: Page) => page.evaluate(() => {
   const under = head.getBoundingClientRect().bottom + 4, row = [...document.querySelectorAll<HTMLElement>(".gd-line[data-key]")].find((l) => l.getBoundingClientRect().bottom > under);
   return { name: head.querySelector(".sl-fn")!.textContent, key: row?.dataset.key ?? null };
 });
+const MANY = Array.from({ length: 24 }, (_, i) => ({ name: `a_caller_with_a_long_name_${i}`, path: LOGGER, line: 10 + i, lines: 1 }));
+for (const size of TWO) for (const list of ["few", "many"]) test(`the line that runs and the header stay readable beside the answer to "Who calls it?", with ${list} callers, at ${size.width}`, async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize(size);
+  await slides(page, (v) => { v.batches[0].scene = own(); v.files[BUS] = { depot: "//fixture/hal/bus.c", cls: [], maps: {}, functions: [] }; });
+  await busCallers(page);
+  if (list === "many") await page.route("**/api/reviews/*/callers", async (r) => {
+    const res = await r.fetch(), j = await res.json();
+    j.functions.push({ name: "bus_wait", path: BUS, side: "after", first: 38, last: 50, entry: "", more: 0, others: false, pointer: true, way: [], goes_on: false, cut: false });
+    for (const f of j.functions) f.callers = MANY;
+    await r.fulfill({ response: res, json: j });
+  });
+  const base = await review(page), seen = new Set<string>();
+  for (const topic of ["issue", "solution"]) {
+    await page.goto("about:blank");
+    await page.goto(`${base}/b/1#${topic}`);
+    await part(page, "Animation");
+    await expect(page.locator(".sl-bar").first()).toBeVisible();
+    for (let i = 0; i < await page.locator(".sl-bar").count(); i++) {
+      await part(page, "Animation");
+      await page.locator(".sl-bar").nth(i).click();
+      await part(page, "Code");
+      await page.waitForTimeout(700);
+      const ask = page.locator("[data-path]:has(.gd-line.lit) .sl-head .sl-whob:not(.none)").first();
+      if (!await ask.count()) continue;
+      const was = await same(page), at = `${topic} ${i}`;
+      await ask.click();
+      await expect(who(page).locator("li").first(), at).toBeVisible();
+      await page.waitForTimeout(100);
+      expect(await covers(page), at).toEqual([]);
+      if (list === "many") expect(await page.locator(".sl-told-who").evaluate((e) => e.scrollHeight > e.clientHeight), at).toBe(true);
+      await expect(who(page).getByRole("button", { name: "Close" })).toBeInViewport();
+      expect(await same(page), "asking doesn't move the code").toBe(was);
+      seen.add((await lit(page).first().getAttribute("data-key"))!.split("|")[0]);
+      await page.keyboard.press("Escape");
+      await expect(ask).toBeFocused();
+      expect(await same(page)).toBe(was);
+    }
+  }
+  expect([...seen]).toEqual(expect.arrayContaining([UART, BUS]));                                              // in a file outside the change too
+});
+
 const LONG_NAME = "uart_send_every_byte_of_the_buffer_to_the_line_with_retry_and_backoff_until_done";
 /** A file of this review with other text: 40 lines on top, and then four functions, two of one name, with lines between them. */
 const FNS: [string, number, number][] = [["alpha", 41, 60], ["twice", 63, 80], [LONG_NAME, 83, 110], ["twice", 113, 130]];
@@ -212,10 +262,10 @@ for (const size of TWO) test(`the answer stays while the code is scrolled and sa
   await scrollTo(page, 50);
   await expect.poll(async () => (await top(page)).name).toBe("in alpha()");
   await asks(page).click();
-  await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls alpha()?");
+  await expect(who(page).locator("> p").first()).toHaveText(/^1 function outside tests is known to call alpha\(\)\. /);
   await scrollTo(page, 90);
   await expect.poll(async () => (await top(page)).name).toBe(`in ${LONG_NAME}()`);
-  await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls alpha()?");
+  await expect(who(page).locator("> p").first()).toHaveText(/^1 function outside tests is known to call alpha\(\)\. /);
   await expect(asks(page)).toHaveAttribute("aria-expanded", "false");
   await who(page).getByRole("button", { name: /the_second_twice/ }).click();
   await expect(marked(page)).toHaveAttribute("data-key", `${UART}|new|113`);
@@ -262,17 +312,17 @@ test("so it is in a file that is gone, and in one that isn't C nobody is asked f
     await asks(page).click();
     await expect(who(page)).toContainText("known to call twice()");
     await expect(who(page).locator(".sl-frame")).toHaveText(/caller_of_1/);
-    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls twice() in the old code?");
+    await expect(who(page).locator("> p").first()).toHaveText(/^1 function outside tests is known to call twice\(\) in the old code\. /);
     await scrollTo(page, 45, "old");
     await expect.poll(async () => (await top(page)).name).toBe("in alpha()");
     await asks(page).click();
-    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText("Who calls alpha() in the old code?");         // which nobody is known to call
+    await expect(who(page).locator("> p").first()).toHaveText(/^No function outside tests is known to call alpha\(\) in the old code\./);         // which nobody is known to call
     await page.keyboard.press("Escape");
     await page.locator(`.gd-line[data-key="${name}|old|100"]`).click();
     await change(page).locator(".gd-box .sl-whob").nth(1).click();                                               // asked under a line, where the button above says of whom
-    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText(/^1 function outside tests is known to call twice\(\) in the old code\./);
+    await expect(who(page).locator("> p").first()).toHaveText(/^1 function outside tests is known to call twice\(\) in the old code\./);
     await change(page).locator(".gd-box .sl-whob").nth(2).click();
-    await expect(who(page).locator("> :is(h4, p)").first()).toHaveText(/^No function outside tests is known to call alpha\(\) in the old code\./);
+    await expect(who(page).locator("> p").first()).toHaveText(/^No function outside tests is known to call alpha\(\) in the old code\./);
   }
 });
 
@@ -290,18 +340,18 @@ test("of a function that is in the old code and in the new, each is asked for by
   await page.route("**/api/reviews/*/callers", (r) => r.fulfill({ json: { included: {}, functions: (["before", "after"] as const).map((side) => ({ name: "alpha", path: UART, side, first: own[0], last: side === "after" ? own[1] - 30 : own[1], entry: "", more: 0,
     others: false, pointer: false, way: [], goes_on: false, callers: [{ name: `caller_${side}`, path: UART, line: 120, lines: 1 }] })) } }));
   await page.goto(`${await review(page)}/b/1#solution`);
-  const first = who(page).locator("> :is(h4, p)").first();
+  const first = who(page).locator("> p").first();
   await scrollTo(page, 45);
   await expect.poll(async () => (await top(page)).name).toBe("in alpha()");
   await asks(page).click();
-  await expect(first).toHaveText("Who calls alpha()?");
+  await expect(first).toHaveText(/known to call alpha\(\)\. /);
   await expect(who(page).locator(".sl-frame")).toHaveText(/caller_after/);
   await scrollTo(page, 60, "old");
   await expect(asks(page)).toHaveAttribute("aria-expanded", "false");                                           // that answer isn't of this one
-  await expect(first).toHaveText("Who calls alpha()?");
+  await expect(first).toHaveText(/known to call alpha\(\)\. /);
   await asks(page).click();
   await expect(asks(page)).toHaveAttribute("aria-expanded", "true");
-  await expect(first).toHaveText("Who calls alpha() in the old code?");
+  await expect(first).toHaveText(/known to call alpha\(\) in the old code\. /);
   await expect(who(page).locator(".sl-frame")).toHaveText(/caller_before/);
 });
 
