@@ -228,20 +228,20 @@ test("one known caller is named, and it is not said to be the only one", async (
   await callers(page, named(12));
   const base = await draft(page);
   await page.goto(`${base}/b/1`);
-  const first = stack(page).getByRole("listitem").first(), link = stack(page).getByRole("link", { name: /caller_0_/ });
+  const first = stack(page).getByRole("listitem").first(), link = stack(page).getByRole("button", { name: /caller_0_/ });
   await expect(first).toHaveText(/^known caller:caller_0_xxx\s*service\.c:40$/);
   await expect(first).toHaveAttribute("title", /There may be others/);
-  await expect(link).toHaveAttribute("href", /service\.c.*40/);
+  await expect(link).toBeEnabled();                        // it opens beside the topic (slides.outside.spec.ts)
   for (const size of SIZES) { await page.setViewportSize(size); expect(await fits(page)).toEqual([]); }
 });
 
-test("a caller that calls more than once says so, in a link too", async ({ page }) => {
+test("a caller that calls more than once says so, where it is pressed too", async ({ page }) => {
   await callers(page, (f) => { named(12, 12)(f); f.callers[0]!.lines = 2; });
   await page.goto(`${await draft(page)}/b/1`);
-  await expect(stack(page).getByRole("link", { name: /caller_0_/ })).toHaveText(/service\.c:40 and 1 more$/);
+  await expect(stack(page).getByRole("button", { name: /caller_0_/ })).toHaveText(/service\.c:40 and 1 more$/);
 });
 
-test("a caller in the old code outside the topic is a name and a place, for Explore has the new code only", async ({ page }) => {
+test("a caller in the old code outside the topic has its place, and leads nobody to Explore, which has the new code only", async ({ page }) => {
   await callers(page, named(12, 12));
   const base = await draft(page);
   await slides(page, (v) => { for (const p of v.batches[0].points ?? []) p.lines = [{ ...p.lines[0]!, path: "driver/uart.c", side: "before", line: 13 }]; });

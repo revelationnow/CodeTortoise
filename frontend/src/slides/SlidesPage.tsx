@@ -18,6 +18,7 @@ import ReviewMenu from "../workspace/ReviewMenu";
 import { shortcutsOn, useShortcutsOn } from "../workspace/shortcuts";
 import { CallersContext, useLoadCallers } from "./callers";
 import type { Target } from "./Change";
+import type { At } from "./moment";
 import { type From, usePlaced } from "./CommentsPanel";
 import { OTHER, READING, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
@@ -73,6 +74,11 @@ const MANY = 8;
 /** Where a key belongs to what has the focus. */
 const typing = (el: Element | null) => !!el?.closest("input, textarea, select, [contenteditable=true], [role=menu], [role=dialog]");
 
+/** One of the reader's own comments. `line`: where it stands in the code; null: at a topic. */
+interface Said { id: number; line: At | null }
+/** The topic that a reader had open last in each batch, by the review and the slide's key: they come back to it. */
+const LEFT = new Map<string, number>();
+
 function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; latest: SlidesView | null; coming: boolean; line: Above; asked: boolean }) {
   const ws = useWs(), navigate = useNavigate(), ai = useAi(), tell = useContext(TopLineContext), { data, addr } = ws, ticks = data.ticks?.batches;
   const spot = addr.place.kind === "guided" ? addr.place.spot : undefined, asksFor = useAsked(v, commentOf(spot)), shows = asksFor?.at;
@@ -112,6 +118,8 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   // "Go to it" leads a creator to one text or animation of the reviewers' side: from there the overview and the tabs, and "Your points", lead back to their own
   const came = ws.side === "reviewers" ? ws.came.current : null, guest = !!came && (film || told), side = guest ? { side: "points" as const } : {};
   const theirs = came?.batch !== undefined && (guest || came.batch === batch) ? ws.link(place({ kind: "guided", side: "points", batch: came.batch, ...(came.spot ? { spot: came.spot } : {}) })) : link({ batch: at.batch, topic: 0, side: "points" });
+  const kept = (b: Slide) => `${data.id} ${b.key}`, again = (n: number): Spot => { const b = creators || guest ? undefined : stops.find((b) => b.n === n); return { batch: n, topic: b ? LEFT.get(kept(b)) ?? 0 : 0, ...side }; };        // where they were in a batch
+  useEffect(() => { if (slide && !creators) LEFT.set(kept(slide), topic); }, [slide, creators, topic]);           // eslint-disable-line react-hooks/exhaustive-deps
 
   const next = way.next(v, at, done, (x) => read.has(x)), back = way.back(v, at);
   const main = useRef<HTMLElement>(null), tabs = useRef<HTMLElement>(null), pressed = useRef<"next" | "back" | "slide" | null>(null), keys = useRef<((key: string) => boolean) | null>(null);
@@ -206,8 +214,19 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   const waiting: Waits | null = ready ? { text: ready.text, what: "New animation", to: ws.link(place({ kind: "guided", batch: ready.batch, side: ready.at.point ? "points" : "reviewers", spot: ready.at.point || "solution" })), state: { film: true } }
     : text && { text: text.text, what: "New text", to: ws.link(textPlace(text.batch, text.topic)), state: { told: true } };
   const onTopic = (i: number, byMouse: boolean) => { if (i === topic) return; if (byMouse) pressed.current = "slide"; go({ batch: slide!.n, topic: i }); };
-  const me = useViewer()?.user, { index } = useTalk(), mine = useMemo(() => (creators || !slide ? [] : placed.roots.filter(({ root, at }) => root.author === me && root.anchor_kind === "line" && at?.batch === slide.n)
-    .map(({ root }) => lineAt(shownLine(root.anchor, v.files, index))).filter((a) => a !== null)), [creators, slide, placed, me, v, index]);
+  /** All that the reader said on the batch, in the order of the comments: each leads to where it stands, those on a line without leaving the topic. */
+  const me = useViewer()?.user, { index } = useTalk(), mine = useMemo((): Said[] => {
+    const here = creators || !slide ? [] : placed.roots.filter(({ at }) => at?.batch === slide.n);
+    return data.comments.filter((c) => c.author === me).flatMap((c): Said[] => {
+      const root = here.find(({ root }) => root.id === (c.parent_id ?? c.id))?.root;
+      return root ? [{ id: c.id, line: root.anchor_kind === "line" ? lineAt(shownLine(root.anchor, v.files, index)) : null }] : [];
+    });
+  }, [creators, slide, placed, data.comments, me, v, index]);
+  const nth = useRef({ batch: "", n: 0 }), toMine = useCallback((onLine: (at: At) => void) => {
+    const n = nth.current.batch === slide!.key ? nth.current.n : 0, c = mine[n % mine.length];
+    nth.current = { batch: slide!.key, n: n + 1 };
+    if (c.line) onLine(c.line); else navigate(ws.link(place({ kind: "guided", batch: slide!.n, spot: `comment-${c.id}` })));
+  }, [mine, slide, navigate, ws]);
   const backs = from ? "Back to Comments" : "Back";
   const nav = (
     <div className="sl-nav">
@@ -228,7 +247,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
         <nav aria-label="Batches" className={many ? "many" : undefined} ref={tabs} onScroll={edges}>
           <Link to={link({ batch: null, topic: 0, ...side })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
           {stops.map((b) => { const said = [creators && fixesSaid(b.points ?? []), creators && placesSaid([b.more]), tells(openIn(placed, b.n), unsentIn(placed, b.n))].filter(Boolean).join(", "); return (
-            <Link key={b.n} to={link({ batch: b.n, topic: 0, ...side })} title={[spell(many ? `${b.short}. ${b.title}` : b.title), (many || creators) && said].filter(Boolean).join("\n")} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
+            <Link key={b.n} to={link(again(b.n))} title={[spell(many ? `${b.short}. ${b.title}` : b.title), (many || creators) && said].filter(Boolean).join("\n")} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
               <Dot slide={b} done={done(b.key)} creators={creators} />{b.n !== OTHER && <span className="no" data-n={b.n} />}<span className={b.n === OTHER ? undefined : "name"}><Prose text={b.short} /></span>{!creators && done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
             </Link>); })}
         </nav>
@@ -242,9 +261,9 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
       <p className="vh" role="status">{slide ? `${slide.n === OTHER ? "" : `Batch ${slide.n} of ${v.batches.length}, `}${slide.short}${all[topic] ? `. ${all[topic].says}` : ""}` : "Overview"}</p>
       {asksFor === undefined ? <p className="muted sl-wait" role="status">Loading…</p> : slide ? <SlideView key={slide.n} slide={slide} topic={topic} shows={shown!} nav={nav} keys={keys} to={to} film={film}
           left={(onLine) => (creators ? <Points slide={slide} at={topic} read={(x) => read.has(x)} onTopic={onTopic} onLine={onLine} />
-            : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} mine={mine} onTopic={onTopic} onLine={onLine} />)} />
+            : <Topics slide={slide} at={topic} read={(i) => read.has(all[i].id)} unsent={(i) => unsentIn(placed, slide.n, i)} mine={mine.length} onMine={() => toMine(onLine)} onTopic={onTopic} />)} />
         : creators ? <PointsOverview view={v} to={link} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />
-        : <Overview view={v} shared={shared === here} done={done} to={(n) => link({ batch: n, topic: 0 })} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />}
+        : <Overview view={v} shared={shared === here} done={done} to={(n) => link(again(n))} nav={nav} placed={placed} comments={spot === "comments" || !!asksFor?.id} comment={asksFor?.id ?? null} draft={draft} lost={lost} />}
     </main>
   );
 }

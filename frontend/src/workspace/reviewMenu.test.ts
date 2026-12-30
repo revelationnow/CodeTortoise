@@ -7,7 +7,7 @@ const state = (over: Partial<MenuState> = {}): MenuState => ({
 describe("the review menu", () => {
   it("lists what moved out of the header, each only when it applies, in order", () => {
     expect(menuItems(state({ drift: 18, notes: { failed: 1, degraded: 2 }, ai: { used: 6, budget: 200 }, strong: true }))
-      .map((i) => i.label)).toEqual(["Workspace drift · 18", "Stage notes · 3", "AI calls used · 6 of 200",
+      .map((i) => i.label)).toEqual(["Workspace drift · 18", "Notes on the analysis · 3", "AI calls used · 6 of 200",
                                      "How to read this page", "Single-key shortcuts", "Design context…", "Re-run",
                                      "Re-run stories, fresh"]);
   });
@@ -16,7 +16,7 @@ describe("the review menu", () => {
   });
   it("holds on the slides what is about the review, with Swarm and the ways to the other pages, and nothing of Explore's", () => {
     const m = state({ slides: true, reading: false, drift: 3, notes: { failed: 1, degraded: 0 }, ai: { used: 6, budget: 200 }, strong: true });
-    expect(menuItems(m).map((i) => i.label)).toEqual(["Changes", "Explore all code", "Swarm…", "Workspace drift · 3", "Stage notes · 1", "AI calls used · 6 of 200",
+    expect(menuItems(m).map((i) => i.label)).toEqual(["Changes", "Explore all code", "Swarm…", "Workspace drift · 3", "Notes on the analysis · 1", "AI calls used · 6 of 200",
       "Single-key shortcuts", "Design context…", "Re-run"]);
     expect(menuAttention(m)).toBe("workspace drift, a stage failed");
     expect(menuItems({ ...m, owner: false, drift: 0, notes: { failed: 0, degraded: 0 }, ai: null }).map((i) => i.id)).toEqual(["changes", "explore", "swarm", "keys", "context"]);
@@ -33,8 +33,10 @@ describe("the review menu", () => {
     expect(menuItems(state({ shared: true, ready: false })).at(-1)!.id).toBe("unshare");         // also while it is being run
   });
   it("offers the single-key shortcuts switch to anyone with a reading, right after the help, and says whether it is on", () => {
-    expect(menuItems(state()).find((i) => i.id === "keys")).toEqual({ id: "keys", label: "Single-key shortcuts", checked: true });
-    expect(menuItems(state({ keys: false })).find((i) => i.id === "keys")).toEqual({ id: "keys", label: "Single-key shortcuts", checked: false });
+    expect(menuItems(state()).find((i) => i.id === "keys")).toMatchObject({ id: "keys", label: "Single-key shortcuts", checked: true });
+    expect(menuItems(state({ keys: false })).find((i) => i.id === "keys")).toMatchObject({ id: "keys", label: "Single-key shortcuts", checked: false });
+    const listed = (slides: boolean) => menuItems(state({ slides })).find((i) => i.id === "keys")!.keys!.map(([key]) => key);      // what they are stands under it
+    expect([listed(true), listed(false)]).toEqual([["← →", "Space", "J K", "C"], ["J K", "F"]]);
     const ids = menuItems(state({ strong: true, drift: 1 })).map((i) => i.id);
     expect(ids.indexOf("keys")).toBe(ids.indexOf("help") + 1);
     expect(menuItems(state({ owner: false, ready: false })).map((i) => i.id)).toEqual(["help", "keys", "context"]);

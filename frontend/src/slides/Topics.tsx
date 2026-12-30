@@ -1,4 +1,4 @@
-import { Component, type ReactNode, useRef } from "react";
+import { Component, type ReactNode } from "react";
 import AiText from "../components/AiText";
 import { aboutBatch, topicIn } from "../guided/anchors";
 import Again, { useAct } from "../guided/Again";
@@ -12,7 +12,6 @@ import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import Answer from "./Answer";
 import { answerKey } from "./answers";
-import type { At } from "./moment";
 import { OTHER, topicsOf } from "./order";
 import { notSent, type Unsent } from "./places";
 import { toSlide } from "./Player";
@@ -28,8 +27,8 @@ import { useModel } from "./useModel";
 const LOOK: Record<string, string> = { "The issue": "issue", "The need": "need", "The solution": "solution" };
 
 /** The left of a slide: the batch's name, and its topics, of which one is open. `read`: whether the reader has had a topic open; `unsent`:
- * what they have written there and not sent; `mine`: the lines of the batch that they commented, which the last topic counts and leads to. */
-export default function Topics({ slide: s, at, read, unsent, mine, onTopic, onLine }: { unsent: (topic: number) => Unsent[]; mine: At[]; slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void; onLine: (at: At) => void }) {
+ * what they have written there and not sent; `mine`: how many comments they have on the batch, to each of which `onMine` leads in turn. */
+export default function Topics({ slide: s, at, read, unsent, mine, onMine, onTopic }: { unsent: (topic: number) => Unsent[]; mine: number; onMine: () => void; slide: Slide; at: number; read: (topic: number) => boolean; onTopic: (topic: number, byMouse: boolean) => void }) {
   const all = topicsOf(s), { comments, detail } = useWs().data, act = useAct(), again = detail!.guided.why ? null : act;    // else the line above offers it
   const names = new Set(all.map((t) => t.name));
   /** What was said on the batch under a name that none of its topics has any more stands with the last of them. */
@@ -44,14 +43,14 @@ export default function Topics({ slide: s, at, read, unsent, mine, onTopic, onLi
             <span className={`sl-tag ${LOOK[t.name] ?? "solution"}`}>{t.name}</span><b><Prose text={t.title} /></b>
             <small>{i !== at && unsent(i).length > 0 ? <span className="sl-mark unsent" title={notSent(unsent(i))}><span aria-hidden>✎</span><span className="vh">{notSent(unsent(i))}</span></span> : i !== at && !read(i) ? "Unread" : ""}</small>
           </button>
-          {i === at && <Topic key={`${s.key}${i}`} slide={s} topic={t} asks={i > 0 ? all[0] : null} last={i === all.length - 1} roots={roots(t, i)}><Mine lines={mine} onLine={onLine} /></Topic>}
+          {i === at && <Topic key={`${s.key}${i}`} slide={s} topic={t} asks={i > 0 ? all[0] : null} last={i === all.length - 1} roots={roots(t, i)}><Mine n={mine} onGo={onMine} /></Topic>}
         </article>
       ))}
       {!all.length && (
         <div className="sl-bare">
           <p>{s.n === OTHER ? "These changed lines are in no batch, and nothing explains them. They are here to read." : "Nothing explains this batch yet. Its code is here to read."}</p>
           {s.changelists.filter((c) => c.author_text).map((c) => <blockquote key={c.cl}>{spell(c.author_text)}<small>From the description of {clName(c)}</small></blockquote>)}
-          {s.n !== OTHER ? <Bare slide={s}><Mine lines={mine} onLine={onLine} /><Again act={again} /></Bare> : mine.length > 0 && <div className="sl-acts"><Mine lines={mine} onLine={onLine} /></div>}
+          {s.n !== OTHER ? <Bare slide={s}><Mine n={mine} onGo={onMine} /><Again act={again} /></Bare> : mine > 0 && <div className="sl-acts"><Mine n={mine} onGo={onMine} /></div>}
         </div>
       )}
     </div>
@@ -66,7 +65,7 @@ function Topic({ slide: s, topic: t, asks: first, last, roots, children }: { chi
       <button type="button" className="sl-btn" onClick={() => talk.ask("")}>Comment</button>
       {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("", true)}>Ask AI</button>}
       {last && !mine && good.button}
-      {last && children}
+      {children}
     </>);
   return (
     <div className="sl-told">
@@ -102,11 +101,8 @@ class Still extends Component<{ said: string }> {
   render() { return null; }
 }
 
-/** How many comments the reader has on lines of the batch, which stand far down in its code: each press leads to the next. */
-function Mine({ lines, onLine }: { lines: At[]; onLine: (at: At) => void }) {
-  const next = useRef(0);
-  return lines.length > 0 && <button type="button" className="link sl-mine" title="In the code of this batch" onClick={() => { onLine(lines[next.current % lines.length]); next.current++; }}>Your {count(lines.length, "comment")}</button>;
-}
+/** How many comments the reader has on the batch, wherever they stand: each press leads to the next. */
+const Mine = ({ n, onGo }: { n: number; onGo: () => void }) => n > 0 && <button type="button" className="link sl-mine" title="Each press leads to the next" onClick={onGo}>Your {count(n, "comment")}</button>;
 
 /** What can be done where nothing explains the batch. */
 function Bare({ slide, children }: { slide: Slide; children: ReactNode }) {

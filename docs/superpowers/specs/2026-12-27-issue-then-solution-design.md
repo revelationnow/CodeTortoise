@@ -48,13 +48,15 @@ exactly the place and size of Next.
 **Slide.** Left: the batch's topics, one open at a time. Right: the animation, with one bar on top of it (moments, Play, Back, Next), and below it the diff,
 then the call stack in a split that can be dragged.
 
-- **Next** goes topic by topic, then batch by batch, then to the overview, and names where it leads. **Back** is its reverse.
+- **Next** goes topic by topic, then batch by batch, then to the overview, and names where it leads. **Back** is its reverse. Once the reader has reviewed every batch, a batch leads to the overview, not to another that is done.
+- Coming back to a batch by its tab or from the overview, a reviewer finds the topic open that they were at.
 - Play is by the button, the picture or Space. Nothing starts by itself. With reduced motion it goes moment by moment.
 - The diff holds every file of the batch, and follows the animation. A file's header names the function of the line that was gone to, and once the reader scrolls that of the first line under it, with **Who calls it?** beside; between functions it names none. The answer is for the version that line is of, and its first sentence names the function and says "in the old code" where that is the old one. It opens where it covers neither the line that runs, nor the header it was asked from, nor the header on top: under its own header, else over it, else in the widest place beside them. Where it has no room it scrolls inside itself: **Close** stays, and its lower edge fades while there is more. Once its header is out of sight it goes away, and its button brings it back. Unchanged lines
   open by 5, 10 or all, and close again. Stacked or Side by side is remembered. Full size enlarges the diff in place; Next then leaves full size.
-  The panel's bar stands at its foot, so its buttons are in one place in every batch; there **N files** lists the files and changed functions, and leads to them.
+  The panel's bar stands at its foot, so its buttons are in one place in every batch; there **N files** lists the files and changed functions, and leads to them. Its first entry is "Code this change reaches: N places", which leads there.
 - A line, old or new, takes a comment or a question to the AI. A topic has Comment and Ask AI; a function has Ask AI.
 - **The call stack** shows how the code got to the line now running, with names, arrows and places. A name leads to its line.
+- **A caller or a function of the call stack outside the batch** opens in the same panel, at its line, under the batch's files, with "Back to file:line". It says "not changed in this batch" or "not changed in this review". A file that nobody changed is there to read: it takes no comment and no question to the AI. What has no known line, or whose file can't be had, is no button and looks like none.
 - **Code this change reaches:** below the batch's own files in the diff, folded, stand the unchanged callers and readers the analysis found, by function,
   with what each does with the result, as far as rules can tell; what is outside the change and near it first, the places of one function in one row that opens, each with its line and what it does. These are facts. No verdict stands there: a verdict is a finding (§5).
 
@@ -85,6 +87,8 @@ the change itself. Quotes are exact; code checks them, as today. When nobody say
 **Looks good** marks the batch as reviewed, with the reviewer's name, for everyone to see. The mark goes when the issue, the solution, a quote or the changed
 code is another after a re-run, and never because of something only the creator sees. Leaving a batch by Next marks nothing. The overview counts "3 of 7 reviewed" for the reader.
 The change's creator has no **Looks good** and isn't asked "Does this solve the issue?": they have nothing to approve. A mark of theirs from before counts for nobody.
+
+**Your N comments**, at the topics, counts all that the reader has said on the batch, on its topics, on its lines and in answers; each press leads to the next.
 
 **No findings.** A reviewer's browser never receives AI or rule findings, open checks, verdicts, risk ratings, the creator's points or what became of them, on this page or
 any other. The server lists what a reviewer gets, and leaves out the rest:
@@ -206,7 +210,7 @@ The risk is again the AI's part: whether it states the issue rightly, stays shor
 | Re-run, stage notes, workspace drift | ⋯ menu, with its amber dot |
 | Refresh, create or choose a Swarm review; post a link to one changelist's review | "Swarm…" in the ⋯ menu; Post review asks which changelist's review when there are several |
 | "A new explanation is ready" | A line under the tabs; nothing changes until it is pressed |
-| Shortcuts | Space plays; ← → Back and Next; J, K moments; C comments on the line; all under "Single-key shortcuts" |
+| Shortcuts | Space plays; ← → Back and Next; J, K moments; C comments on the line; all under "Single-key shortcuts", where they are listed |
 | Themes, sign-in, workspaces, Health, sinks | Unchanged |
 
 Nothing on this list is removed for the creator; a reviewer loses the findings and the texts of §4. The long page of the unmerged branch goes, since it never reached a user.

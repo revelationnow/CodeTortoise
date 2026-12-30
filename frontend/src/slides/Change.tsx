@@ -12,7 +12,7 @@ import { useShortcutsOn } from "../workspace/shortcuts";
 import CallStack, { SOURCES } from "./CallStack";
 import { contentsOf, fnAt, functionsIn, reachedRows, type ReachedRow } from "./contents";
 import { type Called, calledAt, calledOn, useCallers } from "./callers";
-import { FileDiff, Guest, type Shelf } from "./FileDiff";
+import { FileDiff, Guest, type Shelf, Visit } from "./FileDiff";
 import { type At, sameLine } from "./moment";
 import { lineAt } from "./places";
 import { type Reach, readReach } from "./reach";
@@ -51,7 +51,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
   const when = now?.key ?? "", pick = picked?.when === when ? picked.at : null, asksAt = `${title}|${when}`, told = who?.of === asksAt ? who : null;
   const [reads, setReads] = useState<{ fn: FnAt; path: string; on: At } | null>(null);        // the function that is read
   const box = useRef<HTMLDivElement>(null), panel = useRef<HTMLElement>(null), shelves = useRef(new Map<string, Shelf>()), pinned = useRef(true);
-  const { load, functions: known, placeOf, index } = useTalk(), callers = useCallers(), functions = useCallback((path: string) => functionsIn(known(path), callers, path), [known, callers]);
+  const { of, load, functions: known, placeOf, index } = useTalk(), callers = useCallers(), functions = useCallback((path: string) => functionsIn(known(path), callers, path), [known, callers]);
   /** The line that was gone to, and how far below the panel's top it comes to stand (`off`: how far it is from there yet; `there`: it has arrived). Its function is the one that is read, whatever stands on top, until the reader scrolls. */
   const went = useRef<{ at: At; find: string; y: number; off: number; there: boolean } | null>(null);
 
@@ -67,8 +67,11 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
   const marked = useMemo(() => (pick ? [pick] : !now?.ran ? lines.slice(0, 1) : ended ? [ended] : []), [pick, now?.ran, lines, ended]);
   const goes = useMemo(() => (pick ? [pick] : [...lit, ...marked]), [pick, when, JSON.stringify([lit, marked])]);       // eslint-disable-line react-hooks/exhaustive-deps -- what it goes to: the callers that come late lead nobody back to it
   const keep = useMemo(() => [...runs, ...lines], [runs, lines]);
-  const guests = useMemo(() => guestsOf(s, scene).map((path) => ({ path, rows: sceneRows(scene!, path) })), [s, scene]);
-  useEffect(() => { if (picked) load(picked.at.path); }, [picked, load]);
+  // the files that the reader went to and that nothing here has: they stay, each once, with all of its text; `lost`: those that can't be had
+  const [visits, setVisits] = useState<string[]>([]), [lost, setLost] = useState<ReadonlySet<string>>(() => new Set()), isLost = useCallback((path: string) => setLost((was) => new Set(was).add(path)), []);
+  const inScene = useMemo(() => guestsOf(s, scene), [s, scene]);
+  const guests = useMemo(() => inScene.filter((path) => !visits.includes(path)).map((path) => ({ path, rows: sceneRows(scene!, path) })), [inScene, scene, visits]);
+  useEffect(() => { if (picked && of.changed.has(picked.at.path)) load(picked.at.path); }, [picked, load, of]);
 
   const register = useCallback((path: string, shelf: Shelf | null) => { if (shelf) shelves.current.set(path, shelf); else shelves.current.delete(path); }, []);
   /** The line nearest to the reading line, among those of a file that are drawn. */
@@ -164,8 +167,9 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
   const letGo = () => { pinned.current = false; };
   /** The wheel, or a finger that moves it: wherever it was going, it is the reader who scrolls now. */
   const scrolls = () => { letGo(); if (!went.current?.there) went.current = null; };
-  const canShow = useCallback((a: At) => s.files.some((f) => f.path === a.path) || shelves.current.get(a.path)?.keyOf(a) != null
-    || s.reached.some((r) => r.rows.some((x) => rowKey(r.path, x) === keyAt(a))), [s]);
+  const has = useCallback((a: At) => s.files.some((f) => f.path === a.path) || shelves.current.get(a.path)?.keyOf(a) != null
+    || (!inScene.includes(a.path) && s.reached.some((r) => r.rows.some((x) => rowKey(r.path, x) === keyAt(a)))), [s, inScene]);
+  const canShow = useCallback((a: At) => has(a) || !lost.has(a.path), [has, lost]);
   const onPick = useCallback((at: At) => {
     const runs = now?.lines[0] && sameLine(at, now.lines[0]);
     setPicked(runs ? null : { at, when });
@@ -206,8 +210,9 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
     const el = box.current!, path = fileAt(0), key = path ? topAt(path) : null, row = key && el.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (row) setLeft((was) => (was?.of === title ? was : { key: key!, y: row.getBoundingClientRect().top - el.getBoundingClientRect().top, of: title }));
     setWho(null);
+    if (!has(at)) setVisits((was) => (was.includes(at.path) ? was : [...was, at.path]));
     onPick(at);
-  }, [fileAt, topAt, title, onPick]);
+  }, [fileAt, topAt, title, onPick, has]);
   const goBack = () => {
     const el = box.current!, row = el.querySelector(`[data-key="${CSS.escape(from!.key)}"]`);
     stays.current = pick !== null;
@@ -256,6 +261,14 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
     went.current = null;
     if (at) el.scrollTop += at.getBoundingClientRect().top - el.getBoundingClientRect().top;
   };
+  const [reached, setReached] = useState(0);               // how often it was asked for from the list
+  const toReached = () => { pinned.current = false; went.current = null; setReached((n) => n + 1); };
+  useEffect(() => {
+    const el = box.current!, at = reached ? el.querySelector<HTMLElement>(".sl-reached") : null;
+    if (!at) return;
+    el.scrollTop += at.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    at.querySelector("button")!.focus({ preventScroll: true });
+  }, [reached]);
   const side = () => {
     const on = !split;
     setMode(on ? "split" : "unified");
@@ -268,14 +281,15 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
         <div>
           {s.files.map((f) => <FileDiff key={f.path} file={f} several={s.changelists.length > 1} {...files(f.path)} />)}
           {guests.map((g) => <Guest key={g.path} rows={g.rows} {...files(g.path)} />)}
-          {s.reached.length > 0 && <ReachedCode all={s.reached} files={s.files.map((f) => f.path)} at={marked[0] && !s.files.some((f) => f.path === marked[0].path) && !guests.some((g) => g.path === marked[0].path) ? marked[0] : null} />}
+          {visits.map((path) => <Visit key={path} mute={!inScene.includes(path)} onGone={isLost} {...files(path)} />)}
+          {s.reached.length > 0 && <ReachedCode all={s.reached} asked={reached} files={s.files.map((f) => f.path)} at={marked[0] && !s.files.some((f) => f.path === marked[0].path) && !guests.some((g) => g.path === marked[0].path) && !visits.includes(marked[0].path) ? marked[0] : null} />}
         </div>
       </div>
       {now && <CallStack reach={now.reach} ways={ways} line={!now.paths} before={before} canShow={canShow} onPick={away} onWho={() => ask(now.reach!.at, now.reach!.called!.name, true)} />}
       {quiet !== undefined && <CallStack reach={quiet} line={false} before={false} canShow={canShow} onPick={away} none="No function at this line." onWho={() => ask(quiet!.at, quiet!.called!.name, true)} />}
       {told && <Beside panel={panel} code={box} path={told.path} up={told.up} again={putAgain} onGone={whoGone}><WhoCalls called={told.called ?? calledAt(callers, told.at)} name={told.name} side={told.at.side} canShow={canShow} onPick={away} onClose={shutWho} /></Beside>}
       <div className="sl-bar2">
-        {s.files.length > 1 ? <Contents slide={s} onPick={onPick} onFile={toFile} /> : <small>{count(s.files.length, "file")}</small>}
+        {s.files.length > 1 || s.reached.length > 0 ? <Contents slide={s} onPick={onPick} onFile={toFile} onReached={toReached} /> : <small>{count(s.files.length, "file")}</small>}
         <b aria-hidden={!full || undefined}>{full && <Prose text={title} />}</b>
         {from ? <span><button type="button" className="link sl-return" onClick={goBack}>Back to {spell(lineAt(from.key)!.path.split("/").at(-1)!)}:{lineAt(from.key)!.line}</button></span>
           : <span title={named ? "C comments on the line that stands out, or on the one you are reading" : undefined}>Click a line to comment.</span>}
@@ -324,8 +338,9 @@ function Beside({ panel, code, path, up, again, onGone, children }:
   return <div ref={el} className={`sl-told-who${at?.over ? " up" : ""}`} style={at ? { top: at.top, height: at.high } : { visibility: "hidden" }}>{children}</div>;
 }
 
-/** The files of the batch and the functions that it changes in them, from the panel's own bar. Each leads to its first changed line. */
-function Contents({ slide: s, onPick, onFile }: { slide: Slide; onPick: (at: At) => void; onFile: (path: string) => void }) {
+/** The files of the batch and the functions that it changes in them, from the panel's own bar. Each leads to its first changed line. Over them is the way
+ * to the code that the change reaches, which stands under all of theirs. */
+function Contents({ slide: s, onPick, onFile, onReached }: { slide: Slide; onPick: (at: At) => void; onFile: (path: string) => void; onReached: () => void }) {
   const [open, setOpen] = useState(false), { functions } = useTalk(), button = useRef<HTMLButtonElement>(null), all = useMemo(() => (open ? contentsOf(s.files, functions) : []), [open, s, functions]);
   const shut = useCallback(() => setOpen(false), []);
   useAway(open, () => { setOpen(false); button.current!.focus({ preventScroll: true }); }, ".sl-files, .sl-filesb");
@@ -335,6 +350,7 @@ function Contents({ slide: s, onPick, onFile }: { slide: Slide; onPick: (at: At)
       <button ref={button} type="button" className="link sl-filesb" aria-expanded={open} onClick={() => setOpen(!open)}>{count(s.files.length, "file")}</button>
       {open && (
         <ul className="sl-files" aria-label="Files and changed functions">
+          {s.reached.length > 0 && <li><button type="button" className="sl-toreached" onClick={() => { shut(); onReached(); }}>Code this change reaches: {count(s.reached.length, "place")}</button></li>}
           {all.map((f) => (
             <li key={f.path}>
               <button type="button" className="sl-path" title={f.path} onClick={() => go(f.path, f.at)}><bdi>{spell(f.path)}</bdi></button>
@@ -375,8 +391,8 @@ const NO_KEYS: ReadonlySet<string> = new Set(), none = () => null;
 /** The key that a line has in code that the change reaches, which has one version. */
 const keyAt = (a: At) => `${a.path}|${a.side === "after" ? "new" : "old"}|${a.line}`;
 /** Code that the change reaches and leaves alone, folded: who gets what it changed, and how. What was said in there opens it, until the reader
- * shuts it, and is counted. `at`: a line that is pointed out and that nothing above shows, which opens it too. */
-function ReachedCode({ all, files, at }: { all: Reached[]; files: string[]; at: At | null }) {
+ * shuts it, and is counted. `at`: a line that is pointed out and that nothing above shows, which opens it too, as does who asks for it (`asked`). */
+function ReachedCode({ all, files, at, asked }: { all: Reached[]; files: string[]; at: At | null; asked: number }) {
   const { lines, drafts, placeOf } = useTalk(), inside = useMemo(() => keysIn(all), [all]), rows = useMemo(() => reachedRows(all, files), [all, files.join("\n")]);       // eslint-disable-line react-hooks/exhaustive-deps
   const drafted = useSyncExternalStore(drafts.subscribe, () => JSON.stringify(drafts.boxes().filter((b) => drafts.own(b)).map((b) => placeOf(b) ?? "").filter((k) => inside.has(k)))), written: string[] = useMemo(() => JSON.parse(drafted), [drafted]);
   const noted = (keys: ReadonlySet<string>) => [[...keys].reduce((n, key) => n + (lines.get(key)?.length ?? 0), 0), written.filter((k) => keys.has(k)).length] as const;
@@ -384,6 +400,8 @@ function ReachedCode({ all, files, at }: { all: Reached[]; files: string[]; at: 
   const key = at && inside.has(keyAt(at)) ? keyAt(at) : null, look = useMemo(() => ({ lit: NO_KEYS, marked: key ? new Set([key]) : undefined, tip: none }), [key]);
   const [set, setOpen] = useState<{ open: boolean; at: At | null } | null>(null), [was, setWas] = useState(false), open = set && (!key || set.at === at) ? set.open : was || !!notes || !!key;
   if (open && !was) setWas(true);                          // what stood open doesn't shut by itself: the code would move
+  const [last, setLast] = useState(asked);
+  if (last !== asked) { setLast(asked); setOpen({ open: true, at }); }
   return (
     <section className="sl-reached">
       <button type="button" aria-expanded={open} onClick={() => setOpen({ open: !open, at })}><span aria-hidden>{open ? "▾" : "▸"}</span> Code this change reaches <small>{count(all.length, "place")}{notes && `, ${notes}`}</small></button>

@@ -22,6 +22,9 @@ const ofCls = (cls: number[]): string => {
   return all.length < 2 ? `changelist ${all[0] ?? ""}` : run ? `changelists ${all[0]} to ${all.at(-1)}` : `changelists ${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 };
 
+/** Whether a title says already which changelists it is about. */
+const names = (title: string, cls: number[]) => cls.every((cl) => cl !== Math.min(...cls) && cl !== Math.max(...cls) || new RegExp(`(?<!\\d)${cl}(?!\\d)`).test(title));
+
 /** The review in one look: what it is about, where its batches land, and what was wrong or needed in each. `comments`: what was said stands in
  * the place of the list, `comment` the one that was asked for, `draft` what is written and was gone to. `lost`: what the address names and isn't here. `shared`: its creator
  * has just shared it. */
@@ -40,7 +43,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
       <div className="sl-about">
         <h1 tabIndex={-1}><AiName><Prose text={v.headline} /></AiName></h1>
         {shared && <Shared />}
-        <p className="muted">{lost && <span role="status">{lost} </span>}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.{ws.side && detail!.review.shared_at === null && " Reviewers see this once you share it."}</p>
+        <p className="muted">{lost && <span role="status">{lost} </span>}{spell(detail!.review.title)}{!names(detail!.review.title, detail!.cls.map((c) => c.cl)) && `, ${ofCls(detail!.cls.map((c) => c.cl))}`}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.{ws.side && detail!.review.shared_at === null && " Reviewers see this once you share it."}</p>
       </div>
       {v.systems.length > 0 && <Map view={v} look={(b) => (done(b.key) ? { cls: "ok", says: "Reviewed: " } : { cls: "", says: "" })} to={to} legend={ws.side ? "" : "Green: you have reviewed it."} />}
       <section className="sl-list" aria-labelledby="sl-list">

@@ -6,6 +6,7 @@ import { useViewer } from "../viewer";
 import { type DriftLine, driftSummary } from "../board/drift";
 import { useAi } from "../lib/ai";
 import Press from "../lib/Press";
+import { stageName, stageSaid } from "../lib/stages";
 import { useOnce } from "../slides/useOnce";
 import { holdsFocus } from "../lib/focus";
 import { useMenu } from "../lib/useMenu";
@@ -18,11 +19,7 @@ import { setShortcutsOn, shortcutsOn } from "./shortcuts";
 
 const FRESH = "Ask the strong model for new stories instead of reusing the ones it formed for this change";
 
-/** What a stage note says after the stage's name: ": the message", or nothing for a stage with nothing to say (a degraded
- * one can come without a word), so its name is not left with a colon after it. */
-const said = (message: string) => (message.trim() ? `: ${message}` : "");
-
-/** The header's ⋯ menu (spec 2026-10-25-review-ui-redesign §2.2): drift, stage notes, AI usage, the help, the single-key
+/** The header's ⋯ menu (spec 2026-10-25-review-ui-redesign §2.2): drift, notes on the analysis, AI usage, the help, the single-key
  * shortcuts switch and the owner's re-runs, with an amber dot when the workspace drifted or a stage failed. The switch is a
  * checkbox item kept in this browser (`shortcuts.ts`): a pick flips it, closes the menu and gives focus back to ⋯. The menu
  * and its panels are fixed under the header's right end (`under()`), since the header itself scrolls; a re-run the server
@@ -101,12 +98,13 @@ export default function ReviewMenu({ under, slides = false }: { under: () => num
         <ul className="rm-menu" role="menu" aria-label="Review menu" ref={menu} style={fits}>
           {items.map((it) => (
             <li key={it.id} role="none">
-              <button role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked}
+              <button role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked} aria-describedby={it.keys && "rm-keys"}
                       title={it.id === "fresh" ? FRESH : undefined} onClick={() => pick(it.id)}>
                 {(it.id === "drift" || (it.id === "notes" && state.notes.failed > 0)) && <span className="rm-amber" aria-hidden />}
                 {it.label}
                 {it.checked !== undefined && <span className="rm-check" aria-hidden>{it.checked ? "✓" : ""}</span>}
               </button>
+              {it.keys && <p className="rm-keys" id="rm-keys">{it.keys.map(([key, what]) => <span key={key}><kbd>{key}</kbd> {what}</span>)}</p>}
             </li>
           ))}
         </ul>
@@ -120,9 +118,9 @@ export default function ReviewMenu({ under, slides = false }: { under: () => num
           </div>
         )}
         {panel === "notes" && (
-          <div className="rm-panel" role="dialog" aria-label="Stage notes" tabIndex={-1} style={fits}>
-            <h2>Stage notes</h2>
-            {notes.map((s) => <div key={s.name} className={`banner ${s.status === "failed" ? "error" : "warn"}`}><strong>{s.name}</strong>{said(s.message)}</div>)}
+          <div className="rm-panel" role="dialog" aria-label="Notes on the analysis" tabIndex={-1} style={fits}>
+            <h2>Notes on the analysis</h2>
+            {notes.map((s) => <div key={s.name} className={`banner ${s.status === "failed" ? "error" : "warn"}`}><strong>{stageName(s.name)}</strong>: {stageSaid(s)}</div>)}
           </div>
         )}
         {panel === "swarm" && (

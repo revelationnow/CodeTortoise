@@ -1,5 +1,6 @@
 /** Landing-page review search and filter chips (pure). */
 import type { ReviewRow } from "../api";
+import { reviewStatus } from "./stages";
 
 export type Chip = "all" | "high" | "running" | "mine";
 /** The session's user on each Perforce server it is signed in to (spec 2026-10-31 §7). */
@@ -8,7 +9,7 @@ const RUNNING = new Set(["queued", "running"]);
 
 const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
 const haystack = (r: ReviewRow) =>
-  [r.title, r.created_by, r.status, ...r.cls.map((c) => `${c} cl ${c} cl${c}`)].join(" ").toLowerCase();
+  [r.title, r.created_by, r.status, reviewStatus(r.status), ...r.cls.map((c) => `${c} cl ${c} cl${c}`)].join(" ").toLowerCase();
 /** Made by the session's sign-in on the review's own server: the same name on another server is someone else. */
 const mine = (r: ReviewRow, who: Who) => !!r.workspace && who[r.workspace.server] === r.created_by;
 

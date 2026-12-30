@@ -1,11 +1,10 @@
 import { type CSSProperties, Fragment, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keys, load, save } from "../board/prefs";
 import { flushSync } from "react-dom";
-import { Link } from "react-router-dom";
 import { count, spell } from "../guided/text";
 import { type Called, known, useCallers } from "./callers";
 import type { Reach } from "./reach";
-import { FrameBox, type Places, useInExplore } from "./WhoCalls";
+import { FrameBox, type Places } from "./WhoCalls";
 
 export const SOURCES = /\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|inl|inc|m|mm)$/i;
 const PHONE = "(max-width: 820px)", LOW = 49, KEY = 16;
@@ -101,18 +100,15 @@ function Path({ r, onWho, loading, ...places }: { r: Reach; onWho: (button: HTML
   );
 }
 
-/** The callers of a function by name, any of which may have called. Each leads to where it calls: beside the topic where the code has that, else in
- * Explore, which has the new code only. `inline`: in a sentence. */
+/** The callers of a function by name, any of which may have called. Each leads to where it calls. `inline`: in a sentence. */
 function Few({ f, inline = false, ...places }: { f: Called; inline?: boolean } & Places) {
-  const explore = useInExplore(), last = f.callers.length - 1;
+  const last = f.callers.length - 1;
   return f.callers.map((c, i) => {
     const at = c.line === null || !c.path ? null : { path: c.path, side: f.side, line: c.line }, here = !!at && places.canShow(at);
-    const to = here ? null : explore(f, c);
     const name = spell(c.name || "outside functions"), says = at ? `${at.path}, line ${at.line}` : c.path;
     return (
       <Fragment key={i}>{i > 0 && <span>{i === last ? " or " : ", "}</span>}
-        {!inline ? <FrameBox frame={c} side={f.side} to={to} {...places} />
-          : to ? <Link to={to} title={`${says}, in Explore`}>{name}</Link>
+        {!inline ? <FrameBox frame={c} side={f.side} {...places} />
           : here ? <button type="button" className="link" title={says} onClick={() => places.onPick(at)}>{name}</button> : <span title={says}>{name}</span>}</Fragment>);
   });
 }

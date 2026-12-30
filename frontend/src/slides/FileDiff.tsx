@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isChange, useEnsureSource } from "../board/useSources";
 import { expandRange, type Range, type Run } from "../board/fold";
 import { rowKey } from "../guided/anchors";
 import { Lines, type Look, useRows } from "../guided/Code";
@@ -6,6 +7,7 @@ import { asBatch, fnsOf, gapNames, headsOf, stretches } from "../guided/diff";
 import { useLineBox, useTalk } from "../guided/talk";
 import { count, spell } from "../guided/text";
 import type { CodeRow, FileRow } from "../guided/types";
+import { useWs } from "../workspace/context";
 import { useCallers } from "./callers";
 import { functionsIn } from "./contents";
 import type { At } from "./moment";
@@ -31,7 +33,7 @@ export interface FileProps {
   onWho: ((button: HTMLElement) => void) | null; asked: boolean;
 }
 
-const NO_HUNKS: number[] = [];
+const NO_HUNKS: number[] = [], NO_ROWS: ReadonlySet<CodeRow> = new Set();
 const has = (r: CodeRow, a: At) => (a.side === "after" ? r.new : r.old) === a.line && (a.side === "after" ? r.new !== null : r.old !== null);
 
 /** One file of the batch: its header, which stays in sight and names the function that is being read, and its lines. What is unchanged is folded
@@ -75,8 +77,26 @@ export function Guest({ rows: parts, ...p }: { rows: CodeRow[][] } & FileProps) 
   );
 }
 
-function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, marked, keep, split, shut, onShut, tip, name, asking, register, onWho, asked }:
-  FileProps & { rows: CodeRow[]; whole: boolean; hunks?: number[]; several: boolean; note: ReactNode; hover: string }) {
+/** A file that the reader went to, which neither the batch nor its animation shows: all of it as it is now, folded around the line. What other batches change is
+ * marked as theirs. `mute`: nothing can be said here on a file that nobody changes, which holds none of the review's lines; `onGone`: it can't be had. */
+export function Visit({ onGone, mute, ...p }: { mute: boolean; onGone: (path: string) => void } & FileProps) {
+  const { of, whole, load } = useTalk(), changes = of.changed.has(p.path), { sources } = useWs(), got = useEnsureSource(changes ? null : p.path, sources);
+  useEffect(() => { if (changes) load(p.path); }, [changes, load, p.path]);
+  const text = !got || isChange(got) || got.status !== "ok" ? null : got.file.text, own = changes ? whole(p.path) : undefined;
+  const rows = useMemo(() => (own ? asBatch(own, NO_ROWS) : text === null ? null : text.replace(/\r?\n$/, "").split(/\r?\n/).map((text, i): CodeRow => ({ old: i + 1, new: i + 1, text, mark: "", cl: null, marks: [] }))), [own, text]);
+  const why = own === null ? "Its text couldn’t be loaded." : got && !isChange(got) && got.status === "error" ? `Its text couldn’t be loaded: ${got.error}` : "", gone = useRef(onGone);
+  gone.current = onGone;
+  useEffect(() => { if (why) gone.current(p.path); }, [why, p.path]);
+  return (
+    <section className="sl-file" aria-label={p.path} data-path={p.path}>
+      {rows ? <Body {...p} rows={rows} whole several={false} mute={mute && !changes} note={changes ? "not changed in this batch" : "not changed in this review"} hover={p.path} />
+        : <><header className="sl-head"><h3 title={p.path}><bdi>{spell(p.path)}</bdi></h3></header><p className="muted sl-visit" role="status">{why || "Loading…"}</p></>}
+    </section>
+  );
+}
+
+function Body({ path, rows, whole, mute = false, hunks = NO_HUNKS, several, note, hover, lit, marked, keep, split, shut, onShut, tip, name, asking, register, onWho, asked }:
+  FileProps & { rows: CodeRow[]; whole: boolean; hunks?: number[]; several: boolean; mute?: boolean; note: ReactNode; hover: string }) {
   const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), callers = useCallers(), fns = useMemo(() => functionsIn(functions(path), callers, path), [functions, callers, path]), ask = useLineBox(path, of.holder), ai = useModel();
   const [shown, setShown] = useState<Range[]>([]);
   const at = useMemo(() => new Map(keys.map((k, i) => [k, i])), [keys]);
@@ -93,9 +113,9 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
   // the header names the function; a stretch says which changelist it is of, where the batch has several, and where it is in the file isn't known
   const heads = useCallback((upTo: number) => headsOf(rows, runs, whole ? () => "" : nameAt, !whole && several, upTo), [rows, runs, nameAt, whole, several]);
   useLayoutEffect(() => {
-    register(path, { comment: (key) => toggle.current(key), nameAt: (key) => (at.has(key) ? nameAt(at.get(key)!) : ""), keyOf: (a) => { const i = find(a); return i < 0 ? null : keys[i]; } });
+    register(path, { comment: (key) => { if (!mute) toggle.current(key); }, nameAt: (key) => (at.has(key) ? nameAt(at.get(key)!) : ""), keyOf: (a) => { const i = find(a); return i < 0 ? null : keys[i]; } });
     return () => register(path, null);
-  }, [register, path, at, nameAt, find, keys]);
+  }, [register, path, at, nameAt, find, keys, mute]);
   const toggle = useRef((_key: string) => { /* set below */ });
   toggle.current = (key) => { if (at.has(key)) ask.toggle(rows[at.get(key)!], document.activeElement as HTMLElement | null, true); };
   const look: Look = useMemo(() => {
@@ -111,12 +131,12 @@ function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, 
         {shown.length > 0 && <button type="button" className="link" onClick={() => setShown([])}>Collapse lines</button>}
         <span className="sl-fn" title={name || undefined}>{name && <>in <b>{spell(name)}()</b></>}</span>
         {onWho && !shut && <button type="button" className={`link sl-whob${name ? "" : " none"}`} aria-expanded={asked} title={name ? `Who calls ${name}()? From the code, without the AI` : undefined} onClick={(e) => onWho(e.currentTarget)}>Who calls it?</button>}
-        {ai && !shut && <button type="button" className="link sl-ask" title={now.length ? "Ask about the line that stands out" : "Ask about the line you are reading"} onClick={(e) => {
+        {ai && !shut && !mute && <button type="button" className="link sl-ask" title={now.length ? "Ask about the line that stands out" : "Ask about the line you are reading"} onClick={(e) => {
           ask.toggle(rows[at.get(asking() ?? "") ?? now[0] ?? 0], e.currentTarget, true, true);
         }}>Ask AI</button>}
       </header>
       {!shut && (
-        <Lines of={of} runs={runs} side={null} split={split} heads={several || !whole ? heads : undefined} label={`Changes to ${path}`} look={look} need={now[0]} gap={(run, then) => {
+        <Lines of={of} runs={runs} side={null} split={split} heads={several || !whole ? heads : undefined} label={`Changes to ${path}`} look={look} mute={mute} need={now[0]} gap={(run, then) => {
           const before = run.start ? nameAt(run.start - 1) : "", after = run.end < rows.length ? nameAt(run.end) : "";
           return <Gap key={names.get(run.start)} hidden={run.end - run.start} others={rows.slice(run.start, run.end).filter((r) => r.mark === "other").length} name={after === before ? "" : after} first={!run.start} last={run.end === rows.length}
             onOpen={(how, n) => { const range = expandRange(run, how, n); then(range[0]); setShown([...shown, range]); }} />;

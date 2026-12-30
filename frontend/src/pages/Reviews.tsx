@@ -6,6 +6,7 @@ import { keys, load as loadPref, save as savePref } from "../board/prefs";
 import HeadlinePill from "../components/HeadlinePill";
 import Logo from "../components/Logo";
 import { ago, type Chip, chipCounts, filterReviews, highlight, parseCls, pickOrder, workspaceChips } from "../lib/reviewFilter";
+import { reviewStatus } from "../lib/stages";
 import { CAP } from "../workspace/designContext";
 
 const CHIPS: [Chip, string][] = [["all", "All"], ["high", "High risk"], ["running", "Running"], ["mine", "Mine"]];
@@ -99,7 +100,7 @@ export default function Reviews() {
               {r.headline ? <HeadlinePill h={r.headline} className="rv-headline" />
                 : r.risk && <span className={`rv-risk ${r.risk}`}>{r.risk.toUpperCase()}</span>}
               {r.shared_at === null && <span className="rv-draft">Not shared</span>}
-              <span className={`rv-status ${r.status}`}>{LIVE.has(r.status) ? `${r.status}…` : r.status}</span>
+              <span className={`rv-status ${r.status}`}>{LIVE.has(r.status) ? `${r.status}…` : reviewStatus(r.status)}</span>
               <span className="when">{ago(r.created_at)} · {r.created_by}</span>
             </Link>
           ))}

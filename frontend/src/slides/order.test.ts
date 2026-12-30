@@ -25,6 +25,12 @@ describe("the one way through the review", () => {
     const four = view(slide(1, "a", "x", "y"), slide(2, "b", "x", "y"));
     expect(walk(four)).toEqual([OVERVIEW, { batch: 1, topic: 0 }, { batch: 1, topic: 1 }, { batch: 2, topic: 0 }, { batch: 2, topic: 1 }]);
   });
+  it("leads from a batch to the overview, not to one that is done, once all are reviewed", () => {
+    const all = () => true, some = (key: string) => key !== "slide-3";
+    expect(nextOf(three, { batch: 1, topic: 0 }, all)).toMatchObject({ to: { batch: 1, topic: 1 } });
+    expect(nextOf(three, { batch: 1, topic: 1 }, all)).toMatchObject({ to: OVERVIEW, first: "Back to the overview" });
+    expect(nextOf(three, { batch: 1, topic: 1 }, some)).toMatchObject({ to: { batch: 2, topic: 0 }, first: "Next batch" });
+  });
   it("stops once at a batch with one topic, and once at a batch nothing explains", () => {
     expect(walk(three)).toEqual([OVERVIEW, { batch: 1, topic: 0 }, { batch: 1, topic: 1 }, { batch: 2, topic: 0 }, { batch: 3, topic: 0 }]);
   });

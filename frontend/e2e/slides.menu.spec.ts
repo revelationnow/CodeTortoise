@@ -1,6 +1,6 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { expectNamed, GUIDED, openAiUsage, reviewMenu, seen } from "./helpers";
-import { fits, forget, next, review, SHORTS, SIZES, tabs, test } from "./slides.helpers";
+import { fits, forget, next, review, SIZES, tabs, test } from "./slides.helpers";
 
 /** The ⋯ menu of a review that opens as slides, and the review that its owner posts to Swarm (spec 2026-12-27-issue-then-solution §4 and §6). The
  * fake Swarm has one review, #7, for two of the changelists. */
@@ -25,7 +25,7 @@ test("the menu holds what is about the review: its changes, all code, Swarm, not
   await page.goto(base);
   await expect(page.getByRole("button", { name: "Review menu", exact: true })).toBeVisible();              // nothing drifted
   const labels = (await (await reviewMenu(page)).locator("li").allInnerTexts()).map((t) => t.replace(/[·✓].*/s, "").trim());
-  expect(labels).toEqual(["Changes", "Explore all code", "Swarm…", ...labels.filter((t) => t === "Stage notes"), "AI calls used", "Single-key shortcuts", "Design context…", "Re-run", "Stop sharing…"]);
+  expect(labels).toEqual(["Changes", "Explore all code", "Swarm…", ...labels.filter((t) => t === "Notes on the analysis"), "AI calls used", "Single-key shortcuts", "Design context…", "Re-run", "Stop sharing…"]);
   await page.keyboard.press("Escape");
   await expect(await openAiUsage(page)).toContainText(/The explanation: [1-9]\d* of 40 calls in the review's last run\./);
   await page.goto(base);
@@ -92,7 +92,7 @@ test("while an explanation is being made the owner is told why nothing can be po
   await expect(start(page)).toBeVisible();
 });
 
-test("the owner reads the review before it is posted: what they marked and what they said, and what is sent is what was shown", async ({ page }) => {
+test("the owner reads the review before it is posted: what they said, and nothing of who reviewed; and what is sent is what was shown", async ({ page }) => {
   const base = await review(page), before = (await sent(page, base)).length;
   await forget(page);
   const { batches } = await (await page.request.get(api(base, "/slides"))).json();
@@ -105,7 +105,7 @@ test("the owner reads the review before it is posted: what they marked and what 
   await start(page).click();
   const box = text(page), pre = box.locator("pre");
   await expect(pre).toBeVisible();
-  expect(await pre.innerText()).toContain(`${HEADLINE}\n\nReviewed by demo, 1 of 4 batches: ${SHORTS[0]}.\n\nOpen comments by demo:\n- On the whole review: One question on the driver.\n\nhttp`);
+  expect(await pre.innerText()).toContain(`${HEADLINE}\n\nOpen comments by demo:\n- On the whole review: One question on the driver.\n\nhttp`);
   await expect(next(page)).toBeInViewport({ ratio: 1 });
   expect(await fits(page)).toEqual([]);
   await box.getByRole("button", { name: "Cancel" }).click();

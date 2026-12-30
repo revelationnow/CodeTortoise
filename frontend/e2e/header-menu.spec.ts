@@ -36,16 +36,16 @@ test("the header keeps one quiet row; the rest is in the review menu, which the 
   await expect(button.locator(".rm-dot")).toHaveCount(0);
   const menu = await reviewMenu(page);
   await expect(button).toHaveAttribute("aria-expanded", "true");
-  await expect(menu.getByRole("menuitem")).toHaveText([/^Stage notes · \d+$/, "How to read this page", "Design context…", "Re-run", "Stop sharing…"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([/^Notes on the analysis · \d+$/, "How to read this page", "Design context…", "Re-run", "Stop sharing…"]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "How to read this page" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(button).toBeFocused();
-  await (await reviewMenu(page)).getByRole("menuitem", { name: /^Stage notes/ }).click();
-  const notes = page.getByRole("dialog", { name: "Stage notes" });
-  await expect(notes).toContainText("swarm_read");
+  await (await reviewMenu(page)).getByRole("menuitem", { name: /^Notes on the analysis/ }).click();
+  const notes = page.getByRole("dialog", { name: "Notes on the analysis" });
+  await expect(notes).toContainText("Reading the Swarm reviews");
   await page.getByRole("region", { name: "Centre" }).click({ position: { x: 5, y: 5 } });   // a press outside closes it
   await expect(notes).toHaveCount(0);
 });
@@ -74,7 +74,7 @@ test("a drifted workspace or a failed stage lights a dot on the menu and says wh
   await expect(button).toBeFocused();
 });
 
-test("a stage note with no message shows its name alone, with no stray colon after it", async ({ page }) => {
+test("a note on the analysis names what was done in words, and says how it ended when the server has no word of it", async ({ page }) => {
   const base = await startReview(page);
   // a stage that failed or degraded without a word to say (an empty message, or one of only spaces), and one with words; the rest are fine
   const say: Record<string, { status: string; message: string }> = {
@@ -85,10 +85,10 @@ test("a stage note with no message shows its name alone, with no stray colon aft
     await route.fulfill({ response: res, json: j });
   });
   await page.goto(base);
-  await (await reviewMenu(page)).getByRole("menuitem", { name: "Stage notes · 3" }).click();
-  const notes = page.getByRole("dialog", { name: "Stage notes" });
-  await expect(notes.locator(".banner")).toHaveText(["ingest", "swarm_read: Swarm is down", "diffmap"]);
-  await expect(notes.locator(".banner.error"), "a failed stage keeps its red edge").toHaveText(["ingest"]);
+  await (await reviewMenu(page)).getByRole("menuitem", { name: "Notes on the analysis · 3" }).click();
+  const notes = page.getByRole("dialog", { name: "Notes on the analysis" });
+  await expect(notes.locator(".banner")).toHaveText(["Reading the changelists: This part failed.", "Reading the Swarm reviews: Swarm is down", "Matching the changed lines: This part is incomplete."]);
+  await expect(notes.locator(".banner.error"), "a failed stage keeps its red edge").toHaveText(["Reading the changelists: This part failed."]);
 });
 
 test("Tab out of the menu closes it and leaves focus where Tab took it; Shift+Tab back to ⋯ closes it too; Escape still returns to ⋯", async ({ page }) => {
@@ -114,7 +114,7 @@ test("Tab out of the menu closes it and leaves focus where Tab took it; Shift+Ta
 /** The panels the menu opens (spec 2026-10-25-review-ui-redesign §2.2): the menu item, and the dialog it opens. */
 const PANELS = [
   { item: /^Workspace drift · 1$/, panel: "Workspace drift" },
-  { item: /^Stage notes · \d+$/, panel: "Stage notes" },
+  { item: /^Notes on the analysis · \d+$/, panel: "Notes on the analysis" },
   { item: /^How to read this page$/, panel: "How to read this page" },
 ] as const;
 
@@ -138,8 +138,8 @@ for (const { item, panel } of PANELS) {
 
 test("Escape pressed once Tab has taken focus out of a panel the menu opened closes it and leaves focus where it is", async ({ page }) => {
   await startReview(page);
-  await (await reviewMenu(page)).getByRole("menuitem", { name: /^Stage notes/ }).click();
-  const notes = page.getByRole("dialog", { name: "Stage notes" });
+  await (await reviewMenu(page)).getByRole("menuitem", { name: /^Notes on the analysis/ }).click();
+  const notes = page.getByRole("dialog", { name: "Notes on the analysis" });
   await expect(notes).toBeFocused();
   const there = await tabOut(page, notes);
   await page.keyboard.press("Escape");
@@ -154,14 +154,14 @@ test("Single-key shortcuts is a checkbox item after the help, on at first; a pic
   const item = (menu: Locator) => menu.getByRole("menuitemcheckbox", { name: "Single-key shortcuts" });
   let menu = await reviewMenu(page);
   await expect(menu.locator('[role="menuitem"],[role="menuitemcheckbox"]'))
-    .toHaveText([/^Stage notes · \d+$/, "How to read this page", "Single-key shortcuts✓", "Design context…", "Re-run", "Stop sharing…"]);
+    .toHaveText([/^Notes on the analysis · \d+$/, "How to read this page", "Single-key shortcuts✓", "Design context…", "Re-run", "Stop sharing…"]);
   await expect(item(menu)).toHaveAttribute("aria-checked", "true");
   await expect(item(menu).locator(".rm-check"), "a ✓ shows it is on, for the eye only").toHaveText("✓");
   await expect(item(menu).locator(".rm-check")).toHaveAttribute("aria-hidden", "true");
   // useMenu starts a radio menu on its checked item; a checked checkbox item is no place to start
   await expect(menu.getByRole("menuitem").first(), "the menu opens on its first item, with the box checked").toBeFocused();
   await expect(item(menu)).not.toBeFocused();
-  await page.keyboard.press("ArrowDown");                                 // Stage notes → How to read this page
+  await page.keyboard.press("ArrowDown");                                 // Notes on the analysis → How to read this page
   await page.keyboard.press("ArrowDown");                                 // → the switch: the arrow keys walk checkbox items too
   await expect(item(menu)).toBeFocused();
   await page.keyboard.press("Enter");
@@ -191,7 +191,7 @@ test("Single-key shortcuts is a checkbox item after the help, on at first; a pic
 test("the review menu's items look alike, plain or checkbox: a full-width row, tinted under the pointer and on the keyboard's focus only", async ({ page }) => {
   await startReview(page);
   const menu = await reviewMenu(page), items = menu.locator('[role="menuitem"],[role="menuitemcheckbox"]');
-  await expect(items).toHaveCount(6);    // Stage notes, How to read this page, Single-key shortcuts (the checkbox), Design context…, Re-run, Stop sharing…
+  await expect(items).toHaveCount(6);    // Notes on the analysis, How to read this page, Single-key shortcuts (the checkbox), Design context…, Re-run, Stop sharing…
   const clear = "rgba(0, 0, 0, 0)", tint = await page.evaluate(() => {      // --gap-bg as the browser resolves it
     const probe = document.createElement("div");
     probe.style.background = "var(--gap-bg)";
@@ -311,8 +311,8 @@ test.describe("a tablet", () => {
     };
     const menu = await reviewMenu(page);
     expect(await menu.evaluate(onTop)).toBe(true);
-    await menu.getByRole("menuitem", { name: /^Stage notes/ }).click({ timeout: 5_000 });
-    expect(await page.getByRole("dialog", { name: "Stage notes" }).evaluate(onTop)).toBe(true);
+    await menu.getByRole("menuitem", { name: /^Notes on the analysis/ }).click({ timeout: 5_000 });
+    expect(await page.getByRole("dialog", { name: "Notes on the analysis" }).evaluate(onTop)).toBe(true);
   });
 
   test.describe("with the outline dragged wide", () => {
@@ -368,7 +368,7 @@ test.describe("a short window", () => {
     });
     await page.goto(base);
     for (const [item, name] of [[/^How to read this page$/, "How to read this page"], [/^Workspace drift · 40$/, "Workspace drift"],
-                                [/^Stage notes · \d+$/, "Stage notes"]] as const) {
+                                [/^Notes on the analysis · \d+$/, "Notes on the analysis"]] as const) {
       await (await reviewMenu(page)).getByRole("menuitem", { name: item }).click();
       await fitsTheWindow(page.getByRole("dialog", { name }), name);
       await page.keyboard.press("Escape");
@@ -420,8 +420,8 @@ test.describe("a phone", () => {
       await route.fulfill({ response: res, json: j });
     });
     await page.goto(base);
-    await (await reviewMenu(page)).getByRole("menuitem", { name: /^Stage notes/ }).click();
-    const notes = page.getByRole("dialog", { name: "Stage notes" });
+    await (await reviewMenu(page)).getByRole("menuitem", { name: /^Notes on the analysis/ }).click();
+    const notes = page.getByRole("dialog", { name: "Notes on the analysis" });
     await expect(notes).toContainText(word);
     expect(await notes.evaluate(sideways), "the stage-notes panel scrolls sideways").toBeLessThanOrEqual(0);
   });

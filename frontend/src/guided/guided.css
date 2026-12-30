@@ -43,9 +43,9 @@
 
 /* a comment on a line: as wide as what the code scrolls in, and staying there while it does */
 .gd-code { container-type: inline-size; isolation: isolate; }
-.gd-line { position: relative; cursor: pointer; }
+.gd-line { position: relative; cursor: pointer; } .gd-line.mute { cursor: auto; }
 .gd-line:is(:hover, :has(> .no:focus)) > .no { box-shadow: inset 3px 0 0 var(--accent); }
-.gd-line:hover > .no { color: var(--accent); font-weight: 700; }
+.gd-line:not(.mute):hover > .no { color: var(--accent); font-weight: 700; }
 .gd-line > .no:focus { outline: none; }
 .gd-thread { position: sticky; left: 0; width: 100cqw; padding: 4px 13px 8px; font: 14px/1.5 var(--sans); white-space: normal; overflow-wrap: anywhere; }
 .gd-said:focus { outline: none; }

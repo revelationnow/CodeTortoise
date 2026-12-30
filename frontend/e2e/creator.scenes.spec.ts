@@ -320,8 +320,7 @@ test("what the line says and sends goes by the animation on the screen, whatever
   const old = async () => { await expect(line(page)).toHaveText(BEFORE); await expect(own(page).locator(".sl-acts")).toHaveCount(0); await expect(said(page)).toHaveText("The same caller hands over 100 bytes."); };
   await old();
   await tabs(page).getByRole("link", { name: /Engine/ }).click();
-  await tabs(page).getByRole("link", { name: /Long writes/ }).click();
-  await next(page).click();
+  await tabs(page).getByRole("link", { name: /Long writes/ }).click();                       // where they were: at the solution
   await old();
   await shot(page, "from-before");
   const shown = (await view(ana, base)).batches[0].scene!;

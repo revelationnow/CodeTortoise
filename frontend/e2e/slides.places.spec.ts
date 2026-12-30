@@ -3,7 +3,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { FileRow } from "../src/guided/types";
 import type { Reached, SlidesView } from "../src/slides/types";
-import { GUIDED } from "./helpers";
+import { GUIDED, seen } from "./helpers";
 import { animated, change, code, COMMENTS, file, fits, forget, inView, marked, next, review, slides, test } from "./slides.helpers";
 
 const TWO = [{ width: 1440, height: 900 }, { width: 390, height: 844 }], UART = "driver/uart.c";
@@ -66,8 +66,8 @@ for (const size of TWO) test(`one control in the panel's bar lists the files and
   await expect(opens(page)).toBeFocused();
 });
 
-test("a batch of one file needs no list of files", async ({ page }) => {
-  await slides(page, (v) => { v.batches[0].files.length = 1; });
+test("a batch of one file that reaches nothing needs no list", async ({ page }) => {
+  await slides(page, (v) => { v.batches[0].files.length = 1; v.batches[0].reached = []; });
   await page.goto(`${await review(page)}/b/1`);
   await expect(change(page).locator(".sl-bar2")).toContainText("1 file");
   await expect(opens(page)).toHaveCount(0);
@@ -366,7 +366,6 @@ for (const size of TWO) test(`the solution says how many comments the reader has
   await page.goto(`${base}/b/1?side=reviewers#solution`);
   const mine = page.locator(".sl-topic.open").getByRole("button", { name: "Your 2 comments" });
   await expect(mine).toBeVisible();
-  await expect(page.locator(".sl-topic.open").getByRole("button", { name: "Looks good" })).toBeVisible();
   const seen: (string | null)[] = [];
   for (let i = 0; i < 2; i++) {
     await part(page, "Explanation");
@@ -398,6 +397,7 @@ test("a missing reason has a second answer, and a message that the code contradi
   await expect(card(page).locator(".sl-became")).toHaveText("Nothing to add");
   await expect(page.locator(".sl-items li").first()).toContainText("Nothing to add");
   await expect(card(page)).not.toContainText("Say why");
+  await seen(page);
   await press(page, "Undo").click();
   await expect(press(page, "Nothing to add")).toBeVisible();
   expect(asked).toEqual([["PUT", { state: "fine", text: "" }], ["DELETE", null]]);
