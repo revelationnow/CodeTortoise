@@ -344,7 +344,7 @@ def _check(a: Also) -> CheckRow:
 
 
 def _topic(t: model.Topic | None) -> TopicRow | None:
-    return t and TopicRow(title=t.title, what=t.what, hit=t.hit)
+    return t and TopicRow(title=t.title, what=t.what, hit=t.hit, by=t.by)
 
 
 def _about(q: Point) -> list[About]:

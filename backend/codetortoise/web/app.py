@@ -18,7 +18,17 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
 from codetortoise import boardstore, filestore, points
 from codetortoise.board import drift_lines
@@ -215,6 +225,24 @@ class TextIn(BaseModel):
     do: rewriting.Do
     tag: Tag                          # of the text that they were offered, or that Undo is to take away, as `get_scenes` tells it
     step: str | None = Field(default=None, max_length=64)  # which rewrite Undo is of, as that tells it
+    over: str = Field(default="", max_length=64)           # of the text that they saw there, which this takes the place of
+
+
+def _held_to(most: int) -> AfterValidator:
+    """What the creator wrote by hand, without the spaces and line breaks that don't count."""
+    def check(text: str) -> str:
+        if not (n := sum(map(len, rewriting.in_two(text)))):
+            raise ValueError("write a title and a text")
+        if n > most:
+            raise ValueError(f"at most {most} characters; this has {n}")
+        return text
+    return AfterValidator(check)
+
+
+class TextEditIn(BaseModel):
+    title: Annotated[str, AfterValidator(lambda t: " ".join(t.split())), _held_to(rewriting.MOST_TITLE)]
+    text: Annotated[str, _held_to(rewriting.MOST_TEXT)]
+    tag: Tag                          # of the text that they corrected
 
 
 class TextWishIn(BaseModel):
@@ -384,6 +412,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.exception_handler(points.Changed)
     async def changed_meanwhile(request: Request, e: points.Changed):
+        return JSONResponse({"detail": str(e), "now": e.now.model_dump()}, status_code=409)
+
+    @app.exception_handler(rewriting.Meanwhile)
+    async def text_changed_meanwhile(request: Request, e: rewriting.Meanwhile):
         return JSONResponse({"detail": str(e), "now": e.now.model_dump()}, status_code=409)
 
     def logins_of(request: Request) -> dict[str, str]:
@@ -783,9 +815,19 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.put("/api/reviews/{rid}/texts/{batch}/{topic}")
     def mark_text(rid: int, batch: str, topic: rewriting.TopicName, body: TextIn,
                   a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
-        """ "Show it" of a text that was written since, or Undo of the one that was put in place last."""
+        """ "Show it" of a text that was written since, "Put mine back" of one that a change of the code replaced, or Undo of the
+        one that was put in place last."""
         with refused("text"):
-            rewriting.act(store, rid, batch, topic, body.do, body.tag, body.step)
+            rewriting.act(store, rid, batch, topic, body.do, body.tag, body.step, body.over)
+        return scenes_told(a)
+
+    @app.put("/api/reviews/{rid}/texts/{batch}/{topic}/words")
+    def edit_text(rid: int, batch: str, topic: rewriting.TopicName, body: TextEditIn,
+                  a: Access = Depends(owner_in_review)) -> ScenesAndTexts:
+        """The issue or the solution of a batch as its creator corrected it by hand, in place at once. No model is asked; 409 with
+        what stands there `now`, when that isn't the text they corrected."""
+        with refused("text"):
+            rewriting.edit(store, rid, a.user, batch, topic, body.title, body.text, body.tag)
         return scenes_told(a)
 
     @app.post("/api/reviews/{rid}/texts/{batch}/{topic}/rewrite", status_code=202)

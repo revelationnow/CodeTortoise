@@ -169,7 +169,20 @@ def on_taken_back(b: Batch, ch: Chapter, reasons: Sequence[ClReasons], given: Se
         return False
     if (told := ch.rests if _as_made(ch) else ch.rests_again) is None:
         return bool(_knew(ch)) and not answered(b, reasons)
-    return bool({*told} - {_answer(g["cl"], g["kind"], g["about"], g["text"]) for g in given})
+    return bool({*told} - {*_all(given)})
+
+
+def _all(given: Sequence[dict]) -> list[str]:
+    """All the answers that there are, as `told_with` names them."""
+    return sorted({_answer(g["cl"], g["kind"], g["about"], g["text"]) for g in given})
+
+
+def rests_by_hand(ch: Chapter, given: Sequence[dict]) -> list[str]:
+    """The answers that an issue may rest on once its creator has corrected it by hand: those that the text before did, as they are
+    now, and none that is taken back. `ch`, as `with_answers` makes it."""
+    if (told := ch.rests if _as_made(ch) else ch.rests_again) is None:                     # it is from before this was kept
+        told = told_with(ch.why) if _knew(ch) else []
+    return still_told(_all(given), told)
 
 
 def read_from_code(b: Batch, ch: Chapter, reasons: Sequence[ClReasons], found: Sequence[ClReasons]) -> bool:

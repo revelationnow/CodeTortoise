@@ -345,7 +345,8 @@ def _told(ch: ChapterView) -> str:
     """The issue and the solution, what the later changelists rewrote, and what the text was written without."""
     rows = []                                              # whether a model wrote it, and the line
     for slot, name, t in (("issue", ch.first, ch.issue), ("solution", "The solution", ch.solution)):
-        rows += [(True, f"<p><b>{name}: {_prose(t.title)}</b><br>{_prose(f'{t.what} {t.hit}'.rstrip())}</p>")] if t else []
+        by = f'<p class="s muted">Edited by {_e(t.by)}</p>' if t and t.by else ""
+        rows += [(not by, f"<p><b>{name}: {_prose(t.title)}</b><br>{_prose(f'{t.what} {t.hit}'.rstrip())}</p>{by}")] if t else []
         rows += [(False, LOST if t else LOST.replace(">", f"><b>{name}.</b> ", 1))] if slot in ch.lost else []
     out = "".join(f'<div class="ai now">{"".join(t for _, t in some)}</div>' if ai else "".join(t for _, t in some)
                   for ai, some in groupby(rows, key=lambda r: r[0]))

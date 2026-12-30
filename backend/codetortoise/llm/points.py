@@ -793,13 +793,15 @@ def _at_points(b: _Batch, at: Sequence[tuple[_Entry, Point]], unsaid: Collection
 
 def _of_its_creator(b: _Batch, old: Chapter | None, fine: Collection[str]) -> None:
     """The same for a text that the change's creator had written again, and that goes on in the place of the one judged here:
-    what an earlier look found of it, else the sentence that names the same code."""
+    what an earlier look found of it, else the sentence that names the same code. Of one that they wrote by hand only the first: a
+    guess isn't held against their words."""
     if old is None or old.first is None:
         return
     for topic in (getattr(old, slot) for slot in _TOPICS if getattr(old, slot) != getattr(old.first, slot)):
         texts = said_in(topic)
         for p in (p for p in b.chapter.points if p.kind != "reason" and p.key not in fine):
-            mine = [t.text for t in old.touches if t.point == p.key and t.text in texts] or [_nearest(p, texts[1:], b.facts)]
+            mine = [t.text for t in old.touches if t.point == p.key and t.text in texts] or (
+                [] if topic.by else [_nearest(p, texts[1:], b.facts)])
             b.chapter.touches += [Touch(text=t, point=p.key) for t in mine if t]
 
 

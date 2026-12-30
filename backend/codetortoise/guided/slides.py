@@ -155,7 +155,8 @@ class TopicView(BaseModel):
     quotes: list[Quote]               # why the change was made, in the words of its description, then of its creators
     inferred: bool                    # nobody says why the change was made: this was read from the code
     lines: list[LineAt]
-    tag: str = ""                     # of the text, by which its creator says which one they looked at; "": no model wrote it
+    tag: str = ""                     # of the text, by which its creator says which one they looked at; "": only answers
+    by: str = ""                      # the creator who wrote it by hand; "": a model did
 
 
 class SceneView(shapes.SceneView):
@@ -341,7 +342,7 @@ def held_by(read: GuidedRead) -> set[str]:
 
 def text_tag(t: Topic) -> str:
     """Of an issue or a solution, by what everybody reads of it."""
-    return hashlib.sha256(repr((t.title, t.what, t.hit)).encode("utf-8", "replace")).hexdigest()[:16]
+    return hashlib.sha256(repr((t.title, t.what, t.hit, *([t.by] if t.by else []))).encode("utf-8", "replace")).hexdigest()[:16]
 
 
 # ------------------------------------------------------------------ one slide
@@ -384,10 +385,10 @@ class _Slide:
             if not any(q.by for q in quotes):
                 return None
             t = Topic(title=ANSWERED, what="")             # no model tells of it, so that is what a reader hears
-        unsaid = first and t.what != "" and all(q.kind in ("", "noticed") for q in quotes) \
+        unsaid = first and t.what != "" and not t.by and all(q.kind in ("", "noticed") for q in quotes) \
             and read_from_code(self.b, self.ch, self.read.reasons, described(self.read))
         return TopicView(name=name, title=t.title, what=t.what, hit=t.hit, quotes=quotes, inferred=unsaid,
-                         lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first), tag=tag)
+                         lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first), tag=tag, by=t.by)
 
     def quotes(self, ch: Chapter, given: Iterable[dict] | None = None) -> list[Quote]:
         """Why a description says the change was made, and then every answer of its creators, with what they were asked."""
@@ -403,7 +404,7 @@ class _Slide:
     def key(self, issue: TopicView | None, solution: TopicView | None, paths: list[str], seen: set[str]) -> str:
         """Made from the kind, the texts, the quotes and the changed code: a mark lasts while these stay, and nothing that a
         reviewer can't see ends it, nor what was answered since the read was made, before the next read. A text that the creator
-        had written again counts as it was before. Slides that say the
+        had written again, or corrected by hand, counts as it was before. Slides that say the
         same get one each."""
         first = self.ch.first
 

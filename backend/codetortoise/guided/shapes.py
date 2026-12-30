@@ -185,6 +185,7 @@ class TopicRow(BaseModel):
     title: str
     what: str
     hit: str
+    by: str = ""                      # who wrote it by hand; "": a model did
 
 
 class QuestionRow(BaseModel):

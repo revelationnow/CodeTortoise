@@ -142,6 +142,7 @@ BODIES = {
     ("PUT", "/api/reviews/{rid}/scenes/{key}"): {"do": "remove"},
     ("POST", "/api/reviews/{rid}/scenes/{key}/redraw"): {"wish": "Slower."},
     ("PUT", "/api/reviews/{rid}/texts/{batch}/{topic}"): {"do": "show", "tag": "x"},
+    ("PUT", "/api/reviews/{rid}/texts/{batch}/{topic}/words"): {"title": "A title", "text": "A text.", "tag": "x"},
     ("POST", "/api/reviews/{rid}/texts/{batch}/{topic}/rewrite"): {"wish": "Slower.", "tag": "x"},
     ("PUT", "/api/reviews/{rid}/design-context"): {"notes": "x"},
     ("POST", "/api/reviews/{rid}/checks/marks"): {"keys": ["k"]},
@@ -795,7 +796,7 @@ SLIDES = {
     "Slide": "n key title short kind changelists files reached issue solution scene reviewed_by points more",
     "Slot": "id name col row", "Stack": "id side goes_on included_by frames", "Step": "text takes source moves runs values",
     "SystemRow": "name does batches", "TakenOut": "of text why instead", "Thing": "id kind label look at ends shown",
-    "TopicView": "name title what hit quotes inferred lines tag", "UnjudgedRow": "at finding text path line checks state",
+    "TopicView": "name title what hit quotes inferred lines tag by", "UnjudgedRow": "at finding text path line checks state",
     "UnknownRow": "at text checks", "Value": "after actor name value code source", "callers": "functions included",
     "Called": "name path side first last entry callers more others pointer way goes_on cut", "Caller": "name path line lines",
 }

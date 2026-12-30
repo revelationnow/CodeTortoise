@@ -107,6 +107,7 @@ class Topic(BaseModel):
     what: str                         # this and `hit`: at most 2 sentences and 220 characters each
     hit: str = ""                     # whom it hurt, or what is different for them now; "": the code doesn't show it
     cites: list[str] = Field(default_factory=list)         # C, H, E, L, A, K, D or R ids of the chapter's facts
+    by: str = ""                      # the creator who wrote it by hand; "": a model did
 
 
 class Point(BaseModel):
