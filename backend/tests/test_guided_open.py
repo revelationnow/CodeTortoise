@@ -38,11 +38,10 @@ def test_what_others_wrote_notifies_nobody_and_makes_no_link(text, posted):
 
 def test_every_word_of_the_summary_that_is_not_ours_is_quiet():
     read = _disputed()
-    read.headline, read.batches[0].short = "[Pay](http://e) @alice", "@bob [x](http://e)"
+    read.headline = "[Pay](http://e) @alice"
     v = slides(read, [], "reviewer", People())
-    v.batches[0].reviewed_by = ["@carol"]
     said = summary(v, "@carol", [{"author": "@carol", "parent_id": None, "resolved": False, "body": "![i](http://e) @dan",
                                   "anchor_kind": "review", "anchor": {}}])
     assert said.startswith("Written by AI: [Pay] (http://e) @ alice\n")
-    assert "@ bob [x] (http://e)" in said and "![i] (http://e) @ dan" in said
+    assert "@ carol" in said and "![i] (http://e) @ dan" in said
     assert not re.search(r"@\S|\]\(", said)

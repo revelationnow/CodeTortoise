@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from helpers import make_app, make_services
+from helpers import make_app, make_services, put_seen
 from scripted_llm import READ_TITLES, read_step, scene_answer
 from test_guided_build import Counting, _run_again, _with_text, reviewed  # noqa: F401  (a fixture)
 from test_guided_making import DRAWS, Inline, _login
@@ -126,7 +126,7 @@ def _reads(svc, who):
 
 
 def _answer(svc, text=ANSWER, cl=CL):
-    r = svc.owner.put(f"{R}/reasons/{cl}", json={"text": text})
+    r = put_seen(svc.owner, f"{R}/reasons/{cl}", {"text": text})
     assert r.status_code == 202 and r.json()["queued"]
 
 
