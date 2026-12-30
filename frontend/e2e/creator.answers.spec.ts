@@ -61,6 +61,7 @@ for (const size of TWO)
     await press(page, "Post the reason").click();
     await expect(became(page)).toHaveText("Reason added");
     await expect(card(page).locator("blockquote")).toContainText("It stands in the issue.");
+    await expect(card(page)).not.toContainText("No reason given.");
     await settled(page, base);
     await page.reload();
     await expect(became(page)).toHaveText("Reason added");

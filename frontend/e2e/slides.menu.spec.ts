@@ -25,7 +25,7 @@ test("the menu holds what is about the review: its changes, all code, Swarm, not
   await page.goto(base);
   await expect(page.getByRole("button", { name: "Review menu", exact: true })).toBeVisible();              // nothing drifted
   const labels = (await (await reviewMenu(page)).locator("li").allInnerTexts()).map((t) => t.replace(/[·✓].*/s, "").trim());
-  expect(labels).toEqual(["Changes", "Explore all code", "Swarm…", ...labels.filter((t) => t === "Stage notes"), "AI calls used", "Single-key shortcuts", "Design context…", "Re-run"]);
+  expect(labels).toEqual(["Changes", "Explore all code", "Swarm…", ...labels.filter((t) => t === "Stage notes"), "AI calls used", "Single-key shortcuts", "Design context…", "Re-run", "Stop sharing…"]);
   await page.keyboard.press("Escape");
   await expect(await openAiUsage(page)).toContainText(/The explanation: [1-9]\d* of 40 calls in the review's last run\./);
   await page.goto(base);

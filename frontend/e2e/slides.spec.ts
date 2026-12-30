@@ -153,7 +153,7 @@ test("an answer to another question than what triggered the change is told with 
   await expect(page.locator(".sl-topic.open blockquote")).toHaveText(["The log was empty.Written by owner, on CL 101",
     "Ann from support.Written by owner, on CL 101", "Nearly: `x` is the exception.Written by owner, on the description of CL 101"]);
   await expect(page.locator(".sl-asked")).toHaveText(["Who noticed it?", "Is “all callers” still right?"]);
-  await expect(page.getByRole("button", { name: "More for this answer" })).toHaveCount(await page.getByRole("link", { name: "Your points" }).count());
+  await expect(page.getByRole("button", { name: "More for this answer" })).toHaveCount(3);                // each of them, to its creator
 });
 
 test("every answer of a batch's creators stands in its issue as text, with its name, its changelist and what it is about", async ({ page }) => {

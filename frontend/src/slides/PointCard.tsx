@@ -73,14 +73,14 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
     ask: { label: "What do you want to ask?", hint: `Your comment on ${line ? `${line.path.split("/").at(-1)}, line ${line.line}` : "the code"}, for everybody in this review.`, send: "Ask the reviewers", most: 4000, start: "",
       post: (t: string) => settle("asked", t) },
   };
-  const told = p.state === "answered" && p.said !== "";     // the question stands with its answer then
+  const told = p.state === "answered" && p.said !== "";     // the question stands with its answer then, and nothing says any more that there is none
   const question = p.ask && <p className="sl-does"><b><Prose text={p.ask} /></b></p>;
   return (
     <section className="sl-card" aria-label={`${WORD[p.kind]}: ${plain(p.title)}`}>
       <header><span className={`sl-tag ${p.kind}`}>{WORD[p.kind]}</span><b><Prose text={p.title} /></b></header>
       <div className="sl-cardin" ref={body} tabIndex={0} role="group" aria-label="What it is about">
         {p.again && p.state === "open" && <p className="sl-again">Still there after your last change.</p>}
-        {(p.what || p.hit) && <AiText as="div" ai={p.about === ""}>{p.what && <p><Prose text={p.what} /></p>}{p.hit && <p><Prose text={p.hit} /></p>}</AiText>}
+        {((p.what && !told) || p.hit) && <AiText as="div" ai={p.about === ""}>{p.what && !told && <p><Prose text={p.what} /></p>}{p.hit && <p><Prose text={p.hit} /></p>}</AiText>}
         {((form && form !== "reason") || (!form && told)) && question}
         {p.known.map((k, i) => <p key={i} className="muted"><Prose text={k} /></p>)}
         <Lines lines={p.lines} onLine={onLine} />
