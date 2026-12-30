@@ -1,24 +1,33 @@
 """What a new explanation keeps of the one that it replaces (spec 2026-12-27-issue-then-solution §6; ruling R67). A batch whose text
 couldn't be written anew keeps the chapter it had, as long as all that code knows of it is the same; so does one whose text came out
-as it was, for a second look has judged it already. A text on other code is never kept."""
+as it was, for a second look has judged it already. A text on other code is never kept.
+
+On the same run of the review the code is the same, so the batches are those that there are, and all that wasn't answered anew is as
+it was, whatever became of the files outside the change meanwhile (ruling R71)."""
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from codetortoise.guided.blobs import BEFORE, BLOB, SCENES
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Batch, Chapter, First, GuidedRead, Snippet
+from codetortoise.guided.gaps import gaps
+from codetortoise.guided.model import Batch, Chapter, ClReasons, First, GuidedRead, Snippet
+from codetortoise.guided.parts import Part, Run
 from codetortoise.guided.scenes import ChapterScene, stored_scenes, wanted
 from codetortoise.llm.chapter_answer import missing_reasons, settle
 from codetortoise.llm.client import UNUSABLE
+from codetortoise.llm.reasons import why as reasons_of
 from codetortoise.store import Store
 
 NOT_LOOKED = "nobody checked the issues, solutions and points"       # in a note, of a second look that wasn't had
 NUMBERS = {"node", "field", "about", "shape"}              # what names a node of the change: another run counts them anew
-OPENING, LOOK, REASONS = "opening", "look", "reasons"      # beside the ids of batches in `GuidedRead.lacks`
+# beside the ids of batches in `GuidedRead.lacks`. BATCHES: no model put the change in batches, so they are as they were, or as code
+# has them
+OPENING, LOOK, REASONS, BATCHES = "opening", "look", "reasons", "batches"
 TEXTS = ("issue", "solution", "lost", "behind", "first")   # what "Show it" and Undo change of a chapter
 
 
@@ -32,19 +41,82 @@ class Last:
     of: dict[str, Chapter] = field(default_factory=dict)   # by the id of the batch now: its chapter before
 
     def meet(self, facts: Sequence[ChapterFacts]) -> None:
-        """Finds the batches again: those of which all that code knows is the same."""
+        """Finds the batches again: on the same run by their parts, else those of which all that code knows is the same."""
+        if self.same_run:
+            by = {tuple(b.parts): b.id for b in self.read.batches}
+            there = {ch.batch: ch for ch in self.read.chapters}
+            self.of = {f.batch.id: ch for f in facts if (ch := there.get(by.get(tuple(f.batch.parts), ""))) is not None}
+            return
         there = [*self.read.chapters]
         for f in facts:
             if (ch := next((ch for ch in there if _same(ch, f)), None)) is not None:
                 there.remove(ch)
                 self.of[f.batch.id] = ch
 
+    def facts(self, f: ChapterFacts, edited: Collection[str]) -> ChapterFacts:
+        """What the batch's chapter rests on. On the same run that is what it rested on, when a file outside the change says
+        something else by now: what the run found there isn't on those lines any more. `edited`: the files changed since."""
+        old = self.of.get(f.batch.id)
+        if not self.same_run or old is None or _same(old, f):
+            return f
+        places, behind = {p.id for p in old.places}, {s.id for s in old.behind}
+        return f.model_copy(update={
+            "causes": old.causes, "places": old.places,
+            "code": [s for s in old.snippets if s.id not in places], "around": [s for s in old.snippets if s.id in places],
+            "fuller": [s for s in f.fuller if s.path not in edited],
+            "behind": [*old.behind, *(s for s in f.behind if s.id not in behind and s.path not in edited)]})
+
     def batch(self, ch: Chapter) -> Batch:
         return next(b for b in self.read.batches if b.id == ch.batch)
 
-    def grouped(self, batches: Sequence[Batch]) -> bool:
-        """Whether these are its batches."""
-        return [b.parts for b in batches] == [b.parts for b in self.read.batches]
+    def grouped(self, batches: Sequence[Batch], runs: Sequence[Run]) -> bool:
+        """Whether these are its batches. `runs`: of the change now."""
+        if self.same_run:
+            return [b.parts for b in batches] == [b.parts for b in self.read.batches]
+        same = _found(self.read.runs, runs).same
+        return [{*b.parts} for b in batches] == [{same.get(i, "") for i in b.parts} for b in self.read.batches]
+
+    def batches(self, parts: Sequence[Part]) -> list[Batch] | None:
+        """Its batches, to be used again. None: they aren't those of these parts."""
+        if not self.same_run or sorted(i for b in self.read.batches for i in b.parts) != sorted(p.id for p in parts):
+            return None
+        return [b.model_copy(deep=True) for b in self.read.batches]
+
+    def cut(self, runs: Sequence[Run]) -> list[tuple[Batch, list[str], bool]]:
+        """After a new run, its batches with the parts of now that they still have, and whether all their code is the same."""
+        at = _found(self.read.runs, runs)
+        return [(b, mine, all(i in at.same for i in b.parts)) for b in self.read.batches
+                if (mine := [at.now[i] for i in b.parts if i in at.now])]
+
+    def reasons(self, parts: Sequence[Part], runs: Sequence[Run], cls_text: Mapping[int, str]) -> list[ClReasons]:
+        """What was found on the changelists whose description is the same, as far as it is about the same code. What their creators
+        would be asked goes when any of a changelist's code is another: code asks then."""
+        same = _found(self.read.runs, runs).same
+        said = {c.cl: c.author_text for b in self.read.batches for c in b.cls}
+        out = []
+        for c in self.read.found:
+            mine = [p.id for p in parts if c.cl in p.cls]
+            if not mine or cls_text.get(c.cl, "") != said.get(c.cl):
+                continue
+            some = [r.model_copy(update={"parts": [same[i] for i in r.parts if i in same]}) for r in c.reasons]
+            whole = {same.get(i, "") for i in c.parts} == {*mine}
+            out.append(c.model_copy(update={"parts": mine, "reasons": [r for r in some if r.parts], "plain": c.plain and whole,
+                                            "questions": c.questions if whole else []}))
+        return out
+
+    def told_alike(self, f: ChapterFacts, reasons: Sequence[ClReasons]) -> bool:
+        """On the same run: whether the batch's chapter, which is there and was looked at, was made with the same reasons as it
+        would be now, so that there is nothing to ask. One of which something is noted may come out better. `reasons`: those of
+        now."""
+        old = self.of.get(f.batch.id)
+        if not self.same_run or old is None or old.source != "model" or old.batch in self.read.lacks or old.looked == "" or any(
+                n.startswith(f"chapter {old.batch}: ") for n in self.read.notes) or (
+                old.looked is None and any(NOT_LOOKED in n for n in self.read.notes)):
+            return False
+        b, cls = self.batch(old), {c.cl for c in f.batch.cls}
+        about = [r for ch in self.read.chapters for r in ch.why if r.about and r.cl in cls]
+        was = [*reasons_of(b, self.read.reasons), *about]
+        return {*map(repr, was)} == {*map(repr, f.why)} and gaps(b, self.read.reasons) == gaps(b, [*reasons])
 
     def looked_at(self, ch: Chapter, mark: str, from_kept: bool, facts: ChapterFacts) -> bool:
         """Whether a second look has judged this very text. `from_kept`: no model was asked for what it was made of now, which
@@ -81,6 +153,33 @@ def _same(ch: Chapter, f: ChapterFacts) -> bool:
     known = {k for p in (*ch.points, *ch.connections, *ch.unknown) for k in p.checks} | {a.check for a in (*ch.also, *ch.untested)}
     return (ch.snippets == [*f.code, *f.around] and _bare(ch.causes) == _bare(f.causes) and _bare(ch.places) == _bare(f.places)
             and known == keys)
+
+
+@dataclass
+class _Again:
+    """The parts of a run in the next one: each part of then -> that of now."""
+    now: dict[str, str]                                    # those that still have a line of theirs, or all of it
+    same: dict[str, str]                                   # and those with the very same lines
+
+
+def _found(old: Sequence[Run], new: Sequence[Run]) -> _Again:
+    """Their numbers say nothing: another run counts the parts anew. A part is known by the lines that it changes."""
+    def lines(runs: Sequence[Run]) -> dict[str, Counter[tuple]]:
+        out: dict[str, Counter[tuple]] = {}
+        for r in runs:
+            out.setdefault(r.part, Counter()).update((r.path, r.side, row) for row in r.rows)
+        return out
+    was, now = lines(old), lines(new)
+    pairs = sorted(((-(both.total() == a.total() == b.total()), -sum(n for (_, _, row), n in both.items() if row.strip()), i, j)
+                    for i, a in was.items() for j, b in now.items() if (both := a & b)), key=lambda p: p[:2])
+    out = _Again({}, {})
+    for same, n, i, j in pairs:                            # the very same first, then those with most lines in common
+        if i in out.now or j in out.now.values() or not (same or n):
+            continue
+        out.now[i] = j
+        if same:
+            out.same[i] = j
+    return out
 
 
 # ------------------------------------------------------------------ a chapter
@@ -196,7 +295,10 @@ def lacking(read: GuidedRead) -> str:
         rows.append("the overview says what it said before" if read.systems else "the overview has only the name of a batch")
     if LOOK in lacks:
         rows.append("nobody checked the new texts")
+    if BATCHES in lacks:
+        rows.append("the changes are in the batches that they were in before")
     if REASONS in lacks:
-        rows.append("nobody looked why the changes were made")
+        rows.append("nobody looked again why they were made" if read.found and BATCHES in lacks else
+                    f"nobody looked {'again ' * bool(read.found)}why the changes were made")
     text = ", ".join(rows[:-1]) + " and " + rows[-1] if len(rows) > 1 else rows[0]
     return f"{read.cause}. {text[0].upper()}{text[1:]}."

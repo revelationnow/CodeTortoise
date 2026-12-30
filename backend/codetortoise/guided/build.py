@@ -27,6 +27,7 @@ from codetortoise.guided.blobs import ASKED, BEFORE, BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
 from codetortoise.guided.gaps import ask_once, gaps, nobody_says, with_given
 from codetortoise.guided.keeping import (
+    BATCHES,
     LOOK,
     OPENING,
     REASONS,
@@ -48,7 +49,7 @@ from codetortoise.index.symbols import SymbolIndex, iter_source_files
 from codetortoise.llm import batches as grouping
 from codetortoise.llm import chapter_prompt, chapters, opening, points, reason_check
 from codetortoise.llm import reasons as motives
-from codetortoise.llm.batches import by_story, make_batches
+from codetortoise.llm.batches import as_before, by_story, make_batches
 from codetortoise.llm.chapter_answer import answered_reasons
 from codetortoise.llm.chapters import plain_chapter, write_chapter
 from codetortoise.llm.ledger import Counted, Refused
@@ -218,9 +219,9 @@ def _uses(c: Change, writers: dict[str, set[str]]) -> set[tuple[str, str]]:
     return {(a, b) for a, b in pairs if a and b and a != b}
 
 
-def _since(c: Change) -> list[str]:
-    """A note naming the files outside the change that were read as they are now and are newer than the run's parse, or
-    gone since. A file put back with an old date can't be told."""
+def _newer(c: Change) -> list[str]:
+    """The files outside the change that were read as they are now and are newer than the run's parse, or gone since. A file put
+    back with an old date can't be told."""
     if not c.ran:
         return []
     ran = datetime.fromisoformat(c.ran).timestamp() + 1     # it is cut to the second
@@ -233,7 +234,12 @@ def _since(c: Change) -> list[str]:
             newer = path in parsed
         if newer:
             found.append(rel_path(c.x, path))
-    if not found:
+    return found
+
+
+def _since(c: Change) -> list[str]:
+    """A note naming them."""
+    if not (found := _newer(c)):
         return []
     more = f" and {len(found) - NAMED} more" if len(found) > NAMED else ""
     return ["these files outside the change may have changed since the review ran, and were read as they are now: "
@@ -260,8 +266,11 @@ class Progress:
 class _Reader:
     """One guided read being made."""
 
+    reuses = True                                          # lab/story_trial.py, which tries other prompts, turns it off
+
     def __init__(self, svc: Services, rid: int, fresh: bool, say: Callable[[str], None]):
         self.say = say
+        self.last = last_read(svc.store, rid)
         self.limit = _limit(svc)
         self.c = gathered(svc, rid)
         self.ledger = Counted(svc.ledger) if svc.ledger is not None else None
@@ -271,6 +280,9 @@ class _Reader:
         self.stays: set[str] = set()                       # the batches whose chapter is the one they had
         self.unasked: list[str] = []                       # what nothing was asked for, the budget or the model being gone
         self.notes: list[str] = []
+        # what stands of the same run, by the same model, is used again without asking (R71)
+        last = self.last
+        self.rests = self.reuses and not fresh and last is not None and last.same_run and last.read.model == self.model
 
     def told[T](self, name: str, step: Callable[[], T]) -> T:
         """A step's result. Whoever waits is told that it starts, and when no model was asked: it needed none, or
@@ -284,27 +296,44 @@ class _Reader:
 
     def reasons(self) -> list[ClReasons]:
         """Why each changelist was made. Without it the read goes on, and says of no changelist that it gives no reason."""
-        c, failed = self.c, self.asker.failed
+        c, failed, last = self.c, self.asker.failed, self.last
+        if self.rests and last.read.found and REASONS not in last.read.lacks:
+            self.notes += _notes_of(last.read, "reasons")
+            return last.read.found
         try:
             out, notes = find_reasons(self.asker, c.parts, c.runs, c.cls_text, c.context, self.limit)
         except (TiersFailed, Refused) as e:
             out, notes = [], [f"reasons: {self.asker.stopped if isinstance(e, Refused) else e}; nobody looked why the changes were "
                               "made"]
         self.notes += notes
-        self.lacks += [REASONS] * (self.asker.failed > failed)
+        if self.asker.failed > failed:
+            self.lacks.append(REASONS)
+            if last is not None and not last.same_run:     # what was found of the same code and words still holds
+                has = {r.cl for r in out}
+                out = sorted([*out, *(r for r in last.reasons(c.parts, c.runs, c.cls_text) if r.cl not in has)], key=lambda r: r.cl)
         return out
 
     def batches(self) -> list[Batch]:
-        c = self.c
+        c, last = self.c, self.last
+        if self.rests and BATCHES not in last.read.lacks and (there := last.batches(c.parts)) is not None:
+            self.notes += _notes_of(last.read, "batches")
+            return there
         try:
             out, notes = make_batches(self.asker, c.parts, c.ss, c.ps, c.runs, c.reach, c.uses, c.cls_text, c.context, self.limit)
-        except TiersFailed as e:
+        except (TiersFailed, Refused) as e:
             log.warning("the change of review %s could not be grouped into batches: %s", self.asker.rid, e)
-            raise ReadFailed(f"the changes could not be put in batches: {as_cause(self.asker.cause)}") from e
-        except Refused as e:
-            raise ReadFailed(f"the changes could not be put in batches: {as_cause(self.asker.cause)}") from e
+            there = None if last is None else last.batches(c.parts) if last.same_run else \
+                as_before(was, c.parts, c.runs, c.reach, c.cls_text) if (was := last.cut(c.runs)) else None
+            if not there:
+                raise ReadFailed(self.no_batches()) from e
+            self.lacks.append(BATCHES)
+            self.notes.append(f"batches: {as_cause(self.asker.cause)}; they are those of the explanation before")
+            return there
         self.notes += notes
         return out
+
+    def no_batches(self) -> str:
+        return f"the changes could not be put in batches: {as_cause(self.asker.cause)}"
 
     def chapter(self, facts: ChapterFacts) -> Chapter:
         try:
@@ -318,8 +347,12 @@ class _Reader:
         self.notes += notes
         return out
 
-    def or_kept(self, facts: ChapterFacts, last: Last | None) -> Chapter:
-        """The batch's chapter: written now, or the one it had, when that couldn't be, or when it says the same."""
+    def or_kept(self, facts: ChapterFacts, last: Last | None, reasons: Sequence[ClReasons]) -> Chapter:
+        """The batch's chapter: written now, or the one it had, when that couldn't be, or when it says the same, or when nothing
+        was answered since that it could say. `reasons`: those of now."""
+        if self.rests and last.told_alike(facts, reasons):
+            self.stays.add(facts.batch.id)
+            return keep(last.of[facts.batch.id], facts)
         sent, failed, old = self.asker.sent, self.asker.failed, last.of.get(facts.batch.id) if last is not None else None
         noted = len(self.notes)
         out = self.chapter(facts)
@@ -350,7 +383,7 @@ class _Reader:
         when there can't be another, or when nothing that it tells of could be written."""
         old = Opening(headline=last.read.headline, systems=last.read.systems, passes=last.read.passes) \
             if last is not None and whole and last.read.systems else None
-        if old is not None and {*last.of} == self.stays and self.lacks:
+        if old is not None and {*last.of} == self.stays and (self.lacks or self.rests and OPENING not in last.read.lacks):
             return old, False
         failed, noted = self.asker.failed, len(self.notes)
         out = self.opening(f())
@@ -382,6 +415,10 @@ class _Reader:
         return [f"{self.asker.stopped}; no explanation for " + ", ".join(sorted(self.unasked, key=lambda i: (len(i), i)))]
 
 
+def _notes_of(read: GuidedRead, step: str) -> list[str]:
+    return [n for n in read.notes if n.startswith(f"{step}: ")]
+
+
 def _opening_facts(c: Change, batches: list[Batch], chapters: list[Chapter], facts: list[ChapterFacts]) -> OpeningFacts:
     comps, node_comp = build_components(c.x, c.ss, c.reading, c.per, details=c.details)
     return opening_facts(c.x, comps, node_comp, batches, chapters, facts)
@@ -411,8 +448,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     from codetortoise.guided.making import shown  # it imports this module
     stamp = svc.store.stamps(rid).get("read")              # before what it stands for is read
     r = _Reader(svc, rid, fresh, say)
-    now.step = "reasons"
-    last = last_read(svc.store, rid)
+    now.step, last = "reasons", r.last
     reasons = r.told("reasons", r.reasons) if r.c.parts else []
     if r.lacks and last is not None and last.same_run and last.read.reasons:         # else its texts would be told without them
         raise ReadFailed(as_cause(r.asker.cause))
@@ -428,9 +464,13 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     facts = [r.c.facts(b, reasons, paths=draws, answers=answers) for b in batches]
     if last is not None:
         last.meet(facts)
+        edited = {*_newer(r.c)}
+        facts = [last.facts(f, edited) for f in facts]
+    if BATCHES in r.lacks and not any(ch.source != "none" for ch in last.of.values()):
+        raise ReadFailed(r.no_batches())                   # they would be empty
     now.step, now.of, done = "chapters", len(facts), {}
     for f in sorted(facts, key=lambda f: -f.batch.reach):
-        done[f.batch.id] = r.told(f"chapter {f.batch.id}", lambda f=f: r.or_kept(f, last))
+        done[f.batch.id] = r.told(f"chapter {f.batch.id}", lambda f=f: r.or_kept(f, last, reasons))
         now.done += 1
     chapters = [done[b.id] for b in batches]
     ask_once(batches, chapters, r.c.runs)
@@ -441,7 +481,7 @@ def _build(svc: Services, rid: int, fresh: bool, say: Callable[[str], None],
     r.told("points", lambda: r.points(chapters, facts, last))        # before the opening, which rests on them
     settle(batches, chapters, r.c.runs, given)
     now.step = "opening"
-    grouped = last is not None and last.grouped(batches)
+    grouped = last is not None and last.grouped(batches, r.c.runs)
     first, new = r.told("opening", lambda: r.or_last(last, grouped and len(last.of) == len(batches) or grouped and last.same_run,
                                                      lambda: _opening_facts(r.c, batches, chapters, facts)))
     if r.lacks and last is not None and last.same_run and (not grouped or not new and len(r.stays) == len(batches)):

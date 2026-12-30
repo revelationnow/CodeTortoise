@@ -472,6 +472,7 @@ def test_it_goes_with_its_batch_when_the_batches_change_places(server):
         return {"batches": out["batches"][::-1]} if read_step(user) == "batches" else out
     server.store._exec("DELETE FROM blobs WHERE key LIKE 'guided_answer:%'")
     read = GuidedRead.model_validate(server.store.get_blob(1, BLOB))
+    server.store.put_blob(1, BLOB, read.model_dump(mode="json") | {"lacks": ["batches"]})         # so they are asked for again
     order = [*range(1, 4), 0]
     was = server.store.text_marks
     from codetortoise.guided import build

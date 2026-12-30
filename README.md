@@ -647,7 +647,8 @@ the change, or who noticed) the change's creator is asked; until they answer, re
 
 The server makes one in the background after each run of a review with AI. When it fails, or a batch gets no
 explanation, the page says so and the owner can **Try again**. A new one never has less than the one before: a batch
-whose text couldn't be written keeps the one it had. Without a model there is none, and a review opens on its Changes
+whose text couldn't be written keeps the one it had. An answer or **Try again** doesn't put the changes in other batches;
+a re-run of the review may, and it alone takes in a changed design context or changed callers. Without a model there is none, and a review opens on its Changes
 page, or on Explore with `analysis.without_ai: full`.
 
 #### Its two sides

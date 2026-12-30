@@ -416,6 +416,27 @@ def by_story(parts: list[Part], ss: StorySet, runs: list[Run], reach: dict[str, 
     return _batches(order(_fold(groups, parts, runs, reach), uses, reach), parts, runs, reach, cls_text)
 
 
+def as_before(was: list[tuple[Batch, list[str], bool]], parts: list[Part], runs: list[Run], reach: dict[str, set[str]],
+              cls_text: dict[int, str]) -> list[Batch]:
+    """The batches of the read before, in their order, when no model groups the change. `was`: each with the parts of now that it
+    still has, and whether its code is the same. One on other code is named by the rules, and so are those of the parts that no
+    batch had: of each story one, or all in one when these are too many."""
+    by_id, taken = {p.id: p for p in parts}, {i for _, ids, _ in was for i in ids}
+    groups = [Group(b.title, ids, b.short) if same or b.other else Group(_rule_title(ids, by_id), ids) for b, ids, same in was]
+    left: dict[str | None, list[str]] = defaultdict(list)
+    for p in sorted(parts, key=lambda p: place_in_list(p.id)):
+        if p.id not in taken:
+            left[p.story].append(p.id)
+    new = [*left.values()]
+    if len(groups) + len(new) > MAX_BATCHES:
+        new = [[i for ids in new for i in ids]]
+    if len(groups) + len(new) > MAX_BATCHES:               # there is room for none: they go in with the last
+        ids = [*groups[-1].ids, *new.pop()]
+        groups[-1] = Group(OTHER if groups[-1].title == OTHER else _rule_title(ids, by_id), ids)
+    groups += [Group(_rule_title(ids, by_id), ids) for ids in new]
+    return _batches(sorted(groups, key=lambda g: g.title == OTHER), parts, runs, reach, cls_text)
+
+
 def _again(answer: Answer, problems: list[str], limit: int) -> str:
     """What the retry adds to the prompt: the answer and its problems, each within an eighth of `limit`."""
     room, told = limit // 8, []

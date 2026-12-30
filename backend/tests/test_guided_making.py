@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import make_app, make_services
 from scripted_llm import READ_TITLES, ScriptedLlm, read_answer, read_step
-from test_guided_build import open_, reviewed  # noqa: F401  (fixtures)
+from test_guided_build import lacking, open_, reviewed  # noqa: F401  (fixtures)
 
 from codetortoise.guided import making
 from codetortoise.guided import scenes as scenes_of
@@ -344,6 +344,7 @@ def test_a_retry_keeps_the_read_and_its_scenes_until_the_next(open_, monkeypatch
     runner = JobRunner(svc)
     for key in svc.store.blob_keys(1, "guided_answer:"):                           # so that it is asked anew
         svc.store.put_blob(1, key, {"reply": 7})
+    lacking(svc)
     start(runner, 1, "owner")
     assert held.reached.wait(60)
     assert state_of(svc, 1) == State(state="making", scenes="ready", read=True)

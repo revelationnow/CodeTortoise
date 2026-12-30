@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import make_app, shown_to_all
 from scripted_llm import READ_TITLES, read_step, scene_answer
-from test_guided_build import _run_again, _with_text, open_, reviewed  # noqa: F401  (fixtures)
+from test_guided_build import _run_again, _with_text, lacking, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import DRAWS, Held, Inline, _idle, _login, _until, answered
 
 from codetortoise.guided import build, making, marking
@@ -672,7 +672,8 @@ def test_what_was_stored_without_its_batchs_lines_gets_them_before_its_read_goes
     _read_anew(server, _other)
     row = _told(server)[""]
     if do == "waiting":
-        assert _name(server) == "Drawn anew" and row["ready"]
+        # on the same run nothing is asked
+        assert _name(server) == ("Drawn anew" if run else "A long write") and row["ready"]
     else:
         assert (_name(server), row["state"]) == (("A long write", "used") if do == "use" else (None, "removed"))
 
@@ -963,6 +964,7 @@ def test_a_points_animation_stays_with_it_and_goes_with_it(server):
         return LlmError("no") if read_step(user) == READ_TITLES[0] and system not in DRAWS else model(system, user)
     for answer, left in ((unexplained, 1), (model, 1), (pointless, 0)):              # a batch without a text says nothing of points
         server.store._exec("DELETE FROM blobs WHERE key LIKE 'guided_answer:%'")
+        lacking(server)
         _read_anew(server, answer)
         assert len(server.store.scene_marks(1)) == left
 

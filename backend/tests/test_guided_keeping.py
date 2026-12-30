@@ -2,6 +2,8 @@
 written anew stays as it was, whenever the model stops."""
 import re
 import shutil
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +15,7 @@ from test_points import _two
 
 from codetortoise import points
 from codetortoise.guided.blobs import ASKED, BLOB, SCENES
+from codetortoise.guided.build import build_read
 from codetortoise.guided.making import after_restart, start, state_of
 from codetortoise.guided.rewriting import act
 from codetortoise.llm.client import LlmRefused, LlmUnreachable
@@ -146,11 +149,35 @@ def test_the_explanation_that_follows_an_answer_takes_so_many_calls(whole):
     assert whole.calls == MOST
 
 
+@contextmanager
+def _edited(fx, svc, text="// a new first line\n"):
+    """A file outside the change that calls into it is edited in the workspace, and the review isn't run again."""
+    read = svc.store.get_blob(1, BLOB)
+    changed = {r["path"] for r in read["runs"]}
+    [path] = {p["at"]["path"] for c in read["chapters"] for p in c["places"]} - changed
+    f = Path(fx.root) / path
+    was = f.read_text()
+    f.write_text(text + was)
+    try:
+        yield
+    finally:
+        f.write_text(was)
+
+
 @pytest.mark.parametrize("older", [False, True])
+@pytest.mark.parametrize("edited", [False, True])
 @pytest.mark.parametrize("n", range(MOST + 1))
-def test_nothing_is_lost_wherever_the_model_stops(again, whole, n, older):
-    """`older`: the read is of the version before, which didn't note what a second look has judged."""
+def test_nothing_is_lost_wherever_the_model_stops(fx, again, whole, n, edited, older):
+    """`older`: the read is of the version before, which didn't note what a second look has judged. `edited`: a calling file outside
+    the change isn't what it was when the review ran."""
     svc = again(Stops(n))
+    with _edited(fx, svc) if edited else nullcontext():
+        _nothing_lost(svc, whole, older)
+    if edited:                                             # whom nothing was answered for isn't asked for again
+        assert {read_step(u) for _, u in svc.big.answer.answered} <= {FIRST, "points", "opening", ""}
+
+
+def _nothing_lost(svc, whole, older):
     if older:
         raw = svc.store.get_blob(1, BLOB)
         svc.store.put_blob(1, BLOB, raw | {"chapters": [{k: v for k, v in c.items() if k != "looked"} for c in raw["chapters"]]})
@@ -353,3 +380,108 @@ def test_an_answer_of_the_second_model_is_used_again_when_nobody_answers(fx, rev
     assert start(svc.runner, 1, "owner")
     n = len(svc.llm.prompts)
     assert n and start(svc.runner, 1, "owner") and len(svc.llm.prompts) == n
+
+
+# ------------------------------------------------------------------ the batches (rulings R71, R72)
+def _forget(svc):
+    """No reply is kept, as after an upgrade or with other code."""
+    svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+
+
+def _still_there(was):
+    """What they read after a new run on the same code: what the creator would fix is open again."""
+    return {who: {k: tuple("open" if x == "fixing" else x for x in v) if isinstance(v, tuple) else v for k, v in some.items()}
+            for who, some in was.items()}
+
+
+def _steps(svc):
+    return [read_step(u) for _, u in svc.big.answer.answered]
+
+
+def test_on_the_same_run_an_answer_never_cuts_the_batches_anew(fx, again):
+    svc = again(Stops(None))
+    _forget(svc)
+    was = svc.store.get_blob(1, BLOB)["batches"]
+    svc.store.put_blob(1, "design_context", {"notes": "Now it is for something else."})
+    with _edited(fx, svc):
+        _answer(svc)
+    assert not {"reasons", "check", "batches", LOGGER, STRUCT, ENGINE} & {*_steps(svc)} and FIRST in _steps(svc)
+    assert svc.store.get_blob(1, BLOB)["batches"] == was
+
+
+def test_a_new_run_whose_grouping_fails_keeps_the_batches_and_all_that_stands_in_them(again):
+    svc = again(Stops(0))
+    was = _still_there({who: _reads(svc, who) for who in ("owner", "bob")})
+    _forget(svc)
+    for _ in range(2):                                     # also when it is run once more
+        _run_again(svc)
+        assert start(svc.runner, 1, "owner")
+        for who in was:
+            assert _reads(svc, who) == was[who]
+        why = _state(svc)["why"]
+        assert why == ("some of it couldn't be written: the AI couldn't be reached. Batches 1, 2, 3 and 4 keep the "
+                       "explanations they had, the changes are in the batches that they were in before and nobody looked again "
+                       "why they were made.")
+    svc.big.answer.left = None
+    assert svc.owner.post(R + "/guided").status_code == 202                      # Try again asks for what is missing
+    assert "batches" in _steps(svc) and _state(svc)["why"] == ""
+    assert _reads(svc, "bob").keys() >= was["bob"].keys()
+    n = len(svc.big.answer.answered)
+    _answer(svc)
+    assert "batches" not in _steps(svc)[n:]
+
+
+def test_a_new_run_with_other_code_and_no_grouping_keeps_what_is_on_the_same_code_alone(again):
+    svc = again(Stops(0))
+    was = _still_there({who: _reads(svc, who) for who in ("owner", "bob")})
+    _forget(svc)
+    _with_text(svc, lambda path, text: text + "\nstatic int aaa(int n)\n{\n    return n + 1;\n}\n"
+               if path.endswith("engine.cpp") else text)
+    _run_again(svc)
+    assert start(svc.runner, 1, "owner")
+    for who, before in was.items():
+        now = _reads(svc, who)
+        assert all(now[k] == v for k, v in before.items() if k[0] in (FIRST, LOGGER, STRUCT))
+        assert not any(k[0] == ENGINE for k in now)        # neither the name of the batch nor its texts are on this code
+    read = svc.store.get_blob(1, BLOB)
+    assert {r["part"] for r in read["runs"]} <= {p for b in read["batches"] for p in b["parts"]}
+    assert "Batches 1, 2 and 3 keep the explanations they had" in _state(svc)["why"] and "no explanation" in _state(svc)["why"]
+
+
+def test_a_new_run_on_other_code_alone_has_no_explanation_without_the_model(again):
+    svc = again(Stops(0))
+    _forget(svc)
+    _with_text(svc, lambda path, text: "".join(f"{x} // {n}\n" for n, x in enumerate(text.split("\n"))))
+    _run_again(svc)
+    start(svc.runner, 1, "owner")
+    assert svc.owner.get(R + "/slides").status_code == 404 and "could not be put in batches" in _state(svc)["why"]
+
+
+def test_a_batch_that_stays_after_a_new_run_keeps_its_quoted_reasons(again):
+    """The call for the reasons fails, and only the batches are answered (I1)."""
+    svc = again(Stops(None))
+    _forget(svc)
+    quote = svc.store.list_cls(1)[0]["description"].split("\n")[0].strip()
+
+    def answer(system, user):
+        out = model(system, user)
+        for e in out["changelists"] if read_step(user) == "reasons" else ():
+            if e["cl"] == CL:
+                e.update(questions=[], reasons=[
+                    {"kind": "trigger", "text": quote, "quote": quote, "source": "description", "parts": []}])
+        return out
+    svc.big.answer = answer
+    build_read(svc, 1, fresh=True)
+
+    def quotes(who):
+        return {t: [(q["text"], q["by"]) for q in b["issue"]["quotes"]] for t, b in _slides(svc, who).items() if b["issue"]}
+    was = {who: quotes(who) for who in ("owner", "bob")}
+    assert (quote, "") in was["bob"][FIRST]
+    asks = [p["ask"] for b in _slides(svc).values() for p in b["points"] if p["kind"] == "reason"]
+    for steps in (("batches",), ()):
+        _forget(svc)
+        svc.big.answer = lambda s, u, steps=steps: answer(s, u) if read_step(u) in steps else LlmUnreachable("no route")
+        _run_again(svc)
+        assert start(svc.runner, 1, "owner")
+        assert {who: quotes(who) for who in was} == was
+        assert [p["ask"] for b in _slides(svc).values() for p in b["points"] if p["kind"] == "reason"] == asks

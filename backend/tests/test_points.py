@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import make_app, shown_to_all
 from scripted_llm import READ_TITLES, read_step
-from test_guided_build import _described, _run_again, _steps, open_, reviewed  # noqa: F401  (fixtures)
+from test_guided_build import _described, _run_again, _steps, lacking, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_build import _read as built
 from test_guided_making import Held, Inline, _idle, _login, _run, answered
 
@@ -174,6 +174,7 @@ def test_the_same_code_keeps_a_fine_point_whatever_its_kind_is_now(server, kind)
     was = _point(server)
     _again(server, _two(kind))
     server.store.replace_blobs(1, [], ["guided_answer:"], {})
+    lacking(server)
     server.read = built(server)                            # asked anew, so that another kind can come
     now = _point(server)
     assert now["kind"] == kind and {**now, "kind": was["kind"], "ask": was["ask"]} == was
@@ -453,6 +454,7 @@ def test_a_reason_given_while_the_read_is_made_or_the_review_runs_is_not_lost(op
     svc = _served(open_(_two()), JobRunner)
     cl, title = _alone(svc.read)
     svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+    lacking(svc)
     held = Held(_two(), lambda system, user: read_step(user) == "opening")
     svc.big.answer = held
     assert svc.owner.post("/api/reviews/1/guided").status_code == 202 and held.reached.wait(60)
@@ -928,6 +930,7 @@ def test_the_creator_is_told_how_far_it_is_and_asked_at_once(open_):  # noqa: F8
     now = lambda who="owner": getattr(svc, who).get("/api/reviews/1/making")  # noqa: E731
     assert now().json() is None and now("bob").status_code == 403
     svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+    lacking(svc)
     first, last = (Held(_two(), lambda system, user, s=s: read_step(user) == s) for s in ("reasons", READ_TITLES[1]))
     svc.big.answer = first
     assert svc.owner.post("/api/reviews/1/guided").status_code == 202 and first.reached.wait(60)

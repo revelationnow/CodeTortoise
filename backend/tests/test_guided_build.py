@@ -72,6 +72,13 @@ def _read(svc, **kw):
     return build_read(svc, 1, say=lambda line: None, **kw)
 
 
+def lacking(svc, *lacks):
+    """The read there is, as if no model had answered for these, or for anything: they are asked for again."""
+    read = svc.store.get_blob(1, "guided_read")
+    lacks = lacks or ("reasons", "batches", *(b["id"] for b in read["batches"]), "opening")
+    svc.store.put_blob(1, "guided_read", read | {"lacks": [*lacks]})
+
+
 def _replies(svc):
     """What is kept: key -> the reply and which call gave it."""
     return {k: svc.store.get_blob(1, k) for k in svc.store.blob_keys(1, "guided_answer:")}
@@ -332,6 +339,7 @@ def test_a_kept_chapter_takes_the_number_its_batch_has_now(open_):
     regroup = True
     svc.store.replace_blobs(1, [k for k, v in _replies(svc).items() if v["purpose"] == "read_batches"], [], {})
     n = len(svc.big.prompts)
+    lacking(svc, "batches")
     new = _read(svc)
     assert _steps(svc.big, n) == ["batches", merged, "points", "opening"]
     assert [c.batch for c in new.chapters] == ["B1", "B2", "B3"]
@@ -385,6 +393,7 @@ def test_a_kept_opening_is_held_to_the_facts_of_today(open_, fx):
     n, later = len(svc.big.prompts), fx.root / "app/later.c"
     try:
         later.write_text('#include "../driver/uart.h"\nvoid later(void)\n{\n    uart_send(0, 0, 65);\n}\n')
+        lacking(svc, "opening")
         read = _read(svc)
     finally:
         later.unlink()
@@ -398,6 +407,7 @@ def test_only_the_replies_of_the_model_asked_first_are_used_again(open_):
     assert {c.source for c in _read(svc).chapters} == {"model"} and _steps(small) == [ENGINE]
     svc.big.answer = read_answer
     n = len(svc.big.prompts)
+    lacking(svc, f"B{READ_TITLES.index(ENGINE) + 1}")
     _read(svc)
     assert _steps(svc.big, n) == [ENGINE] and len(small.prompts) == 1
     svc.strong = None
@@ -503,6 +513,7 @@ def test_a_kept_reply_that_no_longer_reads_is_asked_for_again(open_):
     for key in _replies(svc):
         svc.store.put_blob(1, key, {"reply": 7})
     svc.store.put_blob(1, "guided_answers", {"old": {}})
+    lacking(svc)
     assert _same(_read(svc), first) and len(svc.big.prompts) == 17     # a text that was judged stays judged
 
 

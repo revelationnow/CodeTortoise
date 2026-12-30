@@ -525,10 +525,11 @@ class Trial:
         build.make_batches = lambda a, *more: self._watch(a, ["all"], "the batches", real["make_batches"], *more)
         build.write_chapter = lambda a, f, *more: self._watch(a, [f.batch.id], "its text", real["write_chapter"], f, *more)
         build.write_opening = lambda a, *more: self._watch(a, ["all"], "the opening", real["write_opening"], *more)
-        build.check_points = look
+        build.check_points, build._Reader.reuses = look, False               # what a prompt of now brings, though a read stands
         try:
             yield
         finally:
+            build._Reader.reuses = True
             for name, step in real.items():
                 setattr(build, name, step)
 
@@ -600,6 +601,7 @@ class Trial:
         be as long as it may be."""
         out: list[Ahead] = []
         r = build._Reader(self.svc, self.rid, False, lambda said: None)
+        r.rests = False
 
         def tried[T](step: Callable[[], T]) -> tuple[T, int]:
             """What a step gives with the kept replies alone, and the bytes that it would send first."""
@@ -617,13 +619,12 @@ class Trial:
         def batches_() -> list[Batch]:
             nonlocal instead
             try:
-                return r.batches()
+                out = r.batches()
+                if build.BATCHES in r.lacks:               # no reply is kept
+                    instead = " (below stand those of the review's last read; the new ones may differ)"
+                return out
             except build.ReadFailed:
-                c, last = r.c, self.store.get_blob(self.rid, build.BLOB) or {}
-                old = [Batch.model_validate(b) for b in last.get("batches", [])]
-                instead = " (below stand those of the review's last read; the new ones may differ)"
-                if sorted(p for b in old for p in b.parts) == sorted(p.id for p in c.parts):
-                    return old
+                c = r.c
                 instead = " (below stand those that the rules make; the new ones will differ)"
                 return build.by_story(c.parts, c.ss, c.runs, c.reach, c.uses, c.cls_text)
         batches, size = tried(batches_)
