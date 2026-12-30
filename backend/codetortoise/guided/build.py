@@ -287,6 +287,7 @@ class _Reader:
         self.stays: set[str] = set()                       # the batches whose chapter is the one they had
         self.unasked: list[str] = []                       # what nothing was asked for, the budget or the model being gone
         self.notes: list[str] = []
+        self.fine = {k for k, m in svc.store.point_marks(rid).items() if m["state"] == "fine"}          # as their creator says
         # what stands of the same run is used again without asking (R71)
         self.rests = self.reuses and not fresh and self.last is not None and self.last.same_run
 
@@ -368,7 +369,7 @@ class _Reader:
         noted = len(self.notes)
         out = self.chapter(facts)
         out.looked, out.knew = mark_of(out, facts.batch), answered(facts.batch, reasons)
-        if old is not None and out.issue is not None and out.issue == old.issue:       # the answer told it nothing
+        if old is not None and out.issue is not None and out.issue == (old.first or old).issue:        # the answer told it nothing
             out.knew = old.knew
         told = old is not None and old.source == "model"
         if (short := self.asker.failed > failed) and (told or out.source == "none"):
@@ -388,7 +389,7 @@ class _Reader:
         """Takes out of the chapters what a second look finds wrong in them. It has judged those that stay already."""
         failed, new = self.asker.failed, [ch for ch in chapters if ch.batch not in self.stays]
         before = last.of if last is not None else None
-        self.notes += check_points(self.asker, new, {f.batch.id: f for f in facts}, self.limit, before)
+        self.notes += check_points(self.asker, new, {f.batch.id: f for f in facts}, self.limit, before, self.fine)
         self.lacks += [LOOK] * (self.asker.failed > failed and any(ch.source != "none" for ch in new))
 
     def or_last(self, last: Last | None, whole: bool, f: Callable[[], OpeningFacts]) -> tuple[Opening, bool]:

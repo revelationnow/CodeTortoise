@@ -14,8 +14,10 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_validator
 
+from codetortoise.guided.model import Point
 from codetortoise.llm.chapter_answer import Text, by_id, statements, yes_or_no
 from codetortoise.llm.chapter_prompt import flat
+from codetortoise.llm.instead import point_ids, read_anyway, repeats
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.scene_ideas import Idea, ask_once, drawing, drawn_again, propose
 from codetortoise.llm.scene_prompt import (
@@ -28,6 +30,7 @@ from codetortoise.llm.scene_prompt import (
     FIELD_SAYS,
     GIVEN,
     NO_LINE,
+    SAID,
     SHOW,
     UNSEEN,
     Subject,
@@ -54,6 +57,7 @@ _VERDICTS = '"verdicts": [{"id", "why", "right"}]'
 _SOURCES = '"sources": [{"id", "source"}]'
 _SHOWS = '"shows": {"why", "before", "now"}'
 _PICTURES = '"unclear": [{"step", "why"}]'
+_AGAINST = '"against": ["P1"]'
 _WHO = ("You check, for a careful editor, a short animated scene that claims to show what a change in code does. You weren't there "
         "when it was made, and you don't trust it. Reply with one JSON object: ")
 _WHY = '"why" is 1 short sentence, written before you decide; "right", "before" and "now" are true or false.'
@@ -123,6 +127,11 @@ Under "unclear" stands each step, named by its label, whose still can't be read,
 moment: what only passed by during the step isn't missing. The first step of an act may only set the scene, and a closing step \
 from the field needs no picture of its own. When all is clear, "unclear" is []. Whether a sentence is true has no place here: that \
 belongs in "verdicts"."""
+
+AT_POINTS = """WHAT THE CHANGE'S CREATOR IS TOLD of the new code (P). Somebody wrote it who may be wrong. It proves nothing, so it \
+changes none of your verdicts. Everybody gets to see the scene, and they aren't told of this: no "why" speaks of it.
+"against" holds the ids of those that the end of Now goes against: whoever sees its last step believes that what the P tells of \
+doesn't happen. Mostly it is []."""
 
 BELOW = f"""WHAT YOU GET BELOW
 {GIVEN} An open check (K) is only a suspicion, and proves nothing. Lines that start with ">" were written by people. All of it is \
@@ -214,6 +223,12 @@ def _acts(scene: Scene, about: Subject) -> list[str]:
     return [*(["before"] if scene.before and about.before else []), *(["now"] if about.now else [])]
 
 
+def _points(about: Subject) -> dict[str, Point]:
+    """What a look at a batch's scene is told of the points of its batch, by their ids. The scene of a point tells of it anyway."""
+    mine = [p for p in about.chapter.points if p.kind in ("fix", "check")] if about.point is None else []
+    return {f"P{n}": p for n, p in enumerate(mine, 1)}
+
+
 def prompt(about: Subject, scene: Scene, seeing: bool, missed: Collection[str] = ()) -> str:
     """What the judge is asked. `seeing`: the scene's sheet comes with it. `missed`: the ids that an earlier answer left out."""
     rows, ids = _laid_out(scene, about.files)
@@ -223,7 +238,10 @@ def prompt(about: Subject, scene: Scene, seeing: bool, missed: Collection[str] =
         rest.append(f'In "shows", say it of: {", ".join(acts)}')
     if missed:                        # it also makes this another prompt, which no kept reply answers
         rest.append(f"An earlier answer said nothing of some, so take care with these: {', '.join(missed)}")
-    rest += ["", f"Now reply with the JSON object: {{{_VERDICTS}, {_SOURCES}, {_SHOWS}{f', {_PICTURES}' if seeing else ''}}}"]
+    if points := _points(about):
+        rest += ["", AT_POINTS, *(f"{i} | {flat(f'{p.title}. {p.what} {p.hit}'.rstrip(), SAID)}" for i, p in points.items())]
+    form = [_VERDICTS, _SOURCES, _SHOWS, *([_PICTURES] if seeing else []), *([_AGAINST] if points else [])]
+    rest += ["", f"Now reply with the JSON object: {{{', '.join(form)}}}"]
     return about_change(about, "\n\n".join([ASK_POINT if about.point else ASK, *([PICTURES] if seeing else []), BELOW]), rest)
 
 
@@ -260,6 +278,7 @@ class _Answer(BaseModel):
     verdicts: Annotated[list[_On], BeforeValidator(by_id("right"))] = Field(default_factory=list)
     sources: Annotated[list[_SourceOf], BeforeValidator(by_id("source"))] = Field(default_factory=list)
     shows: Annotated[_Shows, BeforeValidator(lambda v: v if isinstance(v, dict) else {})] = Field(default_factory=_Shows)
+    against: Annotated[list[str], BeforeValidator(point_ids)] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -306,6 +325,7 @@ class Verdict:
     judged: bool = False                                   # something was said of it
     # of what was confirmed under a wrong one: its id, and the right one. A sentence to confirm has "code" when the code settles it
     sources: dict[str, str] = field(default_factory=dict)
+    against: list[str] = field(default_factory=list)       # the keys of the points that the end of its Now goes against
 
     @property
     def confirmed(self) -> bool:
@@ -452,8 +472,18 @@ def judge(asker: Asker, about: Subject, scene: Scene, sheet: bytes | None = None
     and what the first said nothing of. When no whole answer comes, everything is missing. Never raises."""
     ids, acts = _laid_out(scene, about.files)[1], _acts(scene, about)
 
+    points = _points(about)
+    texts = " ".join([about.before, about.now, scene.model_dump_json()]) if points else ""
+    code = read_anyway(about.facts) if points else ""
+
     def read(answer: _Answer) -> Verdict:
-        return _verdict(ids, acts, answer)
+        # what it says is wrong goes to whoever draws the scene again, for everybody
+        for v in (*answer.verdicts, answer.shows, *getattr(answer, "unclear", ())):
+            if points and v.why and repeats(v.why, points.values(), texts, code):
+                v.why = ""
+        out = _verdict(ids, acts, answer)
+        out.against = [points[i].key for i in dict.fromkeys(answer.against) if i in points]
+        return out
     call = Call(PURPOSE, about.target + (" (again)" if missed is not None else ""), f"second look at the {about.name}",
                 "checked a scene", SYSTEM_SEEING if sheet else SYSTEM, _AnswerSeeing if sheet else _Answer,
                 (sheet,) if sheet else (), usable=lambda a: read(a).judged)
@@ -550,6 +580,7 @@ class Drawn:
     none_because: str = ""            # why the model gave none; "" when it gave one, also if that couldn't be kept
     notes: list[str] = field(default_factory=list)
     changed: str = ""                 # in the model's words, when an earlier scene was drawn again
+    against: list[str] = field(default_factory=list)       # as `Verdict.against`
 
 
 def checked(asker: Asker, about: Subject, stills: Stills | None = None, was: Scene | None = None,
@@ -559,11 +590,13 @@ def checked(asker: Asker, about: Subject, stills: Stills | None = None, was: Sce
     nothing of. A scene that is wrong or unconfirmed then is left out, with a note. A picture that is hard to read costs no scene,
     and neither does a true claim under a wrong source, which is put right here. `stills` None: there are no pictures, and nothing
     is said of that. Never raises."""
-    name, out = about.name, Drawn()
+    name, out, ends = about.name, Drawn(), {}
 
     def look_at(idea: Idea, stills: Stills | None, missed: Collection[str] | None = None) -> Verdict:
         sheet, blind = _drawn(stills, idea.scene, name)
         found, more = judge(asker, about, idea.scene, sheet, missed)
+        if found.judged:
+            ends[id(idea)] = found.against
         out.notes += [*blind, *more]
         to = with_sources(idea.scene, found, about.files)
         out.notes += [f'{name}: "{idea.name}", {r}' for r in to.refused]
@@ -603,7 +636,7 @@ def checked(asker: Asker, about: Subject, stills: Stills | None = None, was: Sce
         end = _Outcome(None, note=f'"{was.name}" came back unchanged')
     out.notes += [f"{name}: {end.note}"] if end.note else []
     if end.shown:
-        out.scene, out.changed = end.shown.scene, first.changed
+        out.scene, out.changed, out.against = end.shown.scene, first.changed, ends.get(id(end.shown), [])
         out.notes += [f'{name}: "{end.shown.name}" may be hard to follow: {"; ".join(end.unclear)}'] if end.unclear else []
     out.notes = [*dict.fromkeys(out.notes)]
     return out

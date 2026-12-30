@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, BeforeValidator, WithJsonSchema
 
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Chapter, Topic
+from codetortoise.guided.model import Chapter, Topic, Touch
 from codetortoise.llm.batches import LIMIT
 from codetortoise.llm.chapter_answer import Checker, Piece, Text, _Topic, _topic, assemble, cut
 from codetortoise.llm.chapter_prompt import ISSUE, RULES, SOLUTION, TITLE_RULE, prompt
@@ -79,30 +79,32 @@ def _wants(topic: TopicName, chapter: Chapter, wish: str) -> str:
 
 
 def write_again(asker: Asker, facts: ChapterFacts, chapter: Chapter, topic: TopicName, wish: str,
-                limit: int = LIMIT) -> tuple[Topic | None, bool, WhyNot | None]:
-    """The text as the creator wants it, whether an end of it was left out since it claimed too much, and None; or None, and why
-    there is none. Two calls at most, whatever comes back. Raises for no call that fails: `asker` knows of it."""
+                limit: int = LIMIT) -> tuple[Topic | None, bool, WhyNot | None, list[Touch]]:
+    """The text as the creator wants it, whether an end of it was left out since it claimed too much, None, and which points of the
+    chapter go against which of its sentences; or None, and why there is none. Two calls at most, whatever comes back. Raises for no
+    call that fails: `asker` knows of it."""
     ask, wants = _ask(topic), _wants(topic, chapter, wish)
     asked = prompt(facts, limit - len(wants), ask, whys=True)
     batch = facts.batch.id
     answer, _ = ask_once(asker, Call(PURPOSE, batch, f"{topic} of {batch}", "wrote a text again", SYSTEM, Answer,
                                      usable=lambda a: a.says), asked.text + wants, lambda text: None)
     if answer is None or not answer.says:
-        return None, False, "none"
+        return None, False, "none", []
     if answer.why_not in SAYS:
-        return None, False, answer.why_not
+        return None, False, answer.why_not, []
     checker = Checker(facts, asked)
     piece = Piece(topic, topic, answer.text.each(checker.shown.plain))
     checker.check(piece)
     if piece.rank == 3 and (piece := cut(piece)) is None:
-        return None, False, "wrong"
+        return None, False, "wrong", []
     made = assemble([piece], facts, asked)
     new: Topic | None = getattr(made, topic)
     if new is None:
-        return None, False, "wrong"
+        return None, False, "wrong", []
     now = getattr(chapter, topic)
     if (new.title, new.what, new.hit) == (now.title, now.what, now.hit):
-        return None, False, "same"
-    if (why := look_again(asker, new, topic, facts, limit)) is not None:                    # which says nothing of the wish
-        return None, False, "none" if why == "none" else "wrong"
-    return new, bool(made.lost), None
+        return None, False, "same", []
+    why, touches = look_again(asker, new, topic, facts, limit, chapter.points)              # which says nothing of the wish
+    if why is not None:
+        return None, False, "none" if why == "none" else "wrong", []
+    return new, bool(made.lost), None, touches

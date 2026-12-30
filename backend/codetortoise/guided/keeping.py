@@ -28,7 +28,8 @@ NUMBERS = {"node", "field", "about", "shape"}              # what names a node o
 # beside the ids of batches in `GuidedRead.lacks`. BATCHES: no model put the change in batches, so they are as they were, or as code
 # has them
 OPENING, LOOK, REASONS, BATCHES = "opening", "look", "reasons", "batches"
-TEXTS = ("issue", "solution", "lost", "behind", "first")   # what "Show it" and Undo change of a chapter
+# what "Show it" and Undo change of a chapter
+TEXTS = ("issue", "solution", "lost", "behind", "first", "touches", "knew_again")
 
 
 # ------------------------------------------------------------------ the read before

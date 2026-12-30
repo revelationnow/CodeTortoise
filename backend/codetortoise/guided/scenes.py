@@ -52,6 +52,7 @@ class ChapterScene(BaseModel):
     stale: bool = False               # its text was written anew since, and nothing was drawn for that yet
     again: bool = False               # it was missing, and its creator had it drawn
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way, and which drawings were left out
+    against: list[str] = Field(default_factory=list)       # the keys of the points that its end goes against, for the creator alone
     own: list[str] = Field(default_factory=list)           # its batch's changed lines (`lines_of`), by which that is found again
 
 
@@ -165,7 +166,7 @@ def _kept(asker: Asker, about: Subject, work: Callable[[], Drawn]) -> ChapterSce
         asker.trouble = ""
     try:
         drawn = work()
-        out.scene, out.none_because, out.notes = drawn.scene, drawn.none_because, drawn.notes
+        out.scene, out.none_because, out.notes, out.against = drawn.scene, drawn.none_because, drawn.notes, drawn.against
         if out.scene is not None:
             out.key, out.rows = _key(about, out.scene), check.rows(out.scene, about.files)
             named = {r.stack for act in (out.scene.before, out.scene.now) if act for s in act.steps for r in s.runs}

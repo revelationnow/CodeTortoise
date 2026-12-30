@@ -234,7 +234,8 @@ _BY_ANOTHER = re.compile(rf"; [^;]* ({'|'.join(_DONE)})(?: on a fresh try)?$")
 
 # what a second look did to a text, which stands in the note with what was said of it -> what everybody is told of so many
 _DID = {"gave way to another": "replaced", "lost a sentence": "took out", "is left out": "took out",
-        "is to check, not to fix": "found no proof for", "stays as it was": "said nothing of"}
+        "is to check, not to fix": "found no proof for", "stays as it was": "said nothing of",
+        "stands as it was": "kept"}
 _LOOK = re.compile(rf'chapter (B\d+): [^":]* ({"|".join(_DID)}): "')
 
 

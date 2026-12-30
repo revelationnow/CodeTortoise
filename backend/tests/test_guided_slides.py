@@ -24,6 +24,7 @@ from codetortoise.guided.model import (
     Reason,
     Said,
     TakenOut,
+    Touch,
 )
 from codetortoise.guided.parts import Run
 from codetortoise.guided.scenes import ChapterScene
@@ -207,7 +208,8 @@ def test_what_a_scene_asks_and_the_scene_of_a_point_are_the_creators():
 # ------------------------------------------------------------------ a reviewer's bytes
 # the kinds of text that only the creator may see: each stands somewhere in what `_tainted` gives
 PLANTED = ("point", "known", "connection", "effect", "place", "dispute", "also", "to_check", "unknown", "untested", "dropped",
-           "left_out", "rewritten", "taken_out", "reason", "question", "note", "confirm", "scene note", "none_because")
+           "left_out", "rewritten", "taken_out", "reason", "question", "note", "confirm", "scene note", "none_because",
+           "instead", "touch", "against")
 
 
 def _bad(kind):
@@ -229,7 +231,9 @@ def _tainted(read):
         ch.to_check, ch.unknown = [Said(text=_bad("to_check"))], [Said(text=_bad("unknown"), checks=[_bad("unknown")])]
         ch.untested = [Also(check=_bad("untested"), kind="untested", text=_bad("untested"), path="a.c", line=1)]
         ch.dropped, ch.left_out, ch.rewritten = [_bad("dropped")], [_bad("left_out")], [_bad("rewritten")]
-        ch.taken_out = [TakenOut(of="issue", text=_bad("taken_out"), why=_bad("taken_out"))]
+        ch.taken_out = [TakenOut(of="issue", text=_bad("taken_out"), why=_bad("taken_out"), instead=_bad("instead"))]
+        ch.touches = [Touch(text=t, point=k) for t in (_bad("touch"), ch.solution.what if ch.solution else "")
+                      for k in (f"{MARKER}-fix", _bad("touch"))]
         ch.why = [Reason(cl=read.batches[0].cls[0].cl, kind="trigger", text=_bad("reason"), quote="A client saw it.",
                          source="description", parts=["P1"])]
     read.chapters.append(read.chapters[0].model_copy(update={"batch": "B99"}))
@@ -239,7 +243,8 @@ def _tainted(read):
                     for c in read.batches[0].cls]
     scene = Scene.model_validate(idea("One", ("confirm", [_bad("confirm")])))
     note = [_bad("scene note")]
-    scenes = [_drawn("B1", notes=note).model_copy(update={"scene": scene}), _drawn("B1", f"{MARKER}-fix", notes=note),
+    scenes = [_drawn("B1", notes=note).model_copy(update={"scene": scene, "against": [_bad("against"), f"{MARKER}-fix"]}),
+              _drawn("B1", f"{MARKER}-fix", notes=note),
               ChapterScene(batch="B2", key="k", none_because=_bad("none_because"), notes=note)]
     every = read.model_dump_json() + "".join(s.model_dump_json() for s in scenes)
     assert [k for k in PLANTED if _bad(k) not in every] == []
@@ -261,7 +266,8 @@ def test_nothing_of_the_creators_is_in_a_reviewers_answer(demo, which):
     # beside a text that is the creator's
     assert [q.text for q in his.batches[0].issue.quotes] == ["A client saw it."]
     mine = _of(read, scenes, "creator", **_people()).model_dump_json()
-    shown = {*PLANTED} - {"place", "dispute", "dropped", "rewritten", "reason", "question", "scene note", "none_because", "note"}
+    shown = {*PLANTED} - {"place", "dispute", "dropped", "rewritten", "reason", "question", "scene note", "none_because", "note",
+                         "touch", "against"}                # of these the words that stand, not what they are kept by
     assert [k for k in shown if _bad(k) not in mine] == []
 
 

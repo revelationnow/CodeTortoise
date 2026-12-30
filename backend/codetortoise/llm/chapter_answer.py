@@ -81,6 +81,7 @@ _LITERAL = re.compile(r"""[-+]?\d|["']""")
 
 MAY_LOSE = ("issue", "solution", "connection")          # texts that may be cut short: they still tell something
 ALONE = ("kind", "issue", "solution", "headline")       # an answer has one of each
+TopicSlot = Literal["issue", "solution"]
 Slot = Literal["kind", "issue", "solution", "point", "connection", "dispute", "to_check", "unknown", "headline", "system", "pass",
                "title", "ask"]        # the last two are looked at by themselves, and belong to an issue, a solution or a point
 
@@ -312,6 +313,11 @@ def laid_out(what: list[str], hit: list[str], theirs: bool) -> tuple[str, str]:
     both = [what, hit]
     at = next((k for k in (1, 0) if both[k] and fits([*both[k], RESTS])), int(bool(both[1]))) if theirs else None
     return _fitted(what, RESTS if at == 0 else ""), _fitted(hit, RESTS if at == 1 else "")
+
+
+def said_in(topic: Topic | None) -> list[str]:
+    """The title and the sentences of an issue or a solution."""
+    return [topic.title, *(s for s in (*sentences(topic.what), *sentences(topic.hit)) if s != RESTS)] if topic is not None else []
 
 
 def fits(rows: list[str]) -> bool:

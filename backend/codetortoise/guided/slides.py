@@ -75,6 +75,7 @@ from codetortoise.guided.shapes import (
     UnknownRow,
 )
 from codetortoise.guided.stacks import Stack
+from codetortoise.llm.chapter_answer import said_in
 from codetortoise.llm.texts import shorten
 from codetortoise.reading import KIND_LABEL
 from codetortoise.scenes.model import Scene
@@ -165,6 +166,12 @@ class Reached(BaseModel):
     folds: list[Fold]
 
 
+class ReadView(BaseModel):
+    """What everybody reads or sees of something that a point tells: a sentence of a text, or that of an animation's last step."""
+    of: Literal["issue", "solution", "animation"]
+    text: str
+
+
 class PointView(BaseModel):
     """Something the creator should look at."""
     key: str
@@ -185,6 +192,7 @@ class PointView(BaseModel):
     cl: int | None                    # of a "reason", and of a "check" of a message that the code contradicts: the changelist whose
                                       # creator is asked; None: nobody can answer it
     about: Kind | Literal[""]         # and what of the reason; "": words of its message that the code contradicts
+    reads: list[ReadView]             # what reviewers read of it, for they aren't told of the point
 
 
 class EffectRow(BaseModel):
@@ -465,6 +473,7 @@ class Own:
         self.answers = answers
         self.points = [(p, s.about(p), drawn.get((s.b.id, p.key)))
                        for p in sorted(ch.points, key=lambda p: ORDER.index(kind_of(p)))]
+        self.reads = _reads(ch, drawn.get((s.b.id, "")))
         self.behind = [_unworded(k, s, c.place) for c in ch.connections for k in c.checks]   # by this if the review has no words
         named = {i for p in ch.points for i in p.places}   # what a point only cites is not said to do harm there (R18)
         self.effects = [_effect_row(k, c, s.places.get(c.place)) for c, k in zip(ch.connections, own_keys(ch, key), strict=True)
@@ -487,7 +496,7 @@ class Own:
             out = [k for k in dict.fromkeys(keys) if k not in taken]
             taken.update(out)
             return out
-        points = [_point(ch, p, lines, left(p.checks), scene, people, self.answers.get(p.key))
+        points = [_point(ch, p, lines, left(p.checks), scene, people, self.answers.get(p.key), self.reads.get(p.key, []))
                   for p, lines, scene in self.points]
         of_points = set(taken)
         unknown = [UnknownRow(at=f"unknown-{i}", text=s.text, checks=left(s.checks)) for i, s in enumerate(ch.unknown, 1)]
@@ -529,8 +538,22 @@ def kind_of(p: Point) -> PointKind:
     return "check" if p.kind == "reason" and p.cites else p.kind
 
 
+def _reads(ch: Chapter, drawn: ChapterScene | None) -> dict[str, list[ReadView]]:
+    """What stands for everybody of each point, by its key: the sentences of the issue and of the solution, then the end of the
+    animation."""
+    out: dict[str, list[ReadView]] = {}
+    for of in ("issue", "solution"):
+        for text in said_in(getattr(ch, of)):
+            for key in dict.fromkeys(t.point for t in ch.touches if t.text == text):
+                out.setdefault(key, []).append(ReadView(of=of, text=text))
+    if drawn is not None and drawn.scene is not None and drawn.scene.now.steps:
+        for key in drawn.against:
+            out.setdefault(key, []).append(ReadView(of="animation", text=drawn.scene.now.steps[-1].text))
+    return out
+
+
 def _point(ch: Chapter, p: Point, lines: list[LineAt], checks: list[str], drawn: ChapterScene | None, people: People,
-           answer: dict | None) -> PointView:
+           answer: dict | None, reads: list[ReadView]) -> PointView:
     if not lines:
         lines = [LineAt(path=k.path, side="after", line=k.line, says=k.text) for key in p.checks
                  if (k := people.checks.get(key)) and k.path and k.line]
@@ -548,7 +571,7 @@ def _point(ch: Chapter, p: Point, lines: list[LineAt], checks: list[str], drawn:
     return PointView(key=p.key, kind=kind_of(p), title=p.title, what=what, hit=hit, ask=p.ask, lines=lines, checks=checks,
                      known=p.known, scene=scene, state=state, by=by, said=said,
                      again=bool(mark and mark.again),
-                     cl=p.cl if p.kind == "reason" else None, about=asks_for(p))
+                     cl=p.cl if p.kind == "reason" else None, about=asks_for(p), reads=reads)
 
 
 # ------------------------------------------------------------------ lines and scenes

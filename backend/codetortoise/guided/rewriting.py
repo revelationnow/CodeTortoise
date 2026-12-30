@@ -26,10 +26,10 @@ from codetortoise.guided.answers import on_messages
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.build import ReadFailed, _limit, gathered
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.keeping import as_told
+from codetortoise.guided.keeping import TEXTS, as_told
 from codetortoise.guided.making import shown
 from codetortoise.guided.marking import BUSY, DOWN, CantDo, NoScene, Placer, _changed_texts, calls_kept
-from codetortoise.guided.model import Batch, Chapter, First, GuidedRead, Snippet, Topic
+from codetortoise.guided.model import Batch, Chapter, First, GuidedRead, Snippet, Topic, Touch
 from codetortoise.guided.scenes import NO_CALLS, lines_of
 from codetortoise.guided.settling import kept_in
 from codetortoise.guided.slides import text_tag
@@ -78,6 +78,8 @@ class Version(BaseModel):
     facts: dict[str, str] = Field(default_factory=dict)    # what each id in its `cites` names, by which that is found again
     at: str = ""                      # when it was put in place; "": with the read
     wish: str = ""                    # what it was written for
+    knew: bool | None = None          # whether a creator's answer on why it was made was among its reasons; None: not known
+    touches: list[Touch] = Field(default_factory=list)     # as `Chapter.touches`, of its sentences
 
 
 class Rewrite(BaseModel):
@@ -170,7 +172,8 @@ def _moved(v: Version, f: ChapterFacts, names: dict[str, str]) -> Version:
     """A version with the ids and the code that its facts have in these. One that isn't there any more is cited no longer."""
     by = {name: i for i, name in names.items()}
     cites = [by[name] for i in v.topic.cites if (name := v.facts.get(i)) in by]
-    return _version(v.topic.model_copy(update={"cites": cites}), v.lost, f, names, v.at, v.wish)
+    return _version(v.topic.model_copy(update={"cites": cites}), v.lost, f, names, v.at, v.wish).model_copy(
+        update={"knew": v.knew, "touches": v.touches})
 
 
 def _stands(read: GuidedRead, batch: str, topic: TopicName) -> tuple[Chapter, Topic] | None:
@@ -190,6 +193,9 @@ def _put(read: GuidedRead, batch: str, topic: TopicName, v: Version) -> GuidedRe
         behind = {(s.id, s.path, s.side, s.first): s for s in (*ch.behind, *v.behind) if s.id in cited}
         was = ch.first or First(issue=ch.issue, solution=ch.solution, lost=ch.lost)
         new.first = was if (was.issue, was.solution, was.lost) != (new.issue, new.solution, new.lost) else None
+        if topic == "issue":
+            new.knew_again = v.knew
+        new.touches = [*ch.touches, *(t for t in v.touches if t not in ch.touches)]          # one whose text is gone says nothing
         new.behind = sorted(behind.values(), key=lambda s: (len(s.id), s.id))        # those of one id stay in their order
         return new
     return read.model_copy(update={"chapters": [of(ch) for ch in read.chapters]})
@@ -262,7 +268,7 @@ def _by_files(read: GuidedRead, r: Rewrite) -> str | None:
 
 def but_texts(raw: Any) -> Any:
     """A stored read without what "Show it" and Undo change of it: by this it is known to be the same read."""
-    return raw and {**raw, "chapters": [{k: v for k, v in ch.items() if k not in (*TOPICS, "lost", "behind", "first")}
+    return raw and {**raw, "chapters": [{k: v for k, v in ch.items() if k not in TEXTS}
                                         for ch in raw["chapters"]]}
 
 
@@ -390,14 +396,15 @@ def _write(svc: Services, rid: int, job: str) -> str:
     if (at := look()) is None:
         return LOST
     _, r, chapter, facts = at
+    knew = any(w.source == "creator" and w.kind != "noticed" and not w.about for w in facts.why)
     # a kept reply would be the same text again
     asker = Asker(svc.strong, svc.ledger, rid, store=store, fresh=True, purpose=PURPOSE)
-    new, lost, why = write_again(asker, facts, chapter, r.topic, r.wish, _limit(svc))
+    new, lost, why, touches = write_again(asker, facts, chapter, r.topic, r.wish, _limit(svc))
     if new is None:
         if asker.trouble in REFUSED:
             return REFUSED[asker.trouble]
         return DOWN if asker.down else NO_CALLS if asker.refused else WHY[why]
-    made = _version(new, lost, facts, _named(facts))
+    made = _version(new, lost, facts, _named(facts)).model_copy(update={"knew": knew, "touches": touches})
     while not _keep(store, rid, job, at, made):            # the ids of its facts are of the read before
         if (at := look()) is None:
             return LOST

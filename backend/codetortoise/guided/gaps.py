@@ -109,7 +109,8 @@ def answered(b: Batch, reasons: Sequence[ClReasons]) -> bool:
 def read_from_code(b: Batch, ch: Chapter, reasons: Sequence[ClReasons], found: Sequence[ClReasons]) -> bool:
     """Whether a batch's issue was read from the code, for nobody gives a reason for it. An answer that stands with another batch
     may be what its text rests on, unless that was written without it. `found`: what the descriptions say alone."""
-    if ch.knew or answered(b, reasons) and (ch.knew is None or ch.first is not None):
+    knew = ch.knew if ch.first is None or ch.first.issue == ch.issue else ch.knew_again
+    if knew or knew is None and answered(b, reasons):
         return False
     return nobody_says(b, found)
 

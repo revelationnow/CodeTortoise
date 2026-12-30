@@ -24,7 +24,7 @@ import signal
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
@@ -510,14 +510,14 @@ class Trial:
         real = {k: getattr(build, k) for k in ("find_reasons", "make_batches", "write_chapter", "check_points", "write_opening")}
 
         def look(asker: Asker, chapters: list[Chapter], facts: dict[str, ChapterFacts], limit: int,
-                 before: dict[str, Chapter] | None = None) -> list[str]:
+                 before: dict[str, Chapter] | None = None, fine: Collection[str] = ()) -> list[str]:
             notes = []
             for some, most in self._groups(chapters, facts, limit):
                 self.own |= {c.batch: len(c.dropped) for c in some}
                 refused = asker.refused
                 with _showing(most):
                     notes += self._watch(asker, [c.batch for c in some], "the second look at its text", real["check_points"], some,
-                                         facts, limit, before)
+                                         facts, limit, before, fine)
                 if len(some) > 1 and asker.refused == refused:
                     self._keep(together=True)
             return notes

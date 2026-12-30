@@ -10,6 +10,7 @@ from scripted_llm import ScriptedLlm
 from test_scene_ideas import ACTOR, CHAPTER, EXAMPLE, PATHS, POINT, SAYS, about, again, claimed, drew, idea, lift, sent_back
 
 from codetortoise.config import LlmBudget
+from codetortoise.guided.model import Point
 from codetortoise.llm import scene_judge, scene_prompt
 from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
 from codetortoise.llm.ledger import Ledger
@@ -101,6 +102,34 @@ def test_a_mended_scene_that_is_confirmed_is_kept():
     llm = scripted(drew(idea("One")), says(["BL"]), again(redone("1st")), says())
     assert (names(looked(llm)), len(llm.prompts)) == (["1st"], 4)
     assert f"- Before, the order of its lines: {WHY}" in sent_back(llm.prompts[2])
+
+
+TOLD = CHAPTER.model_copy(update={"points": [
+    Point(key="point-r", kind="reason", title="CL 7", what="No reason."),
+    Point(key="point-1", kind="fix", title="Callers above starve", what="It never turns while new calls come from below.")]})
+
+
+def test_which_point_the_end_goes_against_is_asked_in_the_same_look():
+    for said, kept in ((["P1"], ["point-1"]), ("p1", ["point-1"]), (["P2", "S1", 3], []), (None, [])):
+        llm = scripted(drew(idea("One")), says(against=said))
+        out = looked(llm, subject=about(chapter=TOLD))
+        assert (names(out), out.against, len(llm.prompts)) == (["One"], kept, 2)
+        assert "\nP1 | Callers above starve. It never turns" in llm.prompts[1] and '"against": ["P1"]}' in llm.prompts[1]
+        assert "starve" not in llm.prompts[0]
+    llm = scripted(drew(idea("One")), says(against=["P1"]))
+    assert looked(llm).against == [] and '"against"' not in llm.prompts[1]                # there is no point to tell of
+    llm = scripted(drew(idea("One")), says(["BL"], against=["P1"]), again(redone("1st")), says())
+    assert looked(llm, subject=about(chapter=TOLD)).against == []                       # it is another drawing now
+
+
+def test_whoever_draws_it_again_is_not_told_of_a_point():
+    """What the look says is wrong goes into the next drawing, which everybody sees."""
+    for why, stays in (("Line 21 starves those above.", False), (WHY, True)):
+        llm = scripted(drew(idea("One")), lambda user, why=why: verdicts(user, ["BL"]) | {"verdicts": [
+            v | {"why": why} for v in verdicts(user, ["BL"])["verdicts"]]}, again(redone("1st")), says())
+        out = looked(llm, subject=about(chapter=TOLD))
+        assert names(out) == ["1st"] and (why in sent_back(llm.prompts[2])) == stays and "Before, the order of its lines" in \
+            sent_back(llm.prompts[2])
 
 
 def test_a_missing_verdict_is_asked_for_once_then_is_wrong():

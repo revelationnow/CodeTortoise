@@ -131,6 +131,13 @@ class TakenOut(BaseModel):
                                       # where it stood; "batch": its name; "question": what a point asks, though the point is right
     text: str                         # as it stood there
     why: str = ""                     # at most 2 sentences and 220 characters; "": it said nothing that can be shown
+    instead: str = ""                 # the sentence that stands there now; "": none does
+
+
+class Touch(BaseModel):
+    """What reviewers read about something that a point tells: for the review's creator alone, who sees it at the point."""
+    text: str                         # a sentence of the issue or the solution, or a title, as it stood when that was found
+    point: str                        # the point's key
 
 
 class Said(BaseModel):
@@ -226,8 +233,11 @@ class Chapter(BaseModel):
     dropped: list[str] = Field(default_factory=list)       # what failed its check, and why
     lost: list[Literal["issue", "solution"]] = Field(default_factory=list)   # those not told whole: some of it isn't confirmed
     taken_out: list[TakenOut] = Field(default_factory=list)          # what a second look found wrong; only for the creator
+    touches: list[Touch] = Field(default_factory=list)     # so too: what reviewers read of a point. One whose text or point is gone
+                                      # says nothing
     looked: str | None = None         # the text a second look judged, by `keeping.mark_of`; "": it wasn't had; None: not known
     knew: bool | None = None          # whether its issue may rest on a creator's answer on why it was made; None: not known
+    knew_again: bool | None = None    # the same of the issue that stands, once its creator had it written again
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
     first: First | None = None        # where its creator had a text written again: what the marks on the chapter still go by
 
