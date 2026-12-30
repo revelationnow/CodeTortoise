@@ -195,9 +195,14 @@ async function tagged<T>(path: string, have: string | null): Promise<Tagged<T> |
   return res.status === 304 ? null : { value: (await res.json()) as T, tag: res.headers.get("ETag") };
 }
 
-/** Told of each answer that a review isn't shared (any more), whatever was asked of it: `path`, and whose review it is. */
+/** Told of each answer that a review isn't shared (any more), whatever was asked of it: whose review it is. What was asked of another review, or of something
+ * whose review its address doesn't tell, may come late and says nothing of this one. */
 const closed = new Set<(path: string, creator: string) => void>();
-export const onClosed = (fn: (path: string, creator: string) => void) => { closed.add(fn); return () => { closed.delete(fn); }; };
+export function onClosed(id: number, fn: (creator: string) => void) {
+  const hear = (path: string, creator: string) => { if (new RegExp(`^/api/reviews/${id}(?![^/?])`).test(path)) fn(creator); };
+  closed.add(hear);
+  return () => { closed.delete(hear); };
+}
 
 /** Characters of a request that a browser finishes after its page is gone: it does so for 64 KB together. */
 const OUTLIVES = 10_000;

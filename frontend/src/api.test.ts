@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { api, ApiError, errorText, refusal } from "./api";
+import { api, ApiError, errorText, onClosed, refusal } from "./api";
 
 it("says of a server that is away that nothing was lost, and else what the server says", () => {
   const away = "The server can’t be reached. Nothing was lost; try again.";
@@ -61,4 +61,16 @@ describe("the guided read", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("tells the page of a review that it isn't shared by what was asked of that review alone", async () => {
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ detail: "Not shared", creator: "dana" }), { status: 403 }));
+  const heard: string[] = [], stop = onClosed(1, (creator) => heard.push(creator)), asks = async (p: Promise<unknown>) => { await p.catch(() => {}); return heard.splice(0); };
+  try {
+    expect([await asks(api.review(1)), await asks(api.comments(1))]).toEqual([["dana"], ["dana"]]);
+    expect([await asks(api.review(2)), await asks(api.comments(12)), await asks(api.deleteComment(1, [])), await asks(api.patchComment(1, { body: "So" }))]).toEqual([[], [], [], []]);
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
 });

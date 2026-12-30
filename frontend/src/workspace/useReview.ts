@@ -59,7 +59,7 @@ export function useReview(id: number) {
     return () => window.removeEventListener("focus", back);
   }, [closed, id, loadDetail]);
   // its creator stopped sharing while it is open: whatever learns of it, the page goes. What was written is kept, and is there when it is shared again
-  useEffect(() => onClosed((path, creator) => { if (path.startsWith("/api/reviews/") && path.split(/[/?]/)[3] !== String(id)) return; setDraftOf(creator); }), [id]);
+  useEffect(() => onClosed(id, setDraftOf), [id]);
   const viewer = detail?.viewer, reader = viewer && !viewer.is_owner ? viewer.user : null;
   useEffect(() => {
     if (closed || reader === null) return;

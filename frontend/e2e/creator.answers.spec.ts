@@ -305,7 +305,7 @@ const holds = (page: Page, inside: string) => expect.poll(() => page.evaluate((s
 test("the keyboard stays with a reason that is posted, taken back and brought back by keys", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize(TWO[0]);
-  const { base, away } = await draft(page), [one] = await reasons(page, base), undo = page.locator(".undo-note").getByRole("button", { name: "Undo" });
+  const { base, away } = await draft(page), [one] = await reasons(page, base), undo = page.locator(".undo-note").getByRole("button", { name: "Undo" }), slide = page.locator(".sl-slide:visible");
   await page.goto(`${base}/b/${one.n}#${one.p.key}`);
   await press(page, "Write the reason").press("Enter");
   await page.keyboard.type("Support reported it.");
@@ -336,6 +336,7 @@ test("the keyboard stays with a reason that is posted, taken back and brought ba
   await more(page).press("Enter");
   await item(page, "Take it back").press("Enter");
   await expect(quotes(page).filter({ hasText: "Twice." })).toHaveCount(0);
+  await expect(slide).toBeFocused();
   await undo.press("Enter");
   await expect(quotes(page).filter({ hasText: "Twice." })).toHaveCount(1);
   await holds(page, ".sl-topic.open");
@@ -352,6 +353,12 @@ test("the keyboard stays with a reason that is posted, taken back and brought ba
 test("an answer that is being taken back says so where it stands, and moves nothing", async ({ page }) => {
   test.setTimeout(120_000);
   const { base } = await draft(page), [one] = await reasons(page, base), url = "**/reasons/*", text = "Support reported it.";
+  // the description says something of the same changelist, and of the same kind
+  await page.route("**/slides*", async (r) => {
+    const res = await r.fetch(), v = res.ok() ? (await res.json()) as SlidesView : null, issue = v?.batches.find((b) => b.n === one.n)?.issue;
+    issue?.quotes.unshift({ text: "It says so there.", by: "", cl: one.p.cl!, kind: one.p.about || "trigger", about: "", question: "" });
+    await (v ? r.fulfill({ response: res, json: v }) : r.fulfill({ response: res }));
+  });
   const give = async () => { expect((await page.request.put(api(base, `/reasons/${one.p.cl}`), { data: { text, ...(one.p.about === "trigger" ? {} : { point: one.p.key }) } })).ok()).toBe(true); await settled(page, base); };
   for (const size of TWO) {
     await page.setViewportSize(size);
@@ -367,10 +374,12 @@ test("an answer that is being taken back says so where it stands, and moves noth
       await page.getByRole("button", { name: "More for this answer" }).first().click();
       await item(page, "Take it back").click();
       await expect(mine).toContainText("Taking it back…");
+      if (at.startsWith("?")) await expect(page.locator(".sl-topic.open blockquote").filter({ hasText: "It says so there." })).toContainText("From the description of CL");
       expect(await mine.boundingBox()).toEqual(was);
       await shot(page, `taking-back${at.startsWith("?") ? "-side" : ""}`, size);
       on();
       await expect(mine).toHaveCount(0);
+      if (at.startsWith("?")) await expect(page.locator(".sl-slide:visible")).toBeFocused();
       await page.unroute(url);
     }
   }
