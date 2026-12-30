@@ -12,7 +12,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from codetortoise.guided.gaps import answered, lines_of, rank, with_given
+from codetortoise.guided.gaps import answered, lines_of, rank, told_before, with_given
 from codetortoise.guided.model import KIND_TOLD, Batch, Chapter, ClReasons, GuidedRead, Kind, Point, Reason
 from codetortoise.guided.parts import Run
 
@@ -173,6 +173,7 @@ def with_answers(read: GuidedRead, given: Sequence[dict]) -> tuple[GuidedRead, d
             for ch in (by.get(b.id) or Chapter(batch=b.id, source="none") for b in read.batches)]
     for b, ch in zip(read.batches, mine, strict=True):
         ch.knew = answered(b, read.reasons) if ch.knew is None else ch.knew
+        ch.rests = told_before(read, b, ch)
     at, settled = _homes(read.batches, mine, read.runs, given)
     on = {(r.cl, r.about): r for r in on_messages(given, read.batches)}
 

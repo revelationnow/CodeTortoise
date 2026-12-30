@@ -238,6 +238,8 @@ class Chapter(BaseModel):
     looked: str | None = None         # the text a second look judged, by `keeping.mark_of`; "": it wasn't had; None: not known
     knew: bool | None = None          # whether its issue may rest on a creator's answer on why it was made; None: not known
     knew_again: bool | None = None    # the same of the issue that stands, once its creator had it written again
+    rests: list[str] | None = None    # the answers of creators, of any kind, that its issue may rest on (`gaps.told_with`); None:
+    rests_again: list[str] | None = None                    # not known. The second as `knew_again`
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
     first: First | None = None        # where its creator had a text written again: what the marks on the chapter still go by
 

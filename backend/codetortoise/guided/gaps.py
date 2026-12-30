@@ -1,13 +1,14 @@
 """What the descriptions of a batch's changelists leave unsaid about why it exists (spec 2026-12-24-guided-read §5.6)."""
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from codetortoise.guided.model import ASKED, Ask, Batch, Chapter, ClReasons, Point, Reason, point_key
+from codetortoise.guided.model import ASKED, Ask, Batch, Chapter, ClReasons, GuidedRead, Point, Reason, point_key
 from codetortoise.guided.parts import Run
 
 
@@ -124,12 +125,44 @@ def answered(b: Batch, reasons: Sequence[ClReasons]) -> bool:
 
 def _knew(ch: Chapter) -> bool | None:
     """Whether the issue that stands may rest on a creator's answer; None: not known."""
-    return ch.knew if ch.first is None or ch.first.issue == ch.issue else ch.knew_again
+    return ch.knew if _as_made(ch) else ch.knew_again
 
 
-def on_taken_back(b: Batch, ch: Chapter, reasons: Sequence[ClReasons]) -> bool:
-    """Whether a batch's issue was written with a creator's answer, while none is given any more. `reasons`: as they are now."""
-    return ch.issue is not None and bool(_knew(ch)) and not answered(b, reasons)
+def _as_made(ch: Chapter) -> bool:
+    """Whether its issue is the one that it was made with."""
+    return ch.first is None or ch.first.issue == ch.issue
+
+
+def told_with(reasons: Iterable[Reason]) -> list[str]:
+    """What a text that is written with these reasons may rest on, by which that is found again: each answer of a creator, by its
+    question and its words."""
+    return sorted({_answer(r.cl, r.kind, r.about, r.quote) for r in reasons if r.source == "creator"})
+
+
+def _answer(cl: int, kind: str, about: str, text: str) -> str:
+    what = cl, "" if about else kind, " ".join(about.replace("`", "").split()), text.strip()
+    return hashlib.sha256(repr(what).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def told_before(read: GuidedRead, b: Batch, ch: Chapter) -> list[str] | None:
+    """The same of a stored chapter's issue. One from before this was kept was written with what the read has, unless it is older
+    than that: None then."""
+    if ch.rests is not None:
+        return ch.rests
+    if ch.knew is None or b.id in read.lacks:
+        return None
+    cls = {c.cl for c in b.cls}
+    return told_with([*(r for c in read.reasons if c.cl in cls for r in c.reasons), *ch.why]) if ch.knew else []
+
+
+def on_taken_back(b: Batch, ch: Chapter, reasons: Sequence[ClReasons], given: Sequence[dict]) -> bool:
+    """Whether a batch's issue was written with a creator's answer that isn't given any more, whatever else is. `reasons`: as they
+    are now; `given`: all the answers that there are (`Store.reasons_given`)."""
+    if ch.issue is None:
+        return False
+    if (told := ch.rests if _as_made(ch) else ch.rests_again) is None:
+        return bool(_knew(ch)) and not answered(b, reasons)
+    return bool({*told} - {_answer(g["cl"], g["kind"], g["about"], g["text"]) for g in given})
 
 
 def read_from_code(b: Batch, ch: Chapter, reasons: Sequence[ClReasons], found: Sequence[ClReasons]) -> bool:

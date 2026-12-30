@@ -43,6 +43,7 @@ function Text({ slide, point, topic, onAgain }: Of & { topic: TopicName; onAgain
  * overview (`each`), where each is named. */
 export function TakenBack({ slides, each = false }: { slides: Slide[]; each?: boolean }) {
   const ws = useWs(), all = useContext(ScenesContext), stale = slides.filter((s) => { const key = all?.latest ? sameBatch(all.latest, s)?.key : s.key; return all?.how?.texts.some((r) => r.slide === key && r.taken_back); });
+  if (["waiting", "making"].includes(ws.data.detail!.guided.state)) return null;             // it is being written anew
   return stale.map((s) => (
     <p key={s.key} className="sl-reads" role={each ? undefined : "status"}>
       {each ? `Batch ${s.n}: its` : "Its"} issue was written with a reason that you took back. Reviewers still read that text. Try again, or run the review again, to have it written without it.{" "}

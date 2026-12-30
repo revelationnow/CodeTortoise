@@ -17,7 +17,7 @@ from codetortoise.llm.client import LlmUnreachable
 SHORTER = "Shorter writes go out as before, and each byte is tallied."
 TRUE = "A shorter write adds to `tx` for each byte."
 OWN = "`uart_send` returns `-2` for a write over 64 bytes."
-NEW = {"touches", "instead", "against", "knew", "knew_again"}
+NEW = {"touches", "instead", "against", "knew", "knew_again", "rests", "rests_again"}
 
 
 def _against(start_, points=("P1",), text="", cites=(), then=model):

@@ -14,7 +14,7 @@ from typing import Any
 
 from codetortoise.guided.blobs import BEFORE, BLOB, SCENES
 from codetortoise.guided.facts import ChapterFacts, fits
-from codetortoise.guided.gaps import answered, gaps
+from codetortoise.guided.gaps import answered, gaps, told_before
 from codetortoise.guided.model import Batch, Chapter, ClReasons, First, GuidedRead, Snippet
 from codetortoise.guided.parts import Part, Run
 from codetortoise.guided.scenes import ChapterScene, stored_scenes, wanted
@@ -29,7 +29,7 @@ NUMBERS = {"node", "field", "about", "shape"}              # what names a node o
 # has them
 OPENING, LOOK, REASONS, BATCHES = "opening", "look", "reasons", "batches"
 # what "Show it" and Undo change of a chapter
-TEXTS = ("issue", "solution", "lost", "behind", "first", "touches", "knew_again")
+TEXTS = ("issue", "solution", "lost", "behind", "first", "touches", "knew_again", "rests_again")
 
 
 # ------------------------------------------------------------------ the read before
@@ -48,6 +48,7 @@ class Last:
         for ch in self.read.chapters:
             if ch.knew is None:                            # it is from before this was kept
                 ch.knew = any(b.id == ch.batch and answered(b, self.read.reasons) for b in self.read.batches)
+            ch.rests = next((told_before(self.read, b, ch) for b in self.read.batches if b.id == ch.batch), ch.rests)
         if self.same_run:
             by = {tuple(b.parts): b.id for b in self.read.batches}
             there = {ch.batch: ch for ch in self.read.chapters}

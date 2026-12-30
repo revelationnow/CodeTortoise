@@ -290,7 +290,8 @@ def halves(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: Peo
             if v.scene is not None:                        # with what it asks them to confirm
                 v.scene.scene = drawn[(s.b.id, "")].scene
         notes += told_notes(read)
-        notes += [f"Batch {s.n}: {TAKEN_BACK}" for s in mine if on_taken_back(s.b, s.ch, now.reasons)]
+        if (given := people.given) is not None:
+            notes += [f"Batch {s.n}: {TAKEN_BACK}" for s in mine if on_taken_back(s.b, s.ch, now.reasons, given)]
     return SlidesView(role="creator" if role == "creator" else "reviewer", headline=read.headline, systems=system_rows(read),
                       passes=read.passes, batches=out, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
                       notes=notes), own

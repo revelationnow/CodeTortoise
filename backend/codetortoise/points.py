@@ -208,11 +208,10 @@ def _asked(store: Store, rid: int, cl: int, key: str | None, coming: bool, kind:
             (Question.model_validate(g) for g in before if key in g["points"]), None)
         if q is None:
             raise NotOfIt
-    done = _done(store, rid, q)
     if (had := _given(store, rid, cl, q)) is not None:
         q = q.model_copy(update={"about": had["about"], "question": q.question or had["question"],
                                  **({} if q.places else {k: had[k] for k in ("points", "places")})})
-    return q, had, done
+    return q, had, _done(store, rid, q)                    # of the points that it has now, as `answer` looks again
 
 
 def take_back(store: Store, rid: int, cl: int, key: str | None, kind: str, about: str, was: str | None = None) -> None:

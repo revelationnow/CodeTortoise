@@ -26,7 +26,7 @@ from codetortoise.guided.answers import on_messages, with_answers
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.build import ReadFailed, _limit, gathered
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.gaps import on_taken_back
+from codetortoise.guided.gaps import on_taken_back, told_with
 from codetortoise.guided.keeping import TEXTS, as_told
 from codetortoise.guided.making import shown
 from codetortoise.guided.marking import BUSY, DOWN, CantDo, NoScene, Placer, _changed_texts, calls_kept
@@ -80,6 +80,7 @@ class Version(BaseModel):
     at: str = ""                      # when it was put in place; "": with the read
     wish: str = ""                    # what it was written for
     knew: bool | None = None          # whether a creator's answer on why it was made was among its reasons; None: not known
+    rests: list[str] | None = None    # as `Chapter.rests`
     touches: list[Touch] = Field(default_factory=list)     # as `Chapter.touches`, of its sentences
 
 
@@ -174,7 +175,7 @@ def _moved(v: Version, f: ChapterFacts, names: dict[str, str]) -> Version:
     by = {name: i for i, name in names.items()}
     cites = [by[name] for i in v.topic.cites if (name := v.facts.get(i)) in by]
     return _version(v.topic.model_copy(update={"cites": cites}), v.lost, f, names, v.at, v.wish).model_copy(
-        update={"knew": v.knew, "touches": v.touches})
+        update={"knew": v.knew, "rests": v.rests, "touches": v.touches})
 
 
 def _stands(read: GuidedRead, batch: str, topic: TopicName) -> tuple[Chapter, Topic] | None:
@@ -195,7 +196,7 @@ def _put(read: GuidedRead, batch: str, topic: TopicName, v: Version) -> GuidedRe
         was = ch.first or First(issue=ch.issue, solution=ch.solution, lost=ch.lost)
         new.first = was if (was.issue, was.solution, was.lost) != (new.issue, new.solution, new.lost) else None
         if topic == "issue":
-            new.knew_again = v.knew
+            new.knew_again, new.rests_again = v.knew, v.rests
         new.touches = [*ch.touches, *(t for t in v.touches if t not in ch.touches)]          # one whose text is gone says nothing
         new.behind = sorted(behind.values(), key=lambda s: (len(s.id), s.id))        # those of one id stay in their order
         return new
@@ -405,7 +406,8 @@ def _write(svc: Services, rid: int, job: str) -> str:
         if asker.trouble in REFUSED:
             return REFUSED[asker.trouble]
         return DOWN if asker.down else NO_CALLS if asker.refused else WHY[why]
-    made = _version(new, lost, facts, _named(facts)).model_copy(update={"knew": knew, "touches": touches})
+    made = _version(new, lost, facts, _named(facts)).model_copy(
+        update={"knew": knew, "rests": told_with(facts.why), "touches": touches})
     while not _keep(store, rid, job, at, made):            # the ids of its facts are of the read before
         if (at := look()) is None:
             return LOST
@@ -460,8 +462,8 @@ def told(store: Store, rid: int) -> list[TextRow]:
         return []
     slide, some, out = kept_in(store, rid), _read(store.text_marks(rid)), []
     reviewed = store.reviewed(rid)
-    now, _ = with_answers(read, store.reasons_given(rid))
-    rests = {ch.batch for b, ch in zip(read.batches, now.chapters, strict=False) if on_taken_back(b, ch, now.reasons)}
+    now, _ = with_answers(read, given := store.reasons_given(rid))
+    rests = {ch.batch for b, ch in zip(read.batches, now.chapters, strict=False) if on_taken_back(b, ch, now.reasons, given)}
     for b, key in zip(read.batches, slide, strict=False):  # both in the order of the page
         for topic in TOPICS:
             if (at := _stands(read, b.id, topic)) is None:

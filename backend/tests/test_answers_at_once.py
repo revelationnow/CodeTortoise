@@ -7,11 +7,14 @@ from helpers import put_seen
 from scripted_llm import read_step
 from test_guided_build import _described, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_keeping import ANSWER, CL, FIRST, R, Stops, _open, _reads, _slides, _state, _view, again, explained  # noqa: F401
+from test_guided_keeping import model as demo
 from test_points import ENGINE, LOGGER, _asking, _asks, _demo, _served
 from test_points import FIRST as DISPUTE
 
+from codetortoise import points
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.making import start
+from codetortoise.guided.slides import sign_of
 from codetortoise.llm.client import LlmUnreachable
 from codetortoise.store import Store
 
@@ -255,3 +258,98 @@ def test_a_reason_taken_back_that_the_issue_still_rests_on_is_told_to_its_creato
     svc.big.answer, svc.cfg.llm.budget.read_per_review = Stops(None), 60
     assert svc.owner.post(R + "/guided").status_code == 202
     assert _reads(svc, "bob")[FIRST, "issue"] == before[FIRST, "issue"] and _still(svc) == ([], [])
+
+
+def _quoting(system, user):
+    """The demo's model, whose issue on the logger says what its creators answered."""
+    out = demo(system, user)
+    if read_step(user) == LOGGER and (said := [w for w in SAID if w in user]):
+        out["issue"]["what"] = " ".join(said)
+    return out
+
+
+SAID = ("The contract asked for it.", "Field units logged too much.", "The build was red.", "Support saw it first.")
+NOTE = [("B2", "issue")]
+
+
+def _cls(svc):
+    return next([c["cl"] for c in b["cls"]] for b in svc.store.get_blob(1, BLOB)["batches"] if b["id"] == "B2")
+
+
+def _two_reasons(again):  # noqa: F811
+    """The logger's issue, written with an answer on each of two of its changelists; and nobody writes any more."""
+    svc = again(_quoting)
+    one, two = _cls(svc)[:2]
+    _put(svc, one, SAID[0])
+    _put(svc, two, SAID[1])
+    assert _slides(svc, "bob")[LOGGER]["issue"]["what"] == " ".join(SAID[:2]) and _still(svc)[1] == []
+    _away(svc)
+    return svc, one, two
+
+
+def test_a_reason_taken_back_is_told_though_another_answer_stands_in_the_batch(again):  # noqa: F811
+    svc, one, two = _two_reasons(again)
+    _back(svc, one, kind="trigger")
+    assert SAID[0] in _slides(svc, "bob")[LOGGER]["issue"]["what"]
+    assert _still(svc)[1] == NOTE and len(_still(svc)[0]) == 1 and "took back" not in svc.bob.get(R + "/slides").text
+    _put(svc, one, SAID[0], about="trigger")               # as Undo has it
+    assert _still(svc) == ([], [])
+    _back(svc, one, kind="trigger")
+    _put(svc, one, SAID[2], about="trigger")               # another reason, which the text doesn't have
+    assert _still(svc)[1] == NOTE
+    _back(svc, one, kind="trigger")
+    assert start(svc.runner, 1, "owner") and _still(svc)[1] == NOTE        # nothing could be written, once more
+    svc.big.answer = _quoting
+    assert svc.owner.post(R + "/guided").status_code == 202
+    assert _slides(svc, "bob")[LOGGER]["issue"]["what"] == SAID[1] and _still(svc) == ([], [])
+
+
+def test_an_answer_that_the_text_was_not_written_with_can_be_taken_back_without_a_word(again):  # noqa: F811
+    svc, one, _ = _two_reasons(again)
+    _put(svc, one, SAID[3], about="noticed")
+    _back(svc, one, kind="noticed")
+    assert _still(svc) == ([], [])
+
+
+def test_who_noticed_is_told_too_when_it_is_taken_back(again):  # noqa: F811
+    svc = again(_quoting)
+    one = _cls(svc)[0]
+    _put(svc, one, SAID[3], about="noticed")
+    assert _slides(svc, "bob")[LOGGER]["issue"]["what"] == SAID[3]
+    _away(svc)
+    _back(svc, one, kind="noticed")
+    assert _still(svc)[1] == NOTE
+
+
+def test_a_read_from_before_its_reasons_were_kept_tells_it_too(again):  # noqa: F811
+    svc, one, _ = _two_reasons(again)
+    read = svc.store.get_blob(1, BLOB)
+    for ch in read["chapters"]:
+        ch.pop("rests"), ch.pop("rests_again")
+    svc.store.put_blob(1, BLOB, read)
+    assert _still(svc) == ([], [])
+    _back(svc, one, kind="trigger")
+    assert _still(svc)[1] == NOTE
+
+
+def test_an_answer_whose_point_is_gone_with_nothing_to_add_kept_there_can_be_changed(again):  # noqa: F811
+    """What was decided at the point stays when a batch couldn't be explained, and the read asks nothing there any more."""
+    svc = again(Stops(0))
+    key = next(p["key"] for p in _slides(svc)[FIRST]["points"] if p["kind"] == "reason")
+    assert svc.owner.put(f"{R}/points/{key}", json={"state": "fine"}).status_code == 200
+    svc.store.give_reason(1, "owner", "Because.", CL, "trigger", "", [key], [], "")
+    read = svc.store.get_blob(1, BLOB)
+    for ch in read["chapters"]:
+        for slot in ("points", "answered"):
+            ch[slot] = [p for p in ch[slot] if p["key"] != key]
+    svc.store.put_blob(1, BLOB, read)
+    tries, give = [], svc.store.give_reason
+
+    def counted(*a, **k):
+        tries.append(1)
+        assert len(tries) < 5, "it is tried for ever"
+        return give(*a, **k)
+    svc.store.give_reason = counted
+    was = sign_of("answered", "owner", "Because.")
+    assert points.answer(svc.store, 1, CL, None, "owner", "Another.", False, was=was)["text"] == "Another."
+    assert len(tries) == 1
