@@ -1,11 +1,12 @@
 /** Everything the workspace shows about one review (spec 2026-10-04-review-workspace §5: Review.tsx's data loading,
  * progress events and AI state, moved into a hook). */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Mark, type Names, type Overview,
+import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, errorText, type Finding, type Mark, type Names, onClosed, type Overview,
   type Reading, type ReviewDetail, type StoryDetail, type StorySet } from "../api";
 import { homeOf } from "../guided/state";
 import { seesAll } from "../viewer";
 import { useAiState } from "../lib/ai";
+import { draftsOf } from "../lib/drafts";
 import { pollLoop } from "../lib/poll";
 import type { ReadTicks } from "../reading/plan";
 
@@ -40,6 +41,7 @@ export function useReview(id: number) {
   const [draftOf, setDraftOf] = useState<string | null>(null);  // whose draft this is, which they haven't shared
   const [stream, setStream] = useState(0);                // the progress stream opened again: it dropped while the run went on
   const [gone, setGone] = useState(false);                // the server refused a look at the review for good (see below)
+  const [refused, setRefused] = useState(false);          // or one that waits for the guided read
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401 && e.server) setSignIn(e.server);   // a review on a server the session isn't signed in to
@@ -47,7 +49,7 @@ export function useReview(id: number) {
     else setError(errorText(e, "The review could not be loaded."));
   }, []);
   /** One answer takes the place of another: who signs in at the form may get "Not shared yet", or an error, and no form any more. */
-  const loadDetail = useCallback(() => api.review(id).then((d) => { setSignIn(null); setDraftOf(null); setGone(false); setDetail(d); return d; })
+  const loadDetail = useCallback(() => api.review(id).then((d) => { setSignIn(null); setDraftOf(null); setGone(false); setRefused(false); setDetail(d); return d; })
     .catch((e) => { setSignIn(null); setDraftOf(null); fail(e); }), [id, fail]);
   const closed = draftOf !== null;
   useEffect(() => {                                        // it may be shared by now; a look that finds no answer leaves the page as it is
@@ -56,6 +58,20 @@ export function useReview(id: number) {
     window.addEventListener("focus", back);
     return () => window.removeEventListener("focus", back);
   }, [closed, id, loadDetail]);
+  // its creator stopped sharing while it is open: whatever learns of it, the page goes. What was written is kept, and is there when it is shared again
+  useEffect(() => onClosed((path, creator) => { if (path.startsWith("/api/reviews/") && path.split(/[/?]/)[3] !== String(id)) return; setDraftOf(creator); }), [id]);
+  const viewer = detail?.viewer, reader = viewer && !viewer.is_owner ? viewer.user : null;
+  useEffect(() => {
+    if (closed || reader === null) return;
+    const back = () => { api.review(id).catch(() => { /* `onClosed` hears what matters */ }); };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [closed, reader, id]);
+  const wasClosed = useRef(false);
+  useEffect(() => {
+    if (wasClosed.current && !closed && reader !== null) draftsOf(id, reader).pardon();                     // nothing is refused for it any more
+    wasClosed.current = closed;
+  }, [closed, reader, id]);
   const loadComments = useCallback(() => api.comments(id).then((c) => { setComments(c); setCommentsLoaded(true); }), [id]);
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);
@@ -131,7 +147,6 @@ export function useReview(id: number) {
 
   // the guided read is made after the run, which no stream tells of: the review is asked for until it is there or has failed.
   // A look that fails is skipped until the next, so that it takes no draft away; one refused for good is the last.
-  const [refused, setRefused] = useState(false);
   const look = useCallback(() => api.review(id).then(setDetail, (e) => {
     if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setRefused(true);
   }), [id]);

@@ -195,6 +195,10 @@ async function tagged<T>(path: string, have: string | null): Promise<Tagged<T> |
   return res.status === 304 ? null : { value: (await res.json()) as T, tag: res.headers.get("ETag") };
 }
 
+/** Told of each answer that a review isn't shared (any more), whatever was asked of it: `path`, and whose review it is. */
+const closed = new Set<(path: string, creator: string) => void>();
+export const onClosed = (fn: (path: string, creator: string) => void) => { closed.add(fn); return () => { closed.delete(fn); }; };
+
 /** Characters of a request that a browser finishes after its page is gone: it does so for 64 KB together. */
 const OUTLIVES = 10_000;
 async function send(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
@@ -214,6 +218,8 @@ async function send(method: string, path: string, body?: unknown, headers: Recor
       msg = body.detail ?? msg;
       if (typeof body.server === "string") server = body.server;
     } catch { /* not json */ }
+    const creator = res.status === 403 && (said as { creator?: unknown } | null)?.creator;
+    if (typeof creator === "string") closed.forEach((fn) => fn(path, creator));
     throw new ApiError(res.status, typeof msg === "string" ? msg : JSON.stringify(msg), server, said);
   }
   return res;
