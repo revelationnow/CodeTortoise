@@ -334,6 +334,51 @@ def test_asking_the_ai_again_does_not_lose_theirs_and_another_edit_settles_it(se
     assert (_row(server)["mine"], _row(server)["gone"], _title(server)) == ("", "", "For the new code")
 
 
+def _without_solution(system, user):
+    """The model's text goes against the new code, so the batch has none."""
+    out = model(system, user)
+    if read_step(user) == READ_TITLES[0] and "solution" in out:
+        out["solution"] = {"title": "It refuses `no_such_name`", "what": "It calls `no_such_name`.", "hit": "", "cites": ["C1"]}
+    return out
+
+
+def _nothing(system, user):
+    """No explanation of the first batch."""
+    return LlmUnreachable("no route") if read_step(user) == READ_TITLES[0] else model(system, user)
+
+
+@pytest.mark.parametrize("answer, topics", [(_without_solution, ["solution"]), (_nothing, ["issue", "solution"])])
+def test_theirs_is_told_of_where_the_changed_code_has_no_such_text(server, answer, topics):  # noqa: F811
+    for topic in topics:
+        _ok(_edit(server, topic))
+    _other_code(server, lambda text: text.replace("len > 64", "len > 99"))
+    _read_anew(server, answer)
+    [slide, *_] = server.owner.get(R + "/slides").json()["batches"]
+    before = server.bob.get(R + "/slides").content
+    for topic in topics:
+        row = _row(server, topic)
+        assert slide[topic] is None and row["slide"] == slide["key"]
+        assert (row["gone"], row["tag"], row["undo"]) == (REPLACED, "", False) and row["mine"]
+    assert MINE["title"].encode() not in before and b"your text" not in before
+    for topic in topics:
+        put = {"do": "mine", "tag": _row(server, topic)["mine"]}
+        assert server.bob.put(f"{R}/texts/B1/{topic}", json=put).status_code == 403
+        _ok(server.owner.put(f"{R}/texts/B1/{topic}", json=put))
+        for who in ("owner", "bob"):
+            assert _says(_text(server, topic, who)) == HAND
+        assert (_row(server, topic)["mine"], _row(server, topic)["gone"]) == ("", "")
+    assert server.bob.get(R + "/slides").json()["batches"][0]["key"] == slide["key"]     # approvals stay with it
+    _run_again(server)                                     # the same code: it stands
+    _read_anew(server)
+    for topic in topics:
+        assert _says(_text(server, topic)) == HAND
+        _ok(_edit(server, topic, title="Once more"))
+        _ok(_do(server, "undo", topic))
+        _ok(_do(server, "undo", topic))                    # there was no text before it: theirs is offered again, not lost
+        assert _row(server, topic)["mine"] and (_row(server, topic)["tag"], _row(server, topic)["gone"]) == ("", REPLACED)
+    assert server.bob.get(R + "/slides").content == before
+
+
 def test_words_whose_code_left_the_change_are_kept_for_when_it_is_back(server):  # noqa: F811
     _ok(_edit(server))
     raw, read = server.store.text_marks(1), GuidedRead.model_validate(server.store.get_blob(1, BLOB))

@@ -91,6 +91,8 @@ CODE = 60                             # characters of a line of code that tells 
 # to the change's creator alone, of an issue
 TAKEN_BACK = ("its issue was written with a reason that you took back. Reviewers still read that text. Try again, or run the "
               "review again, to have it written without it.")
+BY_HAND = ("its issue was written with a reason that you took back. Reviewers still read that text, which you edited. Edit it "
+           "once more, or show the new text if one waits.")                    # no run replaces it
 
 
 # ------------------------------------------------------------------ what people did
@@ -292,7 +294,8 @@ def halves(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: Peo
                 v.scene.scene = drawn[(s.b.id, "")].scene
         notes += told_notes(read)
         if (given := people.given) is not None:
-            notes += [f"Batch {s.n}: {TAKEN_BACK}" for s in mine if on_taken_back(s.b, s.ch, now.reasons, given)]
+            notes += [f"Batch {s.n}: {BY_HAND if s.ch.issue and s.ch.issue.by else TAKEN_BACK}"
+                      for s in mine if on_taken_back(s.b, s.ch, now.reasons, given)]
     return SlidesView(role="creator" if role == "creator" else "reviewer", headline=read.headline, systems=system_rows(read),
                       passes=read.passes, batches=out, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
                       notes=notes), own
@@ -408,12 +411,18 @@ class _Slide:
         same get one each."""
         first = self.ch.first
 
-        def told(t: TopicView, was: Topic | None) -> tuple:
+        def told(t: TopicView | None, was: Topic | None) -> tuple | None:
+            if t is not None and first is not None and was is None:            # their creator put one where there was none
+                if not any(q.by for q in t.quotes):
+                    return None
+                was = Topic(title=ANSWERED, what="")
+            if t is None:
+                return None
             # as it was while there was one quote at most, where nobody was asked
             theirs = [(q.text, q.by, q.cl, q.about, *[q.kind] * (q.kind not in ("", "trigger"))) for q in t.quotes if q.by]
             x = was or t
             return x.title, x.what, x.hit, next((q.text for q in t.quotes if not q.by), ""), *([theirs] if theirs else [])
-        said = repr((self.ch.kind, [t and told(t, was) for t, was in
+        said = repr((self.ch.kind, [told(t, was) for t, was in
                                      ((issue, first and first.issue), (solution, first and first.solution))],
                      [(p, [(r.side, r.rows) for r in self.lines.of(p, self.n)]) for p in sorted(paths)]))
         return _new_key(KEY, said, seen)

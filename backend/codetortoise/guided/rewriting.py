@@ -79,6 +79,9 @@ REPLACED = "The code was changed, so your text was replaced."
 CODE_CHANGED, REASON_GIVEN = "The code was changed, so ", "You gave a reason, so this batch was explained anew, and "
 
 
+NOTHING = Topic(title="", what="")    # of a batch that had no such text before its creator put theirs there
+
+
 class Version(BaseModel):
     """One wording of a text, with what its chapter has for its sake."""
     topic: Topic
@@ -198,7 +201,7 @@ def _version(topic: Topic, lost: bool, behind: Iterable[Snippet], names: dict[st
 
 def _standing(ch: Chapter, topic: TopicName, behind: Iterable[Snippet], names: dict[str, str]) -> Version:
     """The text that stands in a chapter, with what that has for its sake, for Undo to bring back."""
-    t = getattr(ch, topic)
+    t = getattr(ch, topic) or NOTHING
     return _version(t, topic in ch.lost, behind, names).model_copy(update={"touches": _touching(ch, t), **(
         {"knew": _knew(ch), "rests": ch.rests if _as_made(ch) else ch.rests_again} if topic == "issue" else {})})
 
@@ -230,8 +233,8 @@ def _moved(v: Version, f: ChapterFacts, names: dict[str, str]) -> Version:
 
 def _stands(read: GuidedRead, batch: str, topic: TopicName) -> tuple[Chapter, Topic] | None:
     """The chapter with this text, when it has one: a model wrote it, or its creator in the place of that."""
-    ch = next((c for c in read.chapters if c.batch == batch and c.source != "none"), None)
-    return (ch, t) if ch is not None and (t := getattr(ch, topic)) is not None else None
+    ch = next((c for c in read.chapters if c.batch == batch), None)
+    return (ch, t) if ch is not None and (t := getattr(ch, topic)) is not None and (ch.source != "none" or t.by) else None
 
 
 def _put(read: GuidedRead, batch: str, topic: TopicName, v: Version) -> GuidedRead:
@@ -239,7 +242,8 @@ def _put(read: GuidedRead, batch: str, topic: TopicName, v: Version) -> GuidedRe
     def of(ch: Chapter) -> Chapter:
         if ch.batch != batch:
             return ch
-        new = ch.model_copy(update={topic: v.topic, "lost": [x for x in ch.lost if x != topic] + [topic] * v.lost})
+        new = ch.model_copy(update={topic: v.topic if v.topic.title else None,
+                                    "lost": [x for x in ch.lost if x != topic] + [topic] * v.lost})
         some = (new.issue, new.solution, *new.points, *new.connections, *new.disputes, *new.to_check, *new.unknown)
         cited = {i for p in some if p is not None for i in p.cites}
         behind = {(s.id, s.path, s.side, s.first): s for s in (*ch.behind, *v.behind) if s.id in cited}
@@ -323,7 +327,7 @@ def _carried(raw: Rows, read: GuidedRead, facts: Mapping[str, ChapterFacts], pla
                 _offer(r, ch, facts[home], names(home))
             if not r.state and not r.gone:
                 r.wish = ""
-            if r.rewritten and ch.source != "none":
+            if r.rewritten and (ch.source != "none" or r.by_hand):
                 read = _put(read, home, r.topic, r.versions[-1])
         out[r.key] = r
     return read, _rows(out)
@@ -422,20 +426,21 @@ def act(store: Store, rid: int, batch: str, topic: TopicName, do: Do, tag: str, 
     def change(raw: Any, rows: Rows) -> tuple[GuidedRead, Rows]:
         if (read := shown(raw)) is None:
             raise CantDo(NO_READ)
-        if (at := _stands(read, batch, topic)) is None:
+        at, ch = _stands(read, batch, topic), next((c for c in read.chapters if c.batch == batch), None)
+        if ch is None or at is None and do != "mine":      # theirs may be all that there is, when the code was changed
             raise NoScene
         some = _read(rows)
         r = some.get(f"{batch}:{topic}")
         if r is not None and r.state == "writing":
             raise CantDo(WRITING)
-        if do != "undo" and at[1].by and over != text_tag(at[1]):
+        if do != "undo" and at is not None and at[1].by and over != text_tag(at[1]):
             raise CantDo(OTHER)
         if do == "mine":
             if r is None or not r.mine or tag != text_tag(r.mine[-1].topic):
                 raise CantDo(NONE_MINE)
             if not r.versions:
                 b = next(b for b in read.batches if b.id == batch)
-                r.versions = [_standing(at[0], topic, at[0].behind, _named_in(at[0], b))]
+                r.versions = [_standing(ch, topic, ch.behind, _named_in(ch, b))]
             r.versions.append(r.mine.pop().model_copy(update={"at": _now()}))
         elif do == "show":
             if r is None or r.new is None:
@@ -448,7 +453,9 @@ def act(store: Store, rid: int, batch: str, topic: TopicName, do: Do, tag: str, 
                 raise CantDo("There is nothing to take back.")
             if tag != text_tag(at[1]) or step != r.versions[-1].at:
                 raise CantDo(OTHER)
-            r.versions.pop()
+            was = r.versions.pop()
+            if not r.versions[-1].topic.title:             # no text is under it: it is offered again, for it would be gone
+                r.mine.append(was)
         if do == "show" or r.state != "ready":
             r.state, r.new, r.why, r.wish = "", None, "", ""
         r.gone = ""
@@ -593,7 +600,7 @@ class TextRow(BaseModel):
     slide: str                        # the key of its batch's slide
     batch: str                        # with `topic`: where it is acted on
     topic: TopicName
-    tag: str                          # of the text that stands
+    tag: str                          # of the text that stands; "": there is none, only `mine`
     undo: bool = False                # whether a rewrite stands, which can be taken back
     step: str = ""                    # which one, as Undo names it
     writing: bool = False
@@ -608,7 +615,8 @@ class TextRow(BaseModel):
 
 
 def told(store: Store, rid: int) -> list[TextRow]:
-    """Each text that a model wrote, or its creator in the place of that."""
+    """Each text that a model wrote, or its creator in the place of that; and where none stands, what they wrote before the code was
+    changed."""
     if (read := shown(store.get_blob(rid, BLOB))) is None:
         return []
     slide, some, out = kept_in(store, rid), _read(store.text_marks(rid)), []
@@ -617,11 +625,12 @@ def told(store: Store, rid: int) -> list[TextRow]:
     rests = {ch.batch for b, ch in zip(read.batches, now.chapters, strict=False) if on_taken_back(b, ch, now.reasons, given)}
     for b, key in zip(read.batches, slide, strict=False):  # both in the order of the page
         for topic in TOPICS:
-            if (at := _stands(read, b.id, topic)) is None:
+            at, r = _stands(read, b.id, topic), some.get(f"{b.id}:{topic}")
+            if at is None and not (r and r.mine):
                 continue
-            r = some.get(f"{b.id}:{topic}") or Rewrite(batch=b.id, topic=topic, own=[], whole="", files=[], reasons="")
+            r = r or Rewrite(batch=b.id, topic=topic, own=[], whole="", files=[], reasons="")
             since = r.versions[-1].at if r.rewritten else ""
-            out.append(TextRow(slide=key, batch=b.id, topic=topic, tag=text_tag(at[1]), undo=r.rewritten,
+            out.append(TextRow(slide=key, batch=b.id, topic=topic, tag=text_tag(at[1]) if at else "", undo=r.rewritten,
                                step=since, writing=r.state == "writing",
                                ready=text_tag(r.new.topic) if r.state == "ready" and r.new else "", asked=r.wish, why=r.why,
                                short=SHORT.get(r.why, r.why.rstrip(".")), gone=REPLACED if r.mine else r.gone,

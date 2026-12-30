@@ -304,6 +304,17 @@ def test_a_reason_taken_back_is_told_though_another_answer_stands_in_the_batch(a
     assert _slides(svc, "bob")[LOGGER]["issue"]["what"] == SAID[1] and _still(svc) == ([], [])
 
 
+def test_of_an_issue_edited_by_hand_the_note_says_what_can_be_done(again):  # noqa: F811
+    """No run replaces it, so "run the review again" is no way."""
+    svc, one, _ = _two_reasons(again)
+    row = next(t for t in svc.owner.get(R + "/scenes").json()["texts"] if (t["batch"], t["topic"]) == NOTE[0])
+    edit = {"title": "By hand", "text": "Nobody could tell.", "tag": row["tag"]}
+    assert svc.owner.put(f"{R}/texts/B2/issue/words", json=edit).status_code == 200
+    _back(svc, one, kind="trigger")
+    assert _still(svc) == (["Batch 2: its issue was written with a reason that you took back. Reviewers still read that text, "
+                            "which you edited. Edit it once more, or show the new text if one waits."], NOTE)
+
+
 def test_an_answer_that_the_text_was_not_written_with_can_be_taken_back_without_a_word(again):  # noqa: F811
     svc, one, _ = _two_reasons(again)
     _put(svc, one, SAID[3], about="noticed")
