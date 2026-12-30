@@ -98,11 +98,11 @@ def test_an_animation_drawn_after_an_edit_shows_no_line_of_the_file(again, edit)
     assert asked and not any(_as_code(u) for u in asked) and all(f"No line of {MAIN} can be in" in u for u in asked)
 
 
-def _changed(svc):
+def _changed(svc, wish="Show main"):
     """The first batch's animation drawn again at a wish, and put in place."""
     slide = _slides(svc)[FIRST]
     key = slide["scene"]["key"]
-    assert svc.owner.post(f"{R}/scenes/{key}/redraw", json={"wish": "Show main"}).status_code == 202
+    assert svc.owner.post(f"{R}/scenes/{key}/redraw", json={"wish": wish}).status_code == 202
     [row] = [s for s in svc.owner.get(R + "/scenes").json()["scenes"] if (s["slide"], s["point"]) == (slide["key"], "")]
     r = svc.owner.put(f"{R}/scenes/{row['key']}", json={"do": "show", "tag": row["ready"]})
     assert r.status_code == 200, row
@@ -117,6 +117,22 @@ def test_one_that_its_creator_chose_stays_as_it_was(again, edit):  # noqa: F811
         _answer(svc)
         assert _slides(svc, "bob")[FIRST]["scene"] == was
         assert [s["state"] for s in svc.owner.get(R + "/scenes").json()["scenes"] if s["key"] == was["key"]] == ["redrawn"]
+
+
+def test_one_that_its_creator_chose_keeps_its_line_when_it_is_changed(again, edit):  # noqa: F811
+    """What it shows stands in the drawing itself, wherever the file has that line by now."""
+    def larger(system, user):
+        if system in DRAWS and "THE SCENE TO DRAW AGAIN:\n" in user and "Larger" in user:
+            scene = json.loads(user.split("THE SCENE TO DRAW AGAIN:\n")[1].split("\n")[0])
+            return {"changed": "It is larger.", "scene": {**scene, "name": f"{scene['name']}, larger"}}
+        return with_main(system, user)
+    svc = again(Stops(None, answer=larger))
+    was, n = _changed(svc), len(svc.big.answer.answered)
+    with edit(svc):
+        now = _changed(svc, "Larger boxes")
+    assert _of_main(was) == _of_main(now) == [(13, 13, CALL)] and now["scene"]["name"] == f"{was['scene']['name']}, larger"
+    asked = _drawn(svc, n)
+    assert asked and all([r.split()[0] for r in _as_code(u) if r.split()[0].isdigit()] == ["13"] for u in asked)
 
 
 def test_one_changed_at_a_wish_shows_no_line_of_the_file_either(again, edit):  # noqa: F811
@@ -187,7 +203,9 @@ def test_the_batches_are_used_again_whatever_model_is_configured(again):  # noqa
 
 
 # ------------------------------------------------------------------ a file that is no place of the change (fix round 3)
-REGS = "hal/regs.c"                    # outside the change, and nothing in it meets the change
+# a file of another batch of the demo's change, of which nothing meets the first one. The fixture gives it to that batch as a file
+# that nobody changed: the same text for the old code and the new
+REGS = "hal/regs.c"
 
 
 def _function(root):
