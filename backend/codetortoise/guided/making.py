@@ -37,6 +37,9 @@ LOST = f"the review's run was {RESTARTED}; run the review again"
 PARTLY = "some of it couldn't be written"         # of a ready read, before what is missing and why
 OF_SCENES = "the animated scenes"        # how `why` of a ready read begins when only its scenes couldn't be made
 KNOWN = 256                           # reads remembered as fit to show, or not
+BROKE_OFF = "the review's run broke off; run the review again"         # its stages say why
+NOT_STARTED = "it couldn't be started, for something went wrong on the server; try again"
+BROKE = "something went wrong on the server; try again"
 RUN_FAILED = "the review's run failed; run the review again"
 
 
@@ -320,10 +323,10 @@ def start(runner: JobRunner, rid: int, user: str, anew: bool = False) -> bool:
         return True
     try:
         runner.submit_ai(rid, user, "guided", "read", lambda: _work(runner, rid))
-    except Exception as e:
+    except Exception:
         with pool.lock:
             pool.reads.pop(rid, None)
-        _put(store, rid, _ended(store, rid, mine.key, f"it couldn't be started: {type(e).__name__}: {e}"[:300]))
+        _put(store, rid, _ended(store, rid, mine.key, NOT_STARTED))
         raise
     return True
 
@@ -336,17 +339,17 @@ def after_run(runner: JobRunner, rid: int, broke: str = "") -> None:
         return
     try:
         if broke:
-            store.put_blob(rid, STATE, _ended(store, rid, "", f"the review's run broke off: {broke}"))
+            store.put_blob(rid, STATE, _ended(store, rid, "", BROKE_OFF))
         elif store.get_review(rid)["status"] == "failed":
             store.put_blob(rid, STATE, _Stored(state="failed", why=RUN_FAILED))
         else:
             start(runner, rid, PIPELINE)
-    except Exception as e:
+    except Exception:
         log.exception("the guided read of review %s couldn't be started", rid)
         try:                                               # it must not read as waiting for good
             s = _stored(store, rid)
             if s is None or s.state == "waiting":
-                store.put_blob(rid, STATE, _Stored(state="failed", why=f"it couldn't be started: {type(e).__name__}: {e}"[:300]))
+                store.put_blob(rid, STATE, _Stored(state="failed", why=NOT_STARTED))
         except Exception:
             log.exception("the state of review %s's guided read couldn't be stored", rid)
 
@@ -426,7 +429,7 @@ def _make(svc: Services, rid: int, key: str, now: Progress) -> None:
     except Exception as e:
         if not isinstance(e, ReadFailed):
             log.exception("the guided read of review %s failed", rid)
-        why = str(e) if isinstance(e, ReadFailed) else f"{type(e).__name__}: {e}"[:300]
+        why = str(e) if isinstance(e, ReadFailed) else BROKE
         there = shown(store.get_blob(rid, BLOB))
         if there is not None and there.lacks and isinstance(e, ReadFailed):          # it wasn't whole before either
             some = dict.fromkeys([*there.lacks, *(i for i in e.lacks if i != LOOK)])

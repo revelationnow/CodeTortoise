@@ -51,7 +51,7 @@ export function stateLine(g: GuidedState, { owner, failed, shown, same = false }
   if (retryFailed(g))
     return { text: `${sentence("A new explanation couldn't be written", owner ? g.why : "")} This is the one from before.`, short: "Not written", act };
   if (same) return { text: "A new explanation was made. It says the same as this one.", short: "Same as before", act: null };
-  if (g.state === "ready" && owner && g.why.startsWith(PARTLY)) return { text: sentence(g.why[0].toUpperCase() + g.why.slice(1), ""), short: "Partly written", act };
+  if (g.state === "ready" && owner && g.why.startsWith(PARTLY)) return { text: `${g.why[0].toUpperCase()}${g.why.slice(1).replace(/\.$/, "")}.`, short: "Partly written", act };
   return null;
 }
 

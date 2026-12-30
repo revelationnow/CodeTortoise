@@ -82,6 +82,8 @@ describe("the line on how far the explanation is", () => {
     expect(stateLine(some, { ...owner, shown: true })).toEqual({
       text: "Some of it couldn't be written: batch 4: big: unreachable; it has no explanation.", short: "Partly written", act: "retry" });
     expect(stateLine(some, { ...reader, shown: true })).toBeNull();
+    const told = "some of it couldn't be written: the AI couldn't be reached. Batch 4 keeps the explanation it had.";                    // ends as a sentence does
+    expect(stateLine({ ...some, why: told }, { ...owner, shown: true })!.text).toBe(`S${told.slice(1)}`);
   });
   it("says so when a new one is the same", () => {
     const same = { ...reader, shown: true, same: true }, text = "A new explanation was made. It says the same as this one.";

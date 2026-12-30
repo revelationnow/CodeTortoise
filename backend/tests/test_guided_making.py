@@ -296,7 +296,7 @@ def test_nothing_that_breaks_touches_the_review(open_, monkeypatch, broken):  # 
     _run(runner)
     assert svc.store.get_review(1)["status"] == "done" and runner.busy() is None and not runner.pool.reads
     if broken == "the read":
-        assert state_of(svc, 1) == State(state="failed", why="ZeroDivisionError: division by zero")
+        assert state_of(svc, 1) == State(state="failed", why="something went wrong on the server; try again")
 
 
 def test_a_run_that_failed_has_nothing_to_explain(open_, monkeypatch):  # noqa: F811
@@ -549,7 +549,7 @@ def test_a_run_that_breaks_at_its_start_leaves_no_older_read(open_, monkeypatch,
     monkeypatch.setattr(svc.store, breaks, broken)
     _run(runner)
     got = state_of(svc, 1)
-    assert (got.state, got.read) == ("failed", False) and "the disk is full" in got.why
+    assert (got.state, got.read) == ("failed", False) and got.why == "the review's run broke off; run the review again"
     assert not svc.store.has_blob(1, "guided_read") and not svc.store.has_blob(1, "guided_scenes")
 
 
@@ -585,7 +585,7 @@ def test_a_run_that_cannot_even_start_takes_nothing_away(open_, monkeypatch):  #
     assert was and svc.store.get_blob(1, "guided_read") == was and svc.store.list_stages(1) == stages
     _run(runner)
     got = state_of(svc, 1)
-    assert got.state == "ready" and "IntegrityError" in got.why
+    assert got.state == "ready" and got.why == "the review's run broke off; run the review again"
 
 
 def test_a_review_whose_run_failed_is_to_be_run_again_first(open_):  # noqa: F811
@@ -633,7 +633,7 @@ def test_a_run_that_breaks_leaves_nothing_waiting(open_, monkeypatch, breaks):  
         assert owner.post("/api/reviews/1/rerun").status_code == 200
         runner._run(*runner._q.get_nowait())
     got = owner.get("/api/reviews/1").json()
-    assert got["guided"]["state"] == "failed" and "the disk is full" in got["guided"]["why"] and runner.busy() is None
+    assert got["guided"]["state"] == "failed" and got["guided"]["why"].endswith("run the review again") and runner.busy() is None
     assert got["review"]["status"] == ("degraded" if breaks in ("run_review", "start_run") else "failed")
     assert any("the disk is full" in s["message"] for s in got["stages"])
     assert not {"pending", "running"} & {s["status"] for s in got["stages"]}
