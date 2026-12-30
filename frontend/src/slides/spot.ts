@@ -3,7 +3,7 @@ export interface Span { top: number; bottom: number }
 /** `over`: it stands on what is below it, so its shadow falls upwards. */
 export interface Spot { top: number; high: number; over: boolean }
 
-/** `need`: how high the answer is. `area`: the code in sight. `head`: the header that it was asked from; `lit`: the lines that run. `up`: it was asked under
+/** `need`: how high the answer is. `area`: the code in sight. `head`: the header that it was asked from; `lit`: what stays readable besides: the lines that run, and the header on top. `up`: it was asked under
  * the code. It never takes more than half of the code while that is room enough for it to scroll in. */
 export function spotOf(need: number, area: Span, head: Span | null, lit: Span[], up: boolean): Spot {
   const within = (s: Span) => ({ top: Math.max(s.top, area.top), bottom: Math.min(s.bottom, area.bottom) }), top = head && within(head), shown = top && top.bottom > top.top ? top : null;

@@ -1,7 +1,7 @@
 import { type RefObject, useEffect } from "react";
 
 /** What scrolls on the slides beside the code, whose cut lines tell so by themselves. */
-const PANELS = ".sl-cardin, .sl-items, .sl-left, .sl-list, .sl-tell, .sl-map";
+const PANELS = ".sl-cardin, .sl-items, .sl-left, .sl-list, .sl-tell, .sl-map, .sl-told-who";
 
 /** Tells of each panel on which sides there is more than can be seen, for its edge to show it: a line that ends well at the edge looks like the
  * last (slides.css, `data-more`). */

@@ -77,7 +77,7 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
     ask: { label: "What do you want to ask?", hint: `Your comment on ${line ? `${line.path.split("/").at(-1)}, line ${line.line}` : "the code"}, for everybody in this review.`, send: "Ask the reviewers", most: 4000, start: "",
       post: (t: string) => settle("asked", t) },
   };
-  const more: [Form, string][] = [...(says && p.state === "open" ? [["reason", "Write an answer"] as [Form, string]] : []), ...(line && p.kind !== "reason" && p.state !== "asked" ? [["ask", "Ask the reviewers"] as [Form, string]] : [])];
+  const more: [Form | "back", string][] = [...(says && p.state === "open" ? [["reason", "Write an answer"] as [Form, string]] : []), ...(line && p.kind !== "reason" && p.state !== "asked" ? [["ask", "Ask the reviewers"] as [Form, string]] : []), ...(p.state === "answered" ? [["back", TAKE_BACK] as ["back", string]] : [])];
   const taking = busy && p.state === "answered";            // there is nothing else to press then
   const told = p.state === "answered" && p.said !== "";     // the question stands with its answer then, and nothing says any more that there is none
   const question = p.ask && <p className="sl-does"><b><Prose text={p.ask} /></b></p>;
@@ -113,8 +113,7 @@ export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide
               {p.kind === "reason" && can && <Press what="fine" className="sl-btn" title="Settles the point. Reviewers read nothing of it." disabled={busy} onClick={() => void act(() => settle("fine"), "It could not be saved.")}>{NOTHING}</Press>}
             </>}
             {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("", true)}>Ask AI</button>}
-            {more.length > 0 && <Rare name="More for this point" items={more.map(([what, name]) => ({ what, name, off: false }))} off="" busy={false} onAct={write} />}
-            {p.state === "answered" && <Rare name="More for this answer" items={[{ what: "back", name: TAKE_BACK, off: false }]} off="" busy={busy} onAct={() => void takeBack()} />}
+            {more.length > 0 && <Rare name={more[0][0] === "back" ? "More for this answer" : "More for this point"} items={more.map(([what, name]) => ({ what, name, off: false }))} off="" busy={busy} onAct={(what) => { if (what === "back") void takeBack(); else write(what); }} />}
           </div>)}
       </footer>
     </section>

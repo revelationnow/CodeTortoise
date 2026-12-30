@@ -3,7 +3,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { SceneView, SlidesView } from "../src/slides/types";
 import { GUIDED } from "./helpers";
-import { change, code, file, fits, inView, lit, marked, moment, review, slides, stack, test } from "./slides.helpers";
+import { change, code, file, fits, inView, lit, marked, moment, resized, review, slides, stack, test } from "./slides.helpers";
 import { LONG_WRITE } from "./slides.scenes";
 
 const TWO = [{ width: 1440, height: 900 }, { width: 390, height: 844 }], UART = "driver/uart.c", LOGGER = "service/logger.c";
@@ -206,25 +206,27 @@ for (const size of TWO) for (const list of ["few", "many"]) test(`the line that 
 const LONG_NAME = "uart_send_every_byte_of_the_buffer_to_the_line_with_retry_and_backoff_until_done";
 /** A file of this review with other text: 40 lines on top, and then four functions, two of one name, with lines between them. */
 const FNS: [string, number, number][] = [["alpha", 41, 60], ["twice", 63, 80], [LONG_NAME, 83, 110], ["twice", 113, 130]];
-const fourFns = (page: Page, name = "driver/uart.c", side: "after" | "before" = "after") => Promise.all([
+const fourFns = (page: Page, name = "driver/uart.c", side: "after" | "before" = "after", second = "") => Promise.all([
   slides(page, (v) => {
     const b = v.batches[0], text = (n: number) => { const f = FNS.find(([, a, z]) => a <= n && n <= z); return !f ? `/* ${n} */` : n === f[1] ? `int ${f[0]}(int n)` : n === 100 ? "    twice(n) + alpha(1);" : `    step(${n});`; };
     b.files = [{ path: name, also: [], hunks: [{ cl: b.changelists[0].cl, rows: Array.from({ length: 150 }, (_, i) => ({ old: side === "before" ? i + 1 : null, new: side === "after" ? i + 1 : null, text: text(i + 1), mark: side === "after" ? "add" as const : "del" as const, cl: b.changelists[0].cl, marks: [] })) }] }];
+    if (second) b.files.push({ ...b.files[0], path: second });
     b.reached = [];
     b.scene = null;
     for (const t of [b.issue!, b.solution!]) t.lines = [];
+    if (second) v.files[second] = { ...v.files[second], functions: FNS.map(([name, first, last]) => ({ side, name, first, last })) };
     v.files[name] = { ...(v.files[name] ?? v.files["driver/uart.c"]), functions: FNS.map(([name, first, last]) => ({ side, name, first, last })) };
   }),
   page.route("**/api/reviews/*/file?*", (r) => r.fulfill({ status: 404, json: { detail: "gone" } })),
-  page.route("**/api/reviews/*/callers", (r) => r.fulfill({ json: { included: {}, functions: FNS.map(([fn, first, last], i) => ({ name: fn, path: name, side, first, last, entry: "", more: 0, others: false, pointer: i !== 0, way: [], goes_on: false,
-    callers: fn === "alpha" ? [] : [{ name: `caller_of_${i}`, path: name, line: 100 + i, lines: 1 }] })) } })),
+  page.route("**/api/reviews/*/callers", (r) => r.fulfill({ json: { included: {}, functions: [name, ...(second ? [second] : [])].flatMap((name) => FNS.map(([fn, first, last], i) => ({ name: fn, path: name, side, first, last, entry: "", more: 0, others: false, pointer: i !== 0, way: [], goes_on: false,
+    callers: second ? MANY : fn === "alpha" ? [] : [{ name: `caller_of_${i}`, path: name, line: 100 + i, lines: 1 }] }))) } })),
 ]);
 const scrollTo = async (page: Page, line: number, side = "new") => { await expect(page.locator(`.gd-line[data-key$="|${side}|${line}"]`)).toBeAttached(); await page.evaluate(([line, side]) => {
   const box = document.querySelector(".sl-scroll")!, l = document.querySelector(`.gd-line[data-key$="|${side}|${line}"]`)!, head = document.querySelector(".sl-head")!;
   box.dispatchEvent(new WheelEvent("wheel"));
   box.scrollTop += l.getBoundingClientRect().top - box.getBoundingClientRect().top - head.getBoundingClientRect().height - 2;
 }, [line, side] as const); };
-const asks = (page: Page) => page.locator(".sl-head .sl-whob").first(), who = (page: Page) => page.locator(".sl-who");
+const asks = (page: Page) => page.locator(".sl-head .sl-whob").first(), onStack = (page: Page) => stack(page).locator("button.sl-unknown"), who = (page: Page) => page.locator(".sl-who");
 const same = async (page: Page) => code(page).evaluate((e) => e.scrollTop);
 
 for (const size of TWO) test(`the header names the function of the first line under it, and "Who calls it?" answers for that one, at ${size.width}`, async ({ page }) => {
@@ -353,6 +355,159 @@ test("of a function that is in the old code and in the new, each is asked for by
   await expect(asks(page)).toHaveAttribute("aria-expanded", "true");
   await expect(first).toHaveText(/known to call alpha\(\) in the old code\. /);
   await expect(who(page).locator(".sl-frame")).toHaveText(/caller_before/);
+});
+
+/** An animation that ends in a file of its own, all of whose functions have many callers. `rows`: how long the file before that is. */
+const busMany = (page: Page, rows = 0) => Promise.all([
+  slides(page, (v) => {
+    const b = v.batches[0], cl = b.changelists[0].cl;
+    b.scene = own();
+    if (rows) {                                            // nothing is said under a line, for the code jumps when its height changes; and of its second step nobody knows the way
+      for (const step of b.scene.scene.now.steps) delete step.values;
+      for (const t of [b.issue!, b.solution!]) t.lines = [];
+      for (const run of b.scene.scene.now.steps[1].runs!) delete run.stack;
+      b.files = [{ path: UART, also: [], hunks: [{ cl, rows: Array.from({ length: rows }, (_, i) => ({ old: null, new: i + 1, text: `    step(${i + 1});`, mark: "add" as const, cl, marks: [] })) }] }];
+    }
+    v.files[BUS] = { depot: "//fixture/hal/bus.c", cls: [], maps: {}, functions: [] };
+  }),
+  page.route("**/api/reviews/*/callers", async (r) => {
+    const res = await r.fetch(), j = await res.json();
+    j.functions.push({ name: "bus_wait", path: BUS, side: "after", first: 38, last: 50, entry: "", more: 0, others: false, pointer: true, way: [], goes_on: false, cut: false });
+    for (const f of j.functions) Object.assign(f, { callers: MANY }, rows ? { way: [], goes_on: false } : {});
+    await r.fulfill({ response: res, json: j });
+  }),
+]);
+/** To where a line of a file stands so far below the top of the code. */
+const bring = async (page: Page, key: string, below: number) => { await expect(page.locator(`.gd-line[data-key="${key}"]`)).toBeAttached(); await page.evaluate(([key, below]) => {
+  const box = document.querySelector(".sl-scroll")!, l = document.querySelector(`.gd-line[data-key="${key}"]`)!;
+  box.dispatchEvent(new WheelEvent("wheel"));
+  box.scrollTop += l.getBoundingClientRect().top - box.getBoundingClientRect().top - below;
+}, [key, below] as const); };
+/** The answer, the code in sight, and the headers there, the first of which stands on top. */
+const stands = (page: Page) => page.evaluate(() => {
+  const rect = (e: Element | null) => { const b = e?.getBoundingClientRect(); return b ? { top: b.top, bottom: b.bottom } : null; }, box = rect(document.querySelector(".sl-scroll"))!;
+  const heads = [...document.querySelectorAll(".sl-file .sl-head")].map((h) => ({ path: h.closest("[data-path]")!.getAttribute("data-path"), ...rect(h)! })).filter((h) => h.bottom > box.top + 2 && h.top < box.bottom - 2);
+  return { answer: rect(document.querySelector(".sl-told-who")), box, heads };
+});
+const over = (a: { top: number; bottom: number }, b: { top: number; bottom: number }) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+
+for (const size of TWO) test(`the answer goes away with the header it was asked from, and its button brings it back, at ${size.width}`, async ({ page }) => {
+  await page.setViewportSize(size);
+  await fourFns(page, UART, "after", LOGGER);
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await part(page, "Code");
+  await bring(page, `${UART}|new|60`, 80);
+  const ask = file(page, UART).locator(".sl-whob");
+  await ask.click();
+  await expect(who(page)).toBeVisible();
+  await who(page).getByRole("button", { name: "Close" }).focus();
+  await bring(page, `${UART}|new|100`, 80);                                                                    // its header stays on top
+  await page.waitForTimeout(200);
+  await expect(who(page)).toBeVisible();
+  await bring(page, `${LOGGER}|new|60`, 80);
+  await expect(who(page)).toHaveCount(0);
+  await expect(code(page)).toBeFocused();                                                                      // Close had it
+  await bring(page, `${UART}|new|60`, 80);
+  await page.waitForTimeout(200);
+  await expect(who(page)).toHaveCount(0);
+  await expect(ask).toHaveAttribute("aria-expanded", "false");
+  await ask.click();
+  await expect(who(page).locator("> p").first()).toContainText("alpha()");
+});
+
+for (const size of TWO) test(`the header on top stays free of the answer, whichever file it is, however small the window gets, at ${size.width}`, async ({ page }) => {
+  await busMany(page);
+  const base = await review(page);
+  for (const from of ["header", "stack"]) {
+    await page.setViewportSize(size);
+    await page.goto("about:blank");
+    await page.goto(`${base}/b/1#solution`);
+    await part(page, "Animation");
+    await moment(page, 4).click();
+    await part(page, "Code");
+    await page.waitForTimeout(700);
+    await (from === "header" ? file(page, BUS).locator(".sl-whob") : onStack(page)).click();                      // it stands below, and the header of another file on top
+    expect((await stands(page)).heads.length, "headers in sight").toBeGreaterThan(1);
+    await expect(who(page)).toBeVisible();
+    for (const to of [size, { width: size.width, height: 700 }, { width: size.width, height: 560 }, { width: 844, height: 390 }, size]) {
+      await resized(page, to);
+      await page.waitForTimeout(150);
+      const { answer, box, heads } = await stands(page), at = `${from}, ${to.width}x${to.height}`;
+      if (from === "header") expect(!!answer, at).toBe(!!answer && heads.some((h) => h.path === BUS)); else expect(answer, at).not.toBeNull();
+      if (!answer) continue;
+      expect(heads.filter((h, i) => ((i === 0 && h.top <= box.top + 1) || (from === "header" && h.path === BUS)) && over(answer, h)), at).toEqual([]);
+      expect(answer.top >= box.top - 1 && answer.bottom <= box.bottom + 1, at).toBe(true);
+    }
+  }
+});
+
+test("the answer stands on the call stack however high that is made", async ({ page }) => {
+  await busMany(page, 45);
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await moment(page, 2).click();
+  await page.waitForTimeout(700);
+  await onStack(page).click();
+  const split = page.getByRole("separator", { name: "Height of the call stack" });
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowDown"]) {
+    const was = (await stands(page)).box.bottom;
+    await split.press(key);
+    await expect.poll(async () => (await stands(page)).box.bottom, key).not.toBe(was);
+    await page.waitForTimeout(150);
+    const { answer, box } = await stands(page);
+    expect(Math.abs(answer!.bottom - box.bottom), key).toBeLessThan(2);
+    expect(await covers(page), key).toEqual([]);
+  }
+});
+
+/** A phone shows the code or the animation, so there it doesn't glide. */
+test("an answer that is asked for while the code glides to its line covers neither once it is there", async ({ page }) => {
+  await busMany(page, 45);
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await moment(page, 2).click();
+  await page.waitForTimeout(700);
+  // the next moment runs in another file; its header is asked as soon as it comes into sight, on the way there
+  const glided = await page.evaluate(async (path) => {
+    const box = document.querySelector(".sl-scroll")!, frame = () => new Promise(requestAnimationFrame);
+    document.querySelectorAll<HTMLElement>(".sl-bar")[3].click();
+    for (let i = 0; i < 200; i++) {
+      await frame();
+      const head = document.querySelector(`[data-path="${path}"] .sl-head`), ask = head?.querySelector<HTMLElement>(".sl-whob"), at = head?.getBoundingClientRect(), b = box.getBoundingClientRect();
+      if (!at || at.top > b.bottom - 4 || at.bottom < b.top || !document.querySelector(`[data-path="${path}"] .gd-line.lit`)) continue;
+      const y = box.scrollTop;
+      ask!.click();
+      await new Promise((done) => setTimeout(done, 900));
+      return Math.abs(box.scrollTop - y);
+    }
+    return -1;
+  }, BUS);
+  expect(glided, "it was on its way").toBeGreaterThan(60);
+  await expect(who(page)).toBeVisible();
+  expect(await covers(page)).toEqual([]);
+});
+
+for (const size of TWO) test(`Close stays in place while a long list of callers scrolls, and its lower edge says that there is more, at ${size.width}`, async ({ page }) => {
+  await page.setViewportSize(size);
+  await fourFns(page, UART, "after", LOGGER);
+  await page.goto(`${await review(page)}/b/1#solution`);
+  await part(page, "Code");
+  await bring(page, `${UART}|new|66`, 80);
+  await asks(page).click();
+  const list = page.locator(".sl-told-who"), close = who(page).getByRole("button", { name: "Close" });
+  await expect(list).toHaveAttribute("data-more", "down");
+  expect(await list.evaluate((e) => getComputedStyle(e, "::after").backgroundImage)).toContain("gradient");
+  const was = await close.boundingBox();
+  await list.evaluate((e) => { e.scrollTop = 40; });
+  await expect(list).toHaveAttribute("data-more", "up down");
+  expect(await close.boundingBox()).toEqual(was);
+  await list.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  await expect(list).toHaveAttribute("data-more", "up");
+  expect(await list.evaluate((e) => getComputedStyle(e, "::after").content)).toBe("none");
+  expect(await close.boundingBox()).toEqual(was);
+  const covered = await who(page).evaluate((w) => { const c = w.querySelector(".link")!.getBoundingClientRect(); return [...w.querySelectorAll(".sl-frame, p")].filter((e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return b.right > c.left + 1 && b.bottom > c.top + 1 && b.top < c.bottom - 1; }).length; });
+  expect(covered, "nothing runs under it").toBe(0);
+  await close.click();
+  await expect(who(page)).toHaveCount(0);
+  await expect(asks(page)).toBeFocused();
 });
 
 for (const size of TWO) test(`a caller is gone to, and one press leads back to the line that was read, at ${size.width}`, async ({ page }) => {

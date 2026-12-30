@@ -89,7 +89,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
     while (a < b) { const mid = (a + b) >> 1; if (all[mid].getBoundingClientRect().bottom > y) b = mid; else a = mid + 1; }
     return all[a].dataset.key!;
   }, []);
-  const held = useRef<{ el: Element; y: number } | null>(null);
+  const held = useRef<{ el: Element; y: number } | null>(null), putAgain = useRef<(() => void) | null>(null);        // places the answer anew, once the code has come to its line
   const deep = (el: Element) => el.getBoundingClientRect().top - box.current!.getBoundingClientRect().top + box.current!.scrollTop;
   /** What is read, or written, stays where it is when something comes above it. */
   const hold = useCallback(() => { const h = held.current; if (box.current && h?.el.isConnected) box.current.scrollTop += deep(h.el) - h.y; }, []);
@@ -121,7 +121,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
     const el = box.current, w = went.current;
     if (el?.clientHeight && w) {
       const line = el.querySelector(w.find), off = line ? Math.abs(line.getBoundingClientRect().top - el.getBoundingClientRect().top - w.y) : Infinity;
-      if (off <= 2) w.there = true; else if (w.there || off > w.off + 2) went.current = null;          // a press on the way there, as on the header, is no scroll
+      if (off <= 2) { w.there = true; putAgain.current?.(); } else if (w.there || off > w.off + 2) went.current = null;          // a press on the way there, as on the header, is no scroll
       w.off = off;
     }
     where();
@@ -196,6 +196,11 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
     setWho(null);
     el.querySelector<HTMLElement>(told?.up || !path ? ".sl-stack button.sl-unknown" : `[data-path="${CSS.escape(path)}"] .sl-whob`)?.focus({ preventScroll: true });
   }, [told]);
+  /** The header that it was asked from is out of sight. Who had the keyboard in the answer has it at the code. */
+  const whoGone = useCallback(() => {
+    if (panel.current!.querySelector(".sl-told-who")?.contains(document.activeElement)) box.current!.focus({ preventScroll: true });
+    setWho(null);
+  }, []);
   /** To a caller, with a way back to what is read now. */
   const away = useCallback((at: At) => {
     const el = box.current!, path = fileAt(0), key = path ? topAt(path) : null, row = key && el.querySelector(`[data-key="${CSS.escape(key)}"]`);
@@ -268,7 +273,7 @@ export default memo(function Change({ slide: s, scene, lines, runs, ways, before
       </div>
       {now && <CallStack reach={now.reach} ways={ways} line={!now.paths} before={before} canShow={canShow} onPick={away} onWho={() => ask(now.reach!.at, now.reach!.called!.name, true)} />}
       {quiet !== undefined && <CallStack reach={quiet} line={false} before={false} canShow={canShow} onPick={away} none="No function at this line." onWho={() => ask(quiet!.at, quiet!.called!.name, true)} />}
-      {told && <Beside panel={panel} code={box} path={told.path} up={told.up}><WhoCalls called={told.called ?? calledAt(callers, told.at)} name={told.name} side={told.at.side} canShow={canShow} onPick={away} onClose={shutWho} /></Beside>}
+      {told && <Beside panel={panel} code={box} path={told.path} up={told.up} again={putAgain} onGone={whoGone}><WhoCalls called={told.called ?? calledAt(callers, told.at)} name={told.name} side={told.at.side} canShow={canShow} onPick={away} onClose={shutWho} /></Beside>}
       <div className="sl-bar2">
         {s.files.length > 1 ? <Contents slide={s} onPick={onPick} onFile={toFile} /> : <small>{count(s.files.length, "file")}</small>}
         <b aria-hidden={!full || undefined}>{full && <Prose text={title} />}</b>
@@ -287,25 +292,35 @@ const Fragmented = ({ text }: { text: string }) => <span><Prose text={text} /></
 /** An answer to "Who calls it?": of which function, `of` which topic and moment, `up`: it was asked at the call stack. */
 interface Who { called: Called | null; at: At; name: string; path: string; of: string; up: boolean }
 
-/** Puts an answer over the code where it covers neither the line that runs, with what is said under it, nor the header of the file `path`: under that header,
+/** Puts an answer over the code where it covers neither the line that runs, with what is said under it, nor the header of the file `path`, nor the one on top: under its header,
  * or over the call stack when it was asked there (`up`); else over the header; else wherever there is room. What has room nowhere scrolls in the widest place.
- * It is put anew when it, or the panel, gets another size, not while the reader scrolls. */
-function Beside({ panel, code, path, up, children }: { panel: RefObject<HTMLElement | null>; code: RefObject<HTMLElement | null>; path: string; up: boolean; children: ReactNode }) {
-  const el = useRef<HTMLDivElement>(null), [at, setAt] = useState<Spot | null>(null);
+ * It is put anew when it, the panel or the code in it gets another size, and by `again`, not while the reader scrolls. Once the header that it was asked from is out of sight it is `onGone`. */
+function Beside({ panel, code, path, up, again, onGone, children }:
+  { panel: RefObject<HTMLElement | null>; code: RefObject<HTMLElement | null>; path: string; up: boolean; again: RefObject<(() => void) | null>; onGone: () => void; children: ReactNode }) {
+  const el = useRef<HTMLDivElement>(null), [at, setAt] = useState<Spot | null>(null), gone = useRef(onGone);
+  gone.current = onGone;
   useLayoutEffect(() => {
+    const box = code.current!, inSight = (e: Element) => { const a = box.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.bottom > a.top + 2 && b.top < a.bottom - 2; };
+    const left = () => {                                   // on a phone that shows another part nothing is out of sight
+      const head = !up && box.clientHeight > 0 && box.querySelector(`[data-path="${CSS.escape(path)}"] .sl-head`);
+      if (head && !inSight(head)) gone.current();
+      return head && !inSight(head);
+    };
     const put = () => {
-      if (!panel.current || !code.current) return;
+      if (!panel.current || !code.current?.clientHeight || left()) return;
       const top = panel.current.getBoundingClientRect().top + panel.current.clientTop, area = code.current.getBoundingClientRect(), span = (e: Element): Span => { const b = e.getBoundingClientRect(); return { top: b.top - top, bottom: b.bottom - top }; };
-      const head = code.current.querySelector(`[data-path="${CSS.escape(path)}"] .sl-head`), lit = [...code.current.querySelectorAll(".gd-line.lit, .gd-tip > .lit")].map(span);
+      const head = code.current.querySelector(`[data-path="${CSS.escape(path)}"] .sl-head`);
+      const onTop = [...code.current.querySelectorAll(".sl-head")].find((h) => inSight(h) && h.getBoundingClientRect().top <= area.top + 1), lit = [...code.current.querySelectorAll(".gd-line.lit, .gd-tip > .lit"), ...(onTop && onTop !== head ? [onTop] : [])].map(span);
       const next = spotOf(el.current!.firstElementChild!.getBoundingClientRect().height + 1, { top: area.top - top, bottom: area.bottom - top }, head && span(head), lit, up);
       setAt((was) => (was && was.top === next.top && was.high === next.high && was.over === next.over ? was : next));
     };
     put();
     const seen = new ResizeObserver(put);
-    seen.observe(panel.current!);
-    seen.observe(el.current!.firstElementChild!);
-    return () => seen.disconnect();
-  }, [panel, code, path, up]);
+    for (const e of [panel.current!, box, el.current!.firstElementChild!]) seen.observe(e);
+    again.current = put;
+    box.addEventListener("scroll", left, { passive: true });
+    return () => { seen.disconnect(); again.current = null; box.removeEventListener("scroll", left); };
+  }, [panel, code, path, up, again]);
   return <div ref={el} className={`sl-told-who${at?.over ? " up" : ""}`} style={at ? { top: at.top, height: at.high } : { visibility: "hidden" }}>{children}</div>;
 }
 

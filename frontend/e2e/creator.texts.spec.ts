@@ -413,6 +413,8 @@ for (const size of FOUR)
         Object.assign(set, { who: LONG.slice(0, n), ready, before: ready && n === 4 ? LONG.slice(2) : [] });
         await onIssue(page, base);
         await next(page).click();
+        await expect(card(page)).toContainText("The solution");                                             // no more the issue's ⋯, which goes with it
+        await expect(dots(page)).toBeVisible();                                                             // it comes with what `/scenes` answers
         await expect(line(page)).toHaveCount(ready ? 1 : 0);
         const name = `${n} said so${ready ? ", with one that waits" : ""}`;
         const look = async (now: string) => {
@@ -423,7 +425,6 @@ for (const size of FOUR)
           expect(await page.locator(".sl-left").evaluate((e) => e.scrollHeight - e.clientHeight), `${now}: scrolls`).toBeLessThanOrEqual(0);
         };
         await expect(names(page)).toHaveCount(n ? 1 : 0);
-        await expect(dots(page)).toBeVisible();
         await look(name);
         await button(page, "Looks good").click();
         await expect(names(page)).toContainText(set.before.length ? "2 of 5 before this text. Looks good to you" : "Looks good to you");

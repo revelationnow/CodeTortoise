@@ -414,6 +414,22 @@ test("a missing reason has a second answer, and a message that the code contradi
   await expect(card(page).getByRole("textbox")).toBeFocused();
 });
 
+test("a point that is answered has one ⋯, with all that is rarely wanted of it", async ({ page }) => {
+  let kind: "check" | "reason" = "check";
+  await slides(page, (v) => { const p = v.role === "creator" && v.batches[0].points?.[0]; if (p) Object.assign(p, { kind, state: "answered", by: "demo", said: "It is 64 now.", cl: v.batches[0].changelists[0].cl, ask: "Is that still right?" }); });
+  const base = await review(page);
+  for (const [of, name, items] of [["check", "More for this point", ["Ask the reviewers", "Take it back"]], ["reason", "More for this answer", ["Take it back"]]] as const) {
+    kind = of;
+    await page.goto("about:blank");
+    await page.goto(`${base}/b/1?side=points`);
+    const acts = card(page).locator(".sl-acts");
+    await expect(acts.getByRole("button", { name: "Change it" })).toBeVisible();
+    await expect(acts.getByRole("button", { name: /^More/ })).toHaveCount(1);
+    await acts.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("menuitem")).toHaveText([...items]);
+  }
+});
+
 // ------------------------------------------------------------------ a phone's overview and menu
 test("on a phone every row of the overview names its batch, and says beside it what became of the point", async ({ page }) => {
   await page.setViewportSize(TWO[1]);
