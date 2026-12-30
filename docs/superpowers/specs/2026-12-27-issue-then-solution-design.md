@@ -140,6 +140,11 @@ happens, whom it hurts, the lines, and for some an animation.
   - While the box is open the sentence stands above it, in the place of the point's question. The box asks what the text should say instead, since a wish that tells of the point is refused. A refusal says why and that, at the point where the wish was made and at no other.
   - Nothing is put in place at a point: "A new text is ready. Go to it" leads to the text, where "Show it" and "Undo" are.
   - On a phone the line stands before whom the point hurts, so that it is in sight.
+- **Edit the text…**, first in the ⋯ of an issue or a solution, lets its creator correct it by hand, in its place: a title of at most 60 characters and a text of at most 440. It needs no model and costs no call.
+  "Save" puts it in place for everybody at once, "Undo" brings back the text before. Everybody reads "Edited by NAME" under it, and nowhere does it pass for the AI's.
+  - Nothing replaces it unseen. When the batch is explained anew the new text waits ("A new text is ready", "Show it"). Only when the code was changed does the new one stand: "The code was changed, so your text was
+    replaced.", with "Put mine back". The server refuses an edit of a text that is another by now; the page shows that one above the draft, which is kept.
+  - It rests on the reasons that the text before rested on and that are still given. The lines at points stay for the sentences that it left word for word.
 - What no point covers (other open checks, "not judged" findings, "worth checking", "not known", untested functions) stands last in the slide as "12 more places to look over", in the groups of today's
   "Also affected", what can be decided on first, more than three of a kind as one row that opens, each group settled with one press, which says how many places that are and how many weren't opened, and has one Undo
   for exactly those. What the AI suggests as an effect isn't folded, because each says something of its own. The model still can't hide a check by not mentioning it.

@@ -710,6 +710,10 @@ The new text waits until its creator presses **Show it**, as an animation does; 
 **Undo**, in the `⋯`, brings back the text before, for everybody. Comments on the batch, and who marked it **Looks good**,
 stay. A page that is open offers the new text as an **Update**, on the slide that its reader is on.
 
+**Edit the text…**, first in the same `⋯`, lets the creator correct the title and the text by hand. It needs no model, stands for
+everybody as soon as it is saved, says who edited it, and is taken back with **Undo**. When the batch is explained anew, the edited text
+stays and the AI's waits. When the code of the batch was changed the new text stands, and **Put mine back** brings back theirs.
+
 A text that was written again, and one that waits, hold in later runs for as long as all changed lines of the batch are the
 same. When one of them changes, or a creator gives a reason for the batch, it is explained anew instead, and its creator reads
 there that their text is gone.
