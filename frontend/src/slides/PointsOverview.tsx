@@ -12,16 +12,16 @@ import Missing from "./Missing";
 import { type Spot, topicsOf } from "./order";
 import { Map } from "./Overview";
 import { notSent, type Placed, unsentIn } from "./places";
-import { allPoints, isOpen, isSettled, listOf, placesSaid, tally, waits, worstOf, WORD } from "./points";
+import { allPoints, isDone, isOpen, isSettled, listOf, fixesSaid, placesSaid, tally, worstOf, WORD } from "./points";
 import { Pencil, statusOf } from "./Points";
 import { TakenBack } from "./Reads";
 import Share from "./Share";
 import type { Slide, SlidesView } from "./types";
 
-/** How a batch stands on the creator's map: by the worst that is still open in it. */
+/** How a batch stands on the creator's map: by the worst that is still open in it, then by what they said they'd fix. */
 function look(b: Slide): { cls: string; says: string } {
-  const worst = worstOf(b), n = (b.points ?? []).filter(isOpen).length;
-  return worst ? { cls: worst, says: `${n} open: ` } : { cls: isSettled(b) ? "ok" : "", says: "" };
+  const worst = worstOf(b), n = (b.points ?? []).filter(isOpen).length, fixes = fixesSaid(b.points ?? []);
+  return worst ? { cls: worst, says: `${[`${n} open`, fixes].filter(Boolean).join(", ")}: ` } : fixes ? { cls: "owed", says: `${fixes}: ` } : { cls: isSettled(b) ? "ok" : "", says: "" };
 }
 
 /** The creator's overview (§5): what could go wrong in the change, the most harmful first, and the way to share it. The rest is as on the reviewers'
@@ -36,14 +36,14 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
   }, [comment]);
   useLayoutEffect(() => { if (draft !== null) toDraft(box.current!, draft); }, [draft, comment]);
   const items = listOf(v), points = allPoints(v), places = placesSaid(v.batches.map((b) => b.more)), bare = v.batches.length > 0 && !v.batches.some((b) => topicsOf(b).length);
-  const head = tally(points) || (places ? `Other places: ${places}` : items.length ? "Everything is settled" : "Nothing to settle");
+  const head = [tally(points), fixesSaid(points)].filter(Boolean).join(", ") || (places ? `Other places: ${places}` : items.length ? "Everything is settled" : "Nothing to settle");
   return (
     <div ref={box} tabIndex={-1} className={`sl-overview${map ? " with-map" : ""}`}>
       <div className="sl-about">
         <h1 tabIndex={-1}><AiName><Prose text={v.headline} /></AiName></h1>
         <p className="muted">{lost && <span role="status">{lost} </span>}Only you see this page. {shared !== null ? "The review is shared. " : tally(points) ? "Settle these points before you share the review. " : ""}Reviewers get the issue and the solution of each batch.</p>
       </div>
-      {v.systems.length > 0 && <Map view={v} look={look} to={(n) => to({ batch: n, topic: 0 })} legend="Red: something to fix. Yellow: to check. Blue: a reason is missing. Green: settled." />}
+      {v.systems.length > 0 && <Map view={v} look={look} to={(n) => to({ batch: n, topic: 0 })} legend="Red: something to fix, a ring once you said you’ll fix it. Yellow: to check. Blue: a reason is missing. Green: settled." />}
       <section className="sl-list" aria-labelledby="sl-list">
         <div className="sl-listhead">
           <h2 id="sl-list">{comments ? "Comments" : head}</h2>
@@ -56,7 +56,7 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
             {items.map(({ slide: b, topic, item }) => {
               const status = statusOf(item), unsent = item.point ? unsentIn(placed, b.n, topic) : [];
               return (
-                <li key={item.id} className={status || (item.more && !waits(item)) ? "done" : undefined}>
+                <li key={item.id} className={isDone(item) ? "done" : undefined}>
                   <Link to={to({ batch: b.n, topic })}>{item.point ? <span className={`sl-tag ${item.point.kind}`}>{WORD[item.point.kind]}</span> : <span className="sl-tag more" aria-hidden>+</span>}
                     <span className="sl-what">{unsent.length > 0 && <><Pencil says={notSent(unsent)} /> </>}<Prose text={item.title} /></span><small><Prose text={b.short} />{status && `. ${status}`}</small></Link>
                 </li>);

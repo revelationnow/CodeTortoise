@@ -22,8 +22,9 @@ export const ScenesContext = createContext<Changing | null>(null);
  * which `ticks` are fetched again at their return. The slides don't say when who had approved it before does so again. */
 export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, ticks: ReadTicks | null, missing: MissingScenes | null, state: GuidedState["scenes"], drawMissing: () => Promise<unknown>): Changing | null {
   const [how, setHow] = useState<Scenes | null>(null), asked = useRef(0), { latest, load, take, during, show, offer } = guided;
-  const tell = useCallback((how: Scenes) => { asked.current++; setHow(how); }, []);
-  const look = useCallback(() => { const n = ++asked.current; return api.scenes(id).then((how) => { if (n === asked.current) setHow(how); }); }, [id]);       // an answer that was overtaken is old
+  const last = useRef<Promise<void>>(Promise.resolve()), tell = useCallback((how: Scenes) => { asked.current++; last.current = Promise.resolve(); setHow(how); }, []);
+  /** An answer that was overtaken is old: who waits for it waits for the one that overtook it. */
+  const look = useCallback((): Promise<void> => { const n = ++asked.current; return (last.current = api.scenes(id).then((how) => { if (n !== asked.current) return last.current; setHow(how); })); }, [id]);
   useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest, ticks]);
   const [lacks, setLacks] = useState(missing);             // those that come stand as on their way until it is told what came
   const held = !!lacks?.drawing && !missing?.drawing;

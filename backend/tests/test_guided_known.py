@@ -6,9 +6,10 @@ from test_guided_chapters import _check, _point, _with, split, uart  # noqa: F40
 from test_guided_parts import _change
 
 from codetortoise.gates import Sources
+from codetortoise.guided.answers import unsaid
 from codetortoise.guided.facts import ChapterFacts, gather, known_of
 from codetortoise.guided.gaps import Gap, ask_once, gaps
-from codetortoise.guided.model import Ask, Batch, BatchCl, Chapter, ClReasons, Point, Snippet
+from codetortoise.guided.model import Ask, Batch, BatchCl, Chapter, ClReasons, Point, Snippet, Topic
 from codetortoise.guided.parts import Run
 from codetortoise.llm.chapters import plain_chapter
 from codetortoise.reading import Check, build_checks
@@ -60,6 +61,50 @@ def test_a_cleanup_asks_only_when_nobody_else_would():
     found = [ClReasons(cl=7, questions=[WHY])]
     assert _asked([{7: 9}, {7: 2}, {7: 3}], found, ["cleanup", "fix", "changed"]) == [[], [], [(7, WHY.text)]]
     assert _asked([{7: 2}, {7: 9}], found, ["cleanup", "cleanup"]) == [[], [(7, WHY.text)]]
+
+
+def _worded(ask, *told, kinds=()):
+    """The batch that is asked `ask`, on a changelist with 9 lines in the first and fewer in each after it. `told`: what each
+    batch's issue says."""
+    batches = [Batch(id=f"B{n}", title="t", parts=[f"P{n}"], cls=[BatchCl(cl=7)]) for n, _ in enumerate(told, 1)]
+    runs = [Run(path="a.c", side="after", first=1, last=10 - n, cl=7, part=f"P{n}", rows=["x"] * (10 - n))
+            for n, _ in enumerate(told, 1)]
+    chapters = [Chapter(batch=b.id, issue=Topic(title="t", what=text, hit=""),
+                        points=[Point(key="", kind="reason", title="Missing: what triggered it", what="", ask=ask, cl=7)])
+                for b, text in zip(batches, told, strict=True)]
+    for ch, kind in zip(chapters, kinds, strict=False):
+        ch.kind = kind
+    ask_once(batches, chapters, runs)
+    [n] = [n for n, ch in enumerate(chapters, 1) if ch.points]
+    return n
+
+
+def test_a_question_is_asked_in_the_batch_that_tells_of_what_it_asks():
+    ask = "Which log lines showed that the parser dropped `next_token`?"
+    assert _worded(ask, "The driver lost bytes.", "The parser lost what `next_token` gave.") == 2
+    assert _worded(ask, "The driver lost bytes.", "The parser was slow.") == 1             # one word more may be chance
+    assert _worded(ask, "The parser read `next_token` late.", "The parser lost what `next_token` gave.") == 1  # both do
+    assert _worded("What made you change this?", "The driver lost bytes.", "You made a change to this.") == 1
+    assert _worded(ask, "The driver lost bytes.", "The parser lost what `next_token` gave.", kinds=["fix", "cleanup"]) == 1
+
+
+@pytest.mark.parametrize(("title", "what", "told"), [
+    ("Missing: what triggered it", "Not said: what triggered it, or who noticed.",
+     "The description doesn't say what triggered it."),
+    ("Missing: who noticed", "Not said: what triggered it, or who noticed.", "The description doesn't say who noticed."),
+    ("Missing: what triggered it", "Not said: who noticed.", "The description doesn't answer this."),
+    ("CL 7, missing: what triggered it", "CL 7, not said: what triggered the rest of it, or who noticed.",
+     "The description says what triggered a part of it, and not the rest."),
+    ("Missing: who noticed", "Not said: who noticed the rest of it.",
+     "The description says who noticed a part of it, and not the rest."),
+    ("Missing: what triggered it", "No reason given.", "No reason given."),
+    ("Missing: who noticed", "No reason given.", "The description doesn't say who noticed."),
+    ("Missing: how it came about", "CL 7: no reason given.", "The description doesn't answer this."),
+    ("Missing: what triggered it", "CL 7's description may give a reason, but it couldn't be confirmed.",
+     "CL 7's description may give a reason, but it couldn't be confirmed."),
+])
+def test_a_point_names_the_same_missing_thing_in_its_title_and_under_it(title, what, told):
+    assert unsaid(Point(key="", kind="reason", title=title, what=what, cl=7)) == told
 
 
 def test_a_batch_that_explains_itself_leaves_the_question_to_the_next():

@@ -218,11 +218,6 @@ def own_comments(v: SlidesView | None, user: str, comments: list[dict]) -> list[
 
 
 def summary(v: SlidesView, user: str, comments: list[dict]) -> str:
-    """The review that `user` posts to Swarm (spec 2026-12-27-issue-then-solution §4): the headline, which is the AI's and says so,
-    which batches they marked, and their own open comments. Nothing of a finding, a check or a verdict."""
-    mine, n = [b.short for b in v.batches if user in b.reviewed_by], len(v.batches)
-    batches = f"{n} batch{'es' * (n != 1)}"
-    marks = (f"{user} has marked none of the {batches} as reviewed." if not mine
-             else f"Reviewed by {user}: all {batches}." if len(mine) == n and n > 1
-             else f"Reviewed by {user}, {len(mine)} of {batches}: {'; '.join(mine)}.")
-    return "\n\n".join([f"Written by AI: {told(v.headline)}", told(marks), *own_comments(v, user, comments)])
+    """What `user`, the review's creator, posts to Swarm (spec 2026-12-27-issue-then-solution §4): the headline, which is the AI's
+    and says so, and their own open comments. Nothing of a finding, a check or a verdict."""
+    return "\n\n".join([f"Written by AI: {told(v.headline)}", *own_comments(v, user, comments)])

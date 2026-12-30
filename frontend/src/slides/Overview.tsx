@@ -42,7 +42,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
         {shared && <Shared />}
         <p className="muted">{lost && <span role="status">{lost} </span>}{spell(detail!.review.title)}, {ofCls(detail!.cls.map((c) => c.cl))}, in {NUMBERS[n] ?? n} {n === 1 ? "batch" : "batches"}. Each starts with the issue, then shows how the change solves it.{ws.side && detail!.review.shared_at === null && " Reviewers see this once you share it."}</p>
       </div>
-      {v.systems.length > 0 && <Map view={v} look={(b) => (done(b.key) ? { cls: "ok", says: "Reviewed: " } : { cls: "", says: "" })} to={to} legend="Green: you have reviewed it." />}
+      {v.systems.length > 0 && <Map view={v} look={(b) => (done(b.key) ? { cls: "ok", says: "Reviewed: " } : { cls: "", says: "" })} to={to} legend={ws.side ? "" : "Green: you have reviewed it."} />}
       <section className="sl-list" aria-labelledby="sl-list">
         <div className="sl-listhead">
           <h2 id="sl-list">{comments ? "Comments" : reviewed && reviewed === n ? allReviewed(n) : reviewed ? `${reviewed} of ${n} reviewed` : "What was wrong or needed"}</h2>

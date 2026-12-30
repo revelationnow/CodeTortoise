@@ -123,6 +123,7 @@ def test_an_approval_from_before_the_text_that_stands_is_told_to_the_creator_alo
     [slide, *_] = server.bob.get(R + "/slides").json()["batches"]
     tick = f"{R}/ticks/batch/{slide['key']}"
     server.bob.put(tick)
+    server.store.set_tick(1, "owner", "batch", slide["key"])                               # the creator's own is no approval
     assert _row(server, "solution")["before"] == []
     _changed(server, topic="solution")
     assert (_row(server, "solution")["before"], _row(server)["before"]) == (["bob"], [])     # the other text is the one they saw

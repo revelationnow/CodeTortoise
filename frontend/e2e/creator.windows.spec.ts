@@ -129,6 +129,7 @@ for (const first of ["desk", "phone"] as const)
     await expect.poll(async () => (await pointOf(page, base, "reason")).p.said).toBe("I think it was a test.");
 
     await page.goto(`${base}/b/${fix.n}#${fix.p.key}`);
+    await expect(press(page, "I’ll fix it")).toBeVisible();                                      // it is open here, before the other window decides
     await other.goto(`${base}/b/${fix.n}#${fix.p.key}`);
     await press(other, "Fine as it is").click();
     await expect(became(other)).toHaveText("Fine as it is");
@@ -193,10 +194,11 @@ test("while something is saved its buttons show that they take no press, and so 
   let sent = 0;
   await page.route("**/points/*", async (r) => { sent++; await new Promise((done) => setTimeout(done, 1200)); await r.continue(); });
   const dim = (name: string) => press(page, name).evaluate((b) => getComputedStyle(b).opacity);
+  const first = page.evaluate(() => new Promise<string>((done) => { const look = () => { const b = [...document.querySelectorAll(".sl-card button")].find((b) => b.textContent === "Undo"); if (b) done(getComputedStyle(b).opacity); else requestAnimationFrame(look); }; look(); }));
   await press(page, "Fine as it is").click();
   expect([await dim("Fine as it is"), await dim("I’ll fix it")]).toEqual(["0.5", "0.5"]);
   await expect(became(page)).toHaveText("Fine as it is");
-  expect(await dim("Undo")).toBe("0.5");                                                       // a second press on "Fine as it is" would land on it
+  expect(await first).toBe("0.5");                                                       // a second press on "Fine as it is" would land on it
   await expect.poll(() => dim("Undo")).toBe("1");
   await press(page, "Undo").click();                                                           // from the moment it looks so it takes one
   await expect(press(page, "I’ll fix it")).toBeVisible();

@@ -91,7 +91,7 @@ for (const size of TWO)
     await card(page).locator("textarea").fill("Not sure yet");
     await page.goto(base);
     await share(page).click();
-    await expect(asks(page).locator("p")).toHaveText(new RegExp(`^1 reason not sent\\. ?Still open: .*${left.length} reasons? missing\\. Reviewers won’t see any of it\\. Share anyway\\?$`));
+    await expect(asks(page).locator("p")).toHaveText(new RegExp(`^1 reason not sent\\. ?Still open: .*${left.length} reasons? missing\\. 1 you said you’d fix\\. Reviewers won’t see any of it\\. Share anyway\\?$`));
     const [first, rest] = await asks(page).locator("p > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
     expect(rest.top).toBeGreaterThanOrEqual(first.bottom - 1);                                // what isn't sent has a line of its own
     await sees(asks(page).locator("p"));

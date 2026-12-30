@@ -261,11 +261,15 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-group .sl-btn { flex: none; padding: 2px 9px; font-size: 13px; font-weight: 400; } .sl-group a.sl-btn { border: 1px solid var(--line); color: inherit; text-decoration: none; } .sl-group a:not(.sl-btn) { font: 600 12.5px var(--mono); }
 .sl-fine { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 12.5px; } .sl-page .sl-fine .link { font: 13px var(--sans); }
 .sl-out summary { cursor: pointer; color: var(--muted); font-size: 14px; } .sl-out li { padding: 5px 0; } .sl-out small { display: block; color: var(--muted); }
+/* whose side it is: the creator can't take what reviewers see for their own points */
+.sl-tabs.theirs { background: var(--sl-lit); border-bottom-color: var(--sl-yellow); }
+.sl-theirs { flex: none; font-size: 13.5px; font-weight: 650; }
 .sl-side { flex: none; border: 1px solid var(--line); background: var(--surface); color: inherit; font-size: 13.5px; text-decoration: none; padding: 4px 10px; }
 .sl-tabs i.n { flex: none; width: 18px; height: 18px; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; color: var(--ink); } .sl-tabs .widest i.n { width: 18px; }
 .sl-tabs .many i.n { width: 9px; height: 9px; font-size: 0; } .sl-tabs .many i.fix { background: var(--bad); } .sl-tabs .many i.check { background: var(--sl-yellow); } .sl-tabs .many i.reason { background: var(--accent); }
 .sl-page i.fix { background: var(--sl-bad); color: var(--bad); } .sl-page i.check { background: var(--sl-lit); } .sl-page i.reason { background: var(--sl-soft); color: var(--accent); }
 .sl-page .sl-tabs i.fix { background: var(--bad); color: var(--surface); }
+.sl-page i.owed { box-sizing: border-box; border: 2px solid var(--bad); background: none; color: var(--bad); }
 .sl-sys i.fix { background: var(--bad); } .sl-sys i.check { background: var(--sl-yellow); } .sl-sys i.reason { background: var(--accent); }
 .sl-list li a:has(> .sl-tag) { grid-template-columns: 66px minmax(0, 1fr) auto; min-height: 44px; }
 .sl-post.sl-foot { position: sticky; bottom: 0; z-index: 1; margin: 12px 0 0; padding: 10px 2px 2px 0; background: var(--bg); border-top: 1px solid var(--line); }
@@ -336,7 +340,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-film { height: var(--film, 226px); } .sl-topic > button { padding: 6px 12px; } .sl-told { line-height: 1.38; } .sl-stack:not(.line) { height: 49px; } .sl-tell { padding-block: 8px; gap: 5px; } .sl-values { line-height: 1.25; } .sl-values :is(th, td) { padding-block: 2px; } .sl-list li a { min-height: 44px; }
 }
 @media (min-height: 860px) { .sl-film { height: var(--film, 300px); } }
-@media (max-width: 1399px) { #root > main.sl-page { --tell: 340px; } }
+@media (max-width: 1399px) { .sl-theirs { max-width: 62px; font-size: 12px; line-height: 1.1; text-align: center; } #root > main.sl-page { --tell: 340px; } }
 
 @media (max-width: 820px) {
   #root:has(> .sl-page) > .topbar { padding-inline: 12px; }

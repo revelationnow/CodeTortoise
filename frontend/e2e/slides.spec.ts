@@ -51,7 +51,7 @@ test("a topic tells what was wrong and whose words say so; one that wasn't opene
   await slides(page, (v) => {
     Object.assign(v.batches[0].issue!, { quotes: [{ text: "Writes longer than the FIFO were dropped in silence.", by: "", cl: 101, kind: "problem", about: "" }], inferred: false });
   });
-  await page.goto(`${await review(page)}/b/1`);
+  await page.goto(`${await review(page, "ana")}/b/1`);
   const cards = page.locator(".sl-topic");
   await expect(cards.nth(0)).toContainText("The issue");
   await expect(cards.nth(0).locator("blockquote")).toHaveText("Writes longer than the FIFO were dropped in silence.From the description of CL 101");
@@ -916,7 +916,7 @@ test("a call stack made high elsewhere leaves the code its lines, at every size"
 });
 
 test("Looks good marks a batch reviewed, on its tab and on the overview, and can be taken back", async ({ page }) => {
-  const base = await review(page);
+  const base = await review(page, "ana");
   await page.goto(`${base}/b/2#solution`);
   await page.getByRole("button", { name: "Looks good" }).click();
   await expect(page.locator(".sl-topic")).toContainText(["", "Looks good"]);
@@ -1448,7 +1448,7 @@ test("a way that was followed no further doesn't say that it forks", async ({ pa
 const strays = (v: SlidesView) => { v.stray = v.batches.pop()!.files; };
 test("changed code that is in no batch has a stop of its own, which Next and the overview lead to", async ({ page }) => {
   await slides(page, strays);
-  const base = await review(page);
+  const base = await review(page, "ana");
   await forget(page);
   await page.goto(`${base}/b/3#solution`);
   await expect(next(page)).toHaveAccessibleName("Next Other changes");

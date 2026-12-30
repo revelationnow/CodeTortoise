@@ -273,20 +273,21 @@ test("coming back to the window fetches the read again only when something chang
     setTimeout(() => { seen.disconnect(); done(all); }, 1500);
   }));
   await expect.poll(drawn).toEqual([]);                    // the page is all there
+  await expect.poll(() => got).toEqual([200, 304]);        // it asked once more when it was told what stands there
   const after = drawn();
   await refocus(page);
-  await expect.poll(() => got).toEqual([200, 304]);
+  await expect.poll(() => got).toEqual([200, 304, 304]);
   expect(await after).toEqual([]);
 
   const { batches } = await (await page.request.get(api(base, "/slides"))).json(), two = await guest(browser);
   expect((await two.request.put(api(base, `/ticks/batch/${batches[3].key}`))).ok()).toBe(true);              // what others do shows without a word
   await refocus(page);
-  await expect.poll(() => got).toEqual([200, 304, 200]);
+  await expect.poll(() => got.filter((s) => s === 200).length).toBe(2);                                       // it may have been told, too, that something changed
   await expect(line(page)).toHaveText("");
   await expect(headline(page)).toBeVisible();
   await page.goto(`${base}/b/4#solution`);
   await expect(page.locator(".sl-names")).toContainText("Looks good to guest");
-  await expect(page.getByRole("button", { name: "Looks good" })).toBeVisible();                              // which is theirs, not this reader's
+  await expect(page.getByRole("button", { name: "Looks good" })).toHaveCount(0);                              // which is theirs to say, not its creator's
   await expect(tabs(page).getByRole("link", { name: "reviewed" })).toHaveCount(0);
   await two.request.delete(api(base, `/ticks/batch/${batches[3].key}`));
   await two.context().close();
@@ -338,9 +339,12 @@ test("Explore shows the results of a run made in another window", async ({ page 
 
   const other = await page.context().newPage();
   await other.goto(base);
+  const asked: string[] = [];                                                            // the page is told of the run, or finds it when it is come back to
+  page.on("request", (r) => { const m = /\/reviews\/\d+\/(stories|findings|names|reading|overview)$/.exec(new URL(r.url()).pathname); if (m) asked.push(m[1]); });
   const ended = async () => (await (await other.request.get(address)).json()).stages.find((s: any) => s.name === "ingest").finished_at;
   const before = await ended();
   await expect.poll(() => Date.now() - Date.parse(before)).toBeGreaterThan(1500);        // its times are in seconds
+  run = 2;
   await (await reviewMenu(other)).getByRole("menuitem", { name: "Re-run", exact: true }).click();
   await expect.poll(async () => {
     const j = await (await other.request.get(address)).json(), at = await ended();
@@ -348,9 +352,6 @@ test("Explore shows the results of a run made in another window", async ({ page 
   }, { timeout: 90_000 }).toBe(true);
   await other.close();
 
-  run = 2;
-  const asked: string[] = [];
-  page.on("request", (r) => { const m = /\/reviews\/\d+\/(stories|findings|names|reading|overview)$/.exec(new URL(r.url()).pathname); if (m) asked.push(m[1]); });
   await refocus(page);
   await goTo(page, "Explore all code");
   await expect(await storyLink(page, /Run 2: /)).toBeVisible();
@@ -504,7 +505,7 @@ test("a batch without an explanation says so and has its code, and the owner can
   await page.goto(`${base}/b/4?side=reviewers`);
   await expect(page.locator(".sl-left")).toContainText("Nothing explains this batch yet. Its code is here to read.");
   await expect(page.locator(".gd-line.a, .gd-line.d")).not.toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Looks good" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Looks good" })).toHaveCount(0);                              // its creator has nothing to approve
   const asked = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(api(base, "/guided")));
   await page.locator(".sl-bare").getByRole("button", { name: "Try again" }).click();
   await asked;

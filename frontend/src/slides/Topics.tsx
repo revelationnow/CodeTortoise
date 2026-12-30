@@ -59,13 +59,13 @@ export default function Topics({ slide: s, at, read, unsent, mine, onTopic, onLi
 }
 
 function Topic({ slide: s, topic: t, asks: first, last, roots, children }: { children: ReactNode; slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
-  const talk = useAsk(s, wordsOf(t)), ai = useModel(), which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
+  const mine = useWs().side !== null, talk = useAsk(s, wordsOf(t)), ai = useModel(), which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
   const good = useGood(s, own?.before ?? []), names = last && good.names;
   const acts = (
     <>
       <button type="button" className="sl-btn" onClick={() => talk.ask("")}>Comment</button>
       {ai && <button type="button" className="sl-btn" onClick={() => talk.ask("", true)}>Ask AI</button>}
-      {last && good.button}
+      {last && !mine && good.button}
       {last && children}
     </>);
   return (
@@ -74,7 +74,7 @@ function Topic({ slide: s, topic: t, asks: first, last, roots, children }: { chi
       {t.inferred && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
       <Still said={JSON.stringify([t.quotes, t.inferred])} />
       {t.quotes.map((q) => <Answer key={`${q.by && answerKey(q)}|${q.by ? "" : q.text}`} slide={s} quote={q} />)}
-      {first && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
+      {first && !mine && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
       {own ? <TextLine own={own} names={names}>{acts}</TextLine> : <><div className="sl-acts">{acts}</div>{names}</>}
       <Under roots={roots} of={talk} />
     </div>
@@ -110,16 +110,16 @@ function Mine({ lines, onLine }: { lines: At[]; onLine: (at: At) => void }) {
 
 /** What can be done where nothing explains the batch. */
 function Bare({ slide, children }: { slide: Slide; children: ReactNode }) {
-  const good = useGood(slide, []);
-  return <><div className="sl-acts">{good.button}{children}</div>{good.names}</>;
+  const good = useGood(slide, []), mine = useWs().side !== null;
+  return <><div className="sl-acts">{!mine && good.button}{children}</div>{good.names}</>;
 }
 
-/** "Looks good": the reader is through with the batch. The button is as wide when it is Undo, so what stands after it stays, and so does the focus of who pressed it by key: a button that is
+/** "Looks good": the reader is through with the batch. Whoever made the change has no such button (`mine`): they don't review it. The button is as wide when it is Undo, so what stands after it stays, and so does the focus of who pressed it by key: a button that is
  * off would lose it, so while it is sent a press only does nothing (`useOnce`). The mouse never gives it the focus, nor does the second press of two. `names`: a line of its
  * own for who said so, whoever does. `before`: those who said it of another text. */
 function useGood(s: Slide, before: string[]): { button: ReactNode; names: ReactNode } {
-  const { data } = useWs(), me = useViewer()?.user, { busy, refused, run } = useOnce(`good:${s.key}`);
-  const on = !!data.ticks?.batches?.includes(s.key), named = (u: string) => (u === me ? "you" : u);
+  const { data, side } = useWs(), me = useViewer()?.user, { busy, refused, run } = useOnce(`good:${s.key}`);
+  const on = side === null && !!data.ticks?.batches?.includes(s.key), named = (u: string) => (u === me ? "you" : u);
   const says = goodTo([...(on ? ["you"] : []), ...s.reviewed_by.filter((u) => u !== me)], before.map(named));
   const set = (to: boolean) => void run(() => data.tick("batch", s.key, to), "It could not be saved. Try again.");
   return {

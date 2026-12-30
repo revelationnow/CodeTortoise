@@ -46,6 +46,6 @@ export function TakenBack({ slides, each = false }: { slides: Slide[]; each?: bo
   return stale.map((s) => (
     <p key={s.key} className="sl-reads" role={each ? undefined : "status"}>
       {each ? `Batch ${s.n}: its` : "Its"} issue was written with a reason that you took back. Reviewers still read that text. Try again, or run the review again, to have it written without it.{" "}
-      <Link to={ws.link(textPlace(s.n, "issue"))}>Go to it</Link>
+      <Link to={ws.link(textPlace(s.n, "issue"))} state={{ told: true }}>Go to it</Link>
     </p>));
 }

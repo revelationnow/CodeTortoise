@@ -330,7 +330,7 @@ test("with every point settled Share asks nothing", async ({ page }) => {
   expect((await (await page.request.get(api(base))).json()).review.shared_at).not.toBeNull();
 });
 
-test("What reviewers see is what the server gives them; a mark and a comment made there are the creator's own and stay", async ({ page, browser }) => {
+test("What reviewers see is what the server gives them, and says so; its creator can't approve it, and a comment made there stays", async ({ page, browser }) => {
   const base = await draft(page), asked: string[] = [];
   page.on("request", (r) => { if (/\/(slides|comments)/.test(r.url())) asked.push(new URL(r.url()).search); });
   await page.goto(`${base}/b/2`);
@@ -339,8 +339,10 @@ test("What reviewers see is what the server gives them; a mark and a comment mad
   await expect(page.getByRole("link", { name: "Your points" })).toBeFocused();
   expect(asked.filter((s) => s === "?as=reviewer").length).toBeGreaterThanOrEqual(2);
   await next(page).click();
-  await page.getByRole("button", { name: "Looks good" }).click();
-  await expect(page.locator(".sl-told").getByText("Looks good")).toBeVisible();
+  await expect(page.locator(".sl-theirs")).toHaveText("What reviewers see");
+  await expect(page.locator("main")).not.toContainText(/Looks good|Does this solve the issue/);
+  const { batches } = await view(page, base);                // as somebody did before, whom the page still let
+  expect((await page.request.put(api(base, `/ticks/batch/${batches[1].key}`))).ok()).toBe(true);
   await page.locator(".sl-told").getByRole("button", { name: "Comment", exact: true }).click();
   await page.locator(".sl-told textarea").fill("Levels are 1 to 3.");
   await page.locator(".sl-told form, .sl-told .composer").getByRole("button", { name: "Comment", exact: true }).click();
@@ -349,13 +351,15 @@ test("What reviewers see is what the server gives them; a mark and a comment mad
   await expect(card(page)).toBeVisible();
   await page.goto(`${base}?side=reviewers`);
   await expect(page.locator(".sl-about")).toContainText("Reviewers see this once you share it.");
-  await expect(head(page)).toHaveText("1 of 4 reviewed");
+  await expect(page.locator("main")).not.toContainText("reviewed");
   await share(page).click();
   await page.getByRole("button", { name: "Share anyway" }).click();
   await expect(share(page)).toHaveCount(0);
   const ana = await guest(browser);
   await ana.goto(`${base}/b/2#solution`);
-  await expect(ana.locator(".sl-told")).toContainText("Looks good to demo");
+  await expect(ana.locator(".sl-theirs")).toHaveCount(0);
+  await expect(ana.getByRole("button", { name: "Looks good" })).toBeVisible();
+  await expect(ana.locator("main")).not.toContainText("Looks good to");
   await expect(ana.locator(".sl-told .comment")).toContainText("Levels are 1 to 3.");
   await expect(head(ana)).toHaveCount(0);
   await ana.context().close();
@@ -423,7 +427,7 @@ test("while it is being made the creator sees how far it is, answers what is mis
   await panel.getByLabel("CL 101: What made you change the uart now?").fill("A customer lost log lines.");
   await panel.getByRole("button", { name: "Post the reason" }).click();
   await expect(panel.getByLabel("CL 103: Who noticed it?")).toBeFocused();
-  expect(sent).toEqual([["101", { text: "A customer lost log lines.", about: "trigger" }]]);
+  expect(sent).toEqual([["101", { text: "A customer lost log lines.", about: "trigger", was: "" }]]);
   await panel.getByRole("button", { name: "Skip" }).click();
   await expect(panel.locator("textarea")).toHaveCount(0);
   expect(sent).toHaveLength(1);

@@ -84,6 +84,7 @@ the change itself. Quotes are exact; code checks them, as today. When nobody say
 
 **Looks good** marks the batch as reviewed, with the reviewer's name, for everyone to see. The mark goes when the issue, the solution, a quote or the changed
 code is another after a re-run, and never because of something only the creator sees. Leaving a batch by Next marks nothing. The overview counts "3 of 7 reviewed" for the reader.
+The change's creator has no **Looks good** and isn't asked "Does this solve the issue?": they have nothing to approve. A mark of theirs from before counts for nobody.
 
 **No findings.** A reviewer's browser never receives AI or rule findings, open checks, verdicts, risk ratings, the creator's points or what became of them, on this page or
 any other. The server lists what a reviewer gets, and leaves out the rest:
@@ -95,7 +96,7 @@ any other. The server lists what a reviewer gets, and leaves out the rest:
 - **Older threads on a finding** keep what people wrote. After a re-run a reviewer sees them as "On something only the creator sees", without the finding's words and the AI's replies. New threads on a point are the creator's alone.
 - A reviewer can still ask the AI anything. It isn't given findings, nor threads the reviewer can't see. Explanations that are stored for everyone never rest on findings.
 
-**Post review to Swarm** sends, after showing the exact text: the headline, which batches the person posting marked, and their open comments. No verdict.
+**Post review to Swarm** sends, after showing the exact text: the headline and the open comments of the person posting. No verdict, and nothing of who reviewed, for only the creator posts.
 As today only the workspace's owner can post, so others don't see the button.
 
 ## 5. The creator
@@ -103,13 +104,14 @@ As today only the workspace's owner can post, so others don't see the button.
 The creator is the workspace's owner, as today the only person who can start a review.
 
 **Draft.** A review with AI is a draft until the creator shares it. Others who open it read "Not shared" and the creator's name, and it is marked so in the list of
-reviews. **Share with reviewers** is always available, also when the explanation failed. With points still open it asks once: "2 to fix are still open. Reviewers won't
-see them. Share anyway?" A review without AI is shared at once. Reviews made before this are shared. A re-run doesn't take a shared review back; its creator can, with
+reviews. **Share with reviewers** is always available, also when the explanation failed. With points still open it asks once: "Still open: 2 to fix. 6 you said you’d fix. Reviewers won’t
+see any of it. Share anyway?" Promises alone make it ask only when one is of kind Fix. A review without AI is shared at once. Reviews made before this are shared. A re-run doesn't take a shared review back; its creator can, with
 **Stop sharing** in "⋯": reviewers read "Not shared" again, also on a page that is open, as soon as it asks the server for anything or they return to it, and their comments are there when it is shared again. The question before sharing begins with
 what is written and not sent, and also counts batches without an explanation (R69). Animations that nobody confirmed are no question: a line under the button says at how
 many reviewers will read "Not confirmed by the creator" (R74).
 
-**The creator's side** is the same page with other topics, called points. Overview: "2 to fix, 5 to check, 1 reason missing", most harmful first. A point has a title, what
+**The creator's side** is the same page with other topics, called points. Overview: "2 to fix, 5 to check, 1 reason missing", most harmful first. **Start with** and **Continue with** lead to
+the first open point in that order: Fix, Check, Reason, other places, and within a kind by batch. From there Next goes in the order of the batches and skips nothing unread. A point has a title, what
 happens, whom it hurts, the lines, and for some an animation.
 
 | Kind | When | Buttons |
@@ -119,13 +121,15 @@ happens, whom it hurts, the lines, and for some an animation.
 | **Reason** | The description doesn't say why | Write the reason, Nothing to add |
 | **Note** | Good to know; nothing to do | Fine as it is |
 
-- **I'll fix it** keeps the point open but answered. After a re-run it is gone if the code no longer has it; otherwise it is open again and says so.
-- **Fine as it is** settles it, with an optional sentence why. It also marks the checks the point rests on, as "Looks fine" does today, so Explore agrees.
+- **I'll fix it** is a promise, not a thing done: the point isn't struck through, and the overview and the batch's tab count it by itself ("2 to fix"; beside open points of kind Fix "2 you’ll fix"). It isn't open work of the reading, so it doesn't stop "Continue". After a re-run it is gone if the code no longer has it; otherwise it is open again and says so.
+- **Fine as it is** settles it, with an optional sentence why, which stands in the box again when it is undone and pressed once more. It also marks the checks the point rests on, as "Looks fine" does today, so Explore agrees.
 - **Write the reason** goes into the batch's issue under the creator's name, word for word, and renews that batch's text.
   It stands there at once, for the creator and for reviewers, also on pages that are open, whatever becomes of the model. When it is taken back it goes at once too. An issue that was
   written with it still says so until it is written anew; when that can't be done, its creator is told at the point, on the overview and at the issue: "Batch 3: its issue was written with a reason
   that you took back. Reviewers still read that text. Try again, or run the review again, to have it written without it."
 - **An answer or a decision never replaces another that its creator hasn't seen.** The server refuses it; the page shows the other one above what is written, which is kept, and they decide again.
+- **What reviewers see** says so in the line that has the two sides, steadily, and in another colour, so that it can't be taken for one's own points. **Your points** leads back to the point one came from. "Go to it" is only a visit: from there the overview and the tabs are one's own again.
+- **Where a reason is written**, the page says that the question is shown with it. A point's title and body name the same missing thing, and a question that several batches could ask is asked in the one whose texts clearly tell more of it, else where most of the changelist’s lines are.
 - **Ask the reviewers** (in the point's menu) turns a point into an ordinary comment by the creator, for the rare point they want an opinion on.
 - **"Reviewers aren’t told of this. They read: “…”"** stands at a point that a sentence of the issue or the solution goes against, with **Write it again…** beside it, and "The animation they see ends with: “…”" where its last step does. At a point that its creator has put to the reviewers it is "Reviewers read: “…”". A text that the creator had written again and shown is never changed for a point; they only get this line. It is left out while the point is "Fine as it is".
   - While the box is open the sentence stands above it, in the place of the point's question. The box asks what the text should say instead, since a wish that tells of the point is refused. A refusal says why and that, at the point where the wish was made and at no other.

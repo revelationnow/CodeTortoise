@@ -9,7 +9,7 @@ import { useViewer } from "../viewer";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { notSent } from "./places";
-import { allPoints, tally } from "./points";
+import { allPoints, promised, tally } from "./points";
 import { lacksSaid } from "./lacks";
 import { useOnce } from "./useOnce";
 
@@ -24,7 +24,7 @@ export function Shared() {
 }
 
 interface Props { lands?: boolean; room?: boolean; missing?: number; unsure?: string; onShared?: () => void }
-/** "Share with reviewers", for the creator of a draft (§5). It asks once, and only when points are open, words on them aren't sent, or reviewers will miss
+/** "Share with reviewers", for the creator of a draft (§5). It asks once, and only when points are open, something is to fix that they said they'd fix, words aren't sent, or reviewers will miss
  * something. It asks the server: the page may be older, or there may be none yet. `lands`: the slides are on the screen, and show what reviewers get then; else
  * it says here that it is shared, until they go on. `room`: a line above the button says who sees the review, and gives its place to the question, so
  * that this covers nothing. `unsure`: what is said under the button of the animations, whose place is kept while there is nothing to say.
@@ -36,7 +36,7 @@ export default function Share(p: Props) {
 
 function Ask({ lands = false, room = false, missing = 0, unsure, onShared }: Props) {
   const ws = useWs(), { data } = ws, me = useViewer(), navigate = useNavigate(), { busy, refused, run } = useOnce("share"), drafts = draftsOf(data.id, me?.user ?? "");
-  const [open, setOpen] = useState<{ left: string; lacks: string } | null>(null), [done, setDone] = useState<string | null>(null), { pathname, search, hash } = useLocation(), here = pathname + search + hash, no = useRef<HTMLButtonElement>(null), button = useRef<HTMLButtonElement>(null), back = useRef(false);
+  const [open, setOpen] = useState<{ left: string; fixes: number; lacks: string } | null>(null), [done, setDone] = useState<string | null>(null), { pathname, search, hash } = useLocation(), here = pathname + search + hash, no = useRef<HTMLButtonElement>(null), button = useRef<HTMLButtonElement>(null), back = useRef(false);
   const unsentNow = () => notSent(drafts.here("point").map((a) => ({ noun: "about" in a ? "reason" as const : "sentence" as const }))), unsent = useSyncExternalStore(drafts.subscribe, unsentNow);
   const fresh = useRef(false);
   useEffect(() => { fresh.current = open !== null; if (open === null && back.current) { back.current = false; button.current?.focus(); } }, [open]);
@@ -54,7 +54,8 @@ function Ask({ lands = false, room = false, missing = 0, unsure, onShared }: Pro
     const got = await api.slides(data.id).catch((e) => { if (e instanceof ApiError && e.status === 404) return null; throw e; });       // nothing explains it: there are no points
     dropStored(drafts, got ? allPoints(got.value) : [], drafts.here("point").length ? await api.reasons(data.id) : []);          // what is stored was sent, whatever the page heard of it
     const left = got ? tally(allPoints(got.value)) : missing ? `${count(missing, "reason")} missing` : "", lacks = got ? lacksSaid(got.value) : "";
-    if (left || lacks || unsentNow()) setOpen({ left, lacks }); else await share();
+    const fixes = got ? allPoints(got.value).filter((p) => p.state === "fixing") : [];
+    if (left || lacks || unsentNow() || fixes.some((p) => p.kind === "fix")) setOpen({ left, fixes: promised(fixes), lacks }); else await share();
   };
   const failed = "The review could not be shared.";
   return (
@@ -62,7 +63,7 @@ function Ask({ lands = false, room = false, missing = 0, unsure, onShared }: Pro
       {room && open === null && <p>Only you see this review until you share it.</p>}
       {open !== null ? (
         <div role="group" aria-label="Share it as it is?">
-          <p>{unsent && <b>{`${unsent}. `}</b>}<span>{open.left && `Still open: ${open.left}. `}{(open.left || unsent) && "Reviewers won’t see any of it. "}{open.lacks && `${open.lacks} `}Share anyway?</span></p>
+          <p>{unsent && <b>{`${unsent}. `}</b>}<span>{open.left && `Still open: ${open.left}. `}{open.fixes > 0 && `${open.fixes} you said you’d fix. `}{(open.left || open.fixes > 0 || unsent) && "Reviewers won’t see any of it. "}{open.lacks && `${open.lacks} `}Share anyway?</span></p>
           <Press what="no" ref={no} className="sl-btn" disabled={busy} onClick={() => { back.current = true; setOpen(null); }}>Not yet</Press>
           <Press what="yes" className="sl-btn first" disabled={busy} onClick={() => void run(share, failed)}>Share anyway</Press>
         </div>

@@ -282,8 +282,8 @@ test("Enter pressed twice settles once, and the keyboard stays with the places",
   await expect(press(page, /^Looks fine: /).first()).toBeFocused();
 });
 
-test("on the reviewers' side a double click on Looks good keeps it", async ({ page }) => {
-  await page.goto(`${await review(page)}/b/2#solution`);
+test("for a reviewer a double click on Looks good keeps it", async ({ page }) => {
+  await page.goto(`${await review(page, "ana")}/b/2#solution`);
   const good = page.locator(".sl-told").getByRole("button", { name: "Looks good" }), undo = page.locator(".sl-told").getByRole("button", { name: "Undo" });
   await twice(page, good, 200);
   await expect(undo).toBeVisible();
@@ -294,7 +294,7 @@ test("on the reviewers' side a double click on Looks good keeps it", async ({ pa
 });
 
 test("the focus stays on the button after Looks good and its Undo, and Enter twice keeps what the first did", async ({ page }) => {
-  await page.goto(`${await review(page)}/b/2#solution`);
+  await page.goto(`${await review(page, "ana")}/b/2#solution`);
   const good = page.locator(".sl-told").getByRole("button", { name: "Looks good", exact: true }), undo = page.locator(".sl-told").getByRole("button", { name: "Undo", exact: true });
   for (const [first, then] of [[good, undo], [undo, good]])
     for (const wait of [60, 300, 550]) {

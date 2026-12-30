@@ -155,8 +155,8 @@ def _of_creator(store: Store, rid: int, root: str, held: set[str]) -> People:
 
 
 def _with_ticks(store: Store, rid: int, s: _Slides) -> Answer:
-    who = store.all_ticks(rid, "batch")
-    batches = [b[:-1] + b"," + more + b',"reviewed_by":' + _json(who.get(key, [])) + b"}"
+    who = store.reviewed(rid)
+    batches = [b[:-1] + b"," + more + b',"reviewed_by":' + _json([*who.get(key, {})]) + b"}"
                for (key, b), more in zip(s.each, s.added, strict=True)]
     return packed(s.rest[:-1] + b',"files":' + s.files[1] + b',"batches":[' + b",".join(batches) + b"]}")
 

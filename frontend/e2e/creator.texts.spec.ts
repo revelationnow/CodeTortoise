@@ -21,9 +21,9 @@ async function draft(page: Page, share = false): Promise<string> {
   if (share) expect((await page.request.post(api(base, "/share"))).ok()).toBe(true);
   return base;
 }
-async function reviewer(browser: Browser): Promise<Page> {
+async function reviewer(browser: Browser, user = "ana"): Promise<Page> {
   const page = await (await browser.newContext({ baseURL: SCENES, viewport: { width: 1280, height: 720 } })).newPage();
-  await login(page, "ana");
+  await login(page, user);
   return page;
 }
 const view = async (page: Page, base: string): Promise<SlidesView> => (await page.request.get(api(base, "/slides"))).json();
@@ -236,6 +236,7 @@ test("the keys go back to where they came from, and a second press after Show it
 
 test("nobody acts on a text that isn't on their screen", async ({ page, context }) => {
   const base = await draft(page), other = await context.newPage();
+  await page.route("**/events?follow=true", (r) => r.abort());                            // or it would be told of the other window at once
   await onIssue(page, base);
   await again(page, "Say it first");
   await expect(line(page)).toHaveText(READY, { timeout: 30_000 });
@@ -315,7 +316,7 @@ test("a new reason ends it, and what the creator had asked for is in the box aga
 
 const names = (page: Page) => card(page).locator(".sl-names");
 test("who said that it looks good to them before the text was another is told, to its creator alone", async ({ page, browser }) => {
-  const base = await draft(page, true), ana = await reviewer(browser);
+  const base = await draft(page, true), ana = await reviewer(browser), max = await reviewer(browser, "max");
   await ana.goto(`${base}/b/1#solution`);
   await button(ana, "Looks good").click();
   await expect(names(ana)).toHaveText("Looks good to you");
@@ -326,20 +327,23 @@ test("who said that it looks good to them before the text was another is told, t
   await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
   await seen(page); await button(page, "Show it").click();
   await expect(names(page)).toHaveText("Before this text, it looked good to ana");
-  await button(page, "Looks good").click();
-  await expect(names(page)).toHaveText("1 of 2 before this text. Looks good to you, ana");
+  await max.goto(`${base}/b/1#solution`);
+  await expect(title(max)).toHaveText("Say it anew");
+  await button(max, "Looks good").click();
+  await back(page);
+  await expect(names(page)).toHaveText("1 of 2 before this text. Looks good to max, ana");
   await names(page).getByRole("button").click();
-  await expect(names(page).getByRole("note")).toHaveText("Looks good to you\nBefore this text: ana", { useInnerText: true });
+  await expect(names(page).getByRole("note")).toHaveText("Looks good to max\nBefore this text: ana", { useInnerText: true });
   await page.keyboard.press("Escape");
   await ana.reload();
   await expect(title(ana)).toHaveText("Say it anew");
-  await expect(names(ana)).toHaveText("Looks good to you, demo");
+  await expect(names(ana)).toHaveText("Looks good to you, max");
   expect(await (await ana.request.get(api(base, "/slides"))).text()).not.toMatch(/"before":\[/);
-  await seen(ana); await button(ana, "Undo").click();
+  await seen(ana); await button(ana, "Undo").click(); await expect(button(ana, "Looks good")).toBeEnabled();
   await seen(ana); await button(ana, "Looks good").click();
-  await expect(names(ana)).toHaveText("Looks good to you, demo");
+  await expect(names(ana)).toHaveText("Looks good to you, max");
   await back(page);
-  await expect(names(page)).toHaveText("Looks good to you, ana");
+  await expect(names(page)).toHaveText("Looks good to ana, max");
 });
 
 test("after Looks good and its Undo by mouse or touch Space plays, and what was pressed stands", async ({ page, browser }) => {
@@ -369,29 +373,24 @@ test("after Looks good and its Undo by mouse or touch Space plays, and what was 
   await context.close();
 });
 
-test("an open page knows at once who approved the text that stands, the creator and others", async ({ page, browser }) => {
-  const base = await draft(page, true), ana = await reviewer(browser), anew = async (who: Page) => {
+test("an open page knows at once who approved the text that stands", async ({ page, browser }) => {
+  const base = await draft(page, true), ana = await reviewer(browser), max = await reviewer(browser, "max"), anew = async (who: Page) => {
     await seen(who); await button(who, "Undo").click(); await expect(button(who, "Looks good")).toBeEnabled();
     await seen(who); await button(who, "Looks good").click(); await expect(button(who, "Undo")).toBeEnabled();
   };
-  await ana.goto(`${base}/b/1#solution`);
-  await button(ana, "Looks good").click();
-  await expect(names(ana)).toHaveText("Looks good to you");
+  for (const who of [ana, max]) { await who.goto(`${base}/b/1#solution`); await button(who, "Looks good").click(); await expect(button(who, "Undo")).toBeEnabled(); }
   await onIssue(page, base);
   await next(page).click();
-  await button(page, "Looks good").click();
   await again(page, "Say it anew");
   await expect(line(page)).toHaveText(KEEP, { timeout: 30_000 });
   await seen(page); await button(page, "Show it").click();
-  await expect(names(page)).toHaveText("Before this text, it looked good to you, ana");
-  await anew(page);
-  await expect(names(page)).toHaveText("1 of 2 before this text. Looks good to you, ana");
-  const got = page.waitForResponse((r) => /\/slides/.test(r.url()));
-  await back(page);                                        // the page has the slides as they are
-  await got;
+  await expect(names(page)).toHaveText("Before this text, it looked good to ana, max");
+  await anew(max);
+  await back(page);
+  await expect(names(page)).toHaveText("1 of 2 before this text. Looks good to max, ana");
   await anew(ana);                                         // the same names as before: the slides say nothing new
   await back(page);
-  await expect(names(page)).toHaveText("Looks good to you, ana");
+  await expect(names(page)).toHaveText("Looks good to ana, max");
 });
 
 /** At a point: what reviewers read of it, planted, since the second look of the fake model finds nothing. The first two points quote the solution. */
@@ -557,11 +556,8 @@ for (const size of FOUR)
         };
         await expect(names(page)).toHaveCount(n ? 1 : 0);
         await look(name);
-        await button(page, "Looks good").click();
-        await expect(names(page)).toContainText(set.before.length ? "2 of 5 before this text. Looks good to you" : "Looks good to you");
-        await expect(button(page, "Undo")).toBeEnabled();
-        await look(`${name}, and the creator`);
-        expect((await names(page).boundingBox())!.height).toBeLessThan(24);                                 // one line
+        await expect(card(page).getByRole("button", { name: /^(Looks good|Undo)$/ })).toHaveCount(0);           // its creator has nothing to approve
+        if (n) expect((await names(page).boundingBox())!.height).toBeLessThan(24);                          // one line
         if (n === 4) {
           await names(page).getByRole("button").click();
           await expect(names(page).getByRole("note")).toContainText(LONG[3]);
@@ -570,9 +566,6 @@ for (const size of FOUR)
           await page.keyboard.press("Escape");
           await expect(names(page).getByRole("note")).toHaveCount(0);
         }
-        await seen(page); await button(page, "Undo").click();
-        await expect(button(page, "Looks good")).toBeEnabled();
-        await look(`${name}, and the creator no more`);
         await page.mouse.move(2, 2);
         if (SHOTS) for (const t of ["light", "dark"] as const) { await theme(page, t); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-names-${n}${ready && "-waits"}-${t}.png` }); }
         await theme(page, "light");

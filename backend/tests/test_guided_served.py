@@ -424,6 +424,7 @@ def test_a_tick_renews_the_slides_and_makes_nothing_again(server, monkeypatch):
     key = was[server.bob].json()["batches"][1]["key"]
     assert server.bob.put(f"/api/reviews/1/ticks/batch/{key}").status_code == 200
     server.store.set_tick(1, "dana", "batch", key)
+    server.store.set_tick(1, "owner", "batch", key)        # from before: who made the change doesn't review it
     for c, r in was.items():
         now = _ask(c, r.headers["etag"])
         assert now.status_code == 200 and [b["reviewed_by"] for b in now.json()["batches"]] == [[], ["bob", "dana"], [], []]
@@ -515,4 +516,4 @@ def test_everyones_ticks_by_what_they_are_on(tmp_path):
     rid = s.create_review("t", "owner", [1])
     for user, kind, key in (("bob", "batch", "a"), ("ann", "batch", "a"), ("ann", "batch", "b"), ("ann", "file", "a")):
         s.set_tick(rid, user, kind, key)
-    assert s.all_ticks(rid, "batch") == {"a": ["ann", "bob"], "b": ["ann"]} and s.all_ticks(rid + 1, "batch") == {}
+    assert {k: [*who] for k, who in s.reviewed(rid).items()} == {"a": ["ann", "bob"], "b": ["ann"]} and s.reviewed(rid + 1) == {}

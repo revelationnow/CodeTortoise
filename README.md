@@ -21,8 +21,8 @@ the name of the function that you read, lists the callers; a click on a line ask
 Click any line of code to comment on it, or press **Comment** under a topic; **Ask AI** there, on a line or on a function
 posts your question as a comment that `@tortoise` answers below it. A comment notifies nobody: everyone who opens the
 review can read it there, and nothing is sent to anyone or to Swarm. **Comments** on the overview lists all of them, also
-those whose place is gone. **Looks good** marks a batch as reviewed by you, and everybody sees by whom. On the overview
-the owner has **Post review to Swarm**, which shows the text first (the headline, the batches they reviewed, their open
+those whose place is gone. **Looks good** marks a batch as reviewed by you, and everybody sees by whom; the change's creator has no such
+button. On the overview the owner has **Post review to Swarm**, which shows the text first (the headline, their open
 comments and a link) and posts it to the changelist's Swarm review. What the analysis wants checked goes to the creator alone.
 
 The explanation is written after the analysis. Until it is there, the same address shows the Changes page, and says when

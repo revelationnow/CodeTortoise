@@ -821,17 +821,13 @@ class Store:
                 "files": [r["key"] for r in rows if r["kind"] == "file"],
                 "batches": [r["key"] for r in rows if r["kind"] == "batch"]}
 
-    def all_ticks(self, rid: int, kind: str) -> dict[str, list[str]]:
-        """Everyone's ticks of one kind: what they are on -> who, by name."""
-        out: dict[str, list[str]] = {}
-        for r in self._all("SELECT key, user FROM read_ticks WHERE review_id=? AND kind=? ORDER BY key, user", (rid, kind)):
-            out.setdefault(r["key"], []).append(r["user"])
-        return out
-
-    def tick_times(self, rid: int, kind: str) -> dict[str, dict[str, str]]:
-        """The same with when: what they are on -> who -> since when."""
+    def reviewed(self, rid: int) -> dict[str, dict[str, str]]:
+        """Who reviewed which batch: its slide's key -> who, by name -> since when. The review's creator doesn't review their own
+        change, so what they once pressed there isn't told."""
         out: dict[str, dict[str, str]] = {}
-        for r in self._all("SELECT key, user, at FROM read_ticks WHERE review_id=? AND kind=? ORDER BY key, user", (rid, kind)):
+        for r in self._all("SELECT key, user, at FROM read_ticks WHERE review_id=? AND kind='batch' AND user IS NOT"
+                           " (SELECT w.p4user FROM reviews r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=?)"
+                           " ORDER BY key, user", (rid, rid)):
             out.setdefault(r["key"], {})[r["user"]] = r["at"]
         return out
 

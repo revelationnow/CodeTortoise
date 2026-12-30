@@ -459,7 +459,7 @@ def told(store: Store, rid: int) -> list[TextRow]:
     if (read := shown(store.get_blob(rid, BLOB))) is None:
         return []
     slide, some, out = kept_in(store, rid), _read(store.text_marks(rid)), []
-    reviewed = store.tick_times(rid, "batch")
+    reviewed = store.reviewed(rid)
     now, _ = with_answers(read, store.reasons_given(rid))
     rests = {ch.batch for b, ch in zip(read.batches, now.chapters, strict=False) if on_taken_back(b, ch, now.reasons)}
     for b, key in zip(read.batches, slide, strict=False):  # both in the order of the page

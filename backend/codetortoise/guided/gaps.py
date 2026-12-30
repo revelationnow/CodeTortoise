@@ -1,12 +1,13 @@
 """What the descriptions of a batch's changelists leave unsaid about why it exists (spec 2026-12-24-guided-read §5.6)."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from codetortoise.guided.model import Ask, Batch, Chapter, ClReasons, Point, Reason, point_key
+from codetortoise.guided.model import ASKED, Ask, Batch, Chapter, ClReasons, Point, Reason, point_key
 from codetortoise.guided.parts import Run
 
 
@@ -74,22 +75,37 @@ def rank(b: Batch, ch: Chapter, cl: int | None, lines: Counter[tuple[int | None,
 
 def ask_once(batches: Sequence[Batch], chapters: Sequence[Chapter], runs: Sequence[Run],
              slot: Literal["points", "answered"] = "points") -> None:
-    """Leaves each question on a changelist's reason in one chapter alone, of those that ask it: where most of the changelist's
-    changed lines are, of equals the first in reading order. A clean-up asks only when no other batch would. What `gaps` says
-    of a batch stays with each. `slot`: which of the chapters' questions."""
-    lines = lines_of(runs)
+    """Leaves each question on a changelist's reason in one chapter alone, of those that ask it: the one whose texts tell of
+    what it asks, where that is plain (`_CLEARLY`), else where most of the changelist's changed lines are, of equals the first in
+    reading order. A clean-up asks only when no other batch would. What `gaps` says of a batch stays with each. `slot`: which of
+    the chapters' questions."""
+    lines, tells = lines_of(runs), [_words(" ".join(t for s in (ch.issue, ch.solution) if s for t in (s.title, s.what, s.hit)))
+                                    for ch in chapters]
 
     def asks(p: Point) -> bool:
         return p.kind == "reason" and not p.cites and p.cl is not None         # one with cites is about a contradicted message
-    best: dict[tuple[int | None, str], tuple] = {}
+    who: dict[tuple[int | None, str], list[tuple[bool, int, int]]] = {}
     for n, (b, ch) in enumerate(zip(batches, chapters, strict=True)):
         for p in filter(asks, getattr(ch, slot)):
-            here = rank(b, ch, p.cl, lines, n)
-            best[(p.cl, p.ask)] = min(here, best.get((p.cl, p.ask), here))
+            who.setdefault((p.cl, p.ask), []).append(rank(b, ch, p.cl, lines, n))
+    best = {}
+    for (cl, ask), some in who.items():
+        first, word = min(some), _words(ask) if ask != ASKED else set()
+        told = {r: len(word & tells[r[2]]) for r in some if r[0] == first[0]}
+        most = min(told, key=lambda r: (-told[r], r))
+        best[(cl, ask)] = most if told[most] >= told[first] + _CLEARLY else first
     for n, ch in enumerate(chapters):
         setattr(ch, slot, [p for p in getattr(ch, slot) if not asks(p) or best[(p.cl, p.ask)][2] == n])
         for p in getattr(ch, slot):
             p.key = point_key(ch, p)                       # one that lost its like is known as if alone
+
+
+_CLEARLY = 2                          # words of a question that one batch's texts have more of than the other's
+
+
+def _words(text: str) -> set[str]:
+    """The words of a text that tell what it is about: names of the code, and any other of five letters or more."""
+    return {w.lower() for w in re.findall(r"\w+", text) if len(w) > 4 or "_" in w}
 
 
 def nobody_says(b: Batch, reasons: Sequence[ClReasons]) -> bool:

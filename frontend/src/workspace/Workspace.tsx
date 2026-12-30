@@ -91,6 +91,8 @@ export default function Workspace() {
   if (isMine(asks?.spot, data.comments)) named.current = asks!.spot;
   const mine = asks?.spot !== undefined && (isPointSpot(asks.spot) || named.current === asks.spot);
   const side = !data.detail?.viewer.is_owner ? null : asks?.side ?? (mine ? "points" : first);
+  const came = useRef<{ batch?: number; spot?: string } | null>(null);
+  if (side === "points" && asks) came.current = { batch: asks.batch, spot: asks.spot };
   const link = useCallback((a: Address) => {
     if (a.place.kind !== "guided" || side === null) return href(root, a, home);
     const whose = a.place.side ?? side;                    // what is linked to is on this side, unless it says so
@@ -133,7 +135,7 @@ export default function Workspace() {
   const setHidden = useCallback((h: ReadonlySet<CheckKind>) => { setHiddenState(h); saveHidden(h); }, []);
   const shown = useMemo(() => (focus ? { rail: true } : folds), [focus, folds]);   // Focus folds the outline only
   const [clsOpen, setClsOpen] = useState<ReadonlySet<number>>(() => new Set());
-  const ws: Ws = useMemo(() => ({ base: root, whole, home, data: seen, side, addr, screen, sources, link, go, item, opened, hover, setHover,
+  const ws: Ws = useMemo(() => ({ base: root, whole, home, data: seen, side, came, addr, screen, sources, link, go, item, opened, hover, setHover,
                                   tabs, closeTab, folds: shown, setFold, focus, toggleFocus,
                                   outline, setOutline, hidden, setHidden, clsOpen, setClsOpen }),
                          [root, whole, home, seen, side, addr, screen, sources, link, go, item, opened, hover, tabs, closeTab, shown, setFold, focus,

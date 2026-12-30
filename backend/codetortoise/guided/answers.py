@@ -56,6 +56,23 @@ def _kind(p: Point) -> Kind:
     return next((k for k, t in KIND_TOLD.items() if t.lower() == told.lower()), "trigger")
 
 
+_UNSAID: dict[Kind, str] = {"trigger": "what triggered", "noticed": "who noticed"}      # as `gaps` has it
+
+
+def unsaid(p: Point) -> str:
+    """What stands under the title of a point on a missing reason: that this one thing is missing, though `what` may name others
+    that its changelist's description leaves unsaid, which have points of their own."""
+    kind, _, open_ = asks_for(p), *p.what.partition("ot said: ")[1:]
+    if not kind or not open_ and (kind == "trigger" or "o reason given." not in p.what):
+        return p.what
+    said = _UNSAID.get(kind)
+    if said is None or open_ and said not in open_:
+        return "The description doesn't answer this."
+    if f"{said} the rest of it" in open_:
+        return f"The description says {said} a part of it, and not the rest."
+    return f"The description doesn't say {said}{' it' * (kind == 'trigger')}."
+
+
 def message(ch: Chapter, p: Point) -> tuple[str, str]:
     """The author's words that a point on a contradicted message is about, and what the code shows instead, both whole. The point
     has only the beginning of long ones."""

@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from codetortoise.guided import shapes
-from codetortoise.guided.answers import asks_for, bare, described, message, with_answers, worded
+from codetortoise.guided.answers import asks_for, bare, described, message, unsaid, with_answers, worded
 from codetortoise.guided.drawing import (
     _changelists,
     _effect,
@@ -579,7 +579,7 @@ def _point(ch: Chapter, p: Point, lines: list[LineAt], checks: list[str], drawn:
     state, by, said = stands(p.checks, mark, people.marked), mark.user if mark else "", mark.text if mark else ""
     if answer is not None:
         state, by, said = "answered", answer["user"], answer["text"]
-    what, hit = p.what, p.hit
+    what, hit = unsaid(p), p.hit
     if kind_of(p) != p.kind:                               # the point has only as much of either as there was room for
         quote, text = message(ch, p)
         what, hit = f"The message says “{quote}”" + "." * (quote[-1:] not in ".!?"), text

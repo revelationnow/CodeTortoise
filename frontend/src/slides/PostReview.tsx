@@ -6,7 +6,7 @@ import { useWs } from "../workspace/context";
 
 const NAME = "Post review to Swarm";
 
-/** The owner's way to post their review to Swarm (§4): the headline, what they marked and their open comments, read before it goes. With more than
+/** The owner's way to post their review to Swarm (§4): the headline and their open comments, read before it goes. With more than
  * one Swarm review it asks which. */
 export default function PostReview() {
   const { data } = useWs(), me = useViewer(), { cls } = data.detail!, [to, setTo] = useState<number | null>(null), [asks, setAsks] = useState(false);

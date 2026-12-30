@@ -49,6 +49,16 @@ export function tally(points: Point[]): string {
   return [fix && `${fix} to fix`, check && `${check} to check`, reason && `${count(reason, "reason")} missing`].filter(Boolean).join(", ");
 }
 
+/** What the creator said they'd fix: no open work of theirs in here, and not done either. */
+export const promised = (points: Point[]): number => points.filter((p) => p.state === "fixing").length;
+/** The same in words, as they stand after `tally`: "2 to fix", which are others than those that it counts so. "": none. */
+export function fixesSaid(points: Point[]): string {
+  const n = promised(points);
+  return !n ? "" : `${n} ${points.some((p) => p.kind === "fix" && isOpen(p)) ? "you’ll fix" : "to fix"}`;
+}
+/** Whether something is done about an item, so that it is struck through. */
+export const isDone = (i: Item): boolean => (i.point ? i.point.state !== "open" && i.point.state !== "fixing" : !waits(i));
+
 /** What the overview lists: every point, the most harmful first, notes last, and then the places of each batch. */
 export function listOf(v: SlidesView): { slide: Slide; topic: number; item: Item }[] {
   const all = v.batches.flatMap((slide) => itemsOf(slide).map((item, topic) => ({ slide, topic, item })));
@@ -56,8 +66,8 @@ export function listOf(v: SlidesView): { slide: Slide; topic: number; item: Item
   return all.sort((a, b) => rank(a.item) - rank(b.item));
 }
 
-/** Whether a batch can be called settled: something explains it, and nothing in it waits. */
-export const isSettled = (s: Slide): boolean => !!(s.issue || s.solution) && !worstOf(s) && !openPlaces(s.more);
+/** Whether a batch can be called settled: something explains it, and nothing in it waits or is still to be fixed. */
+export const isSettled = (s: Slide): boolean => !!(s.issue || s.solution) && !worstOf(s) && !openPlaces(s.more) && !promised(s.points ?? []);
 /** The worst that is still open in a batch: the colour of its count. */
 export const worstOf = (s: Slide): PointKind | null => HARM.find((k) => (s.points ?? []).some((p) => p.kind === k && isOpen(p))) ?? null;
 
@@ -65,14 +75,14 @@ const OVERVIEW: Spot = { batch: null, topic: 0 };
 /** Every stop on the way, in order. A batch with nothing to settle is none; its tab still opens it. */
 const wayOf = (v: SlidesView) => v.batches.flatMap((slide) => itemsOf(slide).map((item, topic) => ({ slide, item, topic, at: { batch: slide.n, topic } as Spot })));
 
-/** Where Next goes on the creator's side: it never passes a point. The overview leads to the first that wasn't read, else to the first that is
- * open. `read`: whether they have had an item open. null: there is nothing to go to. */
+/** Where Next goes on the creator's side: it never passes a point. The overview leads to what is open, the most harmful first, as its list has it, else to
+ * the first that wasn't read. `read`: whether they have had an item open. null: there is nothing to go to. */
 export function nextPoint(v: SlidesView, at: Spot, read: (id: string) => boolean): Next | null {
-  const way = wayOf(v);
+  const way = wayOf(v), points = allPoints(v), settled = fixesSaid(points) || "Everything is settled";
   if (!way.length) return null;
   if (at.batch === null) {
-    const to = way.find((x) => !read(x.item.id)) ?? way.find((x) => waits(x.item));
-    if (!to) return { to: way[0].at, first: "Everything is settled", second: "Look again", quiet: true };
+    const open = listOf(v).find((x) => waits(x.item)), to = open ? way.find((x) => x.item.id === open.item.id) : way.find((x) => !read(x.item.id));
+    if (!to) return { to: way[0].at, first: settled, second: "Look again", quiet: true };
     return { to: to.at, first: way.some((x) => read(x.item.id)) ? "Continue with" : "Start with", second: to.item.more && to.topic ? OTHERS : to.topic ? to.item.title : to.slide.short };
   }
   const next = way.find((x) => x.at.batch! > at.batch! || (x.at.batch === at.batch && x.topic > at.topic));
@@ -81,8 +91,8 @@ export function nextPoint(v: SlidesView, at: Spot, read: (id: string) => boolean
     if (next.item.more) return { to: next.at, first: "Next", second: OTHERS };
     return { to: next.at, first: `Next point, ${next.topic + 1} of ${next.slide.points!.length}`, second: next.item.title };
   }
-  const open = allPoints(v).filter(isOpen).length, places = v.batches.some((b) => openPlaces(b.more));
-  return { to: OVERVIEW, first: "Back to the overview", second: open ? `${open} still open` : places ? placesSaid(v.batches.map((b) => b.more)) : "Everything is settled" };
+  const open = points.filter(isOpen).length, places = v.batches.some((b) => openPlaces(b.more));
+  return { to: OVERVIEW, first: "Back to the overview", second: open ? `${open} still open` : places ? placesSaid(v.batches.map((b) => b.more)) : settled };
 }
 
 export function backPoint(v: SlidesView, at: Spot): Spot | null {

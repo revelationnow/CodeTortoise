@@ -23,7 +23,7 @@ import { OTHER, READING, type Spot, stopsOf, topicsOf } from "./order";
 import Overview from "./Overview";
 import Points from "./Points";
 import { dropStored, quoted } from "./answers";
-import { allPoints, isOpen, isSettled, placesSaid, SETTLING, worstOf } from "./points";
+import { allPoints, fixesSaid, isOpen, isSettled, placesSaid, promised, SETTLING, worstOf } from "./points";
 import PointsOverview from "./PointsOverview";
 import { commentOf, lineAt, mayShow, notSent, openIn, spotOf, type Unsent, unsentIn } from "./places";
 import SlideView, { type Shows } from "./SlideView";
@@ -81,7 +81,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   const creators = v.role === "creator", way = creators ? SETTLING : READING, all = useMemo(() => (slide ? way.stopsIn(slide) : []), [slide, way]);
   const topic = shows ? shows.topic : slide ? way.topicAt(slide, spot) : 0;
   const at: Spot = useMemo(() => (slide ? { batch: slide.n, topic } : { batch: null, topic: 0 }), [slide, topic]);
-  const done = useCallback((key: string) => !!ticks?.includes(key), [ticks]);
+  const own = ws.side !== null, done = useCallback((key: string) => !own && !!ticks?.includes(key), [own, ticks]);        // nobody reviews their own change
   const { state, key: visit, pathname, search, hash } = useLocation(), here = pathname + search + hash, from = (state as From | null)?.from === "comments" && slide !== null, draft = (state as From | null)?.draft ?? null, { film = false, told = false } = (state ?? {}) as Waits["state"];
   const to = useDraftAt(v, draft, visit, asksFor) ?? asksFor ?? null, jump = useRef<{ top: number; to: string } | null>(null);
   const link = useCallback((to: Spot) => ws.link(place({ kind: "guided", ...(to.side ? { side: to.side } : {}), ...(to.batch === null ? {} : { batch: to.batch, spot: way.spotOf(stops.find((b) => b.n === to.batch)!, to.topic) }) })), [ws, way, stops]);
@@ -108,6 +108,10 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   });
   useEffect(() => { if (id) setRead((was) => (was.has(id) ? was : new Set(was).add(id))); }, [id]);
   useEffect(() => { if (read.size) save(stored.topicsRead(data.id), [...read]); }, [read, data.id]);
+
+  // "Go to it" leads a creator to one text or animation of the reviewers' side: from there the overview and the tabs, and "Your points", lead back to their own
+  const came = ws.side === "reviewers" ? ws.came.current : null, guest = !!came && (film || told), side = guest ? { side: "points" as const } : {};
+  const theirs = came?.batch !== undefined && (guest || came.batch === batch) ? ws.link(place({ kind: "guided", side: "points", batch: came.batch, ...(came.spot ? { spot: came.spot } : {}) })) : link({ batch: at.batch, topic: 0, side: "points" });
 
   const next = way.next(v, at, done, (x) => read.has(x)), back = way.back(v, at);
   const main = useRef<HTMLElement>(null), tabs = useRef<HTMLElement>(null), pressed = useRef<"next" | "back" | "slide" | null>(null), keys = useRef<((key: string) => boolean) | null>(null);
@@ -220,15 +224,16 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
       const a = (e.target as Element).closest<HTMLElement>(".sl-comments a"), list = a?.closest(".sl-list");
       if (list) jump.current = { top: list.scrollTop, to: a!.getAttribute("href")! };
     }}>
-      <header className="sl-tabs" ref={bar}>
+      <header className={`sl-tabs${ws.side === "reviewers" ? " theirs" : ""}`} ref={bar}>
         <nav aria-label="Batches" className={many ? "many" : undefined} ref={tabs} onScroll={edges}>
-          <Link to={link({ batch: null, topic: 0 })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
-          {stops.map((b) => { const said = [creators && placesSaid([b.more]), tells(openIn(placed, b.n), unsentIn(placed, b.n))].filter(Boolean).join(", "); return (
-            <Link key={b.n} to={link({ batch: b.n, topic: 0 })} title={[spell(many ? `${b.short}. ${b.title}` : b.title), (many || creators) && said].filter(Boolean).join("\n")} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
+          <Link to={link({ batch: null, topic: 0, ...side })} aria-current={slide ? undefined : "page"}>Overview<Mark open={openIn(placed, null)} unsent={unsentIn(placed, null)} /></Link>
+          {stops.map((b) => { const said = [creators && fixesSaid(b.points ?? []), creators && placesSaid([b.more]), tells(openIn(placed, b.n), unsentIn(placed, b.n))].filter(Boolean).join(", "); return (
+            <Link key={b.n} to={link({ batch: b.n, topic: 0, ...side })} title={[spell(many ? `${b.short}. ${b.title}` : b.title), (many || creators) && said].filter(Boolean).join("\n")} onClick={(e) => { if (e.detail) pressed.current = "slide"; }} aria-current={b === slide ? "page" : undefined}>
               <Dot slide={b} done={done(b.key)} creators={creators} />{b.n !== OTHER && <span className="no" data-n={b.n} />}<span className={b.n === OTHER ? undefined : "name"}><Prose text={b.short} /></span>{!creators && done(b.key) && <span className="vh">reviewed</span>}<Mark open={openIn(placed, b.n)} unsent={unsentIn(placed, b.n)} />
             </Link>); })}
         </nav>
-        {ws.side && <Link className="sl-btn sl-side" to={link({ batch: at.batch, topic: 0, side: creators ? "reviewers" : "points" })} state={{ side: true }} ref={sided ? (el) => { if (el && !document.activeElement?.closest("main")) el.focus({ preventScroll: true }); } : undefined}
+        {ws.side === "reviewers" && <span className="sl-theirs" title="The review as the server gives it to a reviewer">What reviewers see</span>}
+        {ws.side && <Link className="sl-btn sl-side" to={creators ? link({ batch: at.batch, topic: 0, side: "reviewers" }) : theirs} state={{ side: true }} ref={sided ? (el) => { if (el && !document.activeElement?.closest("main")) el.focus({ preventScroll: true }); } : undefined}
           title={creators ? "The review as the server gives it to a reviewer" : "What you settle, which no reviewer sees"}>{creators ? <>What reviewers see</> : <>Your points</>}</Link>}
         {tell && createPortal(<>{line(offered, waiting)}{!data.ready && <span className="muted">{data.detail!.review.status}</span>}</>, tell)}
         <ReviewMenu under={under} slides />
@@ -244,11 +249,11 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   );
 }
 
-/** What a batch's tab says of it: for a reader that they reviewed it, for its creator how much is open, in the colour of the worst. */
+/** What a batch's tab says of it: for a reader that they reviewed it, for its creator how much is open, in the colour of the worst, else how much they said they'd fix. */
 function Dot({ slide: b, done, creators }: { slide: Slide; done: boolean; creators: boolean }) {
   if (!creators) return <i aria-hidden className={done ? "ok" : ""}>{done ? "✓" : ""}</i>;
-  const worst = worstOf(b), n = (b.points ?? []).filter(isOpen).length, settled = isSettled(b);
-  return <><i aria-hidden className={worst ? `n ${worst}` : settled ? "ok" : ""}>{worst ? n : settled ? "✓" : ""}</i>{(worst || settled) && <span className="vh">{worst ? `${n} open` : "settled"}</span>}</>;
+  const points = b.points ?? [], worst = worstOf(b), n = points.filter(isOpen).length, settled = isSettled(b), fixes = fixesSaid(points), says = [worst && `${n} open`, fixes, settled && "settled"].filter(Boolean).join(", ");
+  return <><i aria-hidden className={worst ? `n ${worst}` : fixes ? "n owed" : settled ? "ok" : ""}>{worst ? n : fixes ? promised(points) : settled ? "✓" : ""}</i>{says && <span className="vh">{says}</span>}</>;
 }
 
 const tells = (open: number, unsent: Unsent[]) => [open && count(open, "open comment"), notSent(unsent)].filter(Boolean).join(", ");

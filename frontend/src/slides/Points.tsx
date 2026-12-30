@@ -5,7 +5,7 @@ import { useTalk } from "../guided/talk";
 import { useWs } from "../workspace/context";
 import type { At } from "./moment";
 import MorePlaces from "./MorePlaces";
-import { type Item, itemsOf, waits, WORD } from "./points";
+import { isDone, type Item, itemsOf, waits, WORD } from "./points";
 import { notSent } from "./places";
 import PointCard, { becameOf, unsentOn } from "./PointCard";
 import type { Slide } from "./types";
@@ -43,7 +43,7 @@ export default function Points({ slide: s, at, read, onTopic, onLine }:
           {items.map((i, n) => {
             const status = statusOf(i), now = n === at;
             return (
-              <li key={i.id} className={i.point && status ? "done" : undefined}>
+              <li key={i.id} className={i.point && isDone(i) ? "done" : undefined}>
                 <button type="button" aria-current={now || undefined} onClick={(e) => onTopic(n, e.detail > 0)}>
                   {i.point && <span className={`sl-tag ${i.point.kind}`}>{WORD[i.point.kind]}</span>}<span className="sl-what"><Prose text={i.title} /></span>
                   <small>{unsent[i.id] ? <Pencil says={unsent[i.id]} /> : status || (!now && !read(i.id) ? "Unread" : now || !waits(i) ? "" : "Open")}</small>

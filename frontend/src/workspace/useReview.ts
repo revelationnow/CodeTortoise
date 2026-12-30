@@ -16,6 +16,8 @@ const NONE: Finding[] = [];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** Until a stream that the server refused is asked for again. */
 const REFUSED = 5000;
+/** What a page that opens is asking for itself is here by then, and isn't sent twice: only whether it is still so is asked again. */
+const SETTLED = 1500;
 const missing = <T,>(fallback: T) => (e: unknown): T => {
   if (e instanceof ApiError && e.status === 404) return fallback;
   throw e;
@@ -194,7 +196,7 @@ export function useReview(id: number) {
         heard.current = { of: id, now, about };
         if (other("comments")) takeComments(true).catch(quietly);
         if (other("ticks")) takeTicks(true).catch(quietly);
-        if (other("slides")) setBeat((n) => n + 1);
+        if (!was) setTimeout(() => setBeat((n) => n + 1), SETTLED); else if (other("slides")) setBeat((n) => n + 1);
         if (was && was.about !== about) void look();
       };
       mine.onerror = () => {

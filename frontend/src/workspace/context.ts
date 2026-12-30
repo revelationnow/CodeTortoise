@@ -19,6 +19,8 @@ export interface Ws {
   data: ReviewData;
   /** Whose side of the slides is on the screen, for the review's creator; null: they are a reviewer, who has one. */
   side: PageSide | null;
+  /** Where the creator was last among their points, since they opened the review; null: not there yet. */
+  came: { readonly current: { batch?: number; spot?: string } | null };
   addr: Address;
   screen: Screen;
   /** File text for the detail panel, fetched once per session. */

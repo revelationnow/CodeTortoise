@@ -272,19 +272,12 @@ def _on(b, topic="solution"):
     return {"key": b["key"], "title": b["title"], "text": f"{b[topic]['name']}: {b[topic]['title']}"}
 
 
-def test_the_review_for_swarm_has_the_headline_and_what_its_poster_marked(server):
-    head, slides = server.seen["headline"], _slides(server.bob)
-    assert _shown(server)["text"] == f"Written by AI: {head}\n\nowner has marked none of the 4 batches as reviewed.\n\n{LINK}"
-    _tick(server.bob, slides[1]["key"])                    # another's, which is theirs to tell
-    assert "marked none of the 4" in _shown(server)["text"]
-    for b in slides[:2]:
-        _tick(server.owner, b["key"])
-    assert _shown(server)["text"] == (f"Written by AI: {head}\n\nReviewed by owner, 2 of 4 batches: {slides[0]['short']}; "
-                                      f"{slides[1]['short']}."
-                                      f"\n\n{LINK}")
-    for b in slides[2:]:
-        _tick(server.owner, b["key"])
-    assert "\n\nReviewed by owner: all 4 batches.\n" in _shown(server)["text"]
+def test_the_review_for_swarm_has_the_headline_and_says_nothing_of_who_reviewed(server):
+    """Its creator posts it, who doesn't review their own change, and what others reviewed is theirs to tell."""
+    key = _slides(server.bob)[1]["key"]
+    for who in (server.owner, server.bob):
+        _tick(who, key)
+    assert _shown(server)["text"] == f"Written by AI: {server.seen['headline']}\n\n{LINK}"
 
 
 def test_the_review_for_swarm_has_its_posters_open_comments_and_nobody_elses(server):
@@ -368,7 +361,8 @@ def test_the_owner_sees_the_text_before_it_is_sent_and_what_is_sent_is_what_was_
     assert shown["swarm"] == 42 and shown["posted"] is False and server.fake.posts == []
     assert server.bob.get("/api/reviews/1/cls/101/swarm/summary").status_code == 403
     assert _post(server, shown["text"], who=server.bob).status_code == 403
-    _tick(server.owner, _slides(server.owner)[0]["key"])
+    more = {"body": "Still open.", "anchor_kind": "review", "anchor": {}}
+    assert server.owner.post("/api/reviews/1/comments", json=more).is_success
     late = _post(server, shown["text"])                    # it changed between showing and posting
     assert late.status_code == 409 and "changed" in late.json()["detail"] and server.fake.posts == []
     now = _shown(server)["text"]
