@@ -34,8 +34,12 @@ const letters = (text: string) => [...segments.segment(text)].map((s) => s.segme
 export const reckon = (text: string, size: number, bold: boolean) => letters(text).reduce((sum, c) => sum + em(c), 0) * size * (bold ? 1.1 : 1);
 
 const EAST = "[\\u2e80-\\u9fff\\uac00-\\ud7a3\\uff00-\\uffef\\u{20000}-\\u{3ffff}]";       // scripts written without spaces
-const JOINT = new RegExp(`(?<=[/_\\-.,:(=])(?![/_\\-.,:(=])|(?<=[a-z0-9])(?=[A-Z])|(?<=${EAST})|(?=${EAST})`, "u");
-/** What a word can be broken into without tearing it: refs/heads/topic, tx_give_up, giveUp. */
+const S = "/_\\-.,:(=", LED = "[._\\-]+";             // the signs in names; those that a name after a slash can start with
+/** After the signs between two parts of a name. Not after those that a name starts with, nor in a path: there the joint is before them. */
+const SIGNS = `(?<=[^${S}][${S}]+)(?<!/${LED})(?![${S}])|(?<=[^${S}][${S}]*/)(?=${LED}[^${S}])`;
+const JOINT = new RegExp(`${SIGNS}|(?<=[a-z0-9])(?=[A-Z])|(?<=${EAST})|(?=${EAST})`, "u");
+/** What a word can be broken into without tearing it: refs/heads/topic, tx_give_up, giveUp, home/.gitconfig, but --force and /etc are whole.
+ * room.py does the same. */
 const pieces = (word: string): string[] => word.split(JOINT);
 
 /** How wide the words must be at least for none of them to be torn, in the smallest letters. */

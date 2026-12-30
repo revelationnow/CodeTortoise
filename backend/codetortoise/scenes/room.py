@@ -30,7 +30,9 @@ WIDTHS = [                                                 # of a letter, of its
 ]
 _EM = {c: em for letters, em in WIDTHS for c in letters}
 _EAST = "[\u2e80-\u9fff\uac00-\ud7a3\uff00-\uffef\U00020000-\U0003ffff]"
-_JOINT = re.compile(rf"(?<=[/_\-.,:(=])(?![/_\-.,:(=])|(?<=[a-z0-9])(?=[A-Z])|(?<={_EAST})|(?={_EAST})")
+_SIGNS = re.compile(r"[/_\-.,:(=]+")
+_LED = re.compile(r"/([._\-]+)$")     # signs that a name after a slash starts with
+_JOINT = re.compile(rf"(?<=[a-z0-9])(?=[A-Z])|(?<={_EAST})|(?={_EAST})")
 
 
 def _em(letter: str) -> float:
@@ -54,9 +56,21 @@ def _reckon(text: str, size: int, bold: bool = False) -> float:
     return sum(map(_em, _letters(text))) * size * (1.1 if bold else 1)
 
 
+def _pieces(word: str) -> list[str]:
+    """What a word can be broken into without tearing it, as words.ts does: after the signs between two parts of a name, but not
+    after those that a name starts with, nor in a path, where the joint is before them."""
+    at = {m.start() for m in _JOINT.finditer(word)}
+    for m in _SIGNS.finditer(word):
+        if m.start() and m.end() < len(word):
+            led = _LED.search(m[0])
+            at.add(m.start() + led.start(1) if led else m.end())
+    ends = sorted({0, *at, len(word)})
+    return [word[a:b] for a, b in zip(ends, ends[1:], strict=False)]
+
+
 def _widest(text: str, bold: bool = False) -> tuple[float, str]:
     """The piece of `text` that needs the most room when no word is torn, and how much, in the smallest letters."""
-    pieces = [p for word in text.split() for p in _JOINT.split(word) if p]
+    pieces = [p for word in text.split() for p in _pieces(word)]
     return max(((_reckon(p, SMALLEST, bold), p) for p in pieces), default=(0, ""))
 
 

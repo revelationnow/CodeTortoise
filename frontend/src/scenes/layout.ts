@@ -509,8 +509,15 @@ export function place(layout: Layout, act: Act, shown: Map<string, Shown>, t: nu
     const s = shown.get(l.id), [a, b] = (l.ends ?? []).map((id) => things.find((o) => o.id === id));
     return s?.opacity && a && b ? link(s, a, b, things, plan.height) : [];
   });
-  if (plan.time) lines.push({ type: "line", kind: "present", id: "present", x1: plan.time(t), x2: plan.time(t), y1: 4, y2: Math.max(...rest.map((r) => (r.type === "line" ? r.y1 : 0))) + 4,
-    bend: 0, opacity: 1, rest: false, look: "plain" });
+  if (plan.time) {                                         // the line of the present moment, but for where it would run through words
+    const x = plan.time(t), end = Math.max(...rest.map((r) => (r.type === "line" ? r.y1 : 0))) + 4;
+    const said = [...things.filter((o) => o.kind === "label"), ...under].filter((o): o is Box & Shape => o.type !== "line" && o.x < x + 2 && o.x + o.w > x - 2).sort((a, b) => a.y - b.y);
+    let y = 4, n = 0;
+    for (const o of [...said, { y: end, h: 0 }]) {
+      if (o.y > y) lines.push({ type: "line", kind: "present", id: n++ ? `present ${n}` : "present", x1: x, x2: x, y1: y, y2: Math.min(o.y, end), bend: 0, opacity: 1, rest: false, look: "plain" });
+      y = Math.max(y, o.y + o.h);
+    }
+  }
   const count = plan.counts.map(({ look, name: said, x, y, w, h, size }): Shape => {
     const n = things.filter((o) => o.look === look && (o.kind === "box" || o.kind === "dot") && shown.get(o.id)!.at !== "panel").length;
     return { type: "words", id: `count of ${look}`, x, y, w, h, opacity: 1, rest: true, look,

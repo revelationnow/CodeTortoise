@@ -778,7 +778,7 @@ def test_why_something_could_not_be_written_is_told_to_the_owner_alone(open_, st
     svc.store.put_blob(1, "guided_state", {"state": state, "why": why, "key": "k"})
     told = {"state": state, "why": why, "scenes": "none", "read": read, "kept": kept}
     missing = None if not why.startswith("the animated scenes") else \
-        {"at": ANY, "why": "No animations are drawn here now.", "can": False, "drawing": False}
+        {"at": ANY, "why": "No animations are drawn here now.", "can": False, "drawing": False, "first": False}
     r = guest.get("/api/reviews/1")
     assert "unreachable" not in r.text
     assert r.json()["guided"] == told | {"why": ""}

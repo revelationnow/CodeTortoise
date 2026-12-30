@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api, type MissingScenes } from "../api";
+import { api, type GuidedState, type MissingScenes } from "../api";
 import type { ReadTicks } from "../reading/plan";
 import type { Guided } from "../guided/useGuided";
 import { pollLoop } from "../lib/poll";
@@ -7,21 +7,29 @@ import { useViewer } from "../viewer";
 import { type Do, type Place, rowAt, sceneSays, type Says, sceneAt } from "./scenes";
 import { type TextAt, type TextDo, textRowAt, textSays, type TextSays, textTag } from "./texts";
 import type { Scenes, SceneView, SlidesView } from "./types";
-import { useOnce } from "./useOnce";
+import { useOnce, useWhile } from "./useOnce";
 
 /** The animations of the review, and its texts, for its creator. `there`: the explanation that the page can be updated to; null: there is a new one, which may be of
- * other code. `shared`: whether reviewers have the review. */
-export interface Changing { how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
+ * other code. `shared`: whether reviewers have the review. `missing`: those that are missing or on their way; `state`: how far all are. */
+export interface Changing { state: GuidedState["scenes"]; how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
 export const ScenesContext = createContext<Changing | null>(null);
 
 /** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn or written; and when somebody may have
  * approved a batch: the creator (`ticks`, their own), or others while they were away, for
  * which `ticks` are fetched again at their return. The slides don't say when who had approved it before does so again. */
-export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, ticks: ReadTicks | null, missing: MissingScenes | null, drawMissing: () => Promise<unknown>): Changing | null {
+export function useScenes(id: number, guided: Guided, on: boolean, shared: boolean, ticks: ReadTicks | null, missing: MissingScenes | null, state: GuidedState["scenes"], drawMissing: () => Promise<unknown>): Changing | null {
   const [how, setHow] = useState<Scenes | null>(null), asked = useRef(0), { latest, load, take, show, offer } = guided;
   const tell = useCallback((how: Scenes) => { asked.current++; setHow(how); }, []);
   const look = useCallback(() => { const n = ++asked.current; return api.scenes(id).then((how) => { if (n === asked.current) setHow(how); }); }, [id]);       // an answer that was overtaken is old
   useEffect(() => { if (on) look().catch(() => { /* asked again below */ }); }, [on, look, latest, ticks]);
+  const [lacks, setLacks] = useState(missing);             // those that come stand as on their way until it is told what came
+  const held = !!lacks?.drawing && !missing?.drawing;
+  useEffect(() => {
+    if (!on || !held) { setLacks(missing); return; }
+    let here = true;
+    look().catch(() => { /* asked again at the next look */ }).then(() => { if (here) setLacks(missing); });
+    return () => { here = false; };
+  }, [on, look, missing, held]);                            // eslint-disable-line react-hooks/exhaustive-deps
   const waits = on && (!how || how.scenes.some((r) => r.drawing) || how.texts.some((r) => r.writing));
   useEffect(() => (waits ? pollLoop(look, 1500) : undefined), [waits, look]);
   const is = how && JSON.stringify([how.scenes.map((r) => [r.slide, r.point, r.tag, r.state]), how.texts.map((r) => [r.slide, r.topic, r.tag])]), was = useRef(is);
@@ -30,7 +38,7 @@ export function useScenes(id: number, guided: Guided, on: boolean, shared: boole
     was.current = is;
   }, [is, load]);
   const there = offer === "read" ? null : latest;
-  return useMemo(() => (on ? { how, there, tell, take, show, id, shared, missing, drawMissing } : null), [on, how, there, tell, take, show, id, shared, missing, drawMissing]);
+  return useMemo(() => (on ? { how, there, tell, take, show, id, shared, missing: held ? lacks : missing, state, drawMissing } : null), [on, how, there, tell, take, show, id, shared, missing, held, lacks, state, drawMissing]);
 }
 
 /** What the creator can do with the animation at one place of the page. `asked`: what they wished for when it brought nothing. */
@@ -39,6 +47,7 @@ export interface Own extends Says { at: Place; busy: boolean; key: string; asked
 /** `at` null: nobody does anything there. `scene`: what is on the screen; `here`: whose it is. */
 export function useOwn(at: Place | null, scene: SceneView | null, here: "own" | "batch" | "none"): Own | null {
   const all = useContext(ScenesContext), me = useViewer()?.user ?? "", place = at ?? { slide: "", point: "" }, once = useOnce(`scene ${place.slide} ${place.point}`);
+  useWhile(once, JSON.stringify([all?.state, all?.missing]));
   if (!all || !at) return null;
   const { id, how, there, take, show, shared, missing } = all, row = rowAt(how, at, (here === "own" && scene?.key) || ""), tag = (here === "own" && scene?.tag) || "", key = row?.key ?? "", step = row?.step ?? "";
   const says = sceneSays({ row, how, here, tag, there: there && (sceneAt(there, at)?.tag ?? ""), point: at.point !== "", by: scene?.by ?? "", me, shared,

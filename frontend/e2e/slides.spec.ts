@@ -4,7 +4,7 @@ import type { Scene } from "../src/scenes/scene";
 import type { Quote, SceneView, SlidesView } from "../src/slides/types";
 import { expectNamed, GUIDED, reviewMenu } from "./helpers";
 import { animated, back, bare, change, code, COMMENTS, DESKTOP, file, fits, forget, inView, known, linesSeen, lit, longer, MAIN, marked, moment, next, play, resized, review, said, SHORTS, SIZES, SLIDES, slides, stack, STOPS, tabs, test, theme, topic, when } from "./slides.helpers";
-import { densest, longest, LONG_WRITE } from "./slides.scenes";
+import { densest, longest, LONG_WRITE, signs, timeline } from "./slides.scenes";
 
 /** A review with AI opens on one screen: each batch tells its issue, then its solution, beside its animation, its code and its call stack
  * (spec 2026-12-27-issue-then-solution §3). The words are the fake model's (backend/tests/scripted_llm.py), the scenes slides.scenes.ts's. */
@@ -665,6 +665,38 @@ test("the overview says all of what a system does where there is room", async ({
   }
 });
 
+declare const process: { env: Record<string, string | undefined> };
+const SHOTS = process.env.SCENE_SHOTS;                        // a folder, for pictures of them
+for (const size of [...SIZES, { width: 390, height: 844 }]) {
+  const open = async (page: Page, scene: SceneView) => {
+    await page.setViewportSize(size);
+    await slides(page, (v) => { v.batches[0].scene = scene; });
+    await page.goto(`${await review(page)}/b/1`);
+    if (size.width < 821) await page.getByRole("button", { name: "Animation", exact: true }).click();
+    await expect(page.locator(".sl-picture svg")).toBeVisible();
+  };
+  const both = async (page: Page, name: string) => {
+    for (const mode of SHOTS ? ["light", "dark"] as const : []) { await theme(page, mode); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-${name}-${mode}.png` }); }
+  };
+  test(`a name that starts with a sign stays whole in a picture at ${size.width}x${size.height}`, async ({ page }) => {
+    await open(page, signs());
+    const words = await page.locator(".sl-picture tspan").allTextContents();
+    for (const w of [".gitconfig", "--force", "/etc", "_start", ".bashrc"]) expect(words, w).toContain(w);
+    await both(page, "label");
+  });
+  test(`the line of the present moment runs through no words at ${size.width}x${size.height}`, async ({ page }) => {
+    await open(page, timeline());
+    await moment(page, 3).click();
+    const crossed = await page.locator(".sl-picture svg").evaluate((svg) => {
+      const words = [...svg.querySelectorAll("text")].map((t) => [t.textContent, t.getBoundingClientRect()] as const), lines = [...svg.querySelectorAll(".sc-present")].map((l) => l.getBoundingClientRect());
+      const x = lines[0].left, met = words.filter(([, w]) => w.left < x && w.right > x);
+      return { met: met.map(([t]) => t), through: met.filter(([, w]) => lines.some((l) => l.top < w.bottom - w.height * 0.2 && l.bottom > w.top + w.height * 0.2)).map(([t]) => t) };
+    });
+    expect(crossed).toEqual({ met: ["2nd start, /LTCG"], through: [] });
+    await both(page, "timeline");
+  });
+}
+
 test("on a phone the call stack is as high at every moment", async ({ page }) => {
   await page.setViewportSize(SIZES[2]);
   let own = true;
@@ -681,6 +713,36 @@ test("on a phone the call stack is as high at every moment", async ({ page }) =>
     }
     expect([...highs], own ? "with paths" : "without").toHaveLength(1);
   }
+});
+
+test("the call stack is as high as the highest of its topic, and the code gets the rest", async ({ page }) => {
+  const way = (n: number) => Array.from({ length: n }, (_, i): [string, string, number] => [`service_layer_forward_message_${i}`, `service/forwarding_layer_${i}.c`, 100 + i]);
+  let long = 0;
+  await slides(page, (v) => {
+    const s = structuredClone(LONG_WRITE), frame = ([name, path, line]: [string, string, number]) => ({ name, path, line });
+    s.scene.now.steps.pop();
+    s.stacks[0].frames = [frame(["logger_write", "service/logger.c", 13]), { name: "uart_send", path: "driver/uart.c", line: null }];
+    s.stacks.push({ ...s.stacks[0], id: "S3", frames: [...way(long).map(frame), ...s.stacks[0].frames] });
+    s.scene.before!.steps[2].runs![0].stack = "S3";
+    v.batches[0].scene = s;
+  });
+  const base = await review(page), highs = async () => {
+    const out = new Set<number>();
+    for (const n of [1, 2, 3, 2]) { await moment(page, n).click(); out.add(Math.round((await stack(page).boundingBox())!.height)); }
+    return [...out];
+  };
+  await page.setViewportSize(SIZES[1]);
+  await page.goto(`${base}/b/1`);
+  const low = await highs(), seen = await linesSeen(page);
+  expect(low).toHaveLength(1);
+  const empty = () => page.evaluate(() => { const box = document.querySelector(".sl-stack")!.getBoundingClientRect(); return Math.round(box.bottom - Math.max(...[...document.querySelectorAll(".sl-stack .sl-frame, .sl-stack > div")].map((e) => e.getBoundingClientRect().bottom))); });
+  expect(await empty()).toBeLessThan(16);
+  long = 9;                                                // one moment of the same topic has more
+  await page.reload();
+  const high = await highs();
+  expect(high).toHaveLength(1);
+  expect(high[0]).toBeGreaterThan(low[0] + 30);
+  expect(await linesSeen(page)).toBeLessThan(seen);
 });
 
 test("the call stack is made higher or lower with the mouse and with the keys, and stays so", async ({ page }) => {

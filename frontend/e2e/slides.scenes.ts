@@ -74,3 +74,22 @@ export function densest(): SceneView {
   const slots = names.map((name, i) => ({ id: `s${i}`, name, col: i % 3, row: Math.floor(i / 3) }));
   return { ...LONG_WRITE, scene: { ...scene, layout: { kind: "places", slots }, before: null, now: act } };
 }
+
+/** A timeline whose last moment stands in the middle of what is said of it. */
+export function timeline(): SceneView {
+  const act: Act = {
+    things: [box("a", "build", "git2.lib"), { id: "one", kind: "bar", at: "link", label: "1st start", shown: false }, { id: "two", kind: "bar", at: "link", label: "2nd start, /LTCG", look: "bad", shown: false }],
+    steps: [{ text: "The library is built.", takes: 3, source: "code", runs: [{ line: 16, stack: "S2" }] },
+      { text: "The linker starts.", takes: 1, source: "code", moves: [{ thing: "one", do: "appear", takes: 0.1 }, { thing: "one", do: "grow", after: 0.1, takes: 0.6 }], runs: [{ line: 17, stack: "S2" }] },
+      { text: "It finds /GL code and starts again.", takes: 1, source: "code", moves: [{ thing: "two", do: "appear", after: 0.6, takes: 0.1 }, { thing: "two", do: "grow", after: 0.7, takes: 0.3 }], runs: [{ line: 18, stack: "S2" }] },
+      { text: "The app is linked.", takes: 1, source: "code", runs: [{ line: 18, stack: "S2" }] }],
+  };
+  return { ...LONG_WRITE, scene: { ...scene, layout: { kind: "lanes", slots: [{ id: "build", name: "Build" }, { id: "link", name: "Link the app" }] }, before: act, now: act } };
+}
+
+/** Names that start with a sign, in boxes that are narrow for them. */
+export function signs(): SceneView {
+  const act: Act = { things: [".gitconfig", "--force", "/etc", "_start", "home/.bashrc", ".gitconfig"].map((label, i) => box(`t${i}`, `${i},0`, label)),
+    steps: ["First.", "Then.", "Last."].map((text) => ({ text, takes: 1, source: "code" as const, runs: [{ line: 16, stack: "S2" }] })) };
+  return { ...LONG_WRITE, scene: { ...scene, layout: { kind: "graph" }, before: act, now: act } };
+}

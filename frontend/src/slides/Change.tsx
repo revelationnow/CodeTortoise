@@ -34,9 +34,9 @@ export interface Now { key: string; lines: At[]; reach: Reach | null; paths: boo
 /** The code of a batch, every file in one scroll. It follows the animation: the line that runs is lit and in sight, with what is said of it and
  * what it changes, and under the code stands how it was reached. `now` null: nothing plays here. Until something runs, the first line
  * the topic speaks of is marked. `title`: the batch and the topic, for the panel alone in the window. `to`: the comment an address leads to, whose
- * line it goes to first. `still`: nothing plays, so the call stack is of the function of this line, null: of the one that is read. `comment`: opens a box on the line that stands out, where it is in sight, else on the one that is being read. */
-export default memo(function Change({ slide: s, lines, runs, before, now, still, full, onFull, title, to, comment }:
-  { still: At | null | undefined; slide: Slide; title: string; to: Target | null; comment: React.MutableRefObject<(() => boolean) | null>; lines: LineAt[]; runs: At[]; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
+ * line it goes to first. `ways`: all that the call stack gets to show here, by which it is as high at every moment; null: that isn't known in time. `still`: nothing plays, so the call stack is of the function of this line, null: of the one that is read. `comment`: opens a box on the line that stands out, where it is in sight, else on the one that is being read. */
+export default memo(function Change({ slide: s, lines, runs, ways, before, now, still, full, onFull, title, to, comment }:
+  { still: At | null | undefined; slide: Slide; title: string; to: Target | null; comment: React.MutableRefObject<(() => boolean) | null>; lines: LineAt[]; runs: At[]; ways: Reach[] | null; before: boolean; now: Now | null; full: boolean; onFull: (on: boolean) => void }) {
   const [mode, setMode] = useDiffMode(), named = useShortcutsOn(), phone = useMedia(PHONE), wide = useMedia(WIDE), split = mode === "split" && !phone && (wide || full);
   const byMode = useRef(false);                            // Side by side opened Full size, which goes with it
   if (!full) byMode.current = false;
@@ -192,7 +192,7 @@ export default memo(function Change({ slide: s, lines, runs, before, now, still,
           {s.reached.length > 0 && <ReachedCode all={s.reached} at={marked[0] && !s.files.some((f) => f.path === marked[0].path) && !guests.some((g) => g.path === marked[0].path) ? marked[0] : null} />}
         </div>
       </div>
-      {now && <CallStack reach={now.reach} line={!now.paths} before={before} canShow={canShow} onPick={onPick} asked={!!told}
+      {now && <CallStack reach={now.reach} ways={ways} line={!now.paths} before={before} canShow={canShow} onPick={onPick} asked={!!told}
         onWho={() => {
           const at = now.reach!.at;
           setWho(told ? null : { at, when: whoWhen });

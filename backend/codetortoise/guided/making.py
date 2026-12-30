@@ -71,6 +71,7 @@ class Missing(BaseModel):
     why: str                          # in the words of code
     can: bool                         # whether they can be asked for now
     drawing: bool = False             # they are being made
+    first: bool = False               # for the first time, so that none is missing yet
 
 
 class _Stored(_Told):
@@ -199,8 +200,12 @@ def _lost(s: _Stored | None) -> str:
     return "restart" if s.why.endswith(RESTARTED) else "broke"                                # stored before `lost` was
 
 
+COMING = "coming"                     # in the place of a key of MISSING: it is among the first, which are being made
+
+
 def _lacking(read: GuidedRead, scenes: list[ChapterScene], lost: str) -> dict[tuple[str, str], str]:
-    """The batch and the point ("": the batch's own) of each animation that is missing, and why, as a key of MISSING."""
+    """The batch and the point ("": the batch's own) of each animation that is missing, and why, as a key of MISSING. `lost`: why
+    nothing is stored of one."""
     there = {(s.batch, s.point): s.missing for s in scenes}
     all_ = [(ch.batch, p.key if p else "") for ch, p in wanted(read)]
     return {at: kind for at in all_ if (kind := there.get(at, lost))}
@@ -213,10 +218,10 @@ def _unasked(store: Store, rid: int, lacks: dict[tuple[str, str], str]) -> dict[
 
 
 def missing(store: Store, rid: int, cfg: Config, svc: Services | None, state: State) -> Missing | None:
-    """None: no animation is missing, or a new read comes. `svc`, `state`: as of `state_in`."""
+    """None: no animation is missing or on its way, or a new read comes. `svc`, `state`: as of `state_in`."""
     if state.state != "ready" or not state.read:
         return None
-    lost = _lost(_stored(store, rid))
+    lost = _lost(_stored(store, rid)) or (COMING if state.scenes == "making" else "")
     key = str(store.path), rid, store.stamps(rid).get("read"), lost
     if (some := _lacks.get(key)) is None:
         if len(_lacks) >= KNOWN:
@@ -234,7 +239,7 @@ def missing(store: Store, rid: int, cfg: Config, svc: Services | None, state: St
     slide = dict(zip((b.id for b in read.batches), kept_in(store, rid), strict=False))         # both in the order of the page
     at = [Place(slide=slide[batch], point=point) for batch, point in some if batch in slide]
     if state.scenes == "making":
-        return Missing(at=at, why="", can=False, drawing=True) if at else None
+        return Missing(at=at, why="", can=False, drawing=True, first={*some.values()} == {COMING}) if at else None
     on = scenes_on(svc) if svc is not None else cfg.llm.strong is not None and cfg.llm.budget.scenes_per_review >= CALLS
     left = on and Ledger(store, cfg.llm.budget).scenes_left(rid) >= CALLS
     [(kind, _)] = Counter(some.values()).most_common(1)
@@ -503,10 +508,15 @@ def _make_missing(svc: Services, rid: int, key: str) -> None:
 
     def put_in(raw_scenes: Any, marks: Rows, asked: Rows) -> tuple[list[ChapterScene] | None, Rows, Rows]:
         all_ = {(s.batch, s.point): s for s in stored_scenes(raw_scenes or [], rid)}
+        done = set()
         for s in drawn:
             if (there := all_.get((s.batch, s.point))) is None or there.missing:
-                all_[s.batch, s.point] = s
-        return [*all_.values()] or None, marks, asked
+                all_[s.batch, s.point] = s.model_copy(update={"again": True})
+                if not s.missing:                          # what its creator asked for there before, and didn't get
+                    done.add((s.batch, s.point))
+        left = {k: r for k, r in asked.items()
+                if r["state"] != "failed" or (r["asked"].get("batch"), r["asked"].get("point")) not in done}
+        return [*all_.values()] or None, marks, left
 
     def done(scenes: list[ChapterScene] | None) -> dict[str, Any]:
         why = was.why if was is not None and not was.why.startswith(OF_SCENES) else ""

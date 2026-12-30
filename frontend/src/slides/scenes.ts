@@ -25,14 +25,21 @@ export const nameOf = (s: Says, d: Do): string => (d === "animate" && s.again ? 
 /** `here`: what is on the screen: its own animation, its batch's in place of a point's, or none. `tag`: of its own, "" where that has none; `there`:
  * of the one that the page can be updated to, null where a new explanation has to be opened for it. What the creator reads and can do goes by the
  * one on the screen, and they do nothing with one that isn't there. `how` null: the server hasn't told yet. `by`: who confirmed what is on
- * the screen; `shared`: whether reviewers have the review; `lacks`: set where this one couldn't be made. */
+ * the screen; `shared`: whether reviewers have the review; `lacks`: set where this one couldn't be made, or is on its way. */
 export function sceneSays({ row, how, here, tag, there, point, by, me, shared, lacks = null }:
   { lacks?: MissingScenes | null; row: SceneRow | undefined; how: Scenes | null; here: "own" | "batch" | "none"; tag: string; there: string | null; point: boolean; by: string; me: string; shared: boolean }): Says {
   const own = here === "own", model = !!how?.on, off = model && how.left < how.needs ? (how.writes && how.left >= how.writing_needs ? TOO_FEW : SPENT) : "", present = row?.tag ?? "";
   const just = (text: string, first: Do[] = [], menu: Do[] = [], more: Partial<Says> = {}): Says => ({ text, full: text, first, menu, off, lives: false, again: false, waits: false, ...more });
   const confirmed = (who: string) => `Confirmed by ${who === me ? "you" : who}.`, plain = point ? "Suggested by AI. Only you see it." : "Suggested by AI. Reviewers read that you haven't confirmed it.";
   const none = here === "batch" ? "This shows the whole batch." : NONE;
-  if (!how) return just(own ? (by ? confirmed(by) : plain) : none);
+  const lacked = (): Says | null => {
+    if (!lacks) return null;
+    const its = here === "batch" ? "The animation of this point" : "This animation";
+    if (lacks.drawing) return just(`${its} is being drawn. You can go on meanwhile.`, [], [], { lives: true });
+    const text = `${its} is missing. ${lacks.why}`.trim();
+    return lacks.can ? just(text, ["missing"]) : point && model ? just(off || text, ["animate"]) : just(text);
+  };
+  if (!how) return own ? just(by ? confirmed(by) : plain) : lacked() ?? just(none);
   if (tag !== present) {
     if (there === null) return just(!own ? "The animation is in the new explanation." : `This is the animation from before. ${present ? "The present one is in the new explanation." : row ? "The new explanation has none here." : "There is a new explanation."}`);
     return just(!present ? "This animation was removed." : own ? "This animation has changed." : "The animation is ready.", there === present ? ["update"] : [], [], { waits: !!present && !own && there === present });
@@ -49,12 +56,8 @@ export function sceneSays({ row, how, here, tag, there, point, by, me, shared, l
     return just(text, ["show"], others, { waits: true });
   }
   if (row?.state === "removed") return just("You removed the animation.", ["undo"]);
-  if (!own && lacks && !row?.why) {
-    const its = here === "batch" ? "The animation of this point" : "This animation";
-    if (lacks.drawing) return just(`${its} is being drawn. You can go on meanwhile.`, [], [], { lives: true });
-    const text = `${its} is missing. ${lacks.why}`.trim();
-    return lacks.can ? just(text, ["missing"]) : point && model ? just(off || text, ["animate"]) : just(text);
-  }
+  const lacking = own || row?.why ? null : lacked();
+  if (lacking) return lacking;
   if (!own) return !point || !model ? just(row?.why || none) : just(off || row?.why || none, ["animate"], [], { again: !!row?.why });
   if (!row?.key) return just(by ? confirmed(by) : plain);
   if (row.why) {

@@ -53,7 +53,7 @@ def _slides(svc):
     (LlmUnreachable("LLM HTTP 529", "overloaded"), "The AI was overloaded: try again later.", 1),
     (LlmUnreachable("LLM HTTP 429", "busy"), "The AI got too many requests: try again later.", 1),
     (LlmRefused(401, SECRET), "The AI's key wasn't accepted: ask whoever runs this server.", 1),
-    (LlmRefused(402, SECRET), "The AI account was out of credit or at its limit: ask whoever runs this server.", 1),
+    (LlmRefused(402, SECRET), "The AI account has no credit left: ask whoever runs this server.", 1),
     (LlmError(SECRET), "The AI gave no answer that can be used.", None)])
 def test_the_creator_is_told_which_are_missing_and_has_them_drawn(open_, error, why, asked):  # noqa: F811
     svc = _open(open_, error)
@@ -150,6 +150,39 @@ def test_they_are_drawn_once_at_a_time_and_another_run_takes_over(open_):  # noq
     held.go.set()
     _idle(runner)
     assert _missing(svc) is None and state_of(svc, 1).scenes == "ready"
+
+
+def test_the_first_animations_are_on_their_way_while_they_are_drawn(open_):  # noqa: F811
+    svc = _open(open_, None)
+    late = {b["key"] for b in _slides(svc)}
+    svc.store.replace_blobs(1, [STORED], [], {STATE: {"state": "ready", "scenes": "making", "key": "k"}})
+    got = _missing(svc)
+    assert (got["first"], got["drawing"], got["can"], got["why"]) == (True, True, False, "")
+    assert {p["slide"] for p in got["at"]} == late and any(p["point"] for p in got["at"])
+    assert "missing" not in svc.bob.get(R).json()["guided"]
+    after_restart(svc.store)
+    assert _missing(svc)["first"] is False
+    assert svc.owner.post(WAY).status_code == 202 and _missing(svc) is None
+
+
+def test_one_that_the_model_declines_when_it_is_asked_again_says_so(open_):  # noqa: F811
+    svc = _open(open_, LlmUnreachable("down"), 2)
+    assert not any(r["why"] for r in _told(svc).values())
+    svc.away.error = None
+    assert svc.owner.post(WAY).status_code == 202
+    first, *others = _slides(svc)
+    said = {r["slide"]: r["why"] for r in svc.owner.get(R + "/scenes").json()["scenes"] if not r["point"]}
+    assert said == {first["key"]: "", **{b["key"]: "The AI found nothing here that an animation would show." for b in others}}
+
+
+def test_a_place_that_got_its_drawing_drops_the_request_that_failed_there(open_):  # noqa: F811
+    svc = _open(open_, LlmUnreachable("down"))
+    key = next(p["point"] for p in _missing(svc)["at"] if p["point"])
+    _ok(svc.owner.post(f"{R}/points/{key}/scene"))         # it is still away
+    assert _told(svc)[key]["why"] == "The AI can't be reached."
+    svc.away.error = None
+    assert svc.owner.post(WAY).status_code == 202
+    assert (_told(svc)[key]["why"], bool(_told(svc)[key]["tag"]), svc.store.scene_requests(1)) == ("", True, {})
 
 
 def test_nobody_else_can_have_them_drawn(open_):  # noqa: F811

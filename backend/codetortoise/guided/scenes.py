@@ -48,6 +48,7 @@ class ChapterScene(BaseModel):
     stacks: list[Stack] = Field(default_factory=list)      # the call paths that its lines name
     none_because: str = ""            # why there is none; "" when there is one, or when none could be kept: see `notes`
     missing: str = ""                 # why there is none though nobody found that there should be none: a key of MISSING
+    again: bool = False               # it was missing, and its creator had it drawn
     notes: list[str] = Field(default_factory=list)         # what went wrong on the way, and which drawings were left out
     own: list[str] = Field(default_factory=list)           # its batch's changed lines (`lines_of`), by which that is found again
 
@@ -120,6 +121,11 @@ def lines_of(read: GuidedRead, batch: Batch, texts: Mapping[str, tuple[list[str]
                 if len(out) >= MOST_OWN:
                     return [*out]
     return [*out]
+
+
+def declined(s: ChapterScene) -> bool:
+    """Whether it was the model that found nothing to draw, and not code."""
+    return s.scene is None and not s.missing and s.none_because not in ("", NO_TEXT, NO_ISSUE)
 
 
 def tag_of(s: ChapterScene) -> str:

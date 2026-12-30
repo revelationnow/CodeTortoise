@@ -42,7 +42,7 @@ Refusal = Literal["key", "credit", "model", "busy", "overloaded", "request", "do
 # what people read of that, in the words of code: a service's own may hold anything
 REFUSED: dict[str, str] = {
     "key": "The AI's key wasn't accepted: ask whoever runs this server.",
-    "credit": "The AI account was out of credit or at its limit: ask whoever runs this server.",
+    "credit": "The AI account has no credit left: ask whoever runs this server.",
     "model": "The AI's service didn't know the model: ask whoever runs this server.",
     "busy": "The AI got too many requests: try again later.",
     "overloaded": "The AI was overloaded: try again later.",
@@ -66,11 +66,12 @@ class LlmUnreachable(LlmError):
 
 
 class LlmRefused(LlmError):
-    """The service answered with an error that another try won't mend."""
+    """The service answered with an error that another try won't mend. `unwritten`: False where an earlier attempt may have had a
+    reply written."""
 
-    def __init__(self, status: int, text: str):
+    def __init__(self, status: int, text: str, unwritten: bool = True):
         super().__init__(f"LLM HTTP {status}: {text[:600]}")
-        self.kind, self.unwritten = refusal(status, text), True
+        self.kind, self.unwritten = refusal(status, text), unwritten
 
 
 class LlmLimitRejected(LlmError):
@@ -317,7 +318,7 @@ class LlmClient:
                     if r.status_code == 400 and limit and limit > (self._own or DEFAULT_BASE):
                         raise LlmLimitRejected(limit, said)
                     if r.status_code >= 400:
-                        raise LlmRefused(r.status_code, said)
+                        raise LlmRefused(r.status_code, said, unwritten)
                     try:
                         # JSON is UTF-8, whatever the headers say
                         data = json.loads(self._hidden(r.content.decode("utf-8-sig", "replace")))

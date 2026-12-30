@@ -81,6 +81,17 @@ describe("lanes", () => {
     expect(now).toMatchObject({ x1: expect.closeTo(later.x + later.w) });
   });
 
+  it("the present moment's line leaves out the words it passes", () => {
+    const layout: Layout = { kind: "lanes", slots: [{ id: "a", name: "Link" }, { id: "b", name: "Run" }] };
+    const act: Act = { things: [{ id: "x", kind: "bar", label: "2nd start, /LTCG", at: "a", shown: false }, { id: "y", kind: "label", label: "restarted", at: "b", shown: false }],
+      steps: [step([{ thing: "y", do: "appear", after: 2.5, takes: 0.2 }, { thing: "x", do: "appear", after: 2.7, takes: 0.1 }, { thing: "x", do: "grow", after: 2.8, takes: 0.2 }]), step()] };
+    const shapes = place(layout, act, at(act, 3.05), 3.05), now = shapes.filter((s): s is Line => s.type === "line" && s.kind === "present"), said = shapes.filter((s): s is Solid => s.type !== "line" && !!s.text && !s.id.startsWith("name"));
+    expect(said).toHaveLength(2);
+    expect(now.length).toBeGreaterThan(1);
+    for (const l of now) for (const w of said) expect(apart({ x: l.x1, y: l.y1, w: 0, h: l.y2 - l.y1 }, w), `${w.id}, ${l.y1} to ${l.y2}`).toBe(true);
+    expect(said.some((w) => w.x < now[0].x1 && w.x + w.w > now[0].x1)).toBe(true);
+  });
+
   it("two bars at one moment stand at one place from left to right", () => {
     expect(bar(2, "a-data-1").x).toBe(bar(2, "b-data-1").x);
   });
@@ -90,6 +101,7 @@ describe("lanes", () => {
 const step = (moves: Move[] = [], takes = 3): Step => ({ text: "It moves.", takes, source: "field", moves });
 const nothing = () => [step(), step(), step()];
 const WIDE = "WWWWWWWWWWWWWW", LONG = "configuration_", SAID = "a label that says forty characters, yes!";
+const SIGNED = [".gitconfig", "--force", "/etc", "_start", "home/.bashrc", ".gitconfig"];
 const slots = (n: number, name: string) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, name: `${name}${i}`, col: i % 8, row: Math.floor(i / 8) }));
 const many = (n: number, one: (i: number) => Omit<Thing, "id">): Thing[] => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, ...one(i) }));
 const cell = (i: number) => `${i % 8},${Math.floor(i / 8)}`;
@@ -199,6 +211,7 @@ test.each<[string, Layout, Thing[], string[]]>([
   ["boxes in five columns", { kind: "graph" }, many(5, (i) => ({ kind: "box", label: LONG, at: `${i},0` })), [LONG]],
   ["one long word among eight", { kind: "graph" }, many(8, (i) => ({ kind: "box", label: i ? "node" : "scheduler", at: `${i},0` })), ["scheduler", "node"]],
   ["a grid", { kind: "grid", cells: 60 }, many(60, (i) => ({ kind: "box", label: "scheduler", at: `${i}` })), ["scheduler"]],
+  ["names that start with a sign", { kind: "graph" }, SIGNED.map((label, i) => ({ id: `t${i}`, kind: "box", label, at: `${i},0` })), [".gitconfig", "--force", "/etc", "_start", ".bashrc"]],
 ])("words that fit are not broken in the middle: %s", (_, layout, things, whole) => {
   const act: Act = { things, steps: nothing() }, lines = place(layout, act, at(act, 0), 0).flatMap((s) => (s.type !== "line" && s.text ? s.text.lines : []));
   for (const word of whole) expect(lines.some((l) => l.includes(word)), `${word} in ${lines}`).toBe(true);

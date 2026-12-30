@@ -34,6 +34,7 @@ from codetortoise.guided.scenes import (
     OFF,
     TOO_FEW,
     ChapterScene,
+    declined,
     draw,
     line_id,
     lines_of,
@@ -616,9 +617,10 @@ def told(svc: Services | None, store: Store, rid: int, left: int) -> Scenes:
         m, name = marks.get(s.key) if s else None, _asked_at(asked, batch, point)
         r = asked.get(name or "") or {"state": "", "why": "", "asked": {}}
         ready = tag_of(ChapterScene.model_validate(r["drawn"])) if r["state"] == "ready" else ""
+        why = r["why"] or (NOTHING if s and s.again and not m and declined(s) else "")
         return SceneRow(slide=slide[batch], point=point, key=s.key if s and (s.scene or m) else name if ready else "",
                         tag=tag_of(s) if s else "", drawing=r["state"] == "drawing", ready=ready, asked=r["asked"].get("wish", ""),
-                        why=r["why"], short=SHORT.get(r["why"], r["why"].rstrip(".")), **(
+                        why=why, short=SHORT.get(why, why.rstrip(".")), **(
                             {"state": m["state"], "by": m["user"], "wish": m["wish"], "undo": m["before"] is not None,
                              "step": m["at"]} if m else {}))
     scenes = {(s.batch, s.point): s for s in stored_scenes(found.get(SCENES) or [], rid) if s.batch in slide}

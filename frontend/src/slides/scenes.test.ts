@@ -25,11 +25,12 @@ describe("what the creator reads of an animation, and can do", () => {
     expect(says(undefined, NOT)).toEqual(["No animation", "", ""]);
   });
   it("tells of one that is missing why, with the way to have it drawn, and of no other", () => {
-    const lacks = { at: [], why: "The AI couldn't be reached.", can: true, drawing: false }, no = { ...NOT, lacks };
+    const lacks = { at: [], why: "The AI couldn't be reached.", can: true, drawing: false, first: false }, no = { ...NOT, lacks };
     expect(says(undefined, no)).toEqual(["This animation is missing. The AI couldn't be reached.", "missing", ""]);
     expect(says(undefined, { ...no, lacks: { ...lacks, why: "" } })[0]).toBe("This animation is missing.");
     expect(says(undefined, { ...no, lacks: { ...lacks, can: false } })).toEqual(["This animation is missing. The AI couldn't be reached.", "", ""]);
     expect(says(undefined, { ...no, lacks: { ...lacks, can: false, drawing: true } })).toEqual(["This animation is being drawn. You can go on meanwhile.", "", ""]);
+    expect(says(undefined, { ...no, how: null, lacks: { ...lacks, can: false, drawing: true } })[0]).toBe("This animation is being drawn. You can go on meanwhile.");       // before the server told more
     expect(says(undefined, { ...no, here: "batch", point: true })).toEqual(["The animation of this point is missing. The AI couldn't be reached.", "missing", ""]);
     expect(says(undefined, { ...no, here: "batch", point: true, lacks: { ...lacks, can: false } })[1]).toBe("animate");         // which has calls of its own
     expect(says(row(), { lacks })[0]).not.toContain("missing");

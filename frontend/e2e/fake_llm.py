@@ -222,7 +222,8 @@ def of_each_kind(user: str, said: dict) -> dict:
 
 AWAY = re.compile(r"Away with (\d+) after (\d+): (\w+)\.")  # in it too: that many animations are begun, then all are refused until POST /back
 REFUSED = re.compile(r"refused with (\d+)")                # in what the creator asks: the service refuses it so
-begun: dict[str, int] = {}                                 # by the name in AWAY
+HELD = re.compile(r"Hold the animations of (\w+)\.")       # in it as well: none is drawn until POST /back
+begun: dict[str, int] = {}                                 # by the name in AWAY or HELD
 
 
 def refusal(user: str) -> int:
@@ -238,6 +239,9 @@ def refusal(user: str) -> int:
 def answer(system: str, user: str) -> dict:
     if any(x in user for x in DRAWS):                           # the animated scenes (serve-scenes.sh)
         time.sleep(3 if SLOWLY in user else 0)
+        until = time.monotonic() + 100
+        while (m := HELD.search(user)) and m[1] not in begun and time.monotonic() < until:
+            time.sleep(0.05)
         return scene_answer(user)
     if user.startswith(GUIDED):                            # the guided read (spec 2026-12-24-guided-read §7)
         if UNEXPLAINED in user and read_step(user) == READ_TITLES[-1]:

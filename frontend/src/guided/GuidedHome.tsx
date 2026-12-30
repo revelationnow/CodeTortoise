@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import ChangesPage from "../changes/ChangesPage";
 import { at } from "../workspace/address";
@@ -23,11 +24,14 @@ export default function GuidedHome({ guided }: { guided: Guided }) {
   };
   const line: Above = (quiet, waits) => ai && <Line guided={guided} quiet={quiet} waits={waits} onShow={show} />;
   const scenes = useScenes(ws.data.id, guided, ai && ws.side !== null && !!guided.view, ws.data.detail!.review.shared_at !== null, ws.data.ticks,
-    ws.data.detail!.guided.missing ?? null, ws.data.drawMissing);
+    ws.data.detail!.guided.missing ?? null, ws.data.detail!.guided.scenes, ws.data.drawMissing);
+  const making = ws.data.detail!.guided.scenes === "making", before = useRef<typeof guided.latest | undefined>(undefined);
+  if (making) before.current = guided.latest;              // what they bring isn't here before the page has got another
+  const coming = making || before.current !== undefined && before.current === guided.latest;
   if (ai && guided.opening) return <main className="page"><p className="muted" role="status">Loading…</p></main>;
   return (
     <Asked.Provider value={guided.asked}><DidContext.Provider value={guided.did}><NewerContext.Provider value={guided.newer}><ScenesContext.Provider value={scenes}>
-      {guided.view ? <SlidesPage key={`${ws.side} ${guided.shown}`} view={guided.view} line={line} asked={guided.shown > 0} />
+      {guided.view ? <SlidesPage key={`${ws.side} ${guided.shown}`} view={guided.view} latest={guided.latest} coming={coming} line={line} asked={guided.shown > 0} />
         : <ChangesPage data={ws.data} above={<>{line(false, null)}{ai ? <Making /> : <div className="sl-alone"><Share room /></div>}</>} explore={ai && mode === "full" ? ws.whole : undefined} rerun={!ai || !rerun} />}
     </ScenesContext.Provider></NewerContext.Provider></DidContext.Provider></Asked.Provider>
   );

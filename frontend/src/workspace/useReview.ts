@@ -129,15 +129,19 @@ export function useReview(id: number) {
   const early = !!ingest && INGESTED.has(ingest.status) && !TERMINAL.has(status ?? "");
   useEffect(() => { if (early) loadDetail(); }, [early, loadDetail]);
 
-  /** Has the animations drawn that are missing. The review then says that they are being drawn, or, when that is refused, what there is. */
-  const drawMissing = useCallback(() => api.drawMissing(id).then(loadDetail, async (e) => { await loadDetail(); throw e; }), [id, loadDetail]);
-
   // the guided read is made after the run, which no stream tells of: the review is asked for until it is there or has failed.
   // A look that fails is skipped until the next, so that it takes no draft away; one refused for good is the last.
   const [refused, setRefused] = useState(false);
   const look = useCallback(() => api.review(id).then(setDetail, (e) => {
     if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setRefused(true);
   }), [id]);
+  /** Has the animations drawn that are missing. The review then says that they are being drawn, or, when that is refused, what there is. Neither
+   * takes the page away when the server doesn't answer. */
+  const drawMissing = useCallback(async () => {
+    try { await api.drawMissing(id); } catch (e) { await look(); throw e; }
+    setDetail((d) => d && { ...d, guided: { ...d.guided, scenes: "making", missing: d.guided.missing && { ...d.guided.missing, why: "", can: false, drawing: true } } });       // also when the look fails: so it is asked again
+    await look();
+  }, [id, look]);
   const writing = !!status && TERMINAL.has(status) && !refused && (detail?.guided?.state === "waiting" || detail?.guided?.state === "making" || detail?.guided?.scenes === "making");
   useEffect(() => {
     if (!writing) return;

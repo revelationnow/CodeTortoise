@@ -44,5 +44,9 @@ export function reachAt(v: SceneView, side: Side, told: Act, t: number, all: Cal
 }
 const paths = (v: SceneView, side: Side, all: Callers | null | undefined): Reach[] =>
   runs(v.scene[side]!).filter((r) => r.line !== null).map((r) => reachOf(v, side, r, all, "first"));
+/** All that a call stack will show of a scene, in both its acts, where that has more than a row. */
+export const allPaths = (v: SceneView, all: Callers | null | undefined): Reach[] =>
+  (["before", "now"] as const).flatMap((side) => (v.scene[side] ? paths(v, side, all) : [])).filter((r, i, rs) => rs.findIndex((x) => says(x) === says(r)) === i);
+const says = (r: Reach) => JSON.stringify([r.at, r.stack?.frames, r.stack?.goes_on]);
 /** Whether any line of an act has a call path: else one row is all that its call stack needs. */
 export const anyPath = (v: SceneView, side: Side, all: Callers | null | undefined): boolean => paths(v, side, all).some(leads);

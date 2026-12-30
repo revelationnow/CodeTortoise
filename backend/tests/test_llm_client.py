@@ -704,3 +704,17 @@ def test_only_what_never_reached_the_model_is_known_to_be_unwritten(fails, unwri
         with pytest.raises(LlmError) as e:
             client(handler).complete_json("s", "u", Out, once=once)
         assert e.value.unwritten is unwritten
+
+
+@pytest.mark.parametrize("first, status, unwritten", [
+    (504, 402, False), (504, 401, False), (None, 402, False), (503, 402, True), (429, 401, True)])
+def test_a_refusal_after_a_try_that_the_model_may_have_answered_counts(first, status, unwritten):
+    answers = iter([first, status])
+
+    def handler(req):
+        if (now := next(answers)) is None:
+            raise httpx.ReadTimeout("no", request=req)
+        return httpx.Response(now, text="{}")
+    with pytest.raises(LlmRefused) as e:
+        client(handler).chat("s", "u")
+    assert e.value.unwritten is unwritten

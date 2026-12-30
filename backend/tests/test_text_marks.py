@@ -228,7 +228,7 @@ def _with(**changes):
     (lambda user, out: LlmUnreachable("down"), "The AI can't be reached."),
     (lambda user, out: LlmUnreachable("LLM HTTP 529", "overloaded"), "The AI was overloaded: try again later."),
     (lambda user, out: LlmRefused(402, "for sk-1"),
-     "The AI account was out of credit or at its limit: ask whoever runs this server."),
+     "The AI account has no credit left: ask whoever runs this server."),
     (lambda user, out: 1 / 0, "The AI gave no answer that can be used."),
 ])
 def test_what_is_not_so_is_not_written(server, answer, why):

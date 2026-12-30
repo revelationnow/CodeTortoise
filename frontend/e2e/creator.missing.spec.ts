@@ -15,15 +15,28 @@ const DRAWN = "The missing animations are being drawn. You can go on meanwhile."
 const api = (base: string, what = "") => `/api${base.replace("/r/", "/reviews/")}${what}`;
 const guided = async (page: Page, base: string) => (await (await page.request.get(api(base))).json()).guided;
 /** A review whose service refuses all animations but the first `after`, until `back`. */
-async function draft(page: Page, status: number, after: number): Promise<{ base: string; back: () => Promise<unknown> }> {
+async function draft(page: Page, status: number, after: number): Promise<Draft> {
+  return drafted(page, (name) => `Away with ${status} after ${after}: ${name}.`, (g) => g.scenes !== "making");
+}
+/** One whose first animations are being drawn until `back`. */
+const held = (page: Page) => drafted(page, (name) => `Hold the animations of ${name}.`, (g) => g.scenes === "making");
+interface Draft { base: string; back: () => Promise<unknown> }
+let count = 0;
+const names: string[] = [];
+test.afterEach(async ({ request }) => {                    // whatever became of the test, nothing waits for the service any longer
+  for (const name of names.splice(0)) await request.post(`${SERVICE}/back`, { data: { name } });
+});
+async function drafted(page: Page, says: (name: string) => string, until: (g: { scenes: string }) => boolean): Promise<Draft> {
   await login(page);
-  const name = `n${Date.now()}`, res = await page.request.post("/api/reviews", { data: { cls: [101, 102, 103, 104, 105], title: "UART overflow", design_context: `Say one thing to fix and one to know. Away with ${status} after ${after}: ${name}.` } });
+  const name = `n${Date.now()}w${test.info().workerIndex}n${count++}`;
+  names.push(name);
+  const res = await page.request.post("/api/reviews", { data: { cls: [101, 102, 103, 104, 105], title: "UART overflow", design_context: `Say one thing to fix and one to know. ${says(name)}` } });
   const base = `/r/${(await res.json()).id}`;
-  await expect.poll(async () => { const g = await guided(page, base); return g.state === "ready" && g.read && g.scenes !== "making"; }, { timeout: 90_000 }).toBe(true);
+  await expect.poll(async () => { const g = await guided(page, base); return g.state === "ready" && g.read && until(g); }, { timeout: 90_000 }).toBe(true);
   return { base, back: () => page.request.post(`${SERVICE}/back`, { data: { name } }) };
 }
-async function reviewer(browser: Browser): Promise<Page> {
-  const page = await (await browser.newContext({ baseURL: SCENES, viewport: { width: 1280, height: 720 } })).newPage();
+async function reviewer(browser: Browser, viewport = { width: 1280, height: 720 }): Promise<Page> {
+  const page = await (await browser.newContext({ baseURL: SCENES, viewport })).newPage();
   await login(page, "ana");
   return page;
 }
@@ -97,7 +110,174 @@ test("no button where none can be drawn", async ({ page }) => {
   await expect(own(page).getByRole("button")).toHaveCount(0);
 });
 
-const REFUSED = { 401: KEY, 402: "The AI account was out of credit or at its limit: ask whoever runs this server.", 404: "The AI's service didn't know the model: ask whoever runs this server.",
+const UNREACHED = "The server can’t be reached. Nothing was lost; try again.";
+const only = (base: string) => new RegExp(`${api(base)}$`);
+test("a press while the server is away says so beside the button, and the page stays", async ({ page }) => {
+  const { base } = await draft(page, 503, 1);
+  await page.goto(base);
+  await expect(draw(page)).toBeVisible();
+  const at = await spot(page);
+  await page.route(/missing-scenes$/, (r) => r.abort());
+  await page.route(only(base), (r) => r.abort());
+  await draw(page).click();
+  await expect(missing(page).getByRole("status")).toHaveText(UNREACHED);
+  await expect(tabs(page)).toBeVisible();
+  expect(await spot(page)).toEqual(at);
+  await page.unroute(only(base));
+  await page.goto(`${base}/b/2?side=reviewers`);
+  await expect(line(page)).toContainText("This animation is missing.");
+  await page.route(only(base), (r) => r.abort());
+  await own(page).getByRole("button", { name: BUTTON }).click();
+  await expect(line(page)).toHaveText(UNREACHED);
+  await expect(tabs(page)).toBeVisible();
+  await expect(own(page).getByRole("button", { name: BUTTON })).toBeEnabled();
+});
+
+test("when only the look after the press fails, the animations are being drawn and the page says so", async ({ page }) => {
+  const { base, back } = await draft(page, 503, 1);
+  await back();
+  await page.goto(base);
+  await expect(draw(page)).toBeVisible();
+  await seen(page);
+  let failed = 0;
+  await page.route(only(base), (r) => (failed++ < 1 ? r.abort() : r.fallback()));
+  await draw(page).click();
+  await expect(missing(page)).toHaveText(DRAWN);
+  expect(failed).toBeGreaterThan(0);
+  await expect(tabs(page)).toBeVisible();
+  await expect(missing(page)).toHaveText("", { timeout: 40_000 });                           // and is asked again
+});
+
+const WAIT = "The animations are being drawn. Wait until that is done.";
+for (const where of ["the overview", "a slide"])
+  test(`a refusal goes when it isn't true any more: ${where}`, async ({ page }) => {
+    const { base } = await draft(page, 503, 1), slide = where === "a slide", says = () => (slide ? line(page) : missing(page).getByRole("status"));
+    await page.goto(slide ? `${base}/b/2?side=reviewers` : base);
+    await page.route(/missing-scenes$/, async (r) => {     // another window was first
+      await page.request.post(api(base, "/missing-scenes"));
+      await r.fulfill({ status: 409, json: { detail: WAIT } });
+    });
+    await (slide ? own(page).getByRole("button", { name: BUTTON }) : draw(page)).click();
+    await expect(says()).toHaveText(WAIT);
+    await expect(says()).toContainText(LOADED, { timeout: 40_000 });                        // the service is still away
+    await expect(says()).not.toContainText(WAIT);
+  });
+
+test("one that the model declines when it is asked again says so", async ({ page }) => {
+  const { base, back } = await draft(page, 503, 1);
+  await back();
+  await page.goto(`${base}/b/2?side=reviewers`);
+  await own(page).getByRole("button", { name: BUTTON }).click();
+  await expect(line(page)).toHaveText("The AI found nothing here that an animation would show.", { timeout: 40_000 });
+  await expect(own(page).getByRole("button")).toHaveCount(0);
+});
+
+test("after sharing, the creator still reads on the overview that animations are missing, and no reviewer does", async ({ page, browser }) => {
+  const { base } = await draft(page, 503, 1), ana = await reviewer(browser);
+  await page.goto(base);
+  await share(page).click();
+  await page.getByRole("button", { name: "Share anyway" }).click();
+  await expect(page).toHaveURL(/side=reviewers/);
+  await expect(missing(page).getByRole("status")).toContainText(`missing. ${LOADED}`);
+  await expect(draw(page)).toBeInViewport({ ratio: 1 });
+  expect(await fits(page)).toEqual([]);
+  await ana.goto(base);
+  await expect(tabs(ana)).toBeVisible();
+  await expect(missing(ana)).toHaveCount(0);
+});
+
+/** All that the animation's place says from now on, whenever it is on the page. */
+async function hears(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const all: string[] = ((window as any).said = []);
+    const look = () => { for (const e of document.querySelectorAll<HTMLElement>(".sl-none, .sl-own")) { const t = e.textContent!; if (all.at(-1) !== t) all.push(t); } requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  });
+  return () => page.evaluate(() => (window as any).said);
+}
+/** Where all stands that can be pressed on the slide, but for what the animation's own line offers. The tabs above it make room for any offer. */
+const places = (page: Page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>(".sl-slide :is(a, button)")]
+  .filter((e) => e.checkVisibility() && !e.closest(".sl-own, .sl-change")).map((e) => { const b = e.getBoundingClientRect(); return [(e.getAttribute("aria-label") ?? e.textContent!).replace(/, a new one is ready$/, ""), [b.x, b.y, b.width, b.height].map(Math.round).join()]; })));
+
+for (const size of [FOUR[0], FOUR[3]]) {
+  const phone = size.width < 800, to = (page: Page, name: string) => page.locator(".sl-parts").getByRole("button", { name }).click();
+  test(`while the first animations are drawn, no slide of the creator's says that there is none, at ${size.width}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    const { base, back } = await held(page), said = await hears(page);
+    await page.goto(base);
+    await expect(missing(page)).toHaveText("The animations are being drawn. You can go on meanwhile.");
+    await page.goto(`${base}/b/1?side=reviewers`);
+    if (phone) await to(page, "Animation");
+    await expect(line(page)).toHaveText("This animation is being drawn. You can go on meanwhile.");
+    await expect(own(page).getByRole("button")).toHaveCount(0);
+    if (!phone) await expect(page.getByRole("button", { name: "More for this text" }).first()).toBeVisible();        // the server has told all
+    const was = await places(page);
+    await back();
+    await expect(line(page)).toHaveText("The animation is ready.", { timeout: 40_000 });
+    expect(await places(page)).toEqual(was);
+    expect(await said()).not.toContain("No animation");
+  });
+
+  test(`a point whose animation is on its way offers none, and one that is declined takes nothing away, at ${size.width}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    const { base, back } = await held(page);
+    await page.goto(`${base}/b/1?side=points`);
+    if (phone) await to(page, "Animation");
+    await expect(line(page)).toHaveText("This animation is being drawn. You can go on meanwhile.");               // the first is the one to fix
+    await expect(page.getByRole("button", { name: "Animate this point" })).toHaveCount(0);
+    await page.goto(`${base}/b/2?side=reviewers`);
+    if (phone) await to(page, "Animation");
+    await expect(line(page)).toHaveText("This animation is being drawn. You can go on meanwhile.");
+    if (!phone) await expect(page.getByRole("button", { name: "More for this text" }).first()).toBeVisible();        // the server has told all
+    const was = await places(page);
+    await back();
+    await expect(line(page)).toHaveText("No animation", { timeout: 40_000 });                // there is nothing to show
+    expect(await places(page)).toEqual(was);
+  });
+
+  test(`a reviewer reads of no animation that is still to come that there is none, at ${size.width}`, async ({ page, browser }) => {
+    const { base, back } = await held(page), ana = await reviewer(browser, size), said = await hears(ana);
+    expect((await page.request.post(api(base, "/share"))).ok()).toBe(true);
+    await ana.goto(`${base}/b/1`);
+    await expect(next(ana)).toBeVisible();
+    await expect(ana.locator("main")).not.toContainText(/No animation|missing/);
+    const was = await places(ana);
+    await back();
+    await expect(ana.getByText("The animations are ready.")).toBeVisible({ timeout: 40_000 });
+    expect(await places(ana)).toEqual(was);
+    expect((await said()).join()).not.toContain("No animation");
+    await ana.goto(`${base}/b/2`);
+    if (!phone) await expect(ana.locator(".sl-none")).toHaveText("No animation");             // now that is known
+  });
+}
+
+for (const size of FOUR)
+  test(`a slide during the first drawing, and the overview after sharing, at ${size.width}x${size.height}, in both themes`, async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize(size);
+    const phone = size.width < 800, { base, back } = await held(page), ana = await reviewer(browser, size);
+    const both = async (page: Page, name: string) => {
+      for (const mode of ["light", "dark"] as const) {
+        await theme(page, mode);
+        expect(await fits(page), `${name} ${mode}`).toEqual([]);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-${name}-${mode}.png` });
+      }
+    };
+    expect((await page.request.post(api(base, "/share"))).ok()).toBe(true);
+    await page.goto(`${base}?side=reviewers`);
+    await expect(missing(page)).toBeInViewport({ ratio: 1 });
+    await both(page, "first-overview-creator");
+    await page.goto(`${base}/b/1?side=reviewers`);
+    if (phone) await page.locator(".sl-parts").getByRole("button", { name: "Animation" }).click();
+    await expect(line(page)).toBeInViewport({ ratio: 1 });
+    await both(page, "first-slide-creator");
+    await ana.goto(`${base}/b/1`);
+    await expect(next(ana)).toBeVisible();
+    await both(ana, "first-slide-reviewer");
+    await back();
+  });
+
+const REFUSED = { 401: KEY, 402: "The AI account has no credit left: ask whoever runs this server.", 404: "The AI's service didn't know the model: ask whoever runs this server.",
   429: "The AI got too many requests: try again later.", 529: LOADED };
 test("a wish that the service refuses says what happened, and takes none of the creator's calls", async ({ page }) => {
   test.setTimeout(120_000);
@@ -147,8 +327,9 @@ for (const size of FOUR)
     await page.goto(`${base}/b/2?side=reviewers`);
     if (phone) await page.locator(".sl-parts").getByRole("button", { name: "Animation" }).click();
     await expect(own(page).getByRole("button", { name: BUTTON })).toBeInViewport({ ratio: 1 });
-    await expect(line(page)).toContainText("This animation is missing.");
+    await expect(line(page)).toHaveText(`This animation is missing. ${REFUSED[402]}`);
     await both("slide");
+    await expect(own(page).locator(".sl-cut")).toHaveCount(0);                             // all of it is to be read
     const at = (await next(page).boundingBox())!;
     await page.route(/missing-scenes$/, (r) => r.fulfill({ status: 409, json: { detail: "The animations are being drawn. Wait until that is done." } }));
     await own(page).getByRole("button", { name: BUTTON }).click();

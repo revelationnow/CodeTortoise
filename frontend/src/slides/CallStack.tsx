@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keys, load, save } from "../board/prefs";
 import { Link } from "react-router-dom";
 import { count, spell } from "../guided/text";
@@ -35,14 +35,15 @@ export const offersWho = (r: Reach | null | undefined, loading: boolean): boolea
 /** How the line that is lit was reached, the first caller first, in a split under the code; `reach` null: no line runs yet. It says where
  * nobody knows. What it is called, which moment it is of and "Who calls it?" stand left of it, in the same place whatever it shows.
  * `before`: the old code. `line`: no line of the topic has a known path, so one row is all it takes. `onWho` answers who calls the function
- * of the line; `asked`: that stands open. `none`: what it says without a `reach`. */
-export default function CallStack({ reach: r, line, before, asked, onWho, none = "No line runs yet.", ...places }: { none?: string; reach: Reach | null; line: boolean; before: boolean; asked: boolean; onWho: () => void } & Places) {
+ * of the line; `asked`: that stands open. `ways`: all that it gets to show, for which it keeps the room, and no more. `none`: what it says without a `reach`. */
+export default function CallStack({ reach: r, ways = null, line, before, asked, onWho, none = "No line runs yet.", ...places }: { none?: string; ways?: Reach[] | null; reach: Reach | null; line: boolean; before: boolean; asked: boolean; onWho: () => void } & Places) {
   const loading = useCallers() === undefined;
   const who = offersWho(r, loading) ? <button type="button" className="link sl-whob" aria-expanded={asked} onClick={onWho}>Who calls it?</button> : null;
+  const { need, sizes } = useNeed(line ? null : ways);
   if (line) return <OneLine r={r} who={who} loading={loading} {...places} />;
   return (
-    <Split at={r}>{(ref, high, up) => (
-      <section className={`sl-stack${!r || r.when === "now" ? "" : " dim"}`} ref={ref} tabIndex={-1} aria-label="Call stack" style={high === null ? undefined : { height: high }}>
+    <Split at={r}>{(ref, high, up) => (<>
+      <section className={`sl-stack${!r || r.when === "now" ? "" : " dim"}`} ref={ref} tabIndex={-1} aria-label="Call stack" style={{ ...(high !== null && { height: high }), ...(need !== null && { "--need": `${need}px` }) } as CSSProperties}>
         <div>
           <h3>Call stack</h3>
           <small title={r?.found ? FOUND : undefined}>{r?.still ? (r.found ? "found in the code" : r.at.side === "before" ? "old code" : "new code") : r?.when === "last" ? "last ran" : r?.when === "first" ? "comes next" : r?.found ? "found in the code" : before ? "old code" : "new code"}</small>
@@ -50,9 +51,25 @@ export default function CallStack({ reach: r, line, before, asked, onWho, none =
           {up}
         </div>
         {r ? <Path r={r} onWho={onWho} loading={loading} {...places} /> : <p>{none}</p>}
-      </section>)}
+      </section>
+      {sizes && <div className="sl-sizes" ref={sizes} aria-hidden>{ways!.map((w, i) => <div key={i} className="sl-stack"><div><h3>Call stack</h3><small>now</small>{who}</div><Path r={w} onWho={onWho} loading={loading} {...places} /></div>)}</div>}
+    </>)}
     </Split>
   );
+}
+
+/** How high the highest of `ways` is: they are drawn for it, out of sight, and are gone (`sizes` null) before anybody sees the page; again for another
+ * width of the window. */
+function useNeed(ways: Reach[] | null): { need: number | null; sizes: React.RefObject<HTMLDivElement | null> | null } {
+  const [width, setWidth] = useState(window.innerWidth), [got, setGot] = useState<{ ways: Reach[]; width: number; need: number } | null>(null), sizes = useRef<HTMLDivElement>(null);
+  const known = got !== null && got.ways === ways && got.width === width;
+  useEffect(() => {
+    const look = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", look);
+    return () => window.removeEventListener("resize", look);
+  }, []);
+  useLayoutEffect(() => { if (ways?.length && !known && sizes.current) setGot({ ways, width, need: Math.max(...[...sizes.current.children].map((e) => e.scrollHeight)) }); }, [ways, width, known]);
+  return { need: ways?.length && got ? got.need : null, sizes: ways?.length && !known ? sizes : null };
 }
 
 function Path({ r, onWho, loading, ...places }: { r: Reach; onWho: () => void; loading: boolean } & Places) {

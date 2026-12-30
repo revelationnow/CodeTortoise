@@ -9,6 +9,7 @@ import CommentsPanel from "./CommentsPanel";
 import { toDraft } from "./draft";
 import { COLS, placed as inCells } from "./map";
 import { allReviewed, OTHER, topicsOf } from "./order";
+import Missing from "./Missing";
 import type { Placed } from "./places";
 import PostReview from "./PostReview";
 import Share, { Shared } from "./Share";
@@ -59,7 +60,7 @@ export default function Overview({ view: v, done, to, nav, lost, placed, comment
           })}
           {v.stray.length > 0 && <li><Link to={to(OTHER)}><span className="sl-n" aria-hidden>+</span><span className="sl-what">Changed code that is in no batch</span><small>{count(v.stray.length, "file")}</small></Link></li>}
         </ol>
-        {ws.side && detail!.review.shared_at === null && <div className="sl-post"><Share lands /></div>}<PostReview /></>}
+        {ws.side && <div className="sl-post"><Missing /><Share lands /></div>}<PostReview /></>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}

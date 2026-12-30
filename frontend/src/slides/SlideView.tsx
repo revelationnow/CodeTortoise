@@ -6,7 +6,7 @@ import { toDraft } from "./draft";
 import { type At, linesAt, linesOf, valuesAt } from "./moment";
 import { OTHER } from "./order";
 import Player from "./Player";
-import { anyPath, reachAt } from "./reach";
+import { allPaths, anyPath, reachAt } from "./reach";
 import type { LineAt, SceneView, Slide } from "./types";
 import { isBare, type Place } from "./scenes";
 import { usePlay } from "./usePlay";
@@ -29,7 +29,8 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
   { slide: Slide; topic: number; shows: Shows; left: (onLine: (at: At) => void) => ReactNode; nav: ReactNode; to: Target | null; film: boolean;
     keys: React.MutableRefObject<((key: string) => boolean) | null> }) {
   const { lines, side } = shows, view = shows.scene?.scene[side] ? shows.scene : null, act = view?.scene[side] ?? null;
-  const own = useOwn(view || !shows.scene ? shows.at : null, shows.scene, shows.here), has = !!act || !!own && !isBare(own);
+  const own = useOwn(view || !shows.scene ? shows.at : null, shows.scene, shows.here), held = useRef(-1), has = !!act || !!own && !isBare(own) || held.current === topic;
+  if (has) held.current = topic;                           // the button that leads to it doesn't go while they read this topic
   const told = useOwnText(shows.text?.at ?? null, shows.text?.tag ?? "");
   const drawn = useMemo(() => JSON.stringify(view?.scene ?? null), [view]), play = usePlay(act, `${view?.key ?? s.key} ${side} ${drawn}`), { shown, toggle, send } = play, callers = useCallers();
   const [line, setLine] = useState<{ topic: number; asked: Target | null; to: Target } | null>(null);              // one that was pressed on the left, until the reader goes on
@@ -60,6 +61,7 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
     if (!to.line) el.scrollIntoView({ block: "nearest" });                               // the code goes to a line's by itself
     el.focus({ preventScroll: true });
   }, [to, soon]);
+  const ways = useMemo(() => (view && !waits && late !== topicKey ? allPaths(view, callers) : null), [view, waits, late, topicKey, callers]);
   const paths = known || waits || late === topicKey, run = view && act && shown && linesAt(view, side, shown.told, shown.t);
   const next: Now | null = view && act && shown && run ? {
     key: JSON.stringify([s.key, side, shown.step, run.lines, run.ran]), lines: run.lines, ran: run.ran, reach: reachAt(view, side, shown.told, shown.t, callers), paths,
@@ -89,8 +91,8 @@ export default function SlideView({ slide: s, topic, shows, left, nav, keys, to:
       </div>
       {left(onLine)}
       <div className="sl-right">
-        <Player view={view} side={side} play={play} nav={nav} none={shows.none} own={own} />
-        <Change slide={s} lines={lines} runs={runs} before={side === "before"} now={same.current.now} still={act ? undefined : shows.still} full={full} onFull={onFull} to={to} comment={comment}
+        <Player view={view} side={side} play={play} nav={nav} none={shows.none} own={own} place={has} />
+        <Change slide={s} lines={lines} runs={runs} ways={ways} before={side === "before"} now={same.current.now} still={act ? undefined : shows.still} full={full} onFull={onFull} to={to} comment={comment}
           title={shows.title} />
       </div>
     </div>

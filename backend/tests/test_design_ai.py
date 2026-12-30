@@ -5,7 +5,9 @@ from test_pipeline import _one_story_per_cl, _strong
 from test_web import InlineRunner, login
 
 from codetortoise.llm import ondemand
+from codetortoise.llm.client import REFUSED, UNREACHED, UNUSABLE, LlmError, LlmRefused, LlmUnreachable
 
+SECRET = "Words of the service on account 4711"
 AGAIN = "The change holds together once more. Settle whether its callers handle the new results."
 SHORT = "One new result goes unchecked. Settle whether its callers handle it."
 
@@ -115,6 +117,16 @@ def test_an_answer_that_fails_or_no_model_changes_nothing_and_says_why(made):
     owner.post(f"/api/reviews/{rid}/design/verdict/rewrite", json={})
     assert _job(owner, rid)["error"] == "the AI did not answer: big: RuntimeError: down; nothing was changed. Try again"
     assert _design(owner, rid) == before
+
+
+@pytest.mark.parametrize("error, why", [
+    (LlmRefused(402, SECRET), REFUSED["credit"]), (LlmUnreachable(SECRET), UNREACHED),
+    (LlmError(f"unexpected LLM response: {SECRET}"), UNUSABLE)])
+def test_a_rewrite_that_the_service_refuses_says_so_in_the_words_of_code(made, error, why):
+    _, _, owner, rid, llm = made
+    llm.answer = lambda s, u: error
+    owner.post(f"/api/reviews/{rid}/design/verdict/rewrite", json={})
+    assert _job(owner, rid)["error"] == f"{why} Nothing was changed."
 
 
 def test_a_rewrite_for_a_design_that_changed_meanwhile_is_dropped(made, monkeypatch):

@@ -1,4 +1,4 @@
-import { useContext, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { refusal } from "../api";
 import { DraftsContext } from "../lib/drafts";
 
@@ -19,4 +19,15 @@ export function useOnce(key: string, told = key): Once {
     try { await act(); tell(false, ""); return true; } catch (e) { tell(false, refusal(e, failed)); return false; }
   };
   return { busy, refused, run, clear: () => { if (drafts) drafts.refuse(told, null); else if (!busy) setHere({ busy, refused: "" }); } };
+}
+
+/** Drops the words of a refusal once `now`, what they were true of, is something else. What changes while a request is under way was so when it was
+ * refused. */
+export function useWhile({ busy, refused, clear }: Once, now: string) {
+  const was = useRef({ now, busy });
+  useEffect(() => {
+    const { now: then, busy: began } = was.current;
+    was.current = { now, busy };
+    if (refused && then !== now && !busy && !began) clear();
+  });
 }

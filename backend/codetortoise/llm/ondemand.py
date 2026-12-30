@@ -272,7 +272,8 @@ def rewrite_design(svc: Services, rid: int, user: str, part: str, instruction: s
     try:
         new, _ = rewrite_part(svc.strong, svc.ledger, rid, user, d, r, ss, part, instruction, context)
     except TiersFailed as e:
-        raise Unchecked(tried_note("the AI did not answer", e.failures, "nothing was changed. Try again")) from e
+        raise Unchecked(f"{e.plain} Nothing was changed." if e.plain else
+                        tried_note("the AI did not answer", e.failures, "nothing was changed. Try again")) from e
     if new is None:
         raise Unchecked(UNCHECKED)
     with _lock(rid):

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable
+from codetortoise.llm.client import LlmClient, LlmError, LlmInvalid, LlmTruncated, LlmUnreachable, in_plain_words
 from codetortoise.llm.ledger import Ledger, Refused
 
 Tier = Literal["strong", "fresh", "weak"]
@@ -23,9 +23,12 @@ class Tried[T]:
 
 
 class TiersFailed(Exception):
-    def __init__(self, failures: list[str], strong_unreachable: bool):
+    """`failures`: why each try failed, some in a service's own words. `plain`: the same for everybody (`client.in_plain_words`), of
+    the first that has such words; "": none has."""
+
+    def __init__(self, failures: list[str], strong_unreachable: bool, plain: str = ""):
         super().__init__("; ".join(failures) or "no model to try")
-        self.failures, self.strong_unreachable = failures, strong_unreachable
+        self.failures, self.strong_unreachable, self.plain = failures, strong_unreachable, plain
 
 
 TOLD = 300                            # characters of a provider's message: what is wrong, and what to do about it
@@ -72,7 +75,7 @@ def try_tiers[T](ledger: Ledger | None, rid: int | None, purpose: str, target: s
         tries.append(("weak", weak.with_start(min(weak.cap, 4 * max(weak.base, strong.base))), f"{target} (weak)",
                       weak.model))
     failures: list[str] = []
-    unreachable = False
+    unreachable, plain = False, ""
     for tier, llm, tgt, label in tries:
         if tier == "fresh" and unreachable:
             continue
@@ -82,7 +85,8 @@ def try_tiers[T](ledger: Ledger | None, rid: int | None, purpose: str, target: s
             raise
         except Exception as e:  # this try failed: the next one goes on
             failures.append(f"{label}: {failure_text(e)}")
+            plain = plain or in_plain_words(e)
             unreachable = unreachable or (tier == "strong" and isinstance(e, LlmUnreachable))
             continue
         return Tried(value, tier, llm.model, failures, unreachable)
-    raise TiersFailed(failures, unreachable)
+    raise TiersFailed(failures, unreachable, plain)

@@ -7,7 +7,6 @@ import { type Act, SOURCE } from "../scenes/scene";
 import { reckon } from "../scenes/words";
 import { valuesAt } from "./moment";
 import SceneLine, { type Acted } from "./SceneLine";
-import { isBare } from "./scenes";
 import type { SceneView } from "./types";
 import type { Play } from "./usePlay";
 import type { Own } from "./useScenes";
@@ -65,9 +64,9 @@ function useRoom(view: SceneView | null, own: boolean) {
 }
 
 /** What stands above the code: the controls of the animation, the way on, and below them the picture with what it tells. `none`: said where
- * there is no animation; `nav`: Back and Next, which have one place on every slide;
+ * there is no animation, "" where one may come; `place`: whether the animation's place on a phone is there all the same; `nav`: Back and Next, which have one place on every slide;
  * `own`: what its creator can do with the animation, or where there is none. */
-export default function Player({ view, side, play, none, nav, own }: { view: SceneView | null; side: Side; play: Play; none: string; nav: ReactNode; own: Own | null }) {
+export default function Player({ view, side, play, none, nav, own, place }: { place: boolean; view: SceneView | null; side: Side; play: Play; none: string; nav: ReactNode; own: Own | null }) {
   const act = view?.scene[side], { shown, send, toggle } = play, { film, room } = useRoom(view, !!own), keys = useShortcutsOn(), acted = useRef<Acted>(null);
   const larger = room && room.size < READABLE ? READABLE / room.size : 1;
   const steps = act?.steps ?? [], last = steps.length - 1, at = shown?.step ?? 0;
@@ -103,7 +102,7 @@ export default function Player({ view, side, play, none, nav, own }: { view: Sce
           <ol className="vh">{steps.map((s, i) => <li key={i}><Prose text={s.text} /></li>)}</ol>
         </div>
       )}
-      {!act && own && !isBare(own) && <div className="sl-nofilm"><SceneLine own={own} bar acted={acted} /></div>}
+      {!act && own && place && <div className="sl-nofilm"><SceneLine own={own} bar acted={acted} /></div>}
     </section>
   );
 }

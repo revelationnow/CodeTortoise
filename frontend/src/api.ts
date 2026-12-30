@@ -57,8 +57,8 @@ export interface GuidedState {
   missing?: MissingScenes | null;
 }
 /** The animations that couldn't be made, for the review's creator alone. `at`: where they belong; `can`: they can be asked for now; `drawing`:
- * they are being made. */
-export interface MissingScenes { at: { slide: string; point: string }[]; why: string; can: boolean; drawing: boolean }
+ * they are being made, `first`: for the first time, so that none is missing yet. */
+export interface MissingScenes { at: { slide: string; point: string }[]; why: string; can: boolean; drawing: boolean; first: boolean }
 /** A review, its CLs and stages, its workspace, and who the session is inside it: its sign-in on the review's server
  * (spec 2026-10-31 §8). `mode` "changes": it read its changelists only, and has no analysis (spec 2026-12-24-guided-read). */
 export interface ReviewDetail {

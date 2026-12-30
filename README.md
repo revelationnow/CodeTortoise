@@ -676,8 +676,9 @@ Reviewers read under a batch's animation *Suggested by AI. Not confirmed by the 
 
 Where the model's service couldn't be reached or refused, some animations are missing. The creator's overview, and the slide of
 each, say so and why. **Draw what is missing** has only those drawn, from the calls that the run has left for animations; without
-enough of them, or with animations turned off, there is no button. One that the model declined isn't missing. Reviewers read
-nothing of it.
+enough of them, or with animations turned off, there is no button. One that the model declined isn't missing. In a review that was
+explained by a version before this one, nothing says which are missing, and there is no button; a new explanation brings both.
+Reviewers read nothing of it.
 
 An animation for a point is seen by the creator alone. A point without one has **Animate this point**.
 
@@ -753,9 +754,17 @@ The guided read has one step for the reasons, one that checks them, one for the 
 solution, one that checks what was written, and one for the opening. A step usually takes one call, and two when its answer
 has to be put right or completed; in a large change the checks can take more. At worst a step takes four: the strong model,
 the strong model again from the start, then `llm`, and one more for the same reason (three with only one model). So a change
-in 6 batches takes 11 calls, or all 40 at worst. With an earlier version, one real change of four changelists, in seven
-batches, took 22 calls, about 490,000 tokens in and 39,000 out, and about four minutes after the analysis; `--dry-run`
-estimates what a change of yours sends.
+in 6 batches takes 11 calls, or all 40 at worst. `--dry-run` estimates what a change of yours sends.
+
+Measured once, on a public change of 4 changelists in 6 batches, with a price of $4 for a million tokens in and $20 for a
+million out:
+
+| For | Calls | Tokens in | Tokens out | About |
+|---|---|---|---|---|
+| The guided read | 17 | 582,000 | 38,000 | $3.10 |
+| The 7 animations that are drawn by themselves: 5 batches, 2 points to fix | 14 | 554,000 | 78,000 | $3.80 |
+| A text written again | 1 to 2 | | | $0.02 to $0.16 |
+| An animation changed | 2 | | | $0.39 to $0.53 |
 
 Each call counts against `llm.budget.read_per_review`, which is the read's alone: 40 calls by default for each run of the
 review. Running the review again starts a new count, while Try again and this command go on with the last run's, also
