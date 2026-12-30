@@ -1,16 +1,16 @@
 import { useEffect } from "react";
 
-/** While something is `open` over the page, a press or the keyboard's focus anywhere but in `its` parts closes it, and so does Escape, which does
+/** `close` is told whether it was Escape, after which the focus goes back to what opened it. While something is `open` over the page, a press or the keyboard's focus anywhere but in `its` parts closes it, and so does Escape, which does
  * nothing else then. Nor does a finger's tap: what it covers is no wider than what a finger hides. */
-export function useAway(open: boolean, close: () => void, its: string) {
+export function useAway(open: boolean, close: (byEscape: boolean) => void, its: string) {
   useEffect(() => {
     if (!open) return;
     const away = (e: Event) => {
       if ((e.target as Element).closest?.(its)) return;
       if ((e as PointerEvent).pointerType === "touch") swallow();
-      close();
+      close(false);
     };
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(true); } };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("focusin", away, true);
     window.addEventListener("keydown", escape, true);

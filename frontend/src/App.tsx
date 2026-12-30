@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type Me } from "./api";
 import { TopLineContext } from "./lib/topLine";
+import { useAway } from "./lib/useAway";
 import InsecureBanner from "./components/InsecureBanner";
 import Logo from "./components/Logo";
 import ThemeSwitch from "./components/ThemeSwitch";
@@ -49,13 +50,14 @@ export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const location = useLocation();
   const navigate = useNavigate();
-  const [menu, setMenu] = useState(false), [line, setLine] = useState<HTMLElement | null>(null);
+  const [menu, setMenu] = useState(false), [line, setLine] = useState<HTMLElement | null>(null), burger = useRef<HTMLButtonElement>(null);
   const refreshMe = useCallback(() => api.me().then(setMe), []);
 
   useEffect(() => {
     api.me().then(setMe).catch(() => setMe(null));
-    setMenu(false);
   }, [location.pathname]);
+  useEffect(() => { setMenu(false); }, [location.pathname, location.search, location.hash]);                    // it lies over the page that they went on to
+  useAway(menu, (byEscape) => { setMenu(false); if (byEscape) burger.current?.focus(); }, ".topbar nav, .menu-btn");
 
   if (me === undefined) return <div className="page muted">Loading…</div>;
   // a review's page asks for its own server's sign-in in place (spec 2026-10-31 §9), even with no session at all
@@ -72,7 +74,7 @@ export default function App() {
           <Link to="/" className="brand"><Logo size={28} /><span>CodeTortoise</span></Link>
           <div className="top-line" ref={setLine} />
           {me && (
-            <button className="menu-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>☰</button>
+            <button ref={burger} className="menu-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>☰</button>
           )}
           {me && (
             <nav>

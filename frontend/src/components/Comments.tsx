@@ -77,6 +77,13 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
   const drafts = useContext(DraftsContext), draft = drafts ? hereKey(kind, anchor) : undefined;       // kept, on a page that keeps them
   const [open, setOpen] = useState(!compact || drafts?.text(draft!) !== undefined);
   const post = useFailure(onChange, draft);
+  /** The button that sent it is off now, so what it had goes on to the comment, unless the reader went on. */
+  const send = async (body: string) => {
+    let id = 0;
+    const sent = await post.run(() => api.addComment(reviewId, body, kind, anchor).then((c) => { id = c.id; }), "The comment could not be posted.");
+    if (sent) focusComment(id, 300);
+    return sent;
+  };
   if (!open && roots.length === 0)                  // a thread that arrives later (an Ask…) shows without a click
     return <button className="link small" onClick={() => setOpen(true)}>{add}</button>;
   return (
@@ -87,7 +94,7 @@ export default function Comments({ reviewId, comments, kind, anchor, onChange, c
           <Thread root={root} replies={answersTo(root, comments)} reviewId={reviewId} onChange={onChange} />
         </Fragment>
       ))}
-      <Composer draft={draft} onSubmit={(body) => post.run(() => api.addComment(reviewId, body, kind, anchor), "The comment could not be posted.")}
+      <Composer draft={draft} onSubmit={send}
                 autoFocus={autoFocus} placeholder={roots.length ? "Start another discussion…" : "Leave a comment…"} />
       <Failure said={post.said} />
     </div>

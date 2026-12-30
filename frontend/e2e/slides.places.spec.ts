@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import type { FileRow } from "../src/guided/types";
 import type { Reached, SlidesView } from "../src/slides/types";
 import { GUIDED } from "./helpers";
-import { animated, change, code, COMMENTS, file, fits, inView, marked, next, review, slides, test } from "./slides.helpers";
+import { animated, change, code, COMMENTS, file, fits, forget, inView, marked, next, review, slides, test } from "./slides.helpers";
 
 const TWO = [{ width: 1440, height: 900 }, { width: 390, height: 844 }], UART = "driver/uart.c";
 test.use({ baseURL: GUIDED, viewport: TWO[0] });
@@ -211,6 +211,23 @@ test("a missing reason has a second answer, and a message that the code contradi
   await expect(page.locator(".sl-items li").first()).toContainText("Nothing to add");
   await expect(card(page)).not.toContainText("Say why");
   await press(page, "Undo").click();
+for (const size of TWO) test(`once a comment on the whole review is sent, the keyboard is at it, at ${size.width}`, async ({ page }) => {
+  await page.setViewportSize(size);
+  await page.goto(`${await review(page)}?side=reviewers#comments`);
+  const all = page.getByRole("region", { name: "On the whole review" }), box = all.locator("textarea").last(), words = `Is this ready at ${size.width}?`;
+  await expect(page.locator(".sl-comments")).not.toContainText("on their way");
+  await box.fill(words);
+  await all.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(all.locator(".comment", { hasText: words })).toBeFocused();
+  await expect(all.locator(".comment", { hasText: words })).toBeInViewport();
+  await box.fill(`${words} Again.`);                                                                           // with the keys they stay in the box, and write on
+  await page.keyboard.press("Control+Enter");
+  await expect(all.locator(".comment", { hasText: "Again." })).toBeVisible();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("");
+  await forget(page);
+});
+
   await expect(press(page, "Nothing to add")).toBeVisible();
   expect(asked).toEqual([["PUT", { state: "fine", text: "" }], ["DELETE", null]]);
   await next(page).click();
@@ -255,4 +272,37 @@ test("on a phone the button of the menu stays where it is when the menu is open"
     await menu.click();
     await expect(page.locator(".topbar nav")).toBeHidden();
   }
+});
+
+test("on a phone a tap elsewhere, Escape and going on shut the menu, and so they do the menus behind a ⋯", async ({ browser }) => {
+  const page = await (await browser.newContext({ baseURL: GUIDED, viewport: TWO[1], hasTouch: true, isMobile: true })).newPage();
+  await page.goto(`${await review(page)}/b/1`);
+  await expect(next(page)).toBeVisible();
+  const menu = page.getByRole("button", { name: "Menu", exact: true }), nav = page.locator(".topbar nav"), rest = page.getByRole("button", { name: /^Review menu/ }), list = page.getByRole("menu"), address = page.url();
+  for (const [button, open] of [[menu, nav], [rest, list]] as const) {
+    await button.tap();
+    await expect(open).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(open).toBeHidden();
+    await expect(button).toBeFocused();
+    await button.tap();
+    await expect(open).toBeVisible();
+    await page.touchscreen.tap(195, 600);
+    await expect(open).toBeHidden();
+    await button.tap();
+    await expect(open).toBeVisible();
+    await button.tap();
+    await expect(open).toBeHidden();
+  }
+  expect(page.url()).toBe(address);
+  await menu.tap();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("ArrowRight");                                                                     // on, by the keys
+  await expect(page).not.toHaveURL(address);
+  await expect(nav).toBeHidden();
+  await menu.tap();
+  await nav.getByRole("link", { name: "Reviews" }).tap();                                                       // what is in it still leads there
+  await expect(page).toHaveURL(/\/$/);
+  await expect(nav).toBeHidden();
+  await page.context().close();
 });

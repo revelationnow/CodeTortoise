@@ -44,7 +44,7 @@ function put(el: HTMLElement) {
 }
 
 /** To a comment that is on its way into the page, or to the line that it is folded to. */
-export const focusComment = (id: number) => focusSoon(() => [...document.querySelectorAll<HTMLElement>(`[data-c="${id}"], [data-root="${id}"] > .cm-fold`)].find((e) => e.checkVisibility()));
+export const focusComment = (id: number, tries?: number) => focusSoon(() => [...document.querySelectorAll<HTMLElement>(`[data-c="${id}"], [data-root="${id}"] > .cm-fold`)].find((e) => e.checkVisibility()), tries);
 
 /** To what is on its way into the page. Not shown where the reader is by then, the page has the focus. */
 export function focusSoon(find: () => HTMLElement | null | undefined, tries = 20) {
