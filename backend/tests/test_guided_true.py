@@ -1,16 +1,18 @@
 """The text that reviewers read, held against the points (spec 2026-12-27-issue-then-solution §6): a sentence that a point
 contradicts, or that claims more of a set than the code bears out, gives way to one that is true and tells of no finding. What
-can't be put right stands, and the change's creator sees it at the point."""
+can't be put right stands when it is true, and the change's creator sees it at the point; what isn't so goes."""
 import random
+import re
 
 import pytest
 from scripted_llm import ScriptedLlm, agreed
 from test_guided_chapters import _point, split, uart, words  # noqa: F401
 from test_guided_points import FALSE, _chapter, _look, _rows, _saying
 
-from codetortoise.guided.model import First, Topic
+from codetortoise.guided.model import Dispute, First, Said, Topic
 from codetortoise.llm.chapter_answer import RESTS, said_in
 from codetortoise.llm.client import LlmError, LlmUnreachable
+from codetortoise.llm.instead import hints
 from codetortoise.llm.points import look_again
 from codetortoise.llm.replies import Asker
 
@@ -110,15 +112,134 @@ BAD = {                               # what a look gives, its cites, and what c
 
 
 @pytest.mark.parametrize("why", BAD)
-@pytest.mark.parametrize("judge", [agreed, _saying(refused_write_does=FALSE)], ids=["right", "wrong"])
-def test_what_does_not_pass_is_left_out_and_the_sentence_stands_at_its_point(uart, why, judge):  # noqa: F811
+def test_what_does_not_pass_is_left_out_and_a_true_sentence_stands_at_its_point(uart, why):  # noqa: F811
     ch, f = _made(uart)
     text, cites, told = BAD[why]
-    r = _look([(ch, f)], _instead((HARM, ["P1"], text, cites), judge=judge))
+    r = _look([(ch, f)], _instead((HARM, ["P1"], text, cites)))
     assert words(ch.solution) == " ".join(ROWS) and ch.lost == [] and ch.solution.cites == ["C2", "E2"]
     assert _touches(ch) == {POINT: [HARM]} and ch.taken_out == ch.dropped == []
     [note] = r.notes
-    assert note.startswith("chapter B1: the solution stands as it was: ") and told in note
+    assert note.startswith("chapter B1: the solution stands, though a point goes against it: ") and told in note
+
+
+@pytest.mark.parametrize("why", BAD)
+def test_what_isnt_so_never_stands_also_at_a_point(uart, why):  # noqa: F811
+    ch, f = _made(uart)
+    text, cites, _ = BAD[why]
+    _look([(ch, f)], _instead((HARM, ["P1"], text, cites), judge=_saying(refused_write_does=FALSE)))
+    assert words(ch.solution) == f"{ROWS[0]} {ALL}" and ch.lost == ["solution"] and ch.touches == []
+    [out] = ch.taken_out
+    assert (out.of, out.text, out.why, out.instead) == ("solution", HARM, "Line 18 says otherwise.", "")
+
+
+def test_a_text_of_which_nothing_is_so_goes_whole(uart):  # noqa: F811
+    ch, f = _made(uart, HARM)
+    _look([(ch, f)], _instead((HARM, ["P1"], "", []), judge=_saying(refused_write_does=FALSE)))
+    assert ch.solution is None and ch.lost == ["solution"] and ch.touches == []
+
+
+def test_the_sentence_itself_gives_way_not_the_first_words_like_it(uart):  # noqa: F811
+    rows = ("For a long write, `uart_send` returns `-2`.", "`uart_send` returns `-2`.")
+    ch, f = _made(uart, *rows)
+    _look([(ch, f)], _instead((rows[1], ["P1"], TRUE, ["E1"])))
+    assert ch.solution.what == f"{rows[0]} {TRUE}" and _touches(ch) == {POINT: [TRUE]}
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_a_sentence_that_stands_there_twice_gives_way_once(uart, both):  # noqa: F811
+    for rows, left in (((HARM, HARM, ALL), (TRUE, ALL)), ((HARM, ALL, HARM), (TRUE, ALL))):
+        ch, f = _made(uart, *rows)
+
+        def judge(user):
+            out = agreed(user)
+            ids = [m[1] for m in re.finditer(rf"^(S\d+) \| {re.escape(HARM)}$", user, re.M)]
+            assert len(ids) == 2
+            out["against"] = [{"id": i, "points": ["P1"], "instead": TRUE, "cites": ["E1"]} for i in ids[:1 + both]]
+            return out
+        _look([(ch, f)], judge)
+        assert words(ch.solution) == " ".join(left) and _touches(ch) == {POINT: [TRUE]}
+        assert [(t.text, t.instead) for t in ch.taken_out] == [(HARM, TRUE)] and ch.lost == []
+
+
+def _of_the(n, what, judge=agreed):
+    """A look that says this of the n-th of the sentences that are HARM: an entry under "against", or else a verdict."""
+    def answer(user):
+        out = judge(user)
+        i = [m[1] for m in re.finditer(rf"^(S\d+) \| {re.escape(HARM)}$", user, re.M)][n]
+        out["against"] = [{"id": i, **what}] if "points" in what else []
+        next(v for v in out["sentences"] if v["id"] == i).update(what if "right" in what else {})
+        return out
+    return answer
+
+
+def test_what_stands_instead_takes_the_first_place_of_a_sentence_that_stands_there_twice(uart):  # noqa: F811
+    ch, f = _made(uart, HARM, "It returns `-2`.", HARM)
+    ch.solution.what, ch.solution.hit = HARM, f"It returns `-2`. {HARM}"
+    _look([(ch, f)], _of_the(1, {"points": ["P1"], "instead": TRUE, "cites": ["E1"]}))
+    assert (ch.solution.what, ch.solution.hit) == (TRUE, "It returns `-2`.") and _touches(ch) == {POINT: [TRUE]}
+
+
+def test_the_points_of_both_have_the_sentence(uart):  # noqa: F811
+    for text, left in ((TRUE, TRUE), ("", HARM)):
+        ch, f = _made(uart, HARM, ALL, HARM, points=[_point(uart), _point(uart, title="A second one", what="It ends.")])
+
+        def judge(user, text=text):
+            ids = [m[1] for m in re.finditer(rf"^(S\d+) \| {re.escape(HARM)}$", user, re.M)]
+            return agreed(user) | {"against": [{"id": i, "points": [p], "instead": text, "cites": ["E1"]}
+                                               for i, p in zip(ids, ("P1", "P2"), strict=True)]}
+        r = _look([(ch, f)], judge)
+        assert _touches(ch) == {POINT: [left], "A second one": [left]} and len(r.notes) == 1
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_what_isnt_so_goes_wherever_it_stands(uart, n):  # noqa: F811
+    ch, f = _made(uart, HARM, ALL, HARM)
+    _look([(ch, f)], _of_the(n, FALSE))
+    assert words(ch.solution) == ALL
+
+
+@pytest.mark.parametrize("points", [["P9"], ["P 1"], "P9", ["S2"], [7]])
+def test_a_point_that_nobody_knows_makes_it_no_claim_about_a_set(uart, points):  # noqa: F811
+    ch, f = _made(uart)
+    r = _look([(ch, f)], _instead((ALL, points, SHORT, ["E3"])))
+    assert words(ch.solution) == " ".join(ROWS) and (ch.touches, ch.taken_out, r.notes) == ([], [], [])
+
+
+@pytest.mark.parametrize("points", [[], None, "", "none"])
+def test_no_point_named_is_a_claim_about_a_set(uart, points):  # noqa: F811
+    ch, f = _made(uart)
+    _look([(ch, f)], _instead((ALL, points, SHORT, ["E3"])))
+    assert SHORT in words(ch.solution)
+
+
+def test_of_two_that_are_said_of_one_sentence_the_one_that_passes_stands_at_every_point(uart):  # noqa: F811
+    good = (HARM, ["P1"], TRUE, ["E1"])
+    for first in ((HARM, [], "", []), (HARM, ["P2"], BAD["it judges"][0], ["E1"]), (HARM, ["P9"], SHORT, ["E3"])):
+        for both in ((first, good), (good, first)):
+            ch, f = _made(uart, points=[_point(uart), _point(uart, title="A second one", what="`main` returns `errors`.")])
+            _look([(ch, f)], _instead(*both))
+            assert words(ch.solution) == f"{ROWS[0]} {TRUE} {ALL}"
+            assert _touches(ch) == {POINT: [TRUE], **({"A second one": [TRUE]} if first[1] == ["P2"] else {})}
+
+
+@pytest.mark.parametrize("slot", ["to_check", "unknown", "disputes"])
+def test_what_else_is_told_to_the_creator_alone_isnt_said_either(uart, slot):  # noqa: F811
+    ch, f = _made(uart)
+    said = "A refused write jams the queue."
+    setattr(ch, slot, [Dispute(quote="No harm.", text=said, cites=["E1"]) if slot == "disputes" else Said(text=said, cites=["E1"])])
+    r = _look([(ch, f)], _instead((HARM, ["P1"], "A refused write jams `errors`.", ["E1"])))
+    assert words(ch.solution) == " ".join(ROWS) and any("jam" in n for n in r.notes)
+
+
+@pytest.mark.parametrize("text", [
+    "A refused write is silently dropped.", "A refused write adds 1 to `errors` and ignores the result.",
+    "A refused write goes unnoticed.", "A refused write leaves a stale `tx`.", "A refused write is discarded.",
+    "The return value is unused and unchecked."])
+def test_a_word_that_tells_of_a_gap_is_a_hint_unless_the_text_or_the_code_has_it(text):
+    assert "hints" in hints(text, HARM, "int tx;") and hints(text, f"{text} It is.", "int tx;") == ""
+    names = "int silent; bool ignore_all; int is_unnoticed; int staleCount; void discard(void); int unused, unchecked;"
+    assert hints(text, HARM, names) == ""
+    assert "hints" in hints(f"{text[:-1]}, but late.", HARM, f"{names} // but not")       # that is no name
 
 
 def test_without_a_point_what_isnt_so_goes_as_before(uart):  # noqa: F811
@@ -277,11 +398,15 @@ def test_whatever_is_said_no_text_grows_too_long_or_tells_of_a_point(uart):  # n
         ch, f = _made(uart, *rng.sample(ROWS, 3))
         was = {slot: said_in(getattr(ch, slot)) for slot in ("issue", "solution")}
 
-        def judge(user, rng=rng):
+        false: set[str] = set()
+
+        def judge(user, rng=rng, false=false):
             out = agreed(user)
             for v in (*out["sentences"], *out["points"]):
                 v.update({k: rng.choice([True, True, True, False, None]) for k in ("right", "invented", "alone", "proven")
                           if k in v})
+            rows = {i: text for text, i in _rows(user).items()}
+            false |= {rows[v["id"]] for v in out["sentences"] if v["right"] is False}
             ids = [*_rows(user).values(), "S99", None]
             out["against"] = [{"id": rng.choice(ids), "points": rng.choice([["P1"], [], ["P9"], "P1", None, ["S2"]]),
                                "instead": rng.choice(said), "cites": rng.choice([["E1"], ["E3"], ["K1"], [], "E1", None])}
@@ -294,6 +419,7 @@ def test_whatever_is_said_no_text_grows_too_long_or_tells_of_a_point(uart):  # n
             new = [s for s in now if s not in before and s != f.batch.title and s + "." not in before]
             assert all(s in (TRUE, SHORT, HARM, *(x.removesuffix(".") for x in (TRUE, SHORT, HARM))) for s in new), new
             kept += len(new)
+            assert not false.intersection(set(now) - {TRUE, SHORT, HARM}), now
         assert {t.point for t in ch.touches} <= {p.key for p in ch.points}
         assert all(t.text in [*said_in(ch.issue), *said_in(ch.solution)] for t in ch.touches)
     assert kept > 10                                       # else nothing was tried

@@ -122,14 +122,31 @@ def test_which_point_the_end_goes_against_is_asked_in_the_same_look():
     assert looked(llm, subject=about(chapter=TOLD)).against == []                       # it is another drawing now
 
 
-def test_whoever_draws_it_again_is_not_told_of_a_point():
-    """What the look says is wrong goes into the next drawing, which everybody sees."""
-    for why, stays in (("Line 21 starves those above.", False), (WHY, True)):
-        llm = scripted(drew(idea("One")), lambda user, why=why: verdicts(user, ["BL"]) | {"verdicts": [
-            v | {"why": why} for v in verdicts(user, ["BL"])["verdicts"]]}, again(redone("1st")), says())
-        out = looked(llm, subject=about(chapter=TOLD))
-        assert names(out) == ["1st"] and (why in sent_back(llm.prompts[2])) == stays and "Before, the order of its lines" in \
-            sent_back(llm.prompts[2])
+def _faults(why, subject, ids=("BL",), step="N2"):
+    """What whoever draws it again is asked to put right, when the look gives this as its every reason."""
+    def look(user):
+        out = verdicts(user, [*ids])
+        for v in out["verdicts"]:
+            v["why"] = why
+        return out | {"shows": {"why": why, "before": True, "now": False}, "unclear": [{"step": step, "why": why}]}
+    llm = scripted(drew(idea("One")), look, again(redone("1st")), says())
+    out = looked(llm, subject=subject, stills=lambda scene: b"png")
+    assert names(out) == ["1st"]
+    return sent_back(llm.prompts[2])
+
+
+def test_whoever_draws_it_again_gets_no_word_of_a_look_that_knew_the_points():
+    """Everybody sees the next drawing, and a point may be made only of words that the code has too."""
+    point = Point(key="point-1", kind="check", title="The oldest call is waiting while the lift takes the nearest one", what="")
+    why = "The lift takes the nearest call, so the oldest call is waiting."
+    knew = about(chapter=CHAPTER.model_copy(update={"points": [point]}))
+    sent = _faults(why, knew, ids=("BL", "B1", "N3", "W"))
+    assert "nearest call, so" not in sent and "oldest" not in sent
+    for place in ("Before, the order of its lines:", "Before, step 1:", "Now, step 3:", "The scene:",
+                  "Now doesn't show what it has to:", "Now, step 2, its picture:"):
+        assert f"- {place}" in sent, sent
+    assert "oldest" not in _faults(why, knew, step=why)                 # nor in the name of a step
+    assert sent.count(why) == 0 and _faults(why, about()).count(why) == 3                # without a point it knew nothing
 
 
 def test_a_missing_verdict_is_asked_for_once_then_is_wrong():

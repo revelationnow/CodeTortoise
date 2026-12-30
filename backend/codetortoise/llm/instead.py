@@ -13,7 +13,7 @@ from typing import Annotated
 from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
 
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.model import Point
+from codetortoise.guided.model import Chapter, Point
 from codetortoise.llm.chapter_answer import TITLE, Checker, Ids, Piece, Statement, Text, TopicSlot, _Topic
 from codetortoise.llm.chapter_words import mask, sentences
 
@@ -42,6 +42,7 @@ ASK_ONE = """"against": 1 entry for each S that a P denies, or of which nobody w
 "points" holds the ids of each such P. Mostly the list is empty. Each P was written by somebody who may be wrong: it proves \
 nothing, so it changes none of the values above. Give no entry for a P itself."""
 
+UNKNOWN = "?"                         # the id of no point
 _NUMBER = re.compile(r"\W*([SP]\d+)\b", re.I)
 
 
@@ -51,8 +52,10 @@ def an_id(v: object) -> str:
 
 
 def point_ids(v: object) -> list[str]:
-    """The ids of points in whatever holds them."""
-    return [i for x in (v if isinstance(v, list) else [v]) if (i := an_id(x)).startswith("P")]
+    """The ids of points in whatever holds them. UNKNOWN for what has a number and is none, since naming no point says something
+    else."""
+    return [i if i.startswith("P") else UNKNOWN for x in (v if isinstance(v, list) else [v])
+            if (i := an_id(x)).startswith("P") or re.search(r"\d", str(x))]
 
 
 class Against(BaseModel):             # a wrong type in any of these costs that value, not the answer
@@ -88,6 +91,10 @@ _HINT = re.compile(
     r"|wrong\w*|incorrect\w*|mistak\w*|bugs?|buggy|defects?|faults?|faulty|flaw\w*|problem\w*|issues?|harm\w*|risk\w*|danger\w*"
     r"|unsafe\w*|leak\w*|dangl\w*|corrupt\w*|overflow\w*|overr[ua]n\w*|crash\w*|undefined|broken|breaks|loses?|lost|twice"
     r"|unexpected\w*|unintended\w*|surpris\w*|unlike|fails? to)\b|n[’']t\b", re.I)
+# the same, but for a word that the code has in its names or comments: "stale" may be a field
+_GAP = re.compile(r"\b(?:silent\w*|ignor\w*|unnoticed|unseen|stale\w*|outdated|discard\w*|un(?:used|checked|handled|reported|tested"
+                  r"|guarded|protected|initiali[sz]ed|freed))\b", re.I)
+_HUMP = re.compile(r"(?<=[a-z\d])(?=[A-Z])")
 
 
 def _stems(text: str) -> set[str]:
@@ -108,30 +115,40 @@ def read_anyway(f: ChapterFacts) -> str:
                       *(c.author_text for c in f.batch.cls)])
 
 
-def hints(text: str, old: str) -> str:
-    """What in a sentence tells that there is something to find, and isn't in the `old` one; "" when nothing does."""
+def hints(text: str, old: str, code: str) -> str:
+    """What in a sentence tells that there is something to find, and isn't in the `old` one; "" when nothing does. `code`: as for
+    `repeats`."""
     known = {m.group().casefold() for m in _HINT.finditer(mask(old))}
-    return next((f'"{w}" hints at something' for m in _HINT.finditer(mask(text)) if (w := m.group()).casefold() not in known), "")
+    some = [w for m in _HINT.finditer(mask(text)) if (w := m.group()).casefold() not in known]
+    if gaps := _GAP.findall(mask(text)):
+        read = _stems(_HUMP.sub(" ", f"{old}\n{code}"))
+        some += [w for w in gaps if not _stems(w) <= read]
+    return f'"{some[0]}" hints at something' if some else ""
 
 
-def repeats(text: str, points: Iterable[Point], now: str, code: str) -> str:
-    """What a text has of the words of the points alone; "" when it has none. Everybody reads the texts as they stand, `now`,
-    and the `code` anyway."""
-    for p in points:
-        said = " ".join((p.title, p.what, p.hit, p.ask))
+def told_alone(ch: Chapter, points: Iterable[Point]) -> list[str]:
+    """What only the change's creator reads of a batch, each by itself: `points`, and what is written beside them."""
+    return [*(" ".join((p.title, p.what, p.hit, p.ask)) for p in points),
+            *(t.text for t in (*ch.disputes, *ch.to_check, *ch.unknown))]
+
+
+def repeats(text: str, told: Iterable[str], now: str, code: str) -> str:
+    """What a text has of the words of what is `told` to the creator alone; "" when it has none. Everybody reads the texts as they
+    stand, `now`, and the `code` anyway."""
+    for said in told:
         if its := (_stems(text) & _stems(said)) - _stems(f"{now}\n{code}"):
-            return f"it says what a point says: {', '.join(sorted(its))}"
+            return f"it says what only the creator is told: {', '.join(sorted(its))}"
         if its := (_rows(text) & _rows(said)) - _rows(now):
-            return f"it says what a point says: {' '.join(min(its))}"
+            return f"it says what only the creator is told: {' '.join(min(its))}"
     return ""
 
 
 # ------------------------------------------------------------------ whether it can stand
-def refusal(a: Against, old: str, slot: TopicSlot, title: bool, beside: Iterable[str], points: Iterable[Point], checker: Checker,
+def refusal(a: Against, old: str, slot: TopicSlot, title: bool, beside: Iterable[str], told: Iterable[str], checker: Checker,
             now: str, code: str) -> tuple[str, str]:
     """What may stand instead of `old`, a sentence of an issue or a solution, or its title; and why it can't, "" when it can.
-    `beside`: the other sentences of the text. `points`: all of the batch's. `now`: its texts as they stand,
-    and `code`: as for `repeats`."""
+    `beside`: the other sentences of the text. `told`, `now`, the batch's texts as they
+    stand, and `code`: as for `repeats`."""
     text = checker.shown.plain(a.instead)
     if title:
         text = text.removesuffix(".")
@@ -145,7 +162,7 @@ def refusal(a: Against, old: str, slot: TopicSlot, title: bool, beside: Iterable
         return "", "what was to stand instead is too long"
     if not a.cites or any(i[0] == "K" or i not in checker.asked.ids for i in a.cites):
         return "", "what was to stand instead cites nothing that shows it"
-    if why := hints(text, old) or repeats(text, points, now, code):
+    if why := hints(text, old, code) or repeats(text, told, now, code):
         return "", f"what was to stand instead can't be read by everybody ({why})"
     if title:
         p = checker.alone("title", text, a.cites)

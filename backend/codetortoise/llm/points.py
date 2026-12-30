@@ -11,8 +11,8 @@ a right point asks can take for granted what isn't so: then code asks something 
 
 Reviewers aren't told of the points, so an issue or a solution must not deny one. Of a sentence that does, or that claims more of a
 whole set than the code bears out, the same call gives another, which is all that a model writes anew here. `instead.py` says
-when that may stand. If it may not, a sentence that a point contradicts stands as it was. Either way the creator sees at the point
-what reviewers read (`Chapter.touches`)."""
+when that may stand. If it may not, a sentence that isn't so goes like any other, and one that is stands as it was. The creator
+sees at the point what reviewers read (`Chapter.touches`)."""
 from __future__ import annotations
 
 import re
@@ -526,14 +526,14 @@ def check_points(asker: Asker, chapters: list[Chapter], facts: dict[str, Chapter
             continue
         notes += said
         verdicts: dict[str, list[_OnSentence | _OnPoint]] = {}
-        against: dict[str, instead.Against] = {}
+        against: dict[str, list[instead.Against]] = defaultdict(list)
         for answer, of in ((first, ids), (more, ids - _judged(first))):
             for v in (*answer.sentences, *answer.points) if answer is not None else ():
                 if v.whole and v.id in of:
                     verdicts.setdefault(v.id, []).append(v)
             for a in answer.against if answer is not None else ():
                 if a.id in of:
-                    against.setdefault(a.id, a)
+                    against[a.id].append(a)
         for b in blocks:
             old, unsaid = (before or {}).get(b.batch.id), more is None and {*b.ids} - verdicts.keys()
             if unsaid:                                     # it was to be asked again, and that failed
@@ -625,8 +625,9 @@ def _as_before(p: Point, old: Chapter, b: _Batch) -> bool:
 
 
 def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], titles: dict[str, str],
-             shorts: set[str], old: Chapter | None = None, had: bool = True, against: Mapping[str, instead.Against] | None = None,
-             unsaid: Collection[str] = (), fine: Collection[str] = ()) -> list[str]:
+             shorts: set[str], old: Chapter | None = None, had: bool = True,
+             against: Mapping[str, list[instead.Against]] | None = None, unsaid: Collection[str] = (),
+             fine: Collection[str] = ()) -> list[str]:
     """Does to a chapter what was said of it, and tells that. The names that its batch needs instead go into `titles` and
     `shorts`, for `rename`. `old`: the chapter before, for what no verdict says of a point. `had`: whether there was a look.
     `against`: what may stand instead of a sentence, by its id. `unsaid`: the ids that nothing was said of. `fine`: as for
@@ -653,9 +654,12 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
                 tell(e, "is to check, not to fix", why or "it isn't proven", gone=False)
         elif not said and had:
             tell(e, "stays as it was", UNSAID, gone=False)
+    for e in b.entries:                                    # the same sentence may stand in a text twice
+        if (no := next((o for o in b.entries if o.id in refused and _same(o, e)), None)) is not None:
+            refused.setdefault(e.id, refused[no.id])
     was, at = _put_right(block, against or {}, _instead_before(b, old, unsaid), refused, verdicts, fine, tell)
     wrong = [(replace(e, text=was.get(e.id, e.text)), [v.why for v in verdicts.get(e.id, []) if v.right is False])
-             for e in b.entries if e.slot not in _TOPICS or e.id in refused or e.id in was]
+             for e in b.entries]
     for e in (e for e in b.entries if e.point is not None and e.point.ask and e.id not in refused):
         if whys := [v.question_why for v in verdicts.get(e.id, []) if v.question is False]:
             q = replace(e, slot="question", text=e.point.ask, point=None)
@@ -697,41 +701,57 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
 _TOPICS = ("issue", "solution")
 
 
-def _put_right(block: _Block, against: Mapping[str, instead.Against], before: Mapping[str, instead.Against],
+def _same(a: _Entry, b: _Entry) -> bool:
+    """Whether they are one sentence of one text."""
+    return a.slot in _TOPICS and (a.slot, a.text, a.where == "title") == (b.slot, b.text, b.where == "title")
+
+
+def _put_right(block: _Block, against: Mapping[str, list[instead.Against]], before: Mapping[str, instead.Against],
                refused: dict[str, str], verdicts: Mapping[str, list[_OnSentence | _OnPoint]], fine: Collection[str],
                tell: Callable[..., None]) -> tuple[dict[str, str], list[tuple[_Entry, Point]]]:
     """Puts another sentence in the place of each that a point contradicts, or that claims more of a set than the code bears out, if
-    that one may stand; `before`: those that stood there already. Else a sentence that a point contradicts stands as it was, also
-    when it isn't so, since its creator sees it at the point; not one that tells what nobody said. Both leave `refused`. Returns
-    what stood there, by its entry's id, and which entries belong to which points."""
+    that one may stand; `before`: those that stood there already. Such a sentence leaves `refused`. Else it goes when it is in
+    there, and stands as it was when it isn't. Returns what stood there, by its entry's id, and which entries belong to which
+    points."""
     b, ch, was, at = block.batch, block.batch.chapter, {}, []
     points = {e.id: e.point for e in b.entries if e.point is not None}
     asks = {i: p for i, p in points.items() if i not in refused and point_key(ch, p) not in fine}
     now = "\n".join(e.text for e in b.entries if e.slot in ("batch", *_TOPICS))
     checker = Checker(b.facts, block.asked)
-    for e in (e for e in b.entries if e.slot in _TOPICS and (e.id in against or e.id in before)):
-        a = before.get(e.id) or against[e.id]
-        named = [i for i in a.points if i in points]
-        mine = [asks[i] for i in named if i in asks]
-        if named and not mine:                             # there is nothing that it has to agree with
+    told, code = instead.told_alone(ch, points.values()), instead.read_anyway(b.facts)
+    for e in [e for e in b.entries if e.slot in _TOPICS and (e.id in against or e.id in before)]:
+        same = [o for o in b.entries if _same(o, e)]       # one is enough of what stands instead, in the first place
+        if e is not next((o for o in same if o.id in against or o.id in before), None):
             continue
-        topic: Topic = getattr(ch, e.slot)
-        text, why = (a.instead, "") if e.id in before else instead.refusal(
-            a, e.text, e.slot, e.where == "title", [o.text for o in b.entries if o.slot == e.slot and o is not e],
-            points.values(), checker, now, instead.read_anyway(b.facts))
-        left = getattr(topic, e.where).replace(e.text, text, 1) if text else ""
-        if text and e.where != "title" and not fits(sentences(left)):
-            text, why = "", "what was to stand instead leaves no room for the rest"
+        # one that names points of which none counts has nothing to agree with; one that names none is about a set
+        some = [before[e.id]] if e.id in before else [a for o in same for a in against.get(o.id, ())
+                                                      if not a.points or asks.keys() & {*a.points}]
+        if not some:
+            continue
+        mine = [asks[i] for i in dict.fromkeys(i for a in some for i in a.points) if i in asks]
+        others, where = [o for o in b.entries if o.slot == e.slot and o not in same], same[0].where
+        text = why = ""
+        for a in sorted(some, key=lambda a: not a.instead):
+            text, no = (a.instead, "") if e.id in before else instead.refusal(
+                a, e.text, e.slot, e.where == "title", [o.text for o in others], told, checker, now, code)
+            left = [text, *(o.text for o in others if o.where == where)]
+            if text and where != "title" and not fits(left + [RESTS] * (RESTS in getattr(getattr(ch, e.slot), where))):
+                text, no = "", "what was to stand instead leaves no room for the rest"
+            why = why or no
+            if text:
+                break
         if text:
             tell(e, "gave way to another", refused.pop(e.id, "") or (
                 "a point goes against it" if mine else "the code doesn't bear it out for all of them"))
-            setattr(ch, e.slot, topic.model_copy(update={e.where: left, "cites": [*dict.fromkeys([*topic.cites, *a.cites])]}))
-            was[e.id], e.text = e.text, text
-        elif mine and not any(v.invented for v in verdicts.get(e.id, [])):
-            refused.pop(e.id, None)
-            tell(e, "stands as it was", why, gone=False)
+            b.entries = [e if o is same[0] else o for o in b.entries if o is same[0] or o not in same]
+            was[e.id], e.text, e.where = e.text, text, where
+            topic: Topic = getattr(ch, e.slot)
+            rows = {w: [o.text for o in b.entries if o.slot == e.slot and o.where == w] + [RESTS] * (RESTS in getattr(topic, w))
+                    for w in ("title", "what", "hit")}
+            setattr(ch, e.slot, topic.model_copy(update={"cites": [*dict.fromkeys([*topic.cites, *a.cites])],
+                                                         **{w: " ".join(some) for w, some in rows.items()}}))
         elif e.id not in refused:
-            tell(e, "stands as it was", why, gone=False)
+            tell(e, "stands, though a point goes against it" if mine else "stands as it was", why, gone=False)
         at += [(e, p) for p in mine]
     return was, at
 

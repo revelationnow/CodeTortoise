@@ -360,6 +360,10 @@ LOOKED = [f'chapter B1: {what}: "it leaks {k}": Line 18 says "otherwise".' for k
 @pytest.mark.parametrize("notes, told", [
     (LOOKED, ["batch 1: a second look replaced 2 texts", "batch 1: a second look took out 2 texts",
               "batch 1: a second look found no proof for 1 text", "batch 1: a second look said nothing of 2 texts"]),
+    ([f'chapter B1: the solution {what}: "it leaks": Line 18 says "otherwise".' for what in (
+        "stands, though a point goes against it", "stands as it was", "stands as it was")],
+     ["batch 1: a second look let 1 text stand, though a point goes against it",
+      "batch 1: a second look found nothing better for 2 texts"]),
     ([LOOKED[1], "opening: x: 1 answer", LOOKED[2].replace("B1", "B2"), LOOKED[2]],
      ["batch 1: a second look took out 2 texts", "opening: x: 1 answer", "batch 2: a second look took out 1 text"]),
     (["second look: big: it leaks; nobody checked the issues, solutions and points"],

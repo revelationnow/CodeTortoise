@@ -17,7 +17,7 @@ from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_v
 from codetortoise.guided.model import Point
 from codetortoise.llm.chapter_answer import Text, by_id, statements, yes_or_no
 from codetortoise.llm.chapter_prompt import flat
-from codetortoise.llm.instead import point_ids, read_anyway, repeats
+from codetortoise.llm.instead import point_ids
 from codetortoise.llm.replies import Asker, Call
 from codetortoise.llm.scene_ideas import Idea, ask_once, drawing, drawn_again, propose
 from codetortoise.llm.scene_prompt import (
@@ -332,8 +332,20 @@ class Verdict:
         return self.judged and not self.wrong and not self.missing
 
 
-def _verdict(ids: dict[str, str], acts: Collection[str], answer: _Answer) -> Verdict:
-    """What the answer says of a scene with these ids, and with these acts to show something."""
+# what is wrong at a place, by how its id begins, for whoever draws a scene again after a look that knew the points: a reason in the
+# model's words might give one away, also in words that the code has
+_KIND = {"W": "Before and Now don't show the same situation, or its name, its pitch or a label claims what isn't so",
+         "Q": "the code contradicts it, or it misleads about the code", "L": "the code doesn't run these lines in this order here",
+         "V": "it isn't so by the source that it gives", "": "what it says isn't so by the source that it gives"}
+
+
+def _kind(i: str) -> str:
+    return _KIND[i if i == "W" else i[0] if i[0] == "Q" else "L" if i[1:] == "L" else "V" if ".V" in i else ""]
+
+
+def _verdict(ids: dict[str, str], acts: Collection[str], answer: _Answer, own_words: bool = True) -> Verdict:
+    """What the answer says of a scene with these ids, and with these acts to show something. Not `own_words`: of what is wrong
+    only the place and the kind, in words of the code here."""
     out = Verdict()
     said: dict[str, list[_On]] = {}
     for v in answer.verdicts:
@@ -345,13 +357,13 @@ def _verdict(ids: dict[str, str], acts: Collection[str], answer: _Answer) -> Ver
         if not mine:
             out.missing[i] = place
         elif against := [v for v in mine if not v.right]:
-            why = next((v.why for v in against if v.why), "the second look doesn't confirm it")
+            why = next((v.why for v in against if v.why), "the second look doesn't confirm it") if own_words else _kind(i)
             out.wrong.append(flat(f"{place}: {why}", FAULT))
     for act in acts:
         if (shown := getattr(answer.shows, act)) is None:
             out.missing[f"shows.{act}"] = f"whether {SHOWS[act]} shows what it has to"
         elif not shown:
-            why = answer.shows.why or "end it where what the text tells has happened"
+            why = own_words and answer.shows.why or "end it where what the text tells has happened"
             out.wrong.append(flat(f"{SHOWS[act]} doesn't show what it has to: {why}", FAULT))
     given: dict[str, set[str]] = {}
     for v in answer.sources:
@@ -362,9 +374,17 @@ def _verdict(ids: dict[str, str], acts: Collection[str], answer: _Answer) -> Ver
         if len(of) == 1 and i in ids and may and i in said and all(v.right for v in said[i]):
             out.sources[i] = next(iter(of))
     if isinstance(answer, _AnswerSeeing):
-        out.unclear = [flat(f"{_step(u.step)}, its picture: {u.why or 'it is not clear'}", FAULT)
-                       for u in answer.unclear if u.step or u.why]
+        if own_words:
+            out.unclear = [flat(f"{_step(u.step)}, its picture: {u.why or 'it is not clear'}", FAULT)
+                           for u in answer.unclear if u.step or u.why]
+        else:
+            at = [m[0] if (m := _A_STEP.fullmatch(_step(u.step))) else WHOLE for u in answer.unclear if u.step or u.why]
+            out.unclear = [f"{place}, its picture: it can't be read, or doesn't show what the sentence says"
+                           for place in dict.fromkeys(at)]
     return out
+
+
+_A_STEP = re.compile(r"(?:Before|Now), step \d{1,3}")
 
 
 def _step(label: str) -> str:
@@ -471,17 +491,11 @@ def judge(asker: Asker, about: Subject, scene: Scene, sheet: bytes | None = None
     """A verdict on a scene, and notes. One call, whatever comes back. `sheet`: as from `Stills`. `missed`: this is the second look,
     and what the first said nothing of. When no whole answer comes, everything is missing. Never raises."""
     ids, acts = _laid_out(scene, about.files)[1], _acts(scene, about)
-
     points = _points(about)
-    texts = " ".join([about.before, about.now, scene.model_dump_json()]) if points else ""
-    code = read_anyway(about.facts) if points else ""
 
     def read(answer: _Answer) -> Verdict:
-        # what it says is wrong goes to whoever draws the scene again, for everybody
-        for v in (*answer.verdicts, answer.shows, *getattr(answer, "unclear", ())):
-            if points and v.why and repeats(v.why, points.values(), texts, code):
-                v.why = ""
-        out = _verdict(ids, acts, answer)
+        # what is wrong goes to whoever draws the scene again, for everybody: no words then of a look that knew the points
+        out = _verdict(ids, acts, answer, own_words=not points)
         out.against = [points[i].key for i in dict.fromkeys(answer.against) if i in points]
         return out
     call = Call(PURPOSE, about.target + (" (again)" if missed is not None else ""), f"second look at the {about.name}",

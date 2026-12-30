@@ -233,9 +233,10 @@ _BY_ANOTHER = re.compile(rf"; [^;]* ({'|'.join(_DONE)})(?: on a fresh try)?$")
 
 
 # what a second look did to a text, which stands in the note with what was said of it -> what everybody is told of so many
-_DID = {"gave way to another": "replaced", "lost a sentence": "took out", "is left out": "took out",
-        "is to check, not to fix": "found no proof for", "stays as it was": "said nothing of",
-        "stands as it was": "kept"}
+_DID = {"gave way to another": "replaced {}", "lost a sentence": "took out {}", "is left out": "took out {}",
+        "is to check, not to fix": "found no proof for {}", "stays as it was": "said nothing of {}",
+        "stands as it was": "found nothing better for {}",
+        "stands, though a point goes against it": "let {} stand, though a point goes against it"}
 _LOOK = re.compile(rf'chapter (B\d+): [^":]* ({"|".join(_DID)}): "')
 
 
@@ -260,7 +261,7 @@ def told_notes(read: GuidedRead) -> list[str]:
     looks = [(m[1], _DID[m[2]]) if (m := _LOOK.match(t)) else None for t in read.notes]
     out: dict[object, str] = {}
     for i, (text, look) in enumerate(zip(read.notes, looks, strict=True)):
-        out[look or i] = _numbered(f"chapter {look[0]}: a second look {look[1]} {many(looks.count(look), 'text')}", number
+        out[look or i] = _numbered(f"chapter {look[0]}: a second look {look[1].format(many(looks.count(look), 'text'))}", number
                                    ) if look else _note(text, number)
     return list(out.values())
 
