@@ -8,6 +8,7 @@ import { seesAll } from "../viewer";
 import { useAiState } from "../lib/ai";
 import { withDeleted, writesOn } from "../lib/deleted";
 import { draftsOf } from "../lib/drafts";
+import { commentsCame } from "../lib/listed";
 import { pollLoop } from "../lib/poll";
 import type { ReadTicks } from "../reading/plan";
 
@@ -89,6 +90,7 @@ export function useReview(id: number) {
     const n = ++asks.current.comments;
     return api.comments(id).then((now) => {
       const drafts = me.current ? draftsOf(id, me.current) : null;
+      if (n === asks.current.comments) commentsCame.tell();
       if (n === asks.current.comments) setComments((was) => { const c = withDeleted(was, now, (x) => x.review_id === id && writesOn(x, drafts)); return quiet && same(was, c) ? was : c; });
       setCommentsLoaded(true);
     });

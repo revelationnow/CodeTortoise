@@ -237,6 +237,7 @@ test.describe("desktop", () => {
   });
 
   test("a reply, Reopen, edit and delete that landed whose list will not reload each say so, and not that they failed", async ({ page }) => {
+    await page.route(/\/events\?follow=true$/, (r) => r.abort());         // nothing but a press loads the list here: what else does is in the next test
     const panel = await openCheckTalk(page);
     await panel.getByPlaceholder("Leave a comment…").fill("flush should retry");
     await panel.locator(".comments").getByRole("button", { name: "Comment" }).click();
@@ -292,6 +293,31 @@ test.describe("desktop", () => {
     await expect(replied.getByRole("alert")).toHaveText(done);
     await expect(panel.getByText("The comment could not be deleted."), "…and not that it failed").toHaveCount(0);
     expect((await stored(page)).filter((c) => c.body === "and log it"), "it did land").toHaveLength(0);
+  });
+
+  test("that the list could not be reloaded is said only until it is, whatever loads it", async ({ page }) => {
+    const panel = await openCheckTalk(page);
+    await panel.getByPlaceholder("Leave a comment…").fill("flush should retry");
+    await panel.locator(".comments").getByRole("button", { name: "Comment" }).click();
+    const thread = panel.locator(".thread"), root = thread.locator(".comment").first(), alert = panel.getByRole("alert"), done = "Done, but the comments could not be reloaded.";
+    await expect(root).toContainText("flush should retry");
+    const reloading = await refuseReload(page), rid = page.url().match(/\/r\/(\d+)/)![1];
+    const elsewhere = async (body: string) => expect((await page.request.post(`/api/reviews/${rid}/comments`, { data: { body, anchor_kind: "review", anchor: {} } })).ok()).toBe(true);
+    await thread.getByRole("button", { name: "Resolve", exact: true }).click();
+    await expect(alert).toHaveText(done);
+    reloading.on = false;
+    await elsewhere("One.");                                               // the page hears of it, and loads the list
+    await expect(thread).toHaveClass(/\bresolved\b/, { timeout: 15_000 });
+    await expect(alert).toHaveCount(0);
+    reloading.on = true;                                                   // so with an edit, whose words stand by the comment
+    await root.getByRole("button", { name: "edit", exact: true }).click();
+    await root.getByRole("textbox").fill("flush should retry twice");
+    await root.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(alert).toHaveText(done);
+    reloading.on = false;
+    await elsewhere("Two.");
+    await expect(root).toContainText("flush should retry twice", { timeout: 15_000 });
+    await expect(alert).toHaveCount(0);
   });
 
   test("a resolved thread fades its own words but not its failures: a refused Reopen and a refused delete read at full strength", async ({ page }) => {

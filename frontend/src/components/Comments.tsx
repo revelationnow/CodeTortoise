@@ -6,6 +6,7 @@ import { aiAvailability } from "../lib/aiState";
 import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
 import { minuteOf } from "../lib/day";
 import { deletedHere, writingOn } from "../lib/deleted";
+import { commentsCame } from "../lib/listed";
 import Press from "../lib/Press";
 import { reveal } from "../lib/reveal";
 import { focusComment, folding, leaving, undoable } from "../lib/undo";
@@ -47,22 +48,24 @@ const none = () => () => { /* nothing to hear of */ };
 
 /** What a refused action says, under the thread or composer it came from: the server's own words, else the action's sentence.
  * The next action clears it, so a success after a failure leaves nothing behind. An action the server took whose list then will not
- * reload is not a refused one: it says it is done and the list is not, in the same place. `draft`: whose words are sent; why they were
+ * reload is not a refused one: it says it is done and the list is not, in the same place, until something else has loaded it. `draft`: whose words are sent; why they were
  * refused is kept with them, for the box may be away by then. */
 function useFailure(reload: Reload, draft?: string) {
   const drafts = useContext(DraftsContext), kept = draft === undefined ? null : drafts;
-  const [own, setSaid] = useState<string | null>(null), why = useSyncExternalStore(kept?.subscribe ?? none, () => (kept ? kept.refused(draft!) : null));
-  const clear = () => { setSaid(null); if (kept?.refused(draft!)) kept.refuse(draft!, null); };
+  const [own, setOwn] = useState<{ said: string; at?: number } | null>(null), stands = useSyncExternalStore(commentsCame.subscribe, () => own !== null && (own.at ?? commentsCame.times()) === commentsCame.times());
+  const setSaid = (said: string) => setOwn({ said }), why = useSyncExternalStore(kept?.subscribe ?? none, () => (kept ? kept.refused(draft!) : null));
+  const clear = () => { setOwn(null); if (kept?.refused(draft!)) kept.refuse(draft!, null); };
   /** Runs `act`, the server call alone; settles to whether it landed (never rejects). When it did, the list reloads in the background:
    * the draft does not wait for that, and that failing says nothing against `act`. */
   const run = (act: () => Promise<unknown>, failed: string): Promise<boolean> => {
     clear();
     return act().then(() => {
-      Promise.resolve().then(reload).catch(() => setSaid("Done, but the comments could not be reloaded."));
+      const at = commentsCame.times();
+      Promise.resolve().then(reload).catch(() => setOwn({ said: "Done, but the comments could not be reloaded.", at }));
       return true;
     }, (e) => { const said = refusal(e, failed); if (kept) kept.refuse(draft!, said); else setSaid(said); return false; });
   };
-  return { said: own ?? why, run, clear };
+  return { said: stands ? own!.said : why, run, clear };
 }
 
 /** A refusal's words; a role of alert, so a screen reader hears them where focus did not go. */
