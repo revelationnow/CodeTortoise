@@ -56,6 +56,8 @@ export interface Unsent { noun?: "reason" | "sentence" | "wish"; gone?: boolean;
 /** What a batch's tab and the overview tell of what was said. `at` null: no batch shows it. What stands on the other side is told there. */
 export interface Placed {
   roots: { root: Comment; at: Spot | null; open: boolean }[];
+  /** Those that were deleted while the reader writes on them. */
+  deleted: { root: Comment; at: Spot | null }[];
   drafts: Unsent[];
 }
 export const openIn = (p: Placed, batch: number | null) => p.roots.filter(({ open, at }) => open && !at?.side && (at?.batch ?? null) === batch).length;

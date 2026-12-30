@@ -6,6 +6,7 @@ import { api, ApiError, type AiJob, type Board, type ChangedFile, type Comment, 
 import { homeOf } from "../guided/state";
 import { seesAll } from "../viewer";
 import { useAiState } from "../lib/ai";
+import { withDeleted, writesOn } from "../lib/deleted";
 import { draftsOf } from "../lib/drafts";
 import { pollLoop } from "../lib/poll";
 import type { ReadTicks } from "../reading/plan";
@@ -80,11 +81,17 @@ export function useReview(id: number) {
     if (wasClosed.current && !closed && reader !== null) draftsOf(id, reader).pardon();                     // nothing is refused for it any more
     wasClosed.current = closed;
   }, [closed, reader, id]);
+  const me = useRef("");
+  me.current = viewer?.user ?? "";
   const asks = useRef({ comments: 0, ticks: 0 });          // an answer that was overtaken is old
   /** `quiet`: nobody did anything here, so the same list draws nothing anew. */
   const takeComments = useCallback((quiet: boolean) => {
     const n = ++asks.current.comments;
-    return api.comments(id).then((c) => { if (n === asks.current.comments) setComments((was) => (quiet && same(was, c) ? was : c)); setCommentsLoaded(true); });
+    return api.comments(id).then((now) => {
+      const drafts = me.current ? draftsOf(id, me.current) : null;
+      if (n === asks.current.comments) setComments((was) => { const c = withDeleted(was, now, (x) => x.review_id === id && writesOn(x, drafts)); return quiet && same(was, c) ? was : c; });
+      setCommentsLoaded(true);
+    });
   }, [id]), loadComments = useCallback(() => takeComments(false), [takeComments]);
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);

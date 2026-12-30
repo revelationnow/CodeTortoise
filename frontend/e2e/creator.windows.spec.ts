@@ -204,3 +204,104 @@ test("while something is saved its buttons show that they take no press, and so 
   await expect(press(page, "I’ll fix it")).toBeVisible();
   expect(sent).toBe(2);
 });
+
+test("on what reviewers see, an answer from another window stands above the draft on it, and only one that was seen is replaced", async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize(DESK);
+  const { base } = await draft(page), { n, p } = await pointOf(page, base, "reason"), other = await window2(browser, PHONE);
+  const said = async () => (await pointOf(page, base, "reason")).p.said, open = (w: Page) => w.locator(".sl-topic.open"), mine = open(page).locator("textarea");
+  await page.goto(`${base}/b/${n}#${p.key}`);
+  await press(page, "Write the reason").click();
+  await box(page).fill("First answer.");
+  await press(page, "Post the reason").click();
+  await expect(became(page)).toHaveText("Reason added");
+  await settled(page, base);
+  const change = async (w: Page) => {
+    await w.goto(`${base}/b/${n}?side=reviewers`);
+    await open(w).getByRole("button", { name: "More for this answer" }).click();
+    await w.getByRole("menuitem", { name: "Change it" }).click();
+  };
+  await change(page);
+  await mine.fill("Mine, from the desk.");
+  await expect(open(page).locator("blockquote").filter({ hasText: "First answer." })).toHaveCount(1);
+  await change(other);
+  await open(other).locator("textarea").fill("The regulator demanded it.");
+  await open(other).getByRole("button", { name: "Post the reason" }).click();
+  const theirs = open(page).locator("blockquote").filter({ hasText: "The regulator demanded it." });
+  await expect(theirs).toHaveCount(1, SOON);
+  await expect(mine).toHaveValue("Mine, from the desk.");
+  await expect(mine).toBeFocused();
+  const [above, below] = [await theirs.boundingBox(), await mine.boundingBox()];
+  expect(above!.y + above!.height).toBeLessThanOrEqual(below!.y);
+  expect(await said()).toBe("The regulator demanded it.");
+  expect(await fits(page)).toEqual([]);
+  await shot(page, "answered-on-the-other-side");
+  await open(page).getByRole("button", { name: "Post the reason" }).click();                       // they have read it, and decide
+  await expect.poll(said).toBe("Mine, from the desk.");
+});
+
+for (const size of [DESK, PHONE])
+  test(`what is written on a comment that is deleted elsewhere stays under the reader's hands, and can be posted by itself, at ${size.width}`, async ({ page, browser }) => {
+    test.setTimeout(180_000);
+    const { base } = await draft(page), LINE = "This comment was deleted. What you wrote is still here.";
+    expect((await page.request.post(api(base, "/share"))).ok()).toBe(true);
+    const ana = await window2(browser, size, "ana"), ana2 = await window2(browser, DESK, "ana"), s = (await view(page, base)).batches[1];
+    const list = async (): Promise<{ id: number; body: string; parent_id: number | null; anchor_kind: string }[]> => (await page.request.get(api(base, "/comments"))).json();
+    const say = async (w: Page, body: string) => (await (await w.request.post(api(base, "/comments"), { data: { body, anchor_kind: "batch", anchor: { key: s.key, text: `${s.issue!.name}: ${s.issue!.title}`, title: s.title }, parent_id: null } })).json()).id as number;
+    const root = await say(page, "Is this so?"), own = await say(ana2, "My own words."), thread = (id: number) => ana.locator(`.thread[data-root="${id}"]`);
+
+    // an answer: whoever writes goes on in the middle of a word
+    await ana.goto(`${base}/b/2`);
+    await thread(root).getByRole("button", { name: "Reply" }).click();
+    const reply = thread(root).locator("textarea");
+    await reply.pressSequentially("Three minutes of");
+    expect((await page.request.delete(`/api/comments/${root}`)).ok()).toBe(true);
+    await expect(thread(root).getByRole("status")).toHaveText(LINE, SOON);
+    await expect(thread(root)).not.toContainText("Is this so?");
+    await expect(reply).toBeFocused();
+    await ana.keyboard.type(" work");
+    await expect(reply).toHaveValue("Three minutes of work");
+    await expect(thread(root).getByRole("button")).toHaveText(["Post as a new comment", "Discard"]);
+    expect(await fits(ana)).toEqual([]);
+    await shot(ana, "comment-deleted");
+
+    // it is still there after another batch, and told in the list
+    await ana.goto(`${base}/b/2`);                                                                         // loaded anew, only the list has it
+    await expect(thread(own)).toBeVisible();
+    await expect(thread(root)).toHaveCount(0);
+    await ana.goto(`${base}#comments`);
+    const gone = ana.getByRole("region", { name: "Not sent yet" });
+    await expect(gone).toContainText("An answer. The comment it was for was deleted.");
+    await expect(gone.locator("textarea")).toHaveValue("Three minutes of work");
+    await expect(gone.getByRole("button", { name: "Copy" })).toBeVisible();
+    await shot(ana, "comment-deleted-list");
+    await gone.getByRole("button", { name: "Throw away" }).click();
+    await expect(gone).toHaveCount(0);
+
+    // an edit of one's own comment, posted by itself
+    await ana.goto(`${base}/b/2`);
+    await thread(own).getByRole("button", { name: "edit" }).click();
+    await thread(own).locator("textarea").fill("My own words, and more.");
+    expect((await ana2.request.delete(`/api/comments/${own}`)).ok()).toBe(true);
+    await expect(thread(own).getByRole("status")).toHaveText(LINE, SOON);
+    await expect(thread(own).locator("textarea")).toHaveValue("My own words, and more.");
+    await thread(own).getByRole("button", { name: "Post as a new comment" }).click();
+    await expect(thread(own)).toHaveCount(0);
+    await expect(ana.locator(".sl-topic.open .thread")).toContainText("My own words, and more.");
+    expect((await list()).map((c) => [c.body, c.parent_id, c.anchor_kind])).toEqual([["My own words, and more.", null, "batch"]]);
+
+    // an answer that is given up takes the place of the comment with it, and one that is posted is a comment of its own
+    const [next, last] = [await say(page, "And this?"), await say(page, "And that?")];
+    for (const id of [next, last]) {
+      await thread(id).getByRole("button", { name: "Reply" }).click(SOON);
+      await thread(id).locator("textarea").fill(`About ${id}`);
+      expect((await page.request.delete(`/api/comments/${id}`)).ok()).toBe(true);
+      await expect(thread(id).getByRole("status")).toHaveText(LINE, SOON);
+    }
+    await thread(next).getByRole("button", { name: "Discard" }).click();
+    await expect(thread(next)).toHaveCount(0);
+    await thread(last).getByRole("button", { name: "Post as a new comment" }).click();
+    await expect(thread(last)).toHaveCount(0);
+    expect((await list()).map((c) => [c.body, c.parent_id])).toEqual([["My own words, and more.", null], [`About ${last}`, null]]);
+    await expect(ana.locator(".sl-tabs .unsent")).toHaveCount(0);
+  });

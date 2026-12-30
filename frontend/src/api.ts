@@ -117,6 +117,8 @@ export interface Comment {
   kept?: boolean;
   /** For the creator: what to say it is on when it is brought back; absent: the same as before. */
   undo?: Record<string, unknown>;
+  /** On this page alone: it was deleted while the reader writes on it (lib/deleted.ts). */
+  deleted?: boolean;
 }
 /** A tortoise reply's state (spec 2026-10-03 §5). */
 export interface AiMeta { pending: boolean; round?: number; of?: number; read: string[]; files: string[]; calls: number; error: string | null }

@@ -107,7 +107,7 @@ export function placeOf(c: Comment, files: ChangedFile[]): FileAt | null {
 export interface Talk { n: number; open: number }
 
 export function talk(comments: Comment[]): Talk {
-  const roots = comments.filter((c) => c.parent_id === null);
+  const roots = comments.filter((c) => c.parent_id === null && !c.deleted);
   return { n: roots.length, open: roots.filter((c) => !c.resolved && c.anchor_kind !== "hidden").length };
 }
 

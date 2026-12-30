@@ -22,22 +22,23 @@ const whose = (q: Quote) => (!q.by ? `From the description of CL ${q.cl}` : `Wri
 export default function Answer({ slide: s, quote: q }: { slide: Slide; quote: Quote }) {
   const { data } = useWs(), all = useContext(ScenesContext), asked = useContext(Asked), drafts = useContext(DraftsContext), draft = answerKey(q), once = useOnce(`answer:${draft}`);
   const mine = q.by !== "" && all !== null, box = useRef<HTMLDivElement>(null), acted = useRef<Acted>(null);
-  const [open, setOpen] = useState(() => mine && drafts?.text(draft) !== undefined), [pressed, setPressed] = useState(false), [met, setMet] = useState(false);
+  const [open, setOpen] = useState(() => mine && drafts?.text(draft) !== undefined), [pressed, setPressed] = useState(false);
   useActed(box, acted, once.busy, [".sl-others > button"]);
   const taking = mine && once.busy;                         // a quote from the description may be of the same changelist and kind
   const then = async () => { await all!.take({ slide: s.key, topic: "issue" }); await data.loadDetail().catch(() => { /* it is told with the next */ }); asked(); };
-  /** It was changed, or taken back, in another window: what stands there now stands above what they write, and they decide again. */
-  const other = async (e: unknown): Promise<never> => { if (meanwhile(e)) { setMet(true); await all!.take({ slide: s.key, topic: "issue" }); } throw e; };
+  /** It was changed, or taken back, in another window: they get what stands there now, and decide again. */
+  const other = async (e: unknown): Promise<never> => { if (meanwhile(e)) await all!.take({ slide: s.key, topic: "issue" }); throw e; };
   const again = q.kind ? { about: q.kind } : { message: q.about };
-  const text = <>{q.question && <p className="sl-asked"><Prose text={q.question} /></p>}<blockquote>{spell(q.text)}<small role={taking ? "status" : undefined}>{taking ? TAKING : whose(q)}</small></blockquote></>;
+  const stands = <blockquote>{spell(q.text)}<small role={taking ? "status" : undefined}>{taking ? TAKING : whose(q)}</small></blockquote>;
+  const text = <>{q.question && <p className="sl-asked"><Prose text={q.question} /></p>}{stands}</>;
   if (!mine) return text;
-  if (open)
+  if (open)                                                // what stands there is above what they write, also when it is changed in another window meanwhile
     return (
       <div ref={box}>
-        {met && text}
+        {stands}
         <Words draft={draft} label={q.question || "Your answer"} hint={answerHint(q.question, "")} start={q.text} send="Post the reason" most={MOST_ANSWER} focus={pressed}
           post={(words, arrived) => api.giveReason(data.id, q.cl, { text: words, ...again, was: q.sign }).catch(other).then(() => { arrived(); return then(); })}
-          onDone={(sent, byKeys) => { if (!sent) drafts?.drop(draft); setMet(false); acted.current = byKeys ? "line" : "slide"; setOpen(false); }} />
+          onDone={(sent, byKeys) => { if (!sent) drafts?.drop(draft); acted.current = byKeys ? "line" : "slide"; setOpen(false); }} />
       </div>);
   const act = (what: "change" | "back", byKeys: boolean) => {
     once.clear();

@@ -21,7 +21,7 @@ const NONE: Comment[] = [], WHOLE = {}, ON_ALL = hereKey("review", WHOLE);
 
 /** Every comment that the reader may see here and draft of theirs, with the batch and topic that show it. */
 export function usePlaced(v: SlidesView): Placed {
-  const { comments } = useWs().data, { index, drafts, pending } = useTalk();
+  const { comments, commentsLoaded } = useWs().data, { index, drafts, pending } = useTalk();
   const written = useSyncExternalStore(drafts.subscribe, () => JSON.stringify([drafts.written().map((b) => [b.key, drafts.own(b) ? drafts.text(b.key) : ""]), drafts.answers().map((a) => [a.key, drafts.text(a.key)]), drafts.text(ON_ALL), drafts.under("wish:"), drafts.here("point").map((a) => [a, drafts.text(hereKey("point", a))])]));
   return useMemo(() => {
     const by = new Map(comments.map((c) => [c.id, c])), answers = new Map<number, Comment[]>();
@@ -30,8 +30,10 @@ export function usePlaced(v: SlidesView): Placed {
       .map((root) => ({ root, at: spotOf(root.anchor_kind, root.anchor, v, index), open: isOpen(root, answers.get(root.id) ?? NONE) }));
     const boxes: Unsent[] = drafts.written().filter((b) => b.kind !== "point" || v.role === "creator").map((box) => ({ key: box.key, text: drafts.own(box) ? drafts.text(box.key)! : "", at: spotOf(box.kind, box.anchor, v, index, true), kind: box.kind, anchor: box.anchor, box }));
     const all = drafts.text(ON_ALL)?.trim() ? [{ key: ON_ALL, text: drafts.text(ON_ALL)!, at: null, kind: "review", anchor: WHOLE }] : [];
-    const replies: Unsent[] = drafts.answers().flatMap(({ key, to }) => {
-      const c = by.get(to), r = c && roots.find(({ root }) => root.id === (c.parent_id ?? c.id));
+    const replies: Unsent[] = drafts.answers().flatMap(({ key, to }): Unsent[] => {
+      const c = by.get(to);
+      if (!c && commentsLoaded) return [{ key, text: drafts.text(key)!, at: null, kind: "batch", anchor: {}, gone: true, to }];              // deleted while the page was shut
+      const r = c && roots.find(({ root }) => root.id === (c.parent_id ?? c.id));
       return r && drafts.text(key) !== (key.startsWith("edit:") ? c.body : "") ? [{ key, text: drafts.text(key)!, at: r.at, kind: r.root.anchor_kind, anchor: r.root.anchor, to }] : [];
     });
     const points: Unsent[] = [];                           // the creator's words on their points, and on what isn't asked any more
@@ -48,15 +50,15 @@ export function usePlaced(v: SlidesView): Placed {
         else if (!known.has(key)) points.push({ key, text: drafts.text(key)!, noun: "about" in a ? "reason" : "sentence", at: null, kind: "point", anchor: a, gone: true });
       }
     }
-    return { roots, drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...wishesOn(v, drafts.under("wish:")), ...replies, ...all] };       // a line of a file that is on its way isn't gone
-  }, [comments, v, index, drafts, pending, written]);      // eslint-disable-line react-hooks/exhaustive-deps
+    return { roots: roots.filter(({ root }) => !root.deleted), deleted: roots.filter(({ root }) => root.deleted), drafts: [...(pending ? boxes.filter((b) => b.at) : boxes), ...points, ...wishesOn(v, drafts.under("wish:")), ...replies, ...all] };       // a line of a file that is on its way isn't gone
+  }, [comments, commentsLoaded, v, index, drafts, pending, written]);      // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** All that was said in the review: what the reader hasn't sent elsewhere (what is written in this list itself stands there, and a line about it would move
  * its button), what is on the whole of it, on each batch, with a link to where it stands, and
  * what no batch shows, which is told with what it was about. */
 export default function CommentsPanel({ view: v, placed }: { view: SlidesView; placed: Placed }) {
-  const { data } = useWs(), others = placed.roots.filter(({ root, at }) => !at && root.anchor_kind !== "review");
+  const { data } = useWs(), all = [...placed.roots, ...placed.deleted].sort((a, b) => a.root.id - b.root.id), others = all.filter(({ root, at }) => !at && root.anchor_kind !== "review");
   const lost = placed.drafts.filter((d) => d.box && !d.at), gone = placed.drafts.filter((d) => d.gone), kept = placed.drafts.filter((d) => d.text && d.at), box = useRef<HTMLDivElement>(null);
   return (
     <div className="sl-comments" ref={box} tabIndex={-1}>
@@ -68,7 +70,7 @@ export default function CommentsPanel({ view: v, placed }: { view: SlidesView; p
           {lost.map(({ box }) => <div key={box!.key}><p className="cm-about">{aboutHere({ anchor_kind: box!.kind, anchor: box!.anchor } as Comment)}</p><Threads roots={NONE} boxes={[box!]} /></div>)}
         </Part>)}
       <Part title="On the whole review">
-        <Threads roots={placed.roots.filter(({ root }) => root.anchor_kind === "review").map(({ root }) => root)} boxes={[]} />
+        <Threads roots={all.filter(({ root }) => root.anchor_kind === "review").map(({ root }) => root)} boxes={[]} />
         <Comments reviewId={data.id} comments={NONE} kind="review" anchor={WHOLE} onChange={data.loadComments} />
       </Part>
       {stopsOf(v).map((b) => {
@@ -93,7 +95,7 @@ export interface From { from: "comments"; draft?: string }
 const guided = (at: Spot, spot?: string) => place({ kind: "guided", ...(at.batch === null ? {} : { batch: at.batch }), ...(at.side ? { side: at.side } : {}), ...(spot ? { spot } : {}) });
 
 function Entry({ root: c, view, at }: { root: Comment; view: SlidesView; at: Spot }) {
-  const ws = useWs(), answers = answersTo(c, ws.data.comments).length;
+  const ws = useWs(), answers = answersTo(c, ws.data.comments).filter((a) => !a.deleted).length;
   return (
     <li className={c.resolved ? "done" : undefined}>
       <Link to={ws.link(guided({ ...at, topic: 0 }, `comment-${c.id}`))} state={{ from: "comments" } satisfies From}><span><b>{c.author}:</b> {startOf(c.body)}</span>
@@ -102,7 +104,7 @@ function Entry({ root: c, view, at }: { root: Comment; view: SlidesView; at: Spo
   );
 }
 
-/** What was written on a point or a question that a newer explanation doesn't have: to be read, copied and thrown away. */
+/** What was written on a point or a question that a newer explanation doesn't have, or on a comment that was deleted while the page was shut: to be read, copied and thrown away. */
 function Gone({ draft: d, onDrop }: { draft: Unsent; onDrop: () => void }) {
   const { drafts } = useTalk(), text = useRef<HTMLTextAreaElement>(null), [copied, setCopied] = useState(false), cl = Number(d.anchor.cl);
   const copy = () => {                                     // the browser's own clipboard is there only for a page with a certificate
@@ -112,7 +114,7 @@ function Gone({ draft: d, onDrop }: { draft: Unsent; onDrop: () => void }) {
   };
   return (
     <div className="sl-gone">
-      <p className="cm-about">{d.noun === "reason" && cl > 0 ? `A reason for CL ${cl}. ` : ""}This isn’t asked any more.</p>
+      <p className="cm-about">{d.to ? (d.key.startsWith("edit:") ? "An edit of your comment. It was deleted." : "An answer. The comment it was for was deleted.") : <>{d.noun === "reason" && cl > 0 ? `A reason for CL ${cl}. ` : ""}This isn’t asked any more.</>}</p>
       <textarea ref={text} readOnly rows={2} value={d.text} aria-label="What you wrote" />
       <div className="sl-acts"><button type="button" className="sl-btn" onClick={copy}>Copy</button><Press what="drop" className="sl-btn" onClick={() => { drafts.drop(d.key); onDrop(); }}>Throw away</Press>
         <span role="status" className="muted">{copied ? "Copied" : ""}</span></div>

@@ -56,7 +56,7 @@ it("shows a reviewer comments on what a review tells everybody, and the creator 
 
 it("counts what is open and unsent in a batch, and what no batch shows", () => {
   const root = {} as Comment, one = { batch: 1, topic: 0 }, draft = (text: string, at: typeof one | null) => ({ key: "k", kind: "line", anchor: {}, text, at });
-  const p = { roots: [{ root, open: true, at: one }, { root, open: false, at: one }, { root, open: true, at: null }], drafts: [draft("a", null), draft("", one), draft("b", { batch: 2, topic: 1 }), draft("c", null)] };
+  const p = { deleted: [], roots: [{ root, open: true, at: one }, { root, open: false, at: one }, { root, open: true, at: null }], drafts: [draft("a", null), draft("", one), draft("b", { batch: 2, topic: 1 }), draft("c", null)] };
   expect([openIn(p, 1), openIn(p, null), openIn(p, 2), ...[unsentIn(p, 1), unsentIn(p, null), unsentIn(p, 2), unsentIn(p, 2, 0), unsentIn(p, 2, 1)].map((d) => d.length)]).toEqual([1, 1, 0, 0, 2, 1, 0, 1]);
 });
 
@@ -94,7 +94,7 @@ describe("where a comment stands for the creator", () => {
   it("sends one on a topic to the reviewers' side, and doesn't count it on this one", () => {
     const at = spotOf("batch", { key: "slide-1", text: "The solution: Kept" }, own, new Map());
     expect(at).toEqual({ batch: 1, topic: 1, side: "reviewers" });
-    expect(openIn({ roots: [{ root: {} as Comment, at, open: true }], drafts: [] }, 1)).toBe(0);
+    expect(openIn({ deleted: [], roots: [{ root: {} as Comment, at, open: true }], drafts: [] }, 1)).toBe(0);
   });
 });
 

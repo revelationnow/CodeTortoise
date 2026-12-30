@@ -217,7 +217,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   /** All that the reader said on the batch, in the order of the comments: each leads to where it stands, those on a line without leaving the topic. */
   const me = useViewer()?.user, { index } = useTalk(), mine = useMemo((): Said[] => {
     const here = creators || !slide ? [] : placed.roots.filter(({ at }) => at?.batch === slide.n);
-    return data.comments.filter((c) => c.author === me).flatMap((c): Said[] => {
+    return data.comments.filter((c) => c.author === me && !c.deleted).flatMap((c): Said[] => {
       const root = here.find(({ root }) => root.id === (c.parent_id ?? c.id))?.root;
       return root ? [{ id: c.id, line: root.anchor_kind === "line" ? lineAt(shownLine(root.anchor, v.files, index)) : null }] : [];
     });

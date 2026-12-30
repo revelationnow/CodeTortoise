@@ -5,6 +5,7 @@ import { useAi } from "../lib/ai";
 import { aiAvailability } from "../lib/aiState";
 import { type Box, DraftsContext, hereKey, useDraft } from "../lib/drafts";
 import { minuteOf } from "../lib/day";
+import { writingOn } from "../lib/deleted";
 import Press from "../lib/Press";
 import { reveal } from "../lib/reveal";
 import { focusComment, folding, leaving, undoable } from "../lib/undo";
@@ -132,6 +133,7 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
   const [writes, setWrites] = useState(() => drafts?.text(draft) !== undefined), [pressed, setPressed] = useState(false);
   const [was, setWas] = useState(root.resolved), folds = was || folding.has(root.id), [set, setOpen] = useState<boolean | null>(() => (asked || writes ? true : null)), open = set ?? !folds;
   useEffect(() => { if (asked) setOpen(true); }, [asked]);
+  useEffect(() => (writes ? writingOn(root.id) : undefined), [writes, root.id]);
   useEffect(() => {
     if (!root.resolved) { if (!folding.has(root.id)) setWas(false); }
     else if (folding.delete(root.id)) setWas(true);
@@ -140,23 +142,27 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
   const shut = () => { const at = document.activeElement; back.current = !at || at === document.body || !!box.current?.contains(at); setWrites(false); setPressed(false); };
   const reply = (body: string) => {
     act.clear();
-    return post.run(() => api.addComment(reviewId, body, root.anchor_kind, root.anchor, root.id).then(onSent), "The reply could not be posted.")
+    return post.run(() => (root.deleted ? api.addComment(reviewId, body, root.anchor_kind, root.undo ?? root.anchor) : api.addComment(reviewId, body, root.anchor_kind, root.anchor, root.id)).then(onSent),
+                    root.deleted ? "The comment could not be posted." : "The reply could not be posted.")
       .then((sent) => { if (sent) shut(); return sent; });
   };
+  /** Given up. With it goes a comment that stood there for its sake, and the focus goes on. */
+  const drop = () => { const leave = root.deleted ? leaving(box.current!.querySelector(".comment")!) : null; post.clear(); drafts?.drop(draft); shut(); if (leave) void Promise.resolve(onChange()).then(() => leave()?.(), () => { /* it goes with the next */ }); };
   const settle = () => { folding.delete(root.id); post.clear(); act.run(() => api.patchComment(root.id, { resolved: !root.resolved }), `The comment could not be ${root.resolved ? "reopened" : "resolved"}.`); };
   const line = root.resolved && folds, closed = root.anchor_kind === "hidden";
   return (
     <div ref={box} className={`thread ${root.resolved ? "resolved" : ""}${line && !open ? " folded" : ""}`} data-root={root.id}>
       {line && <button type="button" className="cm-fold" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden>{open ? "▾" : "▸"}</span> Resolved: {root.author}, {startOf(root.body)}</button>}
       {(!line || open) && <>
-        {[root, ...replies].map((c) => <CommentView key={c.id} c={c} reviewId={reviewId} answers={c === root ? replies.map((r) => r.id) : NO_ANSWERS} onChange={onChange} />)}
+        {[root, ...replies].map((c) => <CommentView key={c.id} c={c} reviewId={reviewId} answers={c === root ? replies.filter((r) => !r.deleted).map((r) => r.id) : NO_ANSWERS} onChange={onChange}
+                                                        written={c === root && writes} under={c === root || root.deleted ? null : root.id} onSent={onSent} />)}
         {closed ? <p className="muted small">{CLOSED}</p> : <div className="thread-actions">
-          {writes ? <Composer small placeholder="Reply…" draft={draft} autoFocus={pressed} onCancel={() => { post.clear(); drafts?.drop(draft); shut(); }} own={() => !!drafts?.text(draft)?.trim()}
-                              onSubmit={reply} />
-            : <button type="button" ref={link} className="link small" onClick={() => { setPressed(true); setWrites(true); }}>Reply</button>}
-          <Press what={root.resolved ? "reopen" : "resolve"} className="link small" onClick={settle}>
+          {writes ? <Composer small placeholder="Reply…" draft={draft} autoFocus={pressed} onCancel={drop} own={() => !!root.deleted || !!drafts?.text(draft)?.trim()}
+                              send={root.deleted ? ITS_OWN : undefined} onSubmit={reply} />
+            : !root.deleted && <button type="button" ref={link} className="link small" onClick={() => { setPressed(true); setWrites(true); }}>Reply</button>}
+          {!root.deleted && <Press what={root.resolved ? "reopen" : "resolve"} className="link small" onClick={settle}>
             {root.resolved ? "Reopen" : "Resolve"}
-          </Press>
+          </Press>}
         </div>}
       </>}
       <Failure said={act.said ?? post.said} />
@@ -167,11 +173,15 @@ export function Thread({ root, replies, reviewId, onChange, asked = false, onSen
 /** Under a discussion from before findings were the creator's, for a reviewer: the server takes no answer to it, nor lets them settle it. */
 const CLOSED = "This discussion is closed, since only the creator sees what it is on.";
 const NO_ANSWERS: number[] = [];
+/** What sends words whose comment was deleted. */
+const ITS_OWN = "Post as a new comment";
 /** Ctrl or Cmd with Enter, which sends. */
 const sends = (e: KeyboardEvent) => e.key === "Enter" && (e.ctrlKey || e.metaKey);
 
-/** `answers`: those that go with it when it is deleted. */
-function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId: number; answers: number[]; onChange: Reload }) {
+/** `answers`: those that go with it when it is deleted; `written`: an answer to it is being written; `under`: the thread that it stands in, null: it
+ * begins one, or that is deleted too. */
+function CommentView({ c, reviewId, answers, onChange, written, under, onSent }:
+  { c: Comment; reviewId: number; answers: number[]; onChange: Reload; written: boolean; under: number | null; onSent?: (c: Comment) => void }) {
   const me = useViewer();
   const usage = useAi();
   const drafts = useContext(DraftsContext), draft = `edit:${c.id}`;
@@ -180,6 +190,7 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
   const [body, setBody] = useDraft(draft, c.body);
   const view = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null), edit = useRef<HTMLButtonElement>(null), del = useRef<HTMLButtonElement>(null), pressed = useRef(false);
   const shut = () => { pressed.current = true; setEditing(false); drafts?.drop(draft); };
+  useEffect(() => (editing ? writingOn(c.id) : undefined), [editing, c.id]);
   useLayoutEffect(() => {                            // the reader pressed it: the box is in sight, to be written on; shut again, they are where they were
     if (!pressed.current) return;
     pressed.current = false;
@@ -196,14 +207,17 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
   const save = () => {
     if (!body.trim()) return;
     act.clear();
-    kept.run(() => api.patchComment(c.id, { body }).then(shut), "The edit could not be saved.");
+    if (c.deleted) kept.run(() => api.addComment(reviewId, body, c.anchor_kind, c.undo ?? c.anchor, under ?? undefined).then((made) => { shut(); onSent?.(made); }), "The comment could not be posted.");
+    else kept.run(() => api.patchComment(c.id, { body }).then(shut), "The edit could not be saved.");
   };
+  const cancel = () => { const leave = c.deleted ? leaving(view.current!) : null; kept.clear(); shut(); if (leave) void Promise.resolve(onChange()).then(() => leave()?.(), () => { /* it goes with the next */ }); };
   /** Settles to whether it is gone. An answer that came since keeps it: that is shown, and the question asked again. */
   const remove = async (): Promise<boolean> => {
     setAsks(false);
     kept.clear();
     let late = false;
     const gone = await act.run(() => api.deleteComment(c.id, answers).catch((e) => { late = e instanceof ApiError && e.status === 409; throw e; }), "The comment could not be deleted.");
+    if (gone && editing) { setEditing(false); drafts?.drop(draft); }
     if (late) await Promise.resolve().then(onChange).then(() => setAsks(true), () => { /* it says why nothing was deleted */ });
     return gone;
   };
@@ -226,19 +240,20 @@ function CommentView({ c, reviewId, answers, onChange }: { c: Comment; reviewId:
         {ai && <Logo size={16} />}
         <strong>{c.author}</strong>
         <span className="muted small">{minuteOf(c.created_at)}{c.edited_at ? " (edited)" : ""}</span>
-        {mine && !editing && !stays && <button className="link small" ref={edit} onClick={() => { pressed.current = true; setEditing(true); }}>edit</button>}
-        {(mine || me?.is_owner) && <button className="link small" ref={del} aria-expanded={question ? asks : undefined} onClick={onDelete}>delete</button>}
+        {mine && !editing && !stays && !c.deleted && <button className="link small" ref={edit} onClick={() => { pressed.current = true; setEditing(true); }}>edit</button>}
+        {(mine || me?.is_owner) && !c.deleted && <button className="link small" ref={del} aria-expanded={question ? asks : undefined} onClick={onDelete}>delete</button>}
       </div>
       {asks && question && <Asks question={question} onDelete={removeAsked} onKeep={keep} />}
+      {c.deleted && <p className="cm-deleted" role="status">This comment was deleted.{(written || editing) && " What you wrote is still here."}</p>}
       {editing ? (
         <div className="stack" ref={box}>
           <textarea value={body} data-draft={draft} onChange={(e) => setBody(e.target.value)} rows={3} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); save(); } }} />
           <div>
-            <button disabled={!body.trim()} onClick={save}>Save</button>
-            <button className="link" onClick={() => { kept.clear(); shut(); }}>Cancel</button>
+            <button disabled={!body.trim()} onClick={save}>{c.deleted ? ITS_OWN : "Save"}</button>
+            <button className="link" onClick={cancel}>{c.deleted ? "Discard" : "Cancel"}</button>
           </div>
         </div>
-      ) : meta?.pending ? (
+      ) : c.deleted ? null : meta?.pending ? (
         <div className="comment-body muted">thinking…{meta.round ? ` (round ${meta.round} of ${meta.of})` : ""}</div>
       ) : (
         // "I stopped…", "I couldn't answer…": the app wrote those, so they are not marked as the AI's words
