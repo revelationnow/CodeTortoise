@@ -337,6 +337,7 @@ def test_without_a_strong_model_nothing_is_written_and_the_rest_works(server):
 # ------------------------------------------------------------------ one at a time, and only what is on the screen
 def test_one_at_a_time_and_nobody_else_hears_of_it(open_):  # noqa: F811
     svc, held = _held(open_)
+    _until(lambda: all(j["status"] != "running" for j in svc.runner.ai_jobs[1]))   # one works out the callers at its end
     asks = ["", "/slides", "/ai", "/comments", "/callers"]
 
     def heard():
