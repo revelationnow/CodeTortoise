@@ -328,8 +328,8 @@ class Access:
     @property
     def sees_all(self) -> bool:
         """Whether what the AI and the rules found is for them: for the creator, and for everybody in a review that was last run
-        before it was the creator's alone."""
-        return self.is_owner or self.review["findings_open"]
+        before it was the creator's alone, as long as it is shared."""
+        return self.is_owner or bool(self.review["findings_open"] and self.review["shared_at"] is not None)
 
     def told(self, kind: str, answer, parts: dict[str, str] | None = None):
         """The answer as they may have it (web/sharing.py). `parts`: their ids for the review's parts, if it names one."""

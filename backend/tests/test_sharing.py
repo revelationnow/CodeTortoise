@@ -444,6 +444,18 @@ def test_a_reply_brings_back_no_question_that_is_the_creators_now(open_):  # noq
     assert next(c for c in svc.owner.get("/api/reviews/1/comments").json() if c["id"] == old["id"])["anchor"] == on
 
 
+def test_an_old_review_that_isnt_shared_any_more_tells_the_list_nothing(open_):  # noqa: F811
+    svc = _server(open_)
+    svc.store._exec("UPDATE reviews SET findings_open=1, risk='high'")
+    row = lambda who: {k: who.get("/api/reviews").json()[0][k] for k in ("risk", "headline")}  # noqa: E731
+    before, none = row(svc.bob), {"risk": None, "headline": None}
+    assert before == row(svc.owner) and before["risk"] == "high" and before["headline"]
+    assert svc.owner.delete("/api/reviews/1/share").status_code == 200
+    assert row(svc.bob) == none and row(svc.owner) == before
+    assert svc.owner.post("/api/reviews/1/share").status_code == 200
+    assert row(svc.bob) == before
+
+
 def _rerun(svc):
     svc.store.start_run(1, ["ingest"], [], {})
     svc.store.set_review_status(1, "done")
