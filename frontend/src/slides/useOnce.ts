@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { refusal } from "../api";
+import { refusal, UNREACHED } from "../api";
 import { DraftsContext } from "../lib/drafts";
 
 const none = () => () => { /* nothing to hear of */ };
@@ -22,12 +22,12 @@ export function useOnce(key: string, told = key): Once {
 }
 
 /** Drops the words of a refusal once `now`, what they were true of, is something else. What changes while a request is under way was so when it was
- * refused. */
-export function useWhile({ busy, refused, clear }: Once, now: string) {
-  const was = useRef({ now, busy });
+ * refused. `heard`: the server's last answer: another one means that it can be reached again. */
+export function useWhile({ busy, refused, clear }: Once, now: string, heard: unknown) {
+  const was = useRef({ now, heard, busy });
   useEffect(() => {
-    const { now: then, busy: began } = was.current;
-    was.current = { now, busy };
-    if (refused && then !== now && !busy && !began) clear();
+    const { now: then, heard: last, busy: began } = was.current;
+    was.current = { now, heard, busy };
+    if (refused && !busy && !began && (then !== now || (refused === UNREACHED && last !== heard))) clear();
   });
 }

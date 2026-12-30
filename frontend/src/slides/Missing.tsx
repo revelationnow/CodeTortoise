@@ -10,7 +10,7 @@ import { useOnce, useWhile } from "./useOnce";
  * it is there it keeps its room, so that "Share with reviewers" below it stays where it is. */
 export default function Missing() {
   const { data } = useWs(), me = useViewer(), { read, scenes, missing } = data.detail!.guided, once = useOnce("missing animations"), { busy, refused, run } = once, was = useRef(false);
-  useWhile(once, JSON.stringify([scenes, missing]));
+  useWhile(once, JSON.stringify([scenes, missing]), data.detail);
   const making = read && scenes === "making", n = missing?.at.length ?? 0;
   if (making || missing) was.current = true;
   if (!me?.is_owner || !was.current) return null;

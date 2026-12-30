@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { keys as stored, load, save } from "../board/prefs";
 import { Usage } from "../components/AiPill";
@@ -9,6 +10,7 @@ import type { Waits } from "../guided/Line";
 import { count, spell } from "../guided/text";
 import type { Box } from "../lib/drafts";
 import { useAi } from "../lib/ai";
+import { TopLineContext } from "../lib/topLine";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import ReviewMenu from "../workspace/ReviewMenu";
@@ -70,7 +72,7 @@ const MANY = 8;
 const typing = (el: Element | null) => !!el?.closest("input, textarea, select, [contenteditable=true], [role=menu], [role=dialog]");
 
 function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; latest: SlidesView | null; coming: boolean; line: Above; asked: boolean }) {
-  const ws = useWs(), navigate = useNavigate(), ai = useAi(), { data, addr } = ws, ticks = data.ticks?.batches;
+  const ws = useWs(), navigate = useNavigate(), ai = useAi(), tell = useContext(TopLineContext), { data, addr } = ws, ticks = data.ticks?.batches;
   const spot = addr.place.kind === "guided" ? addr.place.spot : undefined, asksFor = useAsked(v, commentOf(spot)), shows = asksFor?.at;
   const batch = shows ? shows.batch : asksFor || addr.place.kind !== "guided" ? null : addr.place.batch ?? null, placed = usePlaced(v);
   const stops = useMemo(() => stopsOf(v), [v]), [roomy, setRoomy] = useState(true), many = stops.length > MANY || !roomy, slide = stops.find((b) => b.n === batch) ?? null;
@@ -214,8 +216,7 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
         </nav>
         {ws.side && <Link className="sl-btn sl-side" to={link({ batch: at.batch, topic: 0, side: creators ? "reviewers" : "points" })} state={{ side: true }} ref={sided ? (el) => { if (el && !document.activeElement?.closest("main")) el.focus({ preventScroll: true }); } : undefined}
           title={creators ? "The review as the server gives it to a reviewer" : "What you settle, which no reviewer sees"}>{creators ? <>What reviewers see</> : <>Your points</>}</Link>}
-        {line(offered, waiting)}
-        {!data.ready && <span className="muted">{data.detail!.review.status}</span>}
+        {tell && createPortal(<>{line(offered, waiting)}{!data.ready && <span className="muted">{data.detail!.review.status}</span>}</>, tell)}
         <ReviewMenu under={under} slides />
         {ai?.usageOpen && ai.view?.llm && <Usage top={top} log={ai.view.is_owner} onClose={() => ai.setUsageOpen(false)} />}
       </header>

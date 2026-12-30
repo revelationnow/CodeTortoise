@@ -111,6 +111,7 @@ test("no button where none can be drawn", async ({ page }) => {
 });
 
 const UNREACHED = "The server can’t be reached. Nothing was lost; try again.";
+const looks = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
 const only = (base: string) => new RegExp(`${api(base)}$`);
 test("a press while the server is away says so beside the button, and the page stays", async ({ page }) => {
   const { base } = await draft(page, 503, 1);
@@ -123,13 +124,26 @@ test("a press while the server is away says so beside the button, and the page s
   await expect(missing(page).getByRole("status")).toHaveText(UNREACHED);
   await expect(tabs(page)).toBeVisible();
   expect(await spot(page)).toEqual(at);
+  await page.waitForTimeout(300);
+  await expect(missing(page).getByRole("status")).toHaveText(UNREACHED);           // while nothing else is known
   await page.unroute(only(base));
+  await looks(page);                                       // they come back to the window, and the server answers
+  await expect(missing(page).getByRole("status")).toContainText(LOADED);
+  await expect(draw(page)).toBeEnabled();
+  expect(await spot(page)).toEqual(at);
   await page.goto(`${base}/b/2?side=reviewers`);
   await expect(line(page)).toContainText("This animation is missing.");
   await page.route(only(base), (r) => r.abort());
   await own(page).getByRole("button", { name: BUTTON }).click();
   await expect(line(page)).toHaveText(UNREACHED);
   await expect(tabs(page)).toBeVisible();
+  await expect(own(page).getByRole("button", { name: BUTTON })).toBeEnabled();
+  await looks(page);                                       // it is still away
+  await page.waitForTimeout(300);
+  await expect(line(page)).toHaveText(UNREACHED);
+  await page.unroute(only(base));
+  await looks(page);
+  await expect(line(page)).toHaveText(`This animation is missing. ${LOADED}`);
   await expect(own(page).getByRole("button", { name: BUTTON })).toBeEnabled();
 });
 

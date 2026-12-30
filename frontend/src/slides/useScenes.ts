@@ -4,6 +4,7 @@ import type { ReadTicks } from "../reading/plan";
 import type { Guided } from "../guided/useGuided";
 import { pollLoop } from "../lib/poll";
 import { useViewer } from "../viewer";
+import { useWs } from "../workspace/context";
 import { type Do, type Place, rowAt, sceneSays, type Says, sceneAt } from "./scenes";
 import { type TextAt, type TextDo, textRowAt, textSays, type TextSays, textTag } from "./texts";
 import type { Scenes, SceneView, SlidesView } from "./types";
@@ -47,7 +48,7 @@ export interface Own extends Says { at: Place; busy: boolean; key: string; asked
 /** `at` null: nobody does anything there. `scene`: what is on the screen; `here`: whose it is. */
 export function useOwn(at: Place | null, scene: SceneView | null, here: "own" | "batch" | "none"): Own | null {
   const all = useContext(ScenesContext), me = useViewer()?.user ?? "", place = at ?? { slide: "", point: "" }, once = useOnce(`scene ${place.slide} ${place.point}`);
-  useWhile(once, JSON.stringify([all?.state, all?.missing]));
+  useWhile(once, JSON.stringify([all?.state, all?.missing]), useWs().data.detail);
   if (!all || !at) return null;
   const { id, how, there, take, show, shared, missing } = all, row = rowAt(how, at, (here === "own" && scene?.key) || ""), tag = (here === "own" && scene?.tag) || "", key = row?.key ?? "", step = row?.step ?? "";
   const says = sceneSays({ row, how, here, tag, there: there && (sceneAt(there, at)?.tag ?? ""), point: at.point !== "", by: scene?.by ?? "", me, shared,
@@ -70,6 +71,7 @@ export interface OwnText extends TextSays { at: TextAt; busy: boolean; asked: st
 /** `at` null: nobody does anything there. `tag`: of the text on the screen. */
 export function useOwnText(at: TextAt | null, tag: string): OwnText | null {
   const all = useContext(ScenesContext), once = useOnce(`text ${at?.slide} ${at?.topic}`);
+  useWhile(once, "", useWs().data.detail);
   if (!all || !at) return null;
   const { id, how, there, take, show, shared } = all, row = textRowAt(how, at, tag), says = textSays({ row, how, tag, there: there && textTag(there, at), shared });
   const failed = (e: unknown) => { api.scenes(id).then(all.tell, () => { /* the refusal says enough */ }); throw e; };                     // another window was first

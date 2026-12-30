@@ -697,6 +697,47 @@ for (const size of [...SIZES, { width: 390, height: 844 }]) {
   });
 }
 
+/** How much of the call stack is empty under all that it shows. */
+const under = (page: Page) => page.evaluate(() => { const box = document.querySelector(".sl-stack")!.getBoundingClientRect(); return Math.round(box.bottom - Math.max(...[...document.querySelectorAll(".sl-stack .sl-frame, .sl-stack > div")].map((e) => e.getBoundingClientRect().bottom))); });
+for (const size of [...SIZES, { width: 390, height: 844 }])
+  test(`the call stack keeps no room for nothing, at ${size.width}x${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await slides(page, (v) => { animated(v); v.batches[1].scene = null; });
+    const base = await review(page), phone = size.width < 821, highs = new Set<number>(), look = async (what: string) => {
+      expect(await under(page), what).toBeLessThan(20);
+      if (await stack(page).locator(".sl-frame.here").count()) expect(await stack(page).evaluate((el) => {             // the function that runs is in sight, however long the way to it
+        const box = el.getBoundingClientRect(), here = el.querySelector(".sl-frame.here")!.getBoundingClientRect();
+        return here.top >= box.top - 1 && here.bottom <= box.bottom + 1;
+      }), what).toBe(true);
+      highs.add(Math.round((await stack(page).boundingBox())!.height));
+      expect(await fits(page), what).toEqual([]);
+    };
+    for (const where of ["issue", "solution"]) {
+      await page.goto(`${base}/b/1#${where}`);
+      for (const n of [1, 2, 3]) {
+        if (phone) await page.getByRole("button", { name: "Animation", exact: true }).click();
+        await moment(page, n).click();
+        if (phone) await page.getByRole("button", { name: "Code", exact: true }).click();
+        await look(`animated, ${where}, moment ${n}`);
+      }
+      if (SHOTS) for (const mode of ["light", "dark"] as const) { await theme(page, mode); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-stack-animated-${where}-${mode}.png` }); }
+      expect([...highs], `animated, ${where}`).toHaveLength(1);
+    }
+    highs.clear();
+    for (const where of ["issue", "solution"]) {
+      await page.goto(`${base}/b/2#${where}`);
+      if (phone) await page.getByRole("button", { name: "Code", exact: true }).click();
+      await expect(stack(page).locator(".sl-frame.here")).toBeVisible();
+      for (const top of [0, 200, 5000]) {
+        await code(page).evaluate((e, top) => { e.scrollTop = top; }, top);
+        await page.waitForTimeout(150);
+        await look(`without an animation, ${where}, at ${top}`);
+      }
+      if (SHOTS) for (const mode of ["light", "dark"] as const) { await theme(page, mode); await page.screenshot({ path: `${SHOTS}/${size.width}x${size.height}-stack-none-${where}-${mode}.png` }); }
+    }
+    expect([...highs], "without an animation").toHaveLength(1);
+  });
+
 test("on a phone the call stack is as high at every moment", async ({ page }) => {
   await page.setViewportSize(SIZES[2]);
   let own = true;

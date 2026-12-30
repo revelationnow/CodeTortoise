@@ -42,13 +42,17 @@ const JOINT = new RegExp(`${SIGNS}|(?<=[a-z0-9])(?=[A-Z])|(?<=${EAST})|(?=${EAST
  * room.py does the same. */
 const pieces = (word: string): string[] => word.split(JOINT);
 
-/** How wide the words must be at least for none of them to be torn, in the smallest letters. */
-export const whole = (text: string, bold = false): number =>
-  Math.max(0, ...text.split(/\s+/).filter(Boolean).flatMap(pieces).map((p) => reckon(p, SMALLEST, bold)));
+/** The last resort for a piece without room: the signs that it starts with stand above the rest. */
+const LEAD = new RegExp(`(?<=^[${S}]+)(?![${S}])`, "u"), unsigned = (piece: string): string[] => piece.split(LEAD);
 
-function wrap(text: string, max: number, size: number, bold: boolean): Omit<Fit, "size" | "h"> {
+/** How wide the words must be at least for none of them to be torn, in the smallest letters. `apart`: where names may lose the signs they start with. */
+export const whole = (text: string, bold = false, apart = true): number =>
+  Math.max(0, ...text.split(/\s+/).filter(Boolean).flatMap(pieces).flatMap((p) => (apart ? unsigned(p) : [p])).map((p) => reckon(p, SMALLEST, bold)));
+
+/** `apart`: a name lost the signs that it starts with. */
+function wrap(text: string, max: number, size: number, bold: boolean): Omit<Fit, "size" | "h"> & { apart: boolean } {
   const lines: string[] = [];
-  let line = "", torn = false;
+  let line = "", torn = false, apart = false;
   const fits = (s: string) => reckon(s, size, bold) <= max + 1e-6;
   const add = (piece: string, gap: string) => {
     if (fits(line + gap + piece)) { line += gap + piece; return true; }
@@ -57,7 +61,9 @@ function wrap(text: string, max: number, size: number, bold: boolean): Omit<Fit,
   for (const word of text.split(/\s+/).filter(Boolean)) {
     let gap = line ? " " : "";
     if (add(word, gap)) continue;
-    for (const piece of fits(word) ? [word] : pieces(word)) {
+    const parts = fits(word) ? [word] : pieces(word).flatMap((p) => (fits(p) ? [p] : unsigned(p)));
+    if (parts.length > pieces(word).length) apart = true;
+    for (const piece of parts) {
       if (add(piece, gap)) { gap = ""; continue; }
       if (line) lines.push(line);
       line = gap = "";
@@ -67,16 +73,17 @@ function wrap(text: string, max: number, size: number, bold: boolean): Omit<Fit,
     }
   }
   if (line) lines.push(line);
-  return { lines, torn, w: Math.max(0, ...lines.map((l) => reckon(l, size, bold))) };
+  return { lines, torn, apart, w: Math.max(0, ...lines.map((l) => reckon(l, size, bold))) };
 }
 
-/** The words within `max`, in the largest letters that tear none of them. */
+/** The words within `max`, in the largest letters that tear none of them; in smaller ones where that keeps a name with its signs. */
 export function fit(text: string, max: number, { bold = false, sizes = [13, 11, SMALLEST] } = {}): Fit {
-  let out: Fit | undefined;
+  let out: Fit | undefined, first: Fit | undefined;
   for (const size of sizes) {
-    const wrapped = wrap(text, max, size, bold);
+    const { apart, ...wrapped } = wrap(text, max, size, bold);
     out = { ...wrapped, size, h: wrapped.lines.length * size * LINE };
-    if (!out.torn) break;
+    if (!out.torn && !apart) return out;
+    if (!out.torn) first ??= out;
   }
-  return out!;
+  return first ?? out!;
 }

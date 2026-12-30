@@ -40,10 +40,11 @@
 .sl-mark.none { visibility: hidden; }
 .sl-tabs .many .sl-mark { position: absolute; top: 5px; right: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); } .sl-tabs .many .sl-mark.unsent { background: var(--warn); } .sl-tabs .many .sl-mark > [aria-hidden] { display: none; }
 .sl-topic > button .sl-mark { display: inline-block; font-size: 12.5px; color: var(--ink); }
-/* how far a newer explanation is stands in the row of the tabs, so that nothing under it moves */
-.sl-tabs > .gd-state { min-height: 0; flex: 0 1 auto; flex-wrap: nowrap; gap: 8px; max-width: 340px; padding: 0; background: none; font-size: 13px; line-height: 1.25; }
-.sl-tabs > .gd-state.none { display: none; } .sl-tabs > .gd-state.offer { position: static; border: 0; }
-.sl-tabs > .gd-state > span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .sl-tabs > .gd-state :is(button, a) { flex: none; padding: 4px 10px; white-space: nowrap; }
+/* how far a newer explanation is stands in the bar above the tabs, which has room for it: neither they nor the buttons beside them move for it */
+#root:has(> .sl-page) > .topbar > .top-line { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.top-line > .gd-state { min-width: 0; min-height: 0; flex-wrap: nowrap; gap: 10px; padding: 0; background: none; font-size: 13px; line-height: 1.25; } .top-line > .muted { flex: none; }
+.top-line > .gd-state.none { display: none; } .top-line > .gd-state.offer { position: static; border: 0; }
+.top-line > .gd-state > span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .top-line > .gd-state :is(button, a) { flex: none; padding: 4px 10px; line-height: 1.38; white-space: nowrap; }
 .sl-wait { padding: 16px 22px; }
 
 .sl-tabs nav { --l: 0px; --r: 0px; mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); }
@@ -177,9 +178,9 @@
 .sl-split { position: relative; flex: none; height: 7px; border-top: 1px solid var(--line); background: var(--gap-bg); cursor: row-resize; touch-action: none; }
 .sl-split:hover { background: var(--accent); }
 .sl-page .sl-split:focus-visible { outline-offset: -1px; background: var(--accent); }
-.sl-stack { flex: 0 1 auto; height: min(96px, var(--need, 96px)); min-height: 49px; display: flex; gap: 12px; overflow: auto; padding: 0 12px; }
+.sl-stack { flex: 0 1 auto; height: min(96px, var(--need, 49px)); min-height: 49px; display: flex; gap: 12px; overflow: auto; padding: 0 12px; }
 .sl-stack > div { flex: none; position: sticky; top: 0; align-self: flex-start; width: 104px; display: flex; flex-direction: column; align-items: flex-start; padding: 2px 0; }
-.sl-stack:has(.sl-up) > div { width: 150px; } .sl-stack:focus { outline: none; }
+.sl-stack.tall > div { width: 150px; } .sl-stack:focus { outline: none; }
 .sl-page .link.sl-up { position: absolute; top: 2px; right: 0; padding: 0; font-size: 11.5px; line-height: 15px; }
 .sl-sizes { flex: none; height: 0; overflow: hidden; visibility: hidden; } .sl-page .sl-sizes .sl-stack { height: auto !important; min-height: 0; max-height: none !important; overflow: visible; }
 .sl-slide.soon :is(.sl-change, .sl-change *) { visibility: hidden; }
@@ -320,8 +321,10 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   #root:has(> .sl-page) > .topbar { padding-inline: 12px; }
   .sl-tabs { height: 45px; padding: 0 8px; }
   .sl-missing { min-height: 5.6em; }
-  .sl-tabs > .gd-state { max-width: 150px; font-size: 12px; } .sl-tabs > .gd-state.offer > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .sl-tabs > .gd-state.offer :is(button, a) { padding: 4px 8px; line-height: 1.2; } .sl-tabs > .gd-state.offer a { box-sizing: border-box; min-height: 44px; display: grid; align-content: center; text-align: center; } .sl-tabs > .gd-state.offer small { display: block; font-weight: 400; font-size: 11.5px; }
+  /* the mark alone, always: beside it is the room for an offer, whose button says what it is of and is as high as the bar */
+  #root:has(> .sl-page) > .topbar { flex-wrap: nowrap; column-gap: 12px; } #root:has(> .sl-page) > .topbar.open { flex-wrap: wrap; } #root:has(> .sl-page) > .topbar .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .top-line > .gd-state { gap: 8px; font-size: 12px; } .top-line > .gd-state.offer > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .top-line > .gd-state :is(button, a) { box-sizing: border-box; min-height: 33px; } .top-line > .gd-state.offer :is(button, a) { display: grid; align-content: center; padding: 0 12px; line-height: 1.2; text-align: center; } .top-line > .gd-state.offer small { display: block; font-weight: 400; font-size: 11.5px; }
   .sl-page .composer .mention-box { flex-basis: 120px; } .sl-page .composer:has(> button:not(.link) + button:not(.link)) .mention-box { flex-basis: 100%; } .sl-page .sl-listhead a { line-height: 32px; } .sl-page .sl-sys a { min-height: 40px; line-height: 1.3; }
   .sl-slide, .sl-slide.full { display: flex; flex-direction: column; gap: 9px; padding: 10px 12px 8px; }
   .sl-parts { flex: none; display: flex; padding: 3px; border-radius: 9px; background: var(--gap-bg); }
@@ -343,7 +346,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
   .sl-gap { padding-inline: 10px; gap: 8px; } .sl-gap button { min-width: 30px; line-height: 26px; }
   .look.gd-code { font-size: 12px; } .look .gd-line { grid-template-columns: 42px 12px minmax(0, 1fr); } .look .gd-line > .was { display: none; } .look .gd-line > .no.gone { color: var(--muted); }
   .gd-tip > :is(span, .sl-who) { padding-left: 54px; }
-  .sl-split { display: none; } .sl-stack { height: 124px !important; max-height: 34%; } .still .sl-stack:not(.line) { height: auto !important; min-height: 50px; max-height: min(124px, 34%); } .sl-stack.line { height: 60px !important; } .sl-stack.line p { flex-direction: column; gap: 0; white-space: normal; overflow-wrap: anywhere; } .sl-stack.line p > span:first-child { white-space: nowrap; }
+  .sl-split { display: none; } .sl-stack { height: 50px !important; } .sl-stack.line { height: 60px !important; } .sl-stack.line p { flex-direction: column; gap: 0; white-space: normal; overflow-wrap: anywhere; } .sl-stack.line p > span:first-child { white-space: nowrap; }
   .sl-overview { display: flex; flex-direction: column; gap: 12px; padding: 14px 12px 60px; } .sl-about { padding: 0; min-height: 0; } .sl-about h1 { font-size: 21px; } .sl-about p { font-size: 14px; line-height: 1.4; }
   .sl-overview .sl-start { left: 95px; right: 12px; bottom: 8px; height: 44px; display: flex; } .sl-start .sl-nav { flex: 1; }
   .sl-map { display: none; } .with-map .sl-map { display: flex; flex: 1; padding: 10px; } .with-map .sl-list { display: none; }

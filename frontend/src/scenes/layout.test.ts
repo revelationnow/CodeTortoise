@@ -1,6 +1,7 @@
 import { describe, expect, it, test } from "vitest";
 import limits from "./limits.json";
 import { CLEAR, place, planOf, planWide, roomFor, type Shape, WIDTH } from "./layout";
+import { fit } from "./words";
 import type { Sample } from "./samples";
 import { type Act, at, length, type Layout, type Move, type Scene, type Step, type Thing, upTo } from "./scene";
 
@@ -215,6 +216,16 @@ test.each<[string, Layout, Thing[], string[]]>([
 ])("words that fit are not broken in the middle: %s", (_, layout, things, whole) => {
   const act: Act = { things, steps: nothing() }, lines = place(layout, act, at(act, 0), 0).flatMap((s) => (s.type !== "line" && s.text ? s.text.lines : []));
   for (const word of whole) expect(lines.some((l) => l.includes(word)), `${word} in ${lines}`).toBe(true);
+});
+
+test("a name that starts with signs stays whole in smaller letters, and breaks after its signs where it has no room at all", () => {
+  expect(fit("--force", 40)).toMatchObject({ lines: ["--force"], torn: false });
+  expect(fit("--force", 40).size).toBeLessThan(13);
+  expect(fit("__init__", 30)).toMatchObject({ lines: ["__", "init__"], torn: false });
+  expect(fit("home/.gitconfig", 45)).toMatchObject({ lines: ["home/.", "gitconfig"], torn: false });
+  expect(fit("__initialised", 30).torn).toBe(true);
+  const act: Act = { things: [...many(2, (i) => ({ kind: "box", label: "configuration", at: `${i},0` })), { id: "x", kind: "box", label: "--force", at: "2,0" }], steps: nothing() };
+  expect(place({ kind: "graph" }, act, at(act, 0), 0).flatMap((s) => (s.type !== "line" && s.text ? s.text.lines : []))).toContain("--force");
 });
 
 test("a growing bar is named from the moment it appears", () => {

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type Me } from "./api";
+import { TopLineContext } from "./lib/topLine";
 import InsecureBanner from "./components/InsecureBanner";
 import Logo from "./components/Logo";
 import ThemeSwitch from "./components/ThemeSwitch";
@@ -48,7 +49,7 @@ export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const location = useLocation();
   const navigate = useNavigate();
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState(false), [line, setLine] = useState<HTMLElement | null>(null);
   const refreshMe = useCallback(() => api.me().then(setMe), []);
 
   useEffect(() => {
@@ -68,7 +69,8 @@ export default function App() {
         <InsecureBanner />
         <UndoNote />
         <header className={`topbar${menu ? " open" : ""}`}>
-          <Link to="/" className="brand"><Logo size={28} />CodeTortoise</Link>
+          <Link to="/" className="brand"><Logo size={28} /><span>CodeTortoise</span></Link>
+          <div className="top-line" ref={setLine} />
           {me && (
             <button className="menu-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>☰</button>
           )}
@@ -92,7 +94,7 @@ export default function App() {
           )}
           <ThemeSwitch />
         </header>
-        <Routes>
+        <TopLineContext.Provider value={line}><Routes>
           <Route path="/login" element={<Login onLogin={refreshMe} />} />
           <Route path="/" element={<Reviews />} />
           <Route path="/new" element={<Navigate to="/" replace />} />
@@ -102,7 +104,7 @@ export default function App() {
           <Route path="/r/:id/*" element={<ReviewRoute />} />
           <Route path="/w/:id/*" element={<ToReview />} />
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        </Routes></TopLineContext.Provider>
       </RefreshMeContext.Provider>
     </MeContext.Provider>
   );

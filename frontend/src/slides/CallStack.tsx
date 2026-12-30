@@ -35,7 +35,7 @@ export const offersWho = (r: Reach | null | undefined, loading: boolean): boolea
 /** How the line that is lit was reached, the first caller first, in a split under the code; `reach` null: no line runs yet. It says where
  * nobody knows. What it is called, which moment it is of and "Who calls it?" stand left of it, in the same place whatever it shows.
  * `before`: the old code. `line`: no line of the topic has a known path, so one row is all it takes. `onWho` answers who calls the function
- * of the line; `asked`: that stands open. `ways`: all that it gets to show, for which it keeps the room, and no more. `none`: what it says without a `reach`. */
+ * of the line; `asked`: that stands open. `ways`: all that it gets to show, for which it keeps the room, and no more; null: that isn't known in time, or never, and it has one row, in which a longer path scrolls, as on a small window and a phone. `none`: what it says without a `reach`. */
 export default function CallStack({ reach: r, ways = null, line, before, asked, onWho, none = "No line runs yet.", ...places }: { none?: string; ways?: Reach[] | null; reach: Reach | null; line: boolean; before: boolean; asked: boolean; onWho: () => void } & Places) {
   const loading = useCallers() === undefined;
   const who = offersWho(r, loading) ? <button type="button" className="link sl-whob" aria-expanded={asked} onClick={onWho}>Who calls it?</button> : null;
@@ -149,6 +149,8 @@ function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<
       const top = el.getBoundingClientRect().top - 1;
       setAbove([...el.querySelectorAll(".sl-frame")].filter((f) => f.getBoundingClientRect().top < top).length);
     }, look = () => {
+      el.classList.remove("tall");                         // the words of `up` take room beside the path: from the start, or it would wrap anew under them
+      el.classList.toggle("tall", el.scrollHeight > el.clientHeight + 1);
       const here = [...el.querySelectorAll(".sl-frame")].at(-1);
       el.scrollTop = here ? el.scrollTop + here.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom + 7 : 0;
       tell();
@@ -159,7 +161,13 @@ function Split({ at, children }: { at: unknown; children: (ref: React.RefObject<
     el.addEventListener("scroll", tell, { passive: true });
     return () => { seen.disconnect(); el.removeEventListener("scroll", tell); };
   }, [at]);
-  const up = above > 0 && <button type="button" className="link sl-up" onClick={() => { box.current!.scrollTop = 0; box.current!.focus({ preventScroll: true }); }}>{above} more above</button>;
+  const first = () => {                                    // the first of them whole, also where what stands before it takes a row
+    const el = box.current!;
+    el.scrollTop = 0;
+    el.scrollTop = el.querySelector(".sl-frame")!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom + 7;
+    el.focus({ preventScroll: true });
+  };
+  const up = above > 0 && <button type="button" className="link sl-up" onClick={first}>{above} more above</button>;
   const drag = (e: PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const el = e.currentTarget, y = e.clientY, was = now();

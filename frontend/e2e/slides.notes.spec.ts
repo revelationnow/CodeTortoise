@@ -178,7 +178,7 @@ test("names that don't fit give way to numbers, at one width and whatever is ope
       expect(await over(page), `${width}, tab ${i}`).toBeLessThanOrEqual(0);
     }
   }
-  await at(not);                                                                  // a newer explanation takes some of the room
+  await at(not);                                                                  // a newer explanation takes none of the room
   await page.goto(`${base}/b/2`);
   await button(page.locator(".sl-topic.open"), "Comment").click();
   await page.locator(".sl-topic.open .gd-box textarea").fill("Which");
@@ -187,6 +187,9 @@ test("names that don't fit give way to numbers, at one width and whatever is ope
   await expect(page.getByRole("button", { name: "Show it" })).toBeVisible();
   expect(await numbered(page)).toBe(false);
   await next(page).click();
+  await page.waitForTimeout(100);
+  expect(await numbered(page)).toBe(false);
+  await at(named);
   await expect.poll(() => numbered(page)).toBe(true);
   expect(await over(page)).toBeLessThanOrEqual(0);
   const were = await lefts(page);

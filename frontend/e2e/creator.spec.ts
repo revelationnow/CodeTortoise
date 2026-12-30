@@ -74,6 +74,7 @@ test("each of the four kinds says what happens, whom it hurts and where, with it
     const names: string[][] = [], places = new Set<string>();
     for (const kind of ["Fix", "Check", "Reason", "Note"]) {
       await expect(card(page).locator(".sl-tag")).toHaveText(kind);
+      await expect(card(page).getByRole("button", { name: "Ask AI" })).toBeVisible();
       names.push(await card(page).locator(".sl-acts button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent!)));
       places.add(JSON.stringify([await box(card(page).locator(".sl-acts button").first()), await box(next(page)), await box(back(page))]));
       expect(await fits(page), `${kind} at ${size.width}`).toEqual([]);

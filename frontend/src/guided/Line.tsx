@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { Link } from "react-router-dom";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
@@ -15,14 +14,14 @@ export default function Line({ guided, quiet, waits, onShow }: { guided: Guided;
   const { data } = useWs(), me = useViewer(), { guided: g, review } = data.detail!;
   const shown = !!guided.view, line = stateLine(g, { owner: !!me?.is_owner, failed: review.status === "failed", shown, same: guided.same });
   const offer = guided.offer && !quiet && offered(guided.offer, guided.view, guided.latest);
-  const goes = !offer && !guided.error && !line?.act ? waits : null, box = useRef<HTMLDivElement>(null);
+  const goes = !offer && !guided.error && !line?.act ? waits : null;
   const press = () => {                                    // the button goes, and the keys are the page's again
     onShow();
-    requestAnimationFrame(() => { if (!hasFocus()) box.current?.closest("main")?.querySelector<HTMLElement>(".sl-slide, .sl-overview")?.focus({ preventScroll: true }); });
+    requestAnimationFrame(() => { if (!hasFocus()) document.querySelector<HTMLElement>("main :is(.sl-slide, .sl-overview)")?.focus({ preventScroll: true }); });
   };
   const text = goes?.text || offer || (guided.error ? `The explanation could not be loaded: ${guided.error}` : line?.text);
   return (
-    <div className={`gd-state${offer || goes ? " offer" : ""}${text ? "" : " none"}`} ref={box}>
+    <div className={`gd-state${offer || goes ? " offer" : ""}${text ? "" : " none"}`}>
       <span role="status" title={text || undefined}>{text}</span>
       {goes ? <Link to={goes.to} state={goes.state} title={goes.text}><small>{goes.what}</small> Go to it</Link>
         : offer ? <button type="button" onClick={press}>{shown && <small>{guided.offer === "read" ? "New explanation" : guided.offer === "texts" ? "Explanation" : "Animations"}</small>} {shown && guided.offer !== "read" ? "Update" : "Show it"}</button>

@@ -57,13 +57,14 @@ def _reckon(text: str, size: int, bold: bool = False) -> float:
 
 
 def _pieces(word: str) -> list[str]:
-    """What a word can be broken into without tearing it, as words.ts does: after the signs between two parts of a name, but not
-    after those that a name starts with, nor in a path, where the joint is before them."""
+    """What a word can be broken into without tearing it, as words.ts does: after the signs between two parts of a name, in a path
+    before those that the next name starts with, and as the last resort after those."""
     at = {m.start() for m in _JOINT.finditer(word)}
     for m in _SIGNS.finditer(word):
-        if m.start() and m.end() < len(word):
-            led = _LED.search(m[0])
-            at.add(m.start() + led.start(1) if led else m.end())
+        if m.end() < len(word):
+            at.add(m.end())
+            if led := m.start() and _LED.search(m[0]):
+                at.add(m.start() + led.start(1))
     ends = sorted({0, *at, len(word)})
     return [word[a:b] for a, b in zip(ends, ends[1:], strict=False)]
 

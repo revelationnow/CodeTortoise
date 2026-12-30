@@ -122,7 +122,7 @@ export interface Plan {
 
 /** What a layout works with: the spells of each act outside the panel, those of them that a link joins, and a way to size
  * their things. That gives each thing `max`, or more, up to `keep`, where one of its words needs it. */
-interface Cast { acts: Spell[][]; joined: [Spell, Spell][]; measure: (max: number, keep: number, wide?: (t: Thing, own: Spell[]) => Wide) => void }
+interface Cast { acts: Spell[][]; joined: [Spell, Spell][]; measure: (max: number, keep: number, wide?: (t: Thing, own: Spell[]) => Wide, apart?: boolean) => void }
 interface Stage { fixed: Shape[]; bottom: number }
 
 const area = (id: string, x: number, y: number, w: number, h: number): Shape =>
@@ -162,10 +162,10 @@ export function planOf(layout: Layout, acts: Act[]): Plan {
       const [a, b] = (ends ?? []).map((id) => (spells[n].get(id) ?? []).filter(rests));
       return a && b ? a.flatMap((x) => b.filter((y) => together(x, y)).map((y): [Spell, Spell] => [x, y])) : [];
     })),
-    measure: (max, keep, wide) => spells.forEach((act, n) => act.forEach((own, id) => {
+    measure: (max, keep, wide, apart = false) => spells.forEach((act, n) => act.forEach((own, id) => {
       const { thing } = own[0], said = [...labels[n].get(id)!], out = own.some((s) => s.slot !== "panel");
       const room = thing.kind === "label" ? Math.min(max, layout.kind === "lanes" ? 200 : 150) : max;
-      const needs = Math.min(keep, most(said.map((l) => whole(l))) + (thing.kind === "label" || thing.kind === "bar" ? 0 : 2 * PAD));
+      const needs = Math.min(keep, most(said.map((l) => whole(l, false, apart))) + (thing.kind === "label" || thing.kind === "bar" ? 0 : 2 * PAD));
       // a thing keeps its size wherever it goes; one that never leaves the panel has all its width
       const size = sizeOf(thing, said, out ? Math.max(room, needs) : PANEL, { beside: grows(own) ? 0 : Infinity, ...(out ? wide?.(thing, own) : {}) });
       for (const s of own) s.size = size;
@@ -328,17 +328,17 @@ function columns(rows: Map<number, number>[], tight: boolean, pitch: number, joi
   return (col) => x[col - first];
 }
 
-/** The widths to try, from the roomiest down: first those that keep every word whole, then any. The last always fits, eight
+/** The widths to try, from the roomiest down: first those that keep every word whole, then those that take the signs from the start of a name, then any. The last always fits, eight
  * abreast and all joined. */
-const TRIES = [WIDTH - 2 * EDGE, 0].flatMap((keep) => [390, 240, 200, 160, 130, 110, 96, 84, 72, 64, 56, 50, 46, 40, 34, 28].map((max) => ({ max, keep, tight: max <= 60 })));
+const TRIES = ([[WIDTH - 2 * EDGE, false], [WIDTH - 2 * EDGE, true], [0, true]] as const).flatMap(([keep, apart]) => [390, 240, 200, 160, 130, 110, 96, 84, 72, 64, 56, 50, 46, 40, 34, 28].map((max) => ({ max, keep, apart, tight: max <= 60 })));
 
 function graph(cast: Cast): Stage {
   const cells = cellsOf(cast, (slot) => slot.split(",").map(Number) as [number, number]);
   if (!cells.length) { cast.measure(390, 390); return { fixed: [], bottom: 60 }; }      // all of it is in the panel
   const rows = byKey(cells, (c) => c.row), order = [...rows.keys()], pairs = cellsJoined(cast, cells, "col");
   const joined = (r: number, a: number, b: number) => pairs.some(([p, q]) => p.row === order[r] && q.row === p.row && p.col === a && q.col === b);
-  for (const { max, keep, tight } of TRIES) {
-    cast.measure(max, keep);
+  for (const { max, keep, apart, tight } of TRIES) {
+    cast.measure(max, keep, undefined, apart);
     const x = columns(order.map((r) => new Map(rows.get(r)!.map((c) => [c.col, most(c.acts.flat().map(width))]))), tight, 84, joined);
     if (x) return { fixed: [], bottom: stack(cast, cells, x, 18, 10) };
   }
@@ -401,11 +401,11 @@ function flow(spells: Spell[], room: number): { w: number; h: number; put: (x: n
 
 function places(slots: Slot[], cast: Cast): Stage {
   const within = slots.map((slot) => cast.acts.map((spells) => spells.filter((s) => s.slot === slot.id)));
-  for (const { max, keep, tight } of TRIES) {
+  for (const { max, keep, apart, tight } of TRIES) {
     const pad = tight ? 3 : 6, room = max - 2 * pad;
     if (room < 28) continue;
-    cast.measure(room, keep);
-    const names = slots.map((s) => fit(s.name, keep ? Math.max(room, whole(s.name, true)) : room, { bold: true })), flows = within.map((acts) => acts.map((a) => flow(a, room)));
+    cast.measure(room, keep, undefined, apart);
+    const names = slots.map((s) => fit(s.name, keep ? Math.max(room, whole(s.name, true, apart)) : room, { bold: true })), flows = within.map((acts) => acts.map((a) => flow(a, room)));
     const wide = slots.map((_, i) => most([names[i].w, ...flows[i].map((f) => f.w)], Math.min(room, 68)));
     const rows = byKey(slots.map((_, i) => i), (i) => slots[i].row ?? 0), order = [...rows.keys()].sort((a, b) => a - b);
     const x = columns(order.map((r) => new Map(rows.get(r)!.map((i) => [slots[i].col ?? 0, wide[i] + 2 * pad]))), tight, 140);

@@ -6,8 +6,8 @@ import { asBatch, fnsOf, gapNames, headsOf, stretches } from "../guided/diff";
 import { useLineBox, useTalk } from "../guided/talk";
 import { count, spell } from "../guided/text";
 import type { CodeRow, FileRow } from "../guided/types";
-import { useAi } from "../lib/ai";
 import type { At } from "./moment";
+import { useModel } from "./useModel";
 
 /** What a file under "The change" tells the panel it is in. */
 export interface Shelf {
@@ -73,7 +73,7 @@ export function Guest({ rows: parts, ...p }: { rows: CodeRow[][] } & FileProps) 
 
 function Body({ path, rows, whole, hunks = NO_HUNKS, several, note, hover, lit, marked, keep, split, shut, onShut, tip, name, asking, register }:
   FileProps & { rows: CodeRow[]; whole: boolean; hunks?: number[]; several: boolean; note: ReactNode; hover: string }) {
-  const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), ask = useLineBox(path, of.holder), ai = useAi()?.view?.llm;
+  const of = useRows(path, rows), { keys } = of, { functions } = useTalk(), ask = useLineBox(path, of.holder), ai = useModel();
   const [shown, setShown] = useState<Range[]>([]);
   const at = useMemo(() => new Map(keys.map((k, i) => [k, i])), [keys]);
   const find = useCallback((a: At) => (a.path === path ? rows.findIndex((r) => has(r, a)) : -1), [path, rows]);

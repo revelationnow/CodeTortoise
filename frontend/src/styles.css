@@ -50,7 +50,8 @@ h4 { font-size: 15px; font-weight: 650; color: var(--ink); margin: 20px 0 6px; }
 .theme-switch button.on { background: var(--accent); color: var(--surface); }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 800; font-size: 15px; text-decoration: none; color: var(--ink);
   letter-spacing: .01em; }
-.brand + .theme-switch { margin-left: auto; }          /* logged out: no nav between them */
+.top-line { display: none; }
+.brand + .top-line + .theme-switch { margin-left: auto; }          /* logged out: no nav between them */
 .menu-btn { display: none; margin-left: auto; font-size: 18px; line-height: 1; padding: 4px 10px; }
 .page { padding: 24px; max-width: 1200px; margin: 0 auto; }
 .page.wide { max-width: none; }

@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import AiText from "../components/AiText";
-import { useAi } from "../lib/ai";
 import { aboutBatch, topicIn } from "../guided/anchors";
 import Again, { useAct } from "../guided/Again";
 import Prose from "../guided/Prose";
@@ -20,6 +19,7 @@ import { goodTo, topicAt } from "./texts";
 import type { Quote, Slide, TopicView } from "./types";
 import { useOnce } from "./useOnce";
 import { useOwnText } from "./useScenes";
+import { useModel } from "./useModel";
 
 const LOOK: Record<string, string> = { "The issue": "issue", "The need": "need", "The solution": "solution" };
 
@@ -60,7 +60,7 @@ const whose = (q: Quote) => !q.by ? `From the description of CL ${q.cl}`
   : `Written by ${spell(q.by)}${ASKED[q.kind]}, on ${q.about ? `“${spell(q.about)}” in the description of ` : ""}CL ${q.cl}`;
 
 function Topic({ slide: s, topic: t, asks: first, last, roots }: { slide: Slide; topic: TopicView; asks: TopicView | null; last: boolean; roots: Comment[] }) {
-  const talk = useAsk(s, wordsOf(t)), ai = useAi()?.view?.llm, which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
+  const talk = useAsk(s, wordsOf(t)), ai = useModel(), which = topicAt(s, topicsOf(s).indexOf(t)), own = useOwnText(which && t.tag ? { slide: s.key, topic: which } : null, t.tag);
   const good = useGood(s, own?.before ?? []), names = last && good.names;
   const acts = (
     <>

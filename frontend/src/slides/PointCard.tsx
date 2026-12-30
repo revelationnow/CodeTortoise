@@ -5,7 +5,6 @@ import Prose from "../guided/Prose";
 import { Under, useAskPoint, useTalk } from "../guided/talk";
 import { plain, spell } from "../guided/text";
 import { Asked, DidContext, NewerContext } from "../guided/useGuided";
-import { useAi } from "../lib/ai";
 import { hereKey } from "../lib/drafts";
 import Press from "../lib/Press";
 import { useMenu } from "../lib/useMenu";
@@ -16,6 +15,7 @@ import { hasAnswer, WORD } from "./points";
 import type { Became, Point, PointState, Slide } from "./types";
 import { useOnce } from "./useOnce";
 import Words from "./Words";
+import { useModel } from "./useModel";
 
 /** What became of a point, in a word or two. */
 export const BECAME: Record<Exclude<PointState, "open">, string> = { fixing: "You’ll fix it", fine: "Fine as it is", asked: "You asked the reviewers", answered: "Reason added" };
@@ -42,7 +42,7 @@ export function unsentOn(p: Point, text: Texts): { key: string; text: string; no
 /** One point, open: what happens, whom it hurts, where, and what the creator does with it. Its buttons stand at the bottom of a card that is as high
  * for every point, so they are in one place. `onLine`: to a line in the code beside it. */
 export default function PointCard({ slide: s, point: p, onLine }: { slide: Slide; point: Point; onLine: (at: At) => void }) {
-  const { data } = useWs(), { drafts } = useTalk(), ai = useAi()?.view?.llm, did = useContext(DidContext), asked = useContext(Asked), newer = useContext(NewerContext), { busy, refused, run, clear } = useOnce(`point:${p.key}`);
+  const { data } = useWs(), { drafts } = useTalk(), ai = useModel(), did = useContext(DidContext), asked = useContext(Asked), newer = useContext(NewerContext), { busy, refused, run, clear } = useOnce(`point:${p.key}`);
   const keys = useMemo(() => keysOf(p), [p.key, p.cl, p.about]), talk = useAskPoint(s, p.key, p.title);      // eslint-disable-line react-hooks/exhaustive-deps
   const [form, setForm] = useState<Form | null>(() => leftOpen(p, (k) => drafts.text(k))), [pressed, setPressed] = useState(false);
   const foot = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), held = useRef<string | null>(null), stands = [p.state, p.by, p.said].join("|");

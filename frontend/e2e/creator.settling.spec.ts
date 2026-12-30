@@ -641,6 +641,7 @@ test("beside a point the split shows how the code reaches the function of its fi
 });
 
 test("a reader without an animation sees how the function they read is reached; scrolling to another moves only that", async ({ page }) => {
+  await page.setViewportSize(SIZES[0]);                    // on a larger one there is nothing to scroll in this batch
   await page.goto(`${await review(page)}/b/3#solution`);
   await expect(stack(page)).toBeVisible();
   const at = async () => JSON.stringify([await code(page).boundingBox(), await stack(page).boundingBox()]), was = await at(), names = new Set<string>();
