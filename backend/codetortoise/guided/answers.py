@@ -12,8 +12,8 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from codetortoise.guided.gaps import lines_of, rank, with_given
-from codetortoise.guided.model import KIND_TOLD, Batch, Chapter, GuidedRead, Kind, Point, Reason
+from codetortoise.guided.gaps import answered, lines_of, rank, with_given
+from codetortoise.guided.model import KIND_TOLD, Batch, Chapter, ClReasons, GuidedRead, Kind, Point, Reason
 from codetortoise.guided.parts import Run
 
 WORDED: dict[Kind, str] = {"trigger": "Why was it made?", "noticed": "Who noticed it?", "origin": "How did it come about?",
@@ -148,6 +148,8 @@ def with_answers(read: GuidedRead, given: Sequence[dict]) -> tuple[GuidedRead, d
     by = {ch.batch: ch for ch in reversed(read.chapters)}
     mine = [ch.model_copy(update={"points": [*ch.points, *ch.answered], "answered": []})
             for ch in (by.get(b.id) or Chapter(batch=b.id, source="none") for b in read.batches)]
+    for b, ch in zip(read.batches, mine, strict=True):
+        ch.knew = answered(b, read.reasons) if ch.knew is None else ch.knew
     at, settled = _homes(read.batches, mine, read.runs, given)
     on = {(r.cl, r.about): r for r in on_messages(given, read.batches)}
 
@@ -166,11 +168,15 @@ def with_answers(read: GuidedRead, given: Sequence[dict]) -> tuple[GuidedRead, d
     for r in read.runs:
         if r.cl is not None and r.cl not in parts.setdefault(r.part, []):
             parts[r.part].append(r.cl)
-    found = read.found or [c.model_copy(update={"reasons": [r for r in c.reasons if r.source != "creator"]}) for c in read.reasons]
-    known = {ch.batch for ch in mine}
+    found, known = described(read), {ch.batch for ch in mine}
     return read.model_copy(update={
         "chapters": [*mine, *(ch for ch in read.chapters if ch.batch not in known)],
         "reasons": with_given(found, [_Part(i, cls) for i, cls in parts.items()], given)}), answers
+
+
+def described(read: GuidedRead) -> list[ClReasons]:
+    """What was found on the changelists, without their creators' answers."""
+    return read.found or [c.model_copy(update={"reasons": [r for r in c.reasons if r.source != "creator"]}) for c in read.reasons]
 
 
 def _on_message(ch: Chapter) -> list[Point]:

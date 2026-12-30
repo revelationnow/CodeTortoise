@@ -3,10 +3,11 @@ batch for everybody at once, told with its question, and can be changed or taken
 import sqlite3
 
 import pytest
+from scripted_llm import read_step
 from test_guided_build import _described, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_keeping import ANSWER, CL, FIRST, R, Stops, _open, _reads, _slides, _state, again, explained  # noqa: F401
+from test_points import ENGINE, LOGGER, _asking, _asks, _demo, _served
 from test_points import FIRST as DISPUTE
-from test_points import LOGGER, _asking, _asks, _demo, _served
 
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.making import start
@@ -52,6 +53,31 @@ def test_an_answer_stands_for_everybody_while_the_model_is_away(again, who):  # 
     assert _reasons(svc, FIRST) == {asked[0]: "answered"} and _state(svc)["kept"]
     assert _reads(svc, who) == before and svc.store._raw(1, BLOB) == raw         # and nothing else is another
     assert now["key"] == was["key"]                        # so what people marked and said there stays
+
+
+@pytest.mark.parametrize("retold", [False, True])
+def test_another_batch_goes_on_saying_that_it_was_read_from_the_code(again, retold):  # noqa: F811
+    """104 is of two batches, and is asked about in one. The other says so as long as its text was written without the answer."""
+    svc = again(Stops(0))
+    was = _slides(svc, "bob")[ENGINE]["issue"]
+    assert was["inferred"]
+    _put(svc, 104, "Users asked.")
+    now = _slides(svc, "bob")
+    assert [q[0] for q in _quotes(now[LOGGER])] == ["Users asked."] and not now[LOGGER]["issue"]["inferred"]
+    assert now[ENGINE]["issue"] == was
+    if retold:                                             # another text, which may rest on the answer
+        def model(system, user):
+            out = Stops(None)(system, user)
+            if read_step(user) == ENGINE:
+                out["issue"]["title"] = "It went two steps at a time"
+            return out
+        svc.big.answer = model
+        assert svc.owner.post(R + "/guided").status_code == 202
+        now = _slides(svc, "bob")[ENGINE]["issue"]
+        assert now["title"] == "It went two steps at a time" and not now["inferred"] and _quotes({"issue": now}) == []
+        _away(svc)
+        _back(svc, 104, kind="trigger")                    # and still may, until it is written again
+        assert not _slides(svc, "bob")[ENGINE]["issue"]["inferred"]
 
 
 @pytest.mark.parametrize("away", [True, False])

@@ -227,6 +227,7 @@ class Chapter(BaseModel):
     lost: list[Literal["issue", "solution"]] = Field(default_factory=list)   # those not told whole: some of it isn't confirmed
     taken_out: list[TakenOut] = Field(default_factory=list)          # what a second look found wrong; only for the creator
     looked: str | None = None         # the text a second look judged, by `keeping.mark_of`; "": it wasn't had; None: not known
+    knew: bool | None = None          # whether its issue may rest on a creator's answer on why it was made; None: not known
     source: Literal["model", "none"] = "model"             # "none": "This batch has no explanation"
     first: First | None = None        # where its creator had a text written again: what the marks on the chapter still go by
 

@@ -614,7 +614,7 @@ def test_an_answer_stands_only_where_its_question_was_asked(open_):  # noqa: F81
     _give(svc, 104, "Users asked.")
     now = _slides(svc)
     assert _quotes(now[LOGGER]["issue"]) == [("Users asked.", "owner", 104, "")] and _quotes(now[ENGINE]["issue"]) == []
-    assert now[ENGINE]["issue"]["inferred"] is False       # what it tells may rest on the answer
+    assert now[ENGINE]["issue"]["inferred"] is True        # its text came out as it was, so it still rests on the code alone
     assert _answer(svc, 104, "By three each time.", message).status_code == 202
     said = [("By three each time.", "owner", 104, STEP["quote"])]
     assert _quotes(_slides(svc)[ENGINE]["issue"]) == said and len(_quotes(_slides(svc)[LOGGER]["issue"])) == 1

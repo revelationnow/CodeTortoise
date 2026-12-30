@@ -14,7 +14,7 @@ from typing import Any
 
 from codetortoise.guided.blobs import BEFORE, BLOB, SCENES
 from codetortoise.guided.facts import ChapterFacts
-from codetortoise.guided.gaps import gaps
+from codetortoise.guided.gaps import answered, gaps
 from codetortoise.guided.model import Batch, Chapter, ClReasons, First, GuidedRead, Snippet
 from codetortoise.guided.parts import Part, Run
 from codetortoise.guided.scenes import ChapterScene, stored_scenes, wanted
@@ -42,6 +42,9 @@ class Last:
 
     def meet(self, facts: Sequence[ChapterFacts]) -> None:
         """Finds the batches again: on the same run by their parts, else those of which all that code knows is the same."""
+        for ch in self.read.chapters:
+            if ch.knew is None:                            # it is from before this was kept
+                ch.knew = any(b.id == ch.batch and answered(b, self.read.reasons) for b in self.read.batches)
         if self.same_run:
             by = {tuple(b.parts): b.id for b in self.read.batches}
             there = {ch.batch: ch for ch in self.read.chapters}

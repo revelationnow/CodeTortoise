@@ -100,6 +100,20 @@ def nobody_says(b: Batch, reasons: Sequence[ClReasons]) -> bool:
                                and all(r.source != "creator" or r.kind == "noticed" for r in found[c.cl].reasons) for c in b.cls)
 
 
+def answered(b: Batch, reasons: Sequence[ClReasons]) -> bool:
+    """Whether a creator said why one of the batch's changelists was made."""
+    cls = {c.cl for c in b.cls}
+    return any(r.source == "creator" and r.kind != "noticed" for c in reasons if c.cl in cls for r in c.reasons)
+
+
+def read_from_code(b: Batch, ch: Chapter, reasons: Sequence[ClReasons], found: Sequence[ClReasons]) -> bool:
+    """Whether a batch's issue was read from the code, for nobody gives a reason for it. An answer that stands with another batch
+    may be what its text rests on, unless that was written without it. `found`: what the descriptions say alone."""
+    if ch.knew or answered(b, reasons) and (ch.knew is None or ch.first is not None):
+        return False
+    return nobody_says(b, found)
+
+
 def _unsaid(c: ClReasons, parts: set[str], named: bool) -> str:
     """What its description doesn't say about those of its parts, in a sentence; "" when that is nothing, or can't be told, or
     when its creator was asked what triggered it and has answered."""

@@ -15,7 +15,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from codetortoise.guided import shapes
-from codetortoise.guided.answers import asks_for, bare, with_answers, worded
+from codetortoise.guided.answers import asks_for, bare, described, with_answers, worded
 from codetortoise.guided.drawing import (
     _changelists,
     _effect,
@@ -38,7 +38,7 @@ from codetortoise.guided.drawing import (
     words,
 )
 from codetortoise.guided.facts import no_test_line
-from codetortoise.guided.gaps import nobody_says
+from codetortoise.guided.gaps import read_from_code
 from codetortoise.guided.model import (
     Also,
     Batch,
@@ -347,7 +347,7 @@ class _Slide:
                 return None
             t = Topic(title=ANSWERED, what="")             # no model tells of it, so that is what a reader hears
         unsaid = first and t.what != "" and all(q.kind in ("", "noticed") for q in quotes) \
-            and nobody_says(self.b, self.read.reasons)
+            and read_from_code(self.b, self.ch, self.read.reasons, described(self.read))
         return TopicView(name=name, title=t.title, what=t.what, hit=t.hit, quotes=quotes, inferred=unsaid,
                          lines=self.cited(t.cites, f"{t.title} {t.what} {t.hit}", old=first), tag=tag)
 
