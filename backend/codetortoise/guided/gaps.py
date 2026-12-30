@@ -140,8 +140,15 @@ def told_with(reasons: Iterable[Reason]) -> list[str]:
 
 
 def _answer(cl: int, kind: str, about: str, text: str) -> str:
-    what = cl, "" if about else kind, " ".join(about.replace("`", "").split()), text.strip()
-    return hashlib.sha256(repr(what).encode("utf-8", "replace")).hexdigest()[:16]
+    question = cl, "" if about else kind, " ".join(about.replace("`", "").split())
+    return "-".join(hashlib.sha256(repr(x).encode("utf-8", "replace")).hexdigest()[:16] for x in (question, text.strip()))
+
+
+def still_told(now: Iterable[str], before: Iterable[str]) -> list[str]:
+    """Those of `now` (`told_with`) whose question had an answer `before` too, be it in other words: a text that says the same
+    after an answer was corrected rests on it as it is now."""
+    asked = {x.split("-")[0] for x in before}
+    return [x for x in now if x.split("-")[0] in asked]
 
 
 def told_before(read: GuidedRead, b: Batch, ch: Chapter) -> list[str] | None:

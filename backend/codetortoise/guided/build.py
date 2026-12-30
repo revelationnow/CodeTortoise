@@ -25,7 +25,7 @@ from codetortoise.guided.answers import on_messages, questions, settle
 from codetortoise.guided.background import Analysed, with_background
 from codetortoise.guided.blobs import ASKED, BEFORE, BLOB, OWN_MARK, SCENES
 from codetortoise.guided.facts import ChapterFacts, chapter_checks, gather
-from codetortoise.guided.gaps import answered, ask_once, gaps, nobody_says, told_with, with_given
+from codetortoise.guided.gaps import answered, ask_once, gaps, nobody_says, still_told, told_with, with_given
 from codetortoise.guided.keeping import (
     BATCHES,
     LOOK,
@@ -371,7 +371,7 @@ class _Reader:
         out.looked, out.knew, out.rests = mark_of(out, facts.batch), answered(facts.batch, reasons), told_with(facts.why)
         if old is not None and out.issue is not None and out.issue == (old.first or old).issue:        # the answer told it nothing
             out.knew = bool(out.knew and old.knew)
-            out.rests = [x for x in out.rests if old.rests is None or x in old.rests]
+            out.rests = out.rests if old.rests is None else still_told(out.rests, old.rests)
         told = old is not None and old.source == "model"
         if (short := self.asker.failed > failed) and (told or out.source == "none"):
             self.lacks.append(facts.batch.id)

@@ -353,3 +353,22 @@ def test_an_answer_whose_point_is_gone_with_nothing_to_add_kept_there_can_be_cha
     was = sign_of("answered", "owner", "Because.")
     assert points.answer(svc.store, 1, CL, None, "owner", "Another.", False, was=was)["text"] == "Another."
     assert len(tries) == 1
+
+
+def test_a_reason_that_was_corrected_is_told_too_when_it_is_taken_back(again):  # noqa: F811
+    """The correction changes no word of the issue, which rests on the answer as before."""
+    said = "The contract asked for it."
+
+    def same(system, user):
+        out = demo(system, user)
+        if read_step(user) == LOGGER and "contract asked" in user:
+            out["issue"]["what"] = said
+        return out
+    svc = again(same)
+    one = _cls(svc)[0]
+    _put(svc, one, "The contract asked fro it.")
+    _put(svc, one, said, about="trigger")
+    assert _slides(svc, "bob")[LOGGER]["issue"]["what"] == said and _still(svc)[1] == []
+    _away(svc)
+    _back(svc, one, kind="trigger")
+    assert _slides(svc, "bob")[LOGGER]["issue"]["what"] == said and _still(svc)[1] == NOTE
