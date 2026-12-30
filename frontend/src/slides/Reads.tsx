@@ -1,10 +1,12 @@
+import { useContext } from "react";
 import { Link } from "react-router-dom";
 import Prose from "../guided/Prose";
 import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
+import { sameBatch } from "./points";
 import { textPlace } from "./texts";
 import type { ReadOf, Slide, TopicName } from "./types";
-import { type OwnText, useOwnText } from "./useScenes";
+import { type OwnText, ScenesContext, useOwnText } from "./useScenes";
 import { wishedAt } from "./wished";
 
 /** What the creator can do with the text that a sentence at a point is of. */
@@ -35,4 +37,15 @@ function Text({ slide, point, topic, onAgain }: Of & { topic: TopicName; onAgain
       {text && <small className="muted" role="status">{text}{own.first.length > 0 && <> <Link to={ws.link(textPlace(slide.n, topic))} state={{ told: true }}>Go to it</Link></>}</small>}
     </>
   );
+}
+
+/** The batches whose issue was written with a reason that the creator took back, which nothing could write anew since: at one of its points, or on the
+ * overview (`each`), where each is named. */
+export function TakenBack({ slides, each = false }: { slides: Slide[]; each?: boolean }) {
+  const ws = useWs(), all = useContext(ScenesContext), stale = slides.filter((s) => { const key = all?.latest ? sameBatch(all.latest, s)?.key : s.key; return all?.how?.texts.some((r) => r.slide === key && r.taken_back); });
+  return stale.map((s) => (
+    <p key={s.key} className="sl-reads" role={each ? undefined : "status"}>
+      {each ? `Batch ${s.n}: its` : "Its"} issue was written with a reason that you took back. Reviewers still read that text. Try again, or run the review again, to have it written without it.{" "}
+      <Link to={ws.link(textPlace(s.n, "issue"))}>Go to it</Link>
+    </p>));
 }

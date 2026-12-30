@@ -55,7 +55,8 @@ def cmd_serve(args) -> int:
         logging.warning(warning)
     uvicorn.run(app, host=srv.host, port=srv.port,
                 ssl_certfile=str(srv.tls_cert) if srv.tls_cert else None,
-                ssl_keyfile=str(srv.tls_key) if srv.tls_key else None)
+                ssl_keyfile=str(srv.tls_key) if srv.tls_key else None,
+                timeout_graceful_shutdown=3)             # an open page keeps its stream of events: no reason to wait for it
     return 0
 
 

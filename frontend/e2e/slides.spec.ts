@@ -144,7 +144,7 @@ test("the longest texts, names and call paths fit too", async ({ page }) => {
   }
 });
 
-const answer = (cl: number, text: string, about = "", kind: Quote["kind"] = about ? "" : "trigger", question = ""): Quote => ({ text, by: "owner", cl, kind, about, question });
+const answer = (cl: number, text: string, about = "", kind: Quote["kind"] = about ? "" : "trigger", question = ""): Quote => ({ text, by: "owner", cl, kind, about, question, sign: `${cl} ${text}` });
 
 test("an answer to another question than what triggered the change is told with what was asked", async ({ page }) => {
   await slides(page, (v) => Object.assign(v.batches[0].issue!, { inferred: false, quotes: [
@@ -159,7 +159,7 @@ test("an answer to another question than what triggered the change is told with 
 test("every answer of a batch's creators stands in its issue as text, with its name, its changelist and what it is about", async ({ page }) => {
   await slides(page, (v) => {
     const [first, second] = v.batches;
-    first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, kind: "trigger", about: "", question: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
+    first.issue!.quotes = [{ text: "Support reported it.", by: "", cl: 101, kind: "trigger", about: "", question: "", sign: "" }, answer(101, "<img src=x onerror=alert(1)> **Users** asked.\nTwice."),
       answer(102, "It counts from 1.", "uart: `add` flags", "", "Is “uart: add flags\u202e” still right?")];
     first.issue!.inferred = false;
     second.issue = { name: "The issue", title: "What the change's creator says", what: "", hit: "", quotes: [answer(103, "Users asked."), answer(105, "Users asked.")], inferred: false, lines: [], tag: "" };

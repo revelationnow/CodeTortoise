@@ -213,8 +213,7 @@ _UNASKED = re.compile(r"(?<=; no explanation for )(?:B\d+|the opening)(?:, (?:B\
 _JUDGED = re.compile(r'(reasons: CL \d+, \w+, (?:only its passage is shown|left out): ".*?"): .*', re.S)
 _ABOUT = {"opening": "the opening", "reasons": "the reasons", "batches": "the batches"}
 _LOOKS = re.compile(r"second look(?: at ([^:]*))?:")   # the start of a note on a second look's call
-# how a note ends whose middle holds a server's or a model's own words -> what a reader is told; {} is what it is about. The
-# first five say that something is missing
+# how a note ends whose middle holds a server's or a model's own words -> what a reader is told; {} is what it is about
 _ENDS = {"it has no explanation": "{} could not be explained.",
          "the first batch's title stands for the headline":
              "{} could not be written; the first batch's title stands for the headline.",
@@ -226,7 +225,6 @@ _ENDS = {"it has no explanation": "{} could not be explained.",
          "the first answer stands": "{} {} not made anew; the first answer stands.",
          "the first answer's verdicts stand": "{} was not finished; what it said first stands.",
          "nobody checked the issues, solutions and points": "Nobody checked the issues, solutions and points{2}."}
-_MISSING = tuple(_ENDS)[:5]
 _DONE = {"explained the batch": "explained", "wrote the opening": "written", "grouped the changes": "made",
          "checked the reasons": "checked", "looked for the reasons": "looked for", "checked what was written": "made"}
 _BY_ANOTHER = re.compile(rf"; [^;]* ({'|'.join(_DONE)})(?: on a fresh try)?$")
@@ -238,12 +236,6 @@ _DID = {"gave way to another": "replaced {}", "lost a sentence": "took out {}", 
         "stands as it was": "found nothing better for {}",
         "stands, though a point goes against it": "let {} stand, though a point goes against it"}
 _LOOK = re.compile(rf'chapter (B\d+): [^":]* ({"|".join(_DID)}): "')
-
-
-def troubles(read: GuidedRead) -> list[str]:
-    """What is missing from a read, with what the servers and models said of it: for the review's owner."""
-    number = {b.id: n for n, b in enumerate(read.batches, 1)}
-    return [_numbered(t, number) for t in read.notes if any(f"; {end}" in t for end in _MISSING)]
 
 
 def _numbered(text: str, number: dict[str, int]) -> str:
@@ -267,8 +259,8 @@ def told_notes(read: GuidedRead) -> list[str]:
 
 
 def _note(text: str, number: dict[str, int]) -> str:
-    """A note on how the read was made, for a reader: without ids, what a model or a check says in ids, or why a call failed
-    (`troubles` has that). All else, such as a quoted text, stays."""
+    """A note on how the read was made, for a reader: without ids, what a model or a check says in ids, or why a call failed.
+    All else, such as a quoted text, stays."""
     told = _numbered(text, number)
     about = told.partition(":")[0]
     of = ""

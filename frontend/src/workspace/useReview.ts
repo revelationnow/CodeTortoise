@@ -13,6 +13,9 @@ import type { ReadTicks } from "../reading/plan";
 const TERMINAL = new Set(["done", "degraded", "failed"]);
 const INGESTED = new Set(["ok", "degraded"]);
 const NONE: Finding[] = [];
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Until a stream that the server refused is asked for again. */
+const REFUSED = 5000;
 const missing = <T,>(fallback: T) => (e: unknown): T => {
   if (e instanceof ApiError && e.status === 404) return fallback;
   throw e;
@@ -20,6 +23,9 @@ const missing = <T,>(fallback: T) => (e: unknown): T => {
 /** Whether a review's design stage waits or runs: saving a design context re-runs it alone (spec 2026-11-02 §8). */
 const designBusy = (d: ReviewDetail | null | undefined) =>
   !!d?.stages.some((s) => s.name === "design" && (s.status === "pending" || s.status === "running"));
+
+/** The names of what stands there for this reader (`stands_now` of the server). */
+interface Stands { slides: string; comments: string; ticks: string; guided: string }
 
 export function useReview(id: number) {
   const [detail, setDetail] = useState<ReviewDetail | null>(null);
@@ -72,7 +78,12 @@ export function useReview(id: number) {
     if (wasClosed.current && !closed && reader !== null) draftsOf(id, reader).pardon();                     // nothing is refused for it any more
     wasClosed.current = closed;
   }, [closed, reader, id]);
-  const loadComments = useCallback(() => api.comments(id).then((c) => { setComments(c); setCommentsLoaded(true); }), [id]);
+  const asks = useRef({ comments: 0, ticks: 0 });          // an answer that was overtaken is old
+  /** `quiet`: nobody did anything here, so the same list draws nothing anew. */
+  const takeComments = useCallback((quiet: boolean) => {
+    const n = ++asks.current.comments;
+    return api.comments(id).then((c) => { if (n === asks.current.comments) setComments((was) => (quiet && same(was, c) ? was : c)); setCommentsLoaded(true); });
+  }, [id]), loadComments = useCallback(() => takeComments(false), [takeComments]);
   const loadFindings = useCallback(() => api.findings(id).then(setFindings), [id]);
   const loadStories = useCallback(() => api.stories(id).then(setStories, (e) => setStories(missing(null)(e))), [id]);
   const loadNames = useCallback(() => api.names(id).then(setNames).catch(() => { /* names fall back to "a function" */ }), [id]);
@@ -82,7 +93,10 @@ export function useReview(id: number) {
     .then(([r, every]) => { setReading(r); setMarks(every ?? r.marks); }, (e) => setReading(missing(null)(e))), [id, all]);
   const loadMarks = useCallback(() => api.marks(id).then(setMarks, (e) => setMarks(missing({})(e))), [id]);
   /** The reader's ticks; a failure reaches the caller, and the last ticks stay on screen. */
-  const loadTicks = useCallback(() => api.ticks(id).then(setTicks), [id]);
+  const takeTicks = useCallback((quiet: boolean) => {
+    const n = ++asks.current.ticks;
+    return api.ticks(id).then((t) => { if (n === asks.current.ticks) setTicks((was) => (quiet && same(was, t) ? was : t)); });
+  }, [id]), loadTicks = useCallback(() => takeTicks(false), [takeTicks]);
   /** Tick or untick a story, check, file or batch for the reader, then show what the server holds. */
   const tick = useCallback((kind: "story" | "check" | "file" | "batch", key: string, on: boolean) => api.tick(id, kind, key, on).then(loadTicks), [id, loadTicks]);
   const loadBoard = useCallback(() => api.board(id).then(setBoard, (e) => setBoard(missing(null)(e))), [id]);
@@ -96,7 +110,7 @@ export function useReview(id: number) {
   const [explored, setExplored] = useState(false);
   const openExplore = useCallback(() => setExplored(true), []);
   const loadChanges = useCallback(() => Promise.all([
-    api.files(id).then((now) => setFiles((was) => (JSON.stringify(was) === JSON.stringify(now) ? was : now))),   // the same list draws nothing anew
+    api.files(id).then((now) => setFiles((was) => (same(was, now) ? was : now))),   // the same list draws nothing anew
     loadComments(), loadTicks().catch(() => { /* nothing counts as viewed until the ticks load */ }),
   ]).catch(fail), [id, loadComments, loadTicks, fail]);
   const loadResults = useCallback(() => (setReload((k) => k + 1), apart || setFiles(undefined), Promise.all([
@@ -163,6 +177,38 @@ export function useReview(id: number) {
     return pollLoop(look, 2000);
   }, [writing, look]);
 
+  // what the same person or others do elsewhere while the page is open: the stream names what stands there now, and what has another name is
+  // fetched. Only while the page can be seen, for a browser has few connections to one server; it may be without the focus
+  const [beat, setBeat] = useState(0), over = !!status && TERMINAL.has(status), heard = useRef<{ of: number; now: Stands; about: string } | null>(null);
+  useEffect(() => {
+    if (!over || closed || refused) return;
+    let es: EventSource | null = null, later: ReturnType<typeof setTimeout> | undefined;
+    const quietly = () => { /* with the next */ };
+    const open = () => {
+      if (es || document.hidden) return;
+      const mine = es = new EventSource(`/api/reviews/${id}/events?follow=true`);
+      mine.onmessage = (ev) => {
+        const { review, stages, now } = JSON.parse(ev.data) as Pick<ReviewDetail, "review" | "stages"> & { now?: Stands };
+        if (!now) { setDetail((d) => (d ? { ...d, review, stages } : d)); return; }              // it is run again
+        const was = heard.current?.of === id ? heard.current : null, about = JSON.stringify([review, now.guided]), other = (what: keyof Stands) => was?.now[what] !== now[what];
+        heard.current = { of: id, now, about };
+        if (other("comments")) takeComments(true).catch(quietly);
+        if (other("ticks")) takeTicks(true).catch(quietly);
+        if (other("slides")) setBeat((n) => n + 1);
+        if (was && was.about !== about) void look();
+      };
+      mine.onerror = () => {
+        if (mine.readyState !== EventSource.CLOSED) return;                                     // the browser asks again by itself
+        es = null;
+        api.review(id).then(() => { later = setTimeout(open, REFUSED); }, () => { later = setTimeout(open, REFUSED); });       // `onClosed` hears that it isn't shared any more
+      };
+    };
+    const shut = () => { es?.close(); es = null; clearTimeout(later); }, turn = () => { if (document.hidden) shut(); else open(); };
+    open();
+    document.addEventListener("visibilitychange", turn);
+    return () => { document.removeEventListener("visibilitychange", turn); shut(); };
+  }, [id, over, closed, refused, look, takeComments, takeTicks]);
+
   // a design context saved re-runs the design stage alone (spec 2026-11-02 §8): the review stays done, so no stream
   // tells of it. The stage is polled while it waits or runs — from the save on (`awaitDesign`), as it may be done before
   // the first look — and the reading (its design and its lead) loads again once it is done. A look that fails for a
@@ -219,10 +265,10 @@ export function useReview(id: number) {
   // the findings so far ([] until they come), and whether they came: a finding's page waits for them. A reviewer's page has no reading,
   // stories or findings, also when it had them until a run made them the creator's
   return useMemo(() => ({ id, detail, seesAll: all, board, overview, stories: all ? stories : null, findings: (all && findings) || NONE, findingsLoaded: !all || findings !== undefined,
-                         files, comments, commentsLoaded, names, reading: all ? reading : null, stacked: reading ?? null, marks, ticks, about, reload, error, signIn, draftOf,
+                         files, comments, commentsLoaded, names, reading: all ? reading : null, stacked: reading ?? null, marks, ticks, about, reload, beat, error, signIn, draftOf,
                          ready, designing, awaitDesign, ai, story, openExplore, look, drawMissing, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks,
                          loadTicks, tick }),
-                 [id, detail, all, board, overview, stories, findings, files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, error, signIn, draftOf, ready,
+                 [id, detail, all, board, overview, stories, findings, files, comments, commentsLoaded, names, reading, marks, ticks, about, reload, beat, error, signIn, draftOf, ready,
                   designing, awaitDesign, ai, story, openExplore, look, drawMissing, loadDetail, loadComments, loadFindings, loadReading, loadMarks, refreshMarks, loadTicks,
                   tick]);
 }

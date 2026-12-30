@@ -352,11 +352,26 @@ def test_a_review_stored_before_the_file_records_gets_them_on_first_use(env):
 
 
 @pytest.mark.parametrize("path,status", [("//fixture/../../etc/passwd", 403), ("//other/x.c", 403),
-                                         ("//fixture/nope.c", 403)])
+                                         ("//fixture/nope.c", 403), ("../../etc/passwd", 403), ("/etc/passwd", 403),
+                                         ("service/nope.c", 403), ("service/../../x.c", 403), ("", 403), ("service", 403)])
 def test_source_endpoint_refuses_paths_outside_the_workspace(env, path, status):
     _, app, _ = env
     owner, rid = _review(app)
     assert owner.get(f"/api/reviews/{rid}/source", params={"path": path}).status_code == status
+
+
+def test_a_file_is_had_by_its_path_in_the_workspace_too(env):
+    """By which the explanation, its callers and its call paths name it."""
+    _, app, _ = env
+    owner, rid = _review(app)
+
+    def text(path, **more):
+        r = owner.get(f"/api/reviews/{rid}/source", params={"path": path, **more})
+        assert r.status_code == 200, r.text
+        return {k: v for k, v in r.json().items() if k != "path"}
+    assert text("service/logger.c") == text("//fixture/service/logger.c")            # left alone by the change
+    for side in ("before", "after"):
+        assert text("driver/uart.c", side=side) == text("//fixture/driver/uart.c", side=side)
 
 
 @pytest.mark.parametrize("exc,status", [("SourceBinary", 415), ("SourceTooLarge", 413)])

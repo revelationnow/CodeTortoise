@@ -26,6 +26,7 @@ from codetortoise.guided.slides import SlidesView
 from codetortoise.llm import tortoise
 from codetortoise.pipeline import run_review
 from codetortoise.store import ANCHOR_KINDS, PUBLIC_KINDS, Store
+from codetortoise.web import app as web
 from codetortoise.web import sharing
 
 CREATORS = "Only the review's creator sees this."
@@ -128,6 +129,12 @@ def _server(open_, answer=None):  # noqa: F811
 
 
 # ------------------------------------------------------------------ every route of the app
+@pytest.fixture(autouse=True)
+def _no_page_stays_open(monkeypatch):
+    """A stream of events for a page that is left open says how things stand, and ends."""
+    monkeypatch.setattr(web, "FOLLOWS", 0.0)
+
+
 COMMENTS = "/api/reviews/{rid}/comments"
 BODIES = {
     ("PUT", "/api/reviews/{rid}/points/{key}"): {"state": "fine", "text": ""},
@@ -164,7 +171,8 @@ def _calls(svc, cids):
               "kind": ["story", "check", "file", "batch"]}
     flow = (board["flows"] or [{"id": "C1"}])[0]["id"]
     query = {"fresh": "true", "cluster": clusters[0], "node": board["nodes"][0]["id"], "flow": flow, "finding": "F1", "limit": "5",
-             "callers": "3", "as": "reviewer", "callees": "3", "path": file, "side": "before", "functions": "true", "call": "1",
+             "callers": "3", "as": "reviewer", "callees": "3", "was": "", "follow": "true",
+             "path": file, "side": "before", "functions": "true", "call": "1",
              "answers": "", "kind": "trigger", "about": "", "point": "point-x"}
     for r in svc.app.routes:
         if "{rid}" not in r.path and "{cid}" not in r.path:
@@ -779,8 +787,8 @@ SLIDES = {
     "Hunk": "cl rows", "Layout": "kind slots cells counts panel", "LineAt": "path side line says", "Mark": "from to n",
     "More": "rows effects unjudged look left_out unknown marked taken_out", "Move": "thing after takes do to",
     "Passes": "src dst text", "PointView": "key kind title what hit ask lines checks known scene state by said again cl about"
-    " reads",
-    "Quote": "text by cl kind about question", "ReadView": "of text",
+    " reads shown sign note",
+    "Quote": "text by cl kind about question sign", "ReadView": "of text",
     "Reached": "label path line changed how rows folds", "Row": "excerpt old new text",
     "Run": "after actor excerpt line thing stack", "Scene": "name pitch layout code before now confirm",
     "SceneView": "scene rows key stacks by tag",

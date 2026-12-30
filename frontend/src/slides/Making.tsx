@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { api, meanwhile } from "../api";
 import { DraftsContext, draftsOf } from "../lib/drafts";
 import { pollLoop } from "../lib/poll";
-import { ANSWER_HINT, MOST_ANSWER, reasonKey } from "./answers";
+import { answerHint, MOST_ANSWER, reasonKey } from "./answers";
+import { spell } from "../guided/text";
 import Share from "./Share";
-import type { Asked, Told } from "./types";
+import type { Asked, Became, Told } from "./types";
 import Words from "./Words";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
@@ -21,7 +22,7 @@ const idOf = (a: Asked) => `${a.cl} ${a.about}`;
  * until they leave the page: nobody loses a sentence because the explanation is ready. */
 export default function Making() {
   const { data } = useWs(), me = useViewer(), { guided: { state }, review } = data.detail!, on = !!me?.is_owner && (state === "waiting" || state === "making");
-  const [told, setTold] = useState<Told | null>(null), [asks, setAsks] = useState<Asked[]>([]), [over, setOver] = useState<ReadonlyMap<string, boolean>>(() => new Map()), [thanks, setThanks] = useState(false);
+  const [told, setTold] = useState<Told | null>(null), [asks, setAsks] = useState<Asked[]>([]), [over, setOver] = useState<ReadonlyMap<string, boolean>>(() => new Map()), [thanks, setThanks] = useState(false), [met, setMet] = useState<{ of: string; now: Became } | null>(null);       // `met`: what was done there in another window
   const [shared, setShared] = useState(false), [far, setFar] = useState(0);        // `far`: the last step it got to; `over`: the questions they are through with, and whether they answered
   const drafts = useMemo(() => draftsOf(data.id, me?.user ?? ""), [data.id, me?.user]);
   useEffect(() => {
@@ -41,7 +42,7 @@ export default function Making() {
   const left = asks.filter((a) => !a.said && !over.has(idOf(a))), ask = left[0], step = told ? ORDER.indexOf(told.step) : 0, draft = review.shared_at === null, again = [...over.values()].includes(true) && step < far;
   if (!on && !ask && !draft && !shared) return null;
   const doing = STEPS[told?.step ?? ""] + (told && told.of > 0 ? `: ${told.done} of ${told.of}` : "");
-  const next = (sent: boolean) => { setOver((was) => new Map(was).set(idOf(ask), sent)); setThanks(sent); };
+  const next = (sent: boolean) => { setOver((was) => new Map(was).set(idOf(ask), sent)); setThanks(sent); }, now = ask && met?.of === idOf(ask) ? met.now : null;
   return (
     <DraftsContext.Provider value={drafts}>
       <section className="sl-making" aria-label="The explanation">
@@ -53,8 +54,9 @@ export default function Making() {
         {ask && (
           <div>
             <p className="muted">{left.length > 1 ? `${left.length} reasons are missing.` : "One reason is missing."} Nothing waits for your answer.</p>
-            <Words key={idOf(ask)} draft={reasonKey(ask.cl, ask.about)} label={`CL ${ask.cl}: ${ask.text}`} hint={ANSWER_HINT} send="Post the reason" cancel="Skip" most={MOST_ANSWER} focus={over.size > 0}
-                   post={(text) => api.giveReason(data.id, ask.cl, { text, about: ask.about })} onDone={next} />
+            {now && now.state !== "open" && (now.said ? <blockquote>{spell(now.said)}<small>{now.by}</small></blockquote> : <p className="muted">Nothing to add.</p>)}
+            <Words key={idOf(ask)} draft={reasonKey(ask.cl, ask.about)} label={`CL ${ask.cl}: ${ask.text}`} hint={answerHint(ask.text, ask.shown)} send="Post the reason" cancel="Skip" most={MOST_ANSWER} focus={over.size > 0}
+                   post={(text) => api.giveReason(data.id, ask.cl, { text, about: ask.about, was: now?.sign ?? "" }).catch((e) => { const now = meanwhile(e); if (now) setMet({ of: idOf(ask), now }); throw e; })} onDone={next} />
             <p className="muted sl-thanks">{thanks && "Thank you, that goes into the issue."}</p>
           </div>)}
         {!ask && thanks && <p className="muted">Thank you, that goes into the issue.</p>}

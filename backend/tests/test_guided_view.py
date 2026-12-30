@@ -14,7 +14,6 @@ from test_scene_ideas import idea
 
 from codetortoise import linediff
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
-from codetortoise.guided.drawing import troubles
 from codetortoise.guided.making import after_restart, state_of
 from codetortoise.guided.model import Batch, BatchCl, Chapter, ClReasons, GuidedRead
 from codetortoise.guided.parts import Run
@@ -380,12 +379,6 @@ def test_a_note_on_the_second_look_says_what_happened_and_to_how_many_texts(note
     """The texts and what the look says of them are in `taken_out` and `dropped`, which no reviewer gets."""
     read = _read(notes=notes)
     assert _of(read).notes == told == slides(read, [], "creator", People()).notes
-
-
-def test_what_a_server_said_is_for_the_owner():
-    read = _read(notes=["chapter B2: big: no answer; it has no explanation", "opening: big: unreachable; small wrote the opening",
-                        "reasons: CL 7: 2 of 9 reasons are left out, to keep the list short"])
-    assert troubles(read) == ["batch 2: big: no answer; it has no explanation"]
 
 
 def test_text_stays_text():

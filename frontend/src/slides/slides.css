@@ -269,6 +269,7 @@ button.sl-frame { cursor: pointer; } button.sl-frame:hover { border-color: var(-
 .sl-sys i.fix { background: var(--bad); } .sl-sys i.check { background: var(--sl-yellow); } .sl-sys i.reason { background: var(--accent); }
 .sl-list li a:has(> .sl-tag) { grid-template-columns: 66px minmax(0, 1fr) auto; min-height: 44px; }
 .sl-post.sl-foot { position: sticky; bottom: 0; z-index: 1; margin: 12px 0 0; padding: 10px 2px 2px 0; background: var(--bg); border-top: 1px solid var(--line); }
+.sl-foot > .sl-reads { margin: 0 0 8px; }
 .sl-missing { display: flex; align-items: center; gap: 12px; min-height: 2.8em; margin: 0 0 8px; font-size: 13.5px; line-height: 1.4; } .sl-missing p { flex: 1; min-width: 0; margin: 0; } .sl-missing .sl-btn { flex: none; }
 /* its question opens beside the buttons and moves none of them */
 .sl-share { position: relative; } .sl-share p:not(.sl-shared, .sl-unsure) { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 3; box-sizing: border-box; width: max-content; max-width: min(430px, 100%); margin: 0; padding: 9px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px rgb(0 0 0 / .16); }

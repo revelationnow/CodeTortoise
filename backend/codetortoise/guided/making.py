@@ -17,6 +17,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from codetortoise.config import Config
+from codetortoise.guided.answers import worded
 from codetortoise.guided.blobs import BLOB, SCENES, STATE
 from codetortoise.guided.build import VERSION, Progress, ReadFailed, gathered, make_read
 from codetortoise.guided.callers import callers
@@ -280,6 +281,7 @@ class Asked(BaseModel):
     cl: int
     about: Kind
     text: str
+    shown: str                        # the question as everybody reads it above the answer
     said: str                         # what they answered; "": nothing yet
 
 
@@ -297,7 +299,8 @@ def progress(runner: JobRunner, rid: int) -> Told | None:
         return None
     p, said = m.progress, {(g["cl"], g["kind"]): g["text"] for g in runner.svc.store.reasons_given(rid) if not g["about"]}
     return Told(step=p.step, done=p.done, of=p.of,
-                asks=[Asked(cl=cl, about=q.about, text=q.text, said=said.get((cl, q.about), "")) for cl, q in p.asks])
+                asks=[Asked(cl=cl, about=q.about, text=q.text, shown=worded(q.about, "", q.text),
+                            said=said.get((cl, q.about), "")) for cl, q in p.asks])
 
 
 # ------------------------------------------------------------------ starting one

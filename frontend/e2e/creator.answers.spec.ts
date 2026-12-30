@@ -356,7 +356,7 @@ test("an answer that is being taken back says so where it stands, and moves noth
   // the description says something of the same changelist, and of the same kind
   await page.route("**/slides*", async (r) => {
     const res = await r.fetch(), v = res.ok() ? (await res.json()) as SlidesView : null, issue = v?.batches.find((b) => b.n === one.n)?.issue;
-    issue?.quotes.unshift({ text: "It says so there.", by: "", cl: one.p.cl!, kind: one.p.about || "trigger", about: "", question: "" });
+    issue?.quotes.unshift({ text: "It says so there.", by: "", cl: one.p.cl!, kind: one.p.about || "trigger", about: "", question: "", sign: "" });
     await (v ? r.fulfill({ response: res, json: v }) : r.fulfill({ response: res }));
   });
   const give = async () => { expect((await page.request.put(api(base, `/reasons/${one.p.cl}`), { data: { text, ...(one.p.about === "trigger" ? {} : { point: one.p.key }) } })).ok()).toBe(true); await settled(page, base); };

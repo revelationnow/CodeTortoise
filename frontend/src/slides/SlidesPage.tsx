@@ -94,6 +94,14 @@ function Page({ view: v, latest, coming, line, asked }: { view: SlidesView; late
   const over = shows?.side;                                // the comment that is asked for stands on the other side
   useEffect(() => { if (over) navigate(ws.link(place({ kind: "guided", side: over, spot })), { replace: true, state }); }, [over]);        // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** An issue that comes or goes, as its creator answers or takes that back, takes nobody from the topic that they read. */
+  const stood = useRef<{ at: string; batch: string; name: string } | null>(null);
+  useLayoutEffect(() => {
+    const names = creators || !slide ? [] : topicsOf(slide).map((t) => t.name), was = stood.current, name = names[topic] ?? "";
+    stood.current = { at: visit, batch: slide?.key ?? "", name };
+    if (was?.at === visit && was.batch === slide?.key && was.name !== name && names.includes(was.name))
+      navigate(link({ batch: slide.n, topic: names.indexOf(was.name) }), { replace: true, state });
+  }, [v, visit]);                                          // eslint-disable-line react-hooks/exhaustive-deps
   const id = slide ? all[topic]?.id ?? null : null, [read, setRead] = useState<ReadonlySet<string>>(() => {
     const was = load<unknown>(stored.topicsRead(data.id), []);
     return new Set(Array.isArray(was) ? was.filter((x) => typeof x === "string") : []);

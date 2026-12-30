@@ -42,7 +42,7 @@ from codetortoise.guided.drawing import (
     words_of,
 )
 from codetortoise.guided.facts import no_test_line
-from codetortoise.guided.gaps import read_from_code
+from codetortoise.guided.gaps import on_taken_back, read_from_code
 from codetortoise.guided.model import (
     Also,
     Batch,
@@ -88,6 +88,9 @@ ANSWERED = "What the change's creator says"                 # the title of an is
 FAR_OFF = 3                           # `Own.far` of a finding that nothing of the batch is near
 TOLD = 3                              # functions without a test named in a line
 CODE = 60                             # characters of a line of code that tells two links apart
+# to the change's creator alone, of an issue
+TAKEN_BACK = ("its issue was written with a reason that you took back. Reviewers still read that text. Try again, or run the "
+              "review again, to have it written without it.")
 
 
 # ------------------------------------------------------------------ what people did
@@ -97,6 +100,11 @@ class PointMark(BaseModel):
     user: str
     text: str = ""                    # their own words
     again: bool = False               # it was to be fixed, and the code still has it: it is open again
+
+
+def sign_of(state: PointState, by: str, said: str) -> str:
+    """What became of a point, or what was answered, as whoever changes it names what they have before them; "" while it is open."""
+    return hashlib.sha256(repr((state, by, said)).encode("utf-8", "replace")).hexdigest()[:16] if state != "open" else ""
 
 
 class SceneMark(BaseModel):
@@ -109,6 +117,7 @@ class People(BaseModel):
     """What the store holds beside the read. For a reviewer only `reviewed`, `scenes`, `given` and `notes` are looked at."""
     reviewed: dict[str, list[str]] = Field(default_factory=dict)          # a slide's key -> who marked it "Looks good"
     points: dict[str, PointMark] = Field(default_factory=dict)            # by the point's key
+    why_fine: dict[str, str] = Field(default_factory=dict)                # by the point's key: what they took back of that
     marked: set[str] = Field(default_factory=set)          # the checks that somebody marked "Looks fine"
     given: list[dict] | None = None   # what creators answered (`Store.reasons_given`); None: what the read has of it
     unjudged: list[UnjudgedRow] = Field(default_factory=list)             # findings no model judged, which no batch's checks hold
@@ -134,6 +143,7 @@ class Quote(BaseModel):
     kind: Kind | Literal[""]          # what of why it was made this says
     about: str                        # `kind` "": the words of the changelist's message that the creator was asked about
     question: str = ""                # what they were asked; "": nobody was
+    sign: str = ""                    # `sign_of` of the answer; "": it is none
 
 
 class TopicView(BaseModel):
@@ -193,6 +203,9 @@ class PointView(BaseModel):
                                       # creator is asked; None: nobody can answer it
     about: Kind | Literal[""]         # and what of the reason; "": words of its message that the code contradicts
     reads: list[ReadView]             # what reviewers read of it, for they aren't told of the point
+    shown: str = ""                   # the question that everybody reads above an answer to it; "": it has no answer
+    sign: str = ""                    # `sign_of`, which whoever does something else with it has to name
+    note: str = ""                    # why it was fine, in the creator's words, before they took that back
 
 
 class EffectRow(BaseModel):
@@ -277,6 +290,7 @@ def halves(read: GuidedRead, scenes: list[ChapterScene], role: Role, people: Peo
             if v.scene is not None:                        # with what it asks them to confirm
                 v.scene.scene = drawn[(s.b.id, "")].scene
         notes += told_notes(read)
+        notes += [f"Batch {s.n}: {TAKEN_BACK}" for s in mine if on_taken_back(s.b, s.ch, now.reasons)]
     return SlidesView(role="creator" if role == "creator" else "reviewer", headline=read.headline, systems=system_rows(read),
                       passes=read.passes, batches=out, stray=[lines.file(p, None) for p in lines.runs if lines.of(p, None)],
                       notes=notes), own
@@ -381,7 +395,8 @@ class _Slide:
         texts = [words(c.author_text) for c in self.b.cls if why and c.cl == why.cl]
         return [*([Quote(text=_quoted(why.quote, texts), by="", cl=why.cl, kind=why.kind, about="")] if why else []),
                 *(Quote(text=r.quote, by=r.by, cl=r.cl, kind=kind, about=r.about,
-                        question=worded(kind, r.about, asked.get((r.cl, kind, bare(r.about)), "")))
+                        question=worded(kind, r.about, asked.get((r.cl, kind, bare(r.about)), "")),
+                        sign=sign_of("answered", r.by, r.quote))
                   for r in ch.answers(main) for kind in ["" if r.about else r.kind])]
 
     def key(self, issue: TopicView | None, solution: TopicView | None, paths: list[str], seen: set[str]) -> str:
@@ -571,7 +586,9 @@ def _point(ch: Chapter, p: Point, lines: list[LineAt], checks: list[str], drawn:
     return PointView(key=p.key, kind=kind_of(p), title=p.title, what=what, hit=hit, ask=p.ask, lines=lines, checks=checks,
                      known=p.known, scene=scene, state=state, by=by, said=said,
                      again=bool(mark and mark.again),
-                     cl=p.cl if p.kind == "reason" else None, about=asks_for(p), reads=reads)
+                     cl=p.cl if p.kind == "reason" else None, about=asks_for(p), reads=reads,
+                     shown=worded(asks_for(p), message(ch, p)[0] if p.cites else "", p.ask) if p.kind == "reason" and p.cl else "",
+                     sign=sign_of(state, by, said), note=people.why_fine.get(p.key, ""))
 
 
 # ------------------------------------------------------------------ lines and scenes

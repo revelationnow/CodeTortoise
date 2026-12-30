@@ -21,7 +21,7 @@ from codetortoise.guided.model import GuidedRead, Kind, Point
 from codetortoise.guided.served import slides_answer
 from codetortoise.guided.settling import marks_on, point_marks
 from codetortoise.guided.shapes import FileAt
-from codetortoise.guided.slides import LineAt, PointState, stands
+from codetortoise.guided.slides import LineAt, PointMark, PointState, sign_of, stands
 from codetortoise.reading import Reading
 from codetortoise.store import Store
 
@@ -49,7 +49,18 @@ class Became(BaseModel):
     by: str = ""
     said: str = ""
     again: bool = False
+    sign: str = ""
+    note: str = ""
     comment: dict | None = None       # the one that asking made just now
+
+
+class Changed(Exception):
+    """Something else was done there than whoever asks has before them: `now`. Nothing was changed."""
+
+    def __init__(self, now: Became):
+        super().__init__("Something was decided here meanwhile, in another window." if now.state != "answered" else
+                         "This was answered meanwhile, in another window.")
+        self.now = now
 
 
 @dataclass
@@ -83,43 +94,100 @@ def _look(store: Store, rid: int, key: str) -> _Found:
     return _Found(stamp, read, p, _lines(p, _reading(store, rid)))
 
 
-def settle(store: Store, rid: int, root: str, key: str, to: To, user: str, text: str, notes: list[str], coming: bool) -> Became:
-    """Does with a point what its creator says. `notes`: as for `slides_answer`. `coming`: a new read is on its way, or the run it
-    follows; the one before may be gone already while a page still shows its points. What is said of these is kept for the new read.
-    Raises NoPoint, or CantAsk; nothing is changed then."""
+def _became(store: Store, rid: int, key: str, found: _Found, given: list[dict]) -> Became:
+    """What became of a point, as its creator's slides show it."""
+    mark, note = point_marks(store, rid).get(key), store.point_notes(rid).get(key, "")
+    g = with_answers(found.read, given)[1].get(key) if found.read is not None and given else None
+    if g is not None:
+        state, by, said = "answered", g["user"], g["text"]
+    else:
+        state = stands(found.point.checks if found.point is not None else [], mark, _marked(store, rid))
+        by, said = (mark.user, mark.text) if mark is not None else ("", "")
+    return Became(key=key, state=state, by=by, said=said, again=bool(mark and mark.again), sign=sign_of(state, by, said), note=note)
+
+
+def settle(store: Store, rid: int, root: str, key: str, to: To, user: str, text: str, notes: list[str], coming: bool,
+           was: str = "") -> Became:
+    """Does with a point what its creator says. `notes`: as for `slides_answer`. `coming`: a new read is on its way, or the run
+    it follows; the one before may be gone already while a page still shows its points. What is said of these is kept for the
+    new read. `was`: the `sign` of what became of it, as they saw that. Raises NoPoint, CantAsk or Changed; nothing is changed
+    then."""
     while True:
+        rows = store.point_marks(rid).get(key), store.reasons_given(rid)             # before all that is looked up by them
         found, anchor = _look(store, rid, key), None
         if found.point is None and not (found.read is None and coming and KEY.fullmatch(key)):
             raise NoPoint
+        now = _became(store, rid, key, found, rows[1])
+        if now.sign != was and (now.state, now.by, now.said) != (to, user, text):      # the same once more changes nothing
+            raise Changed(now)
         if to == "asked":
             if found.point is None:
                 raise CantAsk("the review is being explained anew; ask when that is done")
             if (anchor := _anchor(store, rid, root, found.read, key, notes)) is None:
                 raise CantAsk("this point names no line of code, so there is none to ask at")
-        written, cid = store.mark_point(rid, key, to, user, text, found.lines, found.stamp, anchor)
-        if written:                                        # else another read came meanwhile: look there
-            return Became(key=key, state=to, by=user, said=text, comment=store.get_comment(cid) if cid is not None else None)
+        written, cid = store.mark_point(rid, key, to, user, text, found.lines, found.stamp, anchor,
+                                        lambda rows=rows: (store.point_marks(rid).get(key), store.reasons_given(rid)) == rows)
+        if written:                                        # else another read or decision came meanwhile: look there
+            return _became(store, rid, key, found, []).model_copy(update={
+                "state": to, "by": user, "said": text, "again": False, "sign": sign_of(to, user, text),
+                "comment": store.get_comment(cid) if cid is not None else None})
 
 
-def reopen(store: Store, rid: int, key: str) -> Became:
-    """Undo: takes back what the creator did with a point, or, of one that was settled through its checks, their marks. Raises
-    NoPoint."""
+def reopen(store: Store, rid: int, key: str, was: str | None = None) -> Became:
+    """Undo: takes back what the creator did with a point, or, of one that was settled through its checks, their marks. `was`: as
+    for `settle`; None: whatever it is. Raises NoPoint or Changed."""
     had = key in store.point_marks(rid)                    # before the rest is looked up: another Undo may come between
     found = _look(store, rid, key)
     if found.point is None and not had:
         raise NoPoint
+    now = _became(store, rid, key, found, store.reasons_given(rid))
+    if was is not None and now.sign != was and now.state != "open":
+        raise Changed(now)
     rests = found.point.checks if found.point is not None else []
     if had or stands(rests, None, _marked(store, rid)) != "open":
         store.reopen_point(rid, key, rests, had)
-    return Became(key=key, state=stands(rests, None, _marked(store, rid)))
+    state = stands(rests, None, _marked(store, rid))
+    return Became(key=key, state=state, sign=sign_of(state, "", ""), note=store.point_notes(rid).get(key, ""))
 
 
 def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: str, coming: bool, kind: Kind = "trigger",
-           about: str = "", question: str = "") -> dict:
+           about: str = "", question: str = "", was: str = "") -> dict:
     """Keeps what the creator of a changelist answers. `key`: of the point they answer; None: `kind` of why it was made, in the
     words `question` if the read being made has asked it, or, with `about`, what they were asked on these words of its
-    message. `coming`: as for `settle`; what the read before asked is still known then. An answer to the same question goes.
-    Raises NotOfIt, or NoPoint when there is no read; nothing is changed then."""
+    message. `coming`: as for `settle`; what the read before asked is still known then. An answer to the same question goes, if
+    it is the one that they saw: `was`, as for `settle`. Raises NotOfIt, Changed, or NoPoint when there is no read; nothing is
+    changed then."""
+    while True:
+        q, had, done = _asked(store, rid, cl, key, coming, kind, about, question)
+        now = Became(key=key or next(iter(q.points), ""), state="open")
+        if had is not None:
+            now = now.model_copy(update={"state": "answered", "by": had["user"], "said": had["text"]})
+        elif done:                                         # "Nothing to add"
+            now = now.model_copy(update={"key": done[0], "state": done[1].state, "by": done[1].user, "said": done[1].text})
+        now.sign = sign_of(now.state, now.by, now.said)
+        if now.sign != was and (now.state, now.by, now.said) != ("answered", user, text):
+            raise Changed(now)
+        said = store.give_reason(rid, user, text, q.cl, q.kind, q.about, q.points, q.places, q.question,
+                                 lambda had=had, q=q, done=done: (_given(store, rid, cl, q), _done(store, rid, q)) == (had, done))
+        if said is not None:                               # else something came between
+            return said | {"sign": sign_of("answered", user, text)}
+
+
+def _given(store: Store, rid: int, cl: int, q: Question) -> dict | None:
+    """The answer to a question."""
+    asked = cl, q.kind, bare(q.about)
+    return next((g for g in store.reasons_given(rid) if (g["cl"], g["kind"], bare(g["about"])) == asked), None)
+
+
+def _done(store: Store, rid: int, q: Question) -> tuple[str, PointMark] | None:
+    """What was decided at a point that asks it, instead of an answer."""
+    marks = point_marks(store, rid)
+    return next(((k, marks[k]) for k in q.points if k in marks and not marks[k].again), None)
+
+
+def _asked(store: Store, rid: int, cl: int, key: str | None, coming: bool, kind: Kind, about: str,
+           question: str) -> tuple[Question, dict | None, tuple[str, PointMark] | None]:
+    """The question that `answer` is about, with what is kept of it, what was answered to it, and else decided."""
     read = shown(store.get_blob(rid, BLOB))
     kept = store.get_blob(rid, ASKED) if read is None else None                # None too after a read of an older version,
     if kept is not None and not all("kind" in q for q in kept):                 # or one that didn't tell its questions apart
@@ -140,21 +208,25 @@ def answer(store: Store, rid: int, cl: int, key: str | None, user: str, text: st
             (Question.model_validate(g) for g in before if key in g["points"]), None)
         if q is None:
             raise NotOfIt
-    if (had := next((g for g in before if (g["kind"], bare(g["about"])) == (q.kind, bare(q.about))), None)) is not None:
+    done = _done(store, rid, q)
+    if (had := _given(store, rid, cl, q)) is not None:
         q = q.model_copy(update={"about": had["about"], "question": q.question or had["question"],
                                  **({} if q.places else {k: had[k] for k in ("points", "places")})})
-    return store.give_reason(rid, user, text, q.cl, q.kind, q.about, q.points, q.places, q.question)
+    return q, had, done
 
 
-def take_back(store: Store, rid: int, cl: int, key: str | None, kind: str, about: str) -> None:
+def take_back(store: Store, rid: int, cl: int, key: str | None, kind: str, about: str, was: str | None = None) -> None:
     """What the creator of a changelist answered is gone, and asked again: the answer to the point `key`, or that of this kind and
-    `about`. Raises NotOfIt: they answered nothing there."""
+    `about`. `was`: as for `reopen`. Raises NotOfIt: they answered nothing there; or Changed."""
     if key is not None:
         read = shown(store.get_blob(rid, BLOB))
         g = with_answers(read, store.reasons_given(rid))[1].get(key) if read is not None else None
         if g is None or g["cl"] != cl:
             raise NotOfIt
         kind, about = g["kind"], g["about"]
+    g = next((g for g in store.reasons_given(rid) if (g["cl"], g["kind"], g["about"]) == (cl, kind, about)), None)
+    if g is not None and was is not None and (sign := sign_of("answered", g["user"], g["text"])) != was:
+        raise Changed(Became(key=key or "", state="answered", by=g["user"], said=g["text"], sign=sign))
     if not store.take_reason_back(rid, cl, kind, about):
         raise NotOfIt
 

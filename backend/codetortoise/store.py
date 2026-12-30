@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS check_marks(review_id INTEGER, key TEXT, user TEXT, a
     PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS point_marks(review_id INTEGER, key TEXT, state TEXT, user TEXT, at TEXT, text TEXT,
     again INTEGER NOT NULL DEFAULT 0, checks TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(review_id, key));
+CREATE TABLE IF NOT EXISTS point_notes(review_id INTEGER, key TEXT, text TEXT, PRIMARY KEY(review_id, key));
 CREATE TABLE IF NOT EXISTS reasons_given(review_id INTEGER, cl INTEGER, kind TEXT NOT NULL DEFAULT 'trigger',
     about TEXT NOT NULL DEFAULT '', user TEXT, at TEXT, text TEXT, points TEXT NOT NULL DEFAULT '[]',
     places TEXT NOT NULL DEFAULT '[]', question TEXT NOT NULL DEFAULT '', PRIMARY KEY(review_id, cl, kind, about));
@@ -580,15 +581,17 @@ class Store:
             "SELECT key, state, user, at, text, again, checks FROM point_marks WHERE review_id=? ORDER BY key", (rid,))}
 
     def mark_point(self, rid: int, key: str, state: str, user: str, text: str, lines: dict[str, str],
-                   read: str | None, anchor: dict | None = None) -> tuple[bool, int | None]:
+                   read: str | None, anchor: dict | None = None,
+                   same: Callable[[], bool] = lambda: True) -> tuple[bool, int | None]:
         """Settle a point, in one transaction with all that goes with it. `lines`: the checks it rests on and the line of code
         each is at: a `fine` one marks those that look fine to nobody yet. `anchor`: of one that
         is `asked`, the line its comment goes to, which is made once for the same text. `read`: the stamp of the read that all
-        this was looked up in. Whether that is still the review's, and nothing is written if not; and the comment's id."""
+        this was looked up in; `same`: whether what else it goes by is still so. Whether both are, and nothing is written if not;
+        and the comment's id."""
         cid = None
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
-            if self.stamps(rid).get("read") != read:
+            if self.stamps(rid).get("read") != read or not same():
                 return False, None
             was = self.point_marks(rid).get(key)
             if anchor is not None and (was is None or (was["state"], was["text"]) != (state, text)):
@@ -602,7 +605,13 @@ class Store:
                              "VALUES(?,?,?,?,?,?,?)", (rid, key, state, user, _now(), text, json.dumps(sorted(lines))))
             if state == "fine":
                 self._look_fine(rid, key, user, lines)
+                if text:
+                    self._db.execute("DELETE FROM point_notes WHERE review_id=? AND key=?", (rid, key))
         return True, cid
+
+    def point_notes(self, rid: int) -> dict[str, str]:
+        """Why a point was fine, by its key, as its creator wrote it before they took that back."""
+        return {r["key"]: r["text"] for r in self._all("SELECT key, text FROM point_notes WHERE review_id=? ORDER BY key", (rid,))}
 
     def widen_point(self, rid: int, key: str, lines: dict[str, str]) -> None:
         """A new read rests a point on these checks: if it is `fine`, those that it didn't rest on before are marked too. One
@@ -621,6 +630,9 @@ class Store:
         If its mark is gone by now, somebody took it back at the same time, and nothing is left to do."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute("INSERT OR REPLACE INTO point_notes(review_id, key, text) "
+                             "SELECT review_id, key, text FROM point_marks "
+                             "WHERE review_id=? AND key=? AND state='fine' AND text<>''", (rid, key))
             if self._db.execute("DELETE FROM point_marks WHERE review_id=? AND key=?", (rid, key)).rowcount:
                 self._take_back(rid, key)
             elif not marked:
@@ -629,7 +641,8 @@ class Store:
     def drop_point_marks(self, rid: int, keys: Collection[str]) -> None:
         """Of points that are gone. The marks of their checks stay: these are open checks that look fine to somebody."""
         with self._lock, self._db:
-            self._db.executemany("DELETE FROM point_marks WHERE review_id=? AND key=?", [(rid, k) for k in keys])
+            for table in ("point_marks", "point_notes"):
+                self._db.executemany(f"DELETE FROM {table} WHERE review_id=? AND key=?", [(rid, k) for k in keys])
 
     # ---- what the creator did with the animations (guided/marking.py) ------
     def scene_marks(self, rid: int) -> dict[str, dict]:
@@ -768,13 +781,18 @@ class Store:
         self._db.execute("DELETE FROM check_marks WHERE review_id=? AND point=?", (rid, point))
 
     def give_reason(self, rid: int, user: str, text: str, cl: int, kind: str = "trigger", about: str = "",
-                    points: Collection[str] = (), places: Collection[list[str]] = (), question: str = "") -> dict:
+                    points: Collection[str] = (), places: Collection[list[str]] = (), question: str = "",
+                    same: Callable[[], bool] = lambda: True) -> dict | None:
         """What a creator answers to a question on a changelist (`guided/answers.py` `Question`), in their own words; in place of
-        what they answered to it before."""
+        what they answered to it before. `same`: whether what it goes by is still so; None, and nothing is written, if not."""
         at = _now()
-        self._exec("INSERT OR REPLACE INTO reasons_given(review_id, cl, kind, about, user, at, text, points, places, question) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (rid, cl, kind, about, user, at, text, json.dumps(list(points)), json.dumps(list(places)), question))
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if not same():
+                return None
+            self._db.execute("INSERT OR REPLACE INTO reasons_given(review_id, cl, kind, about, user, at, text, points, places, "
+                             "question) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                             (rid, cl, kind, about, user, at, text, json.dumps(list(points)), json.dumps(list(places)), question))
         return {"cl": cl, "kind": kind, "about": about, "text": text, "by": user, "at": at}
 
     def take_reason_back(self, rid: int, cl: int, kind: str, about: str) -> bool:

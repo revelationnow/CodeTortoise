@@ -335,6 +335,19 @@ def test_a_look_that_fails_keeps_what_the_one_before_put_there(uart):  # noqa: F
 
 
 # ------------------------------------------------------------------ a text that the creator had written again
+def test_what_stood_instead_and_has_no_room_any_more_takes_the_sentence_out(uart):  # noqa: F811
+    old, f = _made(uart)
+    _look([(old, f)], _instead((HARM, ["P1"], TRUE, ["E1"])))
+    first = f"A long write returns `-2`{' and sends no byte' * 9}."
+    ch, f = _made(uart, first, HARM, ALL)
+    assert len(f"{first} {HARM}") <= 220 < len(f"{first} {TRUE}")
+    r = _look([(ch, f)], _no, before={"B1": old})
+    assert words(ch.solution) == f"{first} {ALL}" and ch.lost == ["solution"]
+    [out] = ch.taken_out
+    assert (out.of, out.text, out.instead) == ("solution", HARM, "") and "room" in out.why
+    assert not any("stands as it was" in n for n in r.notes)
+
+
 def test_the_creators_own_text_only_has_its_sentence_at_the_point(uart):  # noqa: F811
     old, f = _made(uart)
     mine = old.solution.model_copy(update={"what": "A write over 64 bytes adds 1 to `errors`.", "hit": ""})

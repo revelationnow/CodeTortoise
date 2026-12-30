@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import make_app, shown_to_all
+from helpers import make_app, put_seen, shown_to_all
 from scripted_llm import READ_TITLES, ScriptedLlm, read_step
 from test_guided_build import _run_again, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_making import Held, Inline, _idle, _until, answered
@@ -496,7 +496,7 @@ def test_it_goes_with_its_batch_when_the_batches_change_places(server):
 
 
 def _reason(svc, text="A field unit hung."):
-    return svc.owner.put(R + "/reasons/101", json={"text": text})
+    return put_seen(svc.owner, R + "/reasons/101", {"text": text})
 
 
 @pytest.mark.parametrize("shown, rerun", [(True, False), (False, False), (True, True), (False, True)])

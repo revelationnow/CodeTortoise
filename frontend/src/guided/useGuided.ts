@@ -50,7 +50,7 @@ export type Doing = MutableRefObject<ReadonlySet<Place | TextAt>>;
 /** `on`: the reader is on the review's guided page, which also is the Changes page while there is no read, or at an address of its
  * own (`changes`). `at` changes with every step the reader takes. `doing`: both sides have one. `as`: whose slides the review's creator reads. */
 export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: string, doing: Doing, as: As = null): Guided {
-  const { id, look } = data, g = data.detail?.guided;
+  const { id, look, beat } = data, g = data.detail?.guided;
   const [view, setView] = useState<SlidesView | null>(null);
   const [latest, setLatest] = useState<SlidesView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +75,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
   const now = useRef({ view, latest, asReader, g, newer });
   now.current = { view, latest, asReader, g, newer };
   const have = useRef<{ id: number; tag: string | null }>({ id, tag: null });      // what `latest` is, for the server not to send it again
-  useEffect(() => {                                        // `state`, `scenes`: a try that ended may have brought another read, or its scenes
+  useEffect(() => {                                        // `state`, `scenes`: a try that ended may have brought another read, or its scenes; `beat`: something was done elsewhere
     if (!on || !read) return;
     let live = true;
     api.slides(id, now.current.latest && have.current.id === id ? have.current.tag : null, as).then((got) => {
@@ -102,7 +102,7 @@ export function useGuided(data: ReviewData, on: boolean, changes: boolean, at: s
       setOpened("changes");                                // there is something to work with, and it stays when the read comes
     });
     return () => { live = false; };
-  }, [id, as, on, read, state, scenes, tries, doing]);
+  }, [id, as, on, read, state, scenes, tries, beat, doing]);
   const load = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {                                        // a read made for another window: no stream tells of it
     if (!on && !without) return;

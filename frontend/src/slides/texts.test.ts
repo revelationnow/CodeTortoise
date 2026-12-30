@@ -3,8 +3,8 @@ import { offered, offerOf, putIn } from "../guided/state";
 import { READING } from "./order";
 import { spotOf, textWishKey, wishesOn } from "./places";
 import { withDone } from "./points";
-import { changedAnswers, changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
-import type { Point, ReadOf, Scenes, Slide, SlidesView, TextRow, TopicView } from "./types";
+import { changedTexts, goodTo, textReady, textRowAt, textSays, withText } from "./texts";
+import type { Point, Quote, ReadOf, Scenes, Slide, SlidesView, TextRow, TopicView } from "./types";
 
 const row = (more: Partial<TextRow> = {}): TextRow => ({ slide: "s", batch: "B1", topic: "issue", tag: "t", undo: false, step: "", writing: false, ready: "", asked: "", why: "", short: "", gone: "", before: [], ...more });
 const how = (more: Partial<Scenes> = {}): Scenes => ({ on: true, left: 20, needs: 4, of: 20, scenes: [], writes: true, writing_needs: 2, texts: [], ...more });
@@ -46,7 +46,7 @@ describe("what the creator reads of a text, and can do", () => {
   it("says at a point also what works there, but where the reason has its own advice", () => {
     const refused = (why: string, short: string) => all(row({ why, short })).refused;
     expect(refused("That is about a problem in the new code, which reviewers aren't told of here. So this text stays.", "That is about a problem in the new code"))
-      .toBe("That is about a problem in the new code, which reviewers aren't told of here. So this text stays. Say what it should say instead.");
+      .toBe("That is about a problem in the new code, which reviewers aren't told of here. So this text stays. Ask for a sentence that is true and leaves the problem out.");
     expect(refused("Nothing shown here says that. If you know it, give it as a reason under Your points.", "")).toBe("Nothing shown here says that. If you know it, give it as a reason under Your points.");
     expect([all(row({ ready: "n" })), all(row({ gone: "It is gone." })), all(row({ writing: true }))].map((s) => s.refused)).toEqual(["", "", ""]);
   });
@@ -78,20 +78,23 @@ describe("a text among the slides", () => {
     expect(offerOf(was, view(slide(1, "Lost", "Kept longer"), { ...slide(2, "Slow", "Fast"), key: "slide-9" }))).toBe("read");
     expect(changedTexts(was, now)).toEqual([{ slide: "slide-1", topic: "solution" }]);
   });
-  it("is the answer of a creator too, by itself: reviewers are offered it, its creator sees it at once", () => {
-    const said = { text: "It leaked.", by: "ana", cl: 7, kind: "trigger" as const, about: "", question: "Why?" };
-    const has = view({ ...slide(1, "Lost", "Kept"), issue: { ...topic("The issue", "Lost"), quotes: [said] } }, slide(2, "Slow", "Fast")), mine = (v: SlidesView): SlidesView => ({ ...v, role: "creator" });
-    expect([offerOf(was, has), offerOf(has, was)]).toEqual(["texts", "texts"]);
-    expect([changedAnswers(was, has), changedTexts(was, has), offered("texts", was, has)]).toEqual([["slide-1"], [], "The explanation of S1 has changed."]);
-    expect(putIn(was, has, { slide: "slide-1", topic: "issue" }).batches[0].issue!.quotes).toEqual([said]);
-    expect(offerOf(mine(was), mine(has))).toBeNull();
-    expect(withDone(mine(was), mine(has)).batches[0].issue!.quotes).toEqual([said]);
+  it("changes by an answer of the creator without a word, for whoever reads it", () => {
+    const said = { text: "It leaked.", by: "ana", cl: 7, kind: "trigger" as const, about: "", question: "Why?", sign: "s1" }, issue = (quotes: Quote[]) => ({ ...topic("The issue", "Lost"), quotes, inferred: !quotes.length });
+    const none = view({ ...slide(1, "Lost", "Kept"), issue: issue([]) }), has = view({ ...slide(1, "Lost", "Kept"), issue: issue([said]) }), other = view({ ...slide(1, "Lost", "Kept"), issue: issue([{ ...said, text: "It hung.", sign: "s2" }]) });
+    for (const [a, b] of [[none, has], [has, other], [has, none]]) for (const role of ["reviewer", "creator"] as const) {
+      const from = { ...a, role }, to = { ...b, role };
+      expect(offerOf(from, to)).toBeNull();
+      expect(withDone(from, to).batches[0].issue).toEqual(to.batches[0].issue);
+    }
+    const next = view({ ...slide(1, "Lost", "Kept longer"), issue: issue([said]) });        // with a new text it stands there too, and only that is offered
+    expect([offerOf(none, next), withDone(none, next).batches[0].issue!.quotes, withDone(none, next).batches[0].solution!.title]).toEqual(["texts", [said], "Kept"]);
+    const late = withDone(none, { ...has, batches: [{ ...has.batches[0], reviewed_by: ["bob"] }] });
+    expect(late.batches[0].reviewed_by).toEqual(["bob"]);
   });
   it("where nothing else explains the batch is an issue that comes and goes", () => {
-    const none = view({ ...slide(1, "", "Kept"), issue: null }), alone = view({ ...slide(1, "", "Kept"), issue: { ...topic("The issue", "What its creator says"), tag: "", quotes: [{ text: "It leaked.", by: "ana", cl: 7, kind: "trigger", about: "", question: "" }] } });
-    expect([offerOf(none, alone), offerOf(alone, none)]).toEqual([null, null].map(() => "texts"));
-    expect(putIn(alone, none, { slide: "slide-1", topic: "issue" }).batches[0].issue).toBeNull();
-    expect(putIn(none, alone, { slide: "slide-1", topic: "issue" }).batches[0].issue).not.toBeNull();
+    const none = view({ ...slide(1, "", "Kept"), issue: null }), alone = view({ ...slide(1, "", "Kept"), issue: { ...topic("The issue", "What its creator says"), tag: "", quotes: [{ text: "It leaked.", by: "ana", cl: 7, kind: "trigger", about: "", question: "", sign: "s" }] } });
+    expect([offerOf(none, alone), offerOf(alone, none)]).toEqual([null, null]);
+    expect([withDone(alone, none).batches[0].issue, withDone(none, alone).batches[0].issue]).toEqual([null, alone.batches[0].issue]);
   });
   it("may cite code of a file that no slide named, and takes it along", () => {
     const file = (depot: string) => ({ depot, cls: [], maps: {} }), a = { ...was, files: { "a.c": file("//d/a.c") } } as unknown as SlidesView, more = { ...a.files, "b.c": file("//d/b.c") } as SlidesView["files"];

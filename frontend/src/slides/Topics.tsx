@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from "react";
+import { Component, type ReactNode, useRef } from "react";
 import AiText from "../components/AiText";
 import { aboutBatch, topicIn } from "../guided/anchors";
 import Again, { useAct } from "../guided/Again";
@@ -7,6 +7,7 @@ import { Under, useAsk } from "../guided/talk";
 import { clName, count, spell } from "../guided/text";
 import type { Comment } from "../api";
 import Press from "../lib/Press";
+import { panelOf } from "../lib/reveal";
 import { useViewer } from "../viewer";
 import { useWs } from "../workspace/context";
 import Answer from "./Answer";
@@ -71,12 +72,34 @@ function Topic({ slide: s, topic: t, asks: first, last, roots, children }: { chi
     <div className="sl-told">
       {t.what && <AiText as="div"><p><Prose text={t.what} /></p>{t.hit && <p><Prose text={t.hit} /></p>}</AiText>}
       {t.inferred && <p className="muted">Read from the code. The description gives no reason for this part.</p>}
+      <Still said={JSON.stringify([t.quotes, t.inferred])} />
       {t.quotes.map((q) => <Answer key={`${q.by && answerKey(q)}|${q.by ? "" : q.text}`} slide={s} quote={q} />)}
       {first && <p className="sl-does"><b>{first.name === "The need" ? "Does this meet the need?" : "Does this solve the issue?"}</b></p>}
       {own ? <TextLine own={own} names={names}>{acts}</TextLine> : <><div className="sl-acts">{acts}</div>{names}</>}
       <Under roots={roots} of={talk} />
     </div>
   );
+}
+
+/** Keeps the box that somebody writes in where it is, when an answer of the creator's comes above it, changes or goes (`said`). */
+class Still extends Component<{ said: string }> {
+  private grown: HTMLElement | null = null;
+  componentWillUnmount() { this.grown?.style.removeProperty("padding-bottom"); }
+  getSnapshotBeforeUpdate(was: { said: string }) {
+    const at = document.activeElement;
+    return was.said !== this.props.said && at instanceof HTMLTextAreaElement && at.closest(".sl-topic") ? { at, top: at.getBoundingClientRect().top } : null;
+  }
+  componentDidUpdate(_: unknown, __: unknown, held: { at: Element; top: number } | null) {
+    const box = held?.at.isConnected ? panelOf(held.at) : null, off = () => held!.at.getBoundingClientRect().top - held!.top;
+    if (!box) return;
+    box.scrollTop += off();
+    if (off() < 1) return;                                 // else it has no room to scroll so far: what it is filled with ends above its bottom, or right there
+    const pad = parseFloat(getComputedStyle(box).paddingBottom), free = Math.max(0, box.getBoundingClientRect().bottom - pad - box.lastElementChild!.getBoundingClientRect().bottom);
+    box.style.paddingBottom = `${pad + free + Math.ceil(off())}px`;
+    this.grown = box;
+    box.scrollTop += off();
+  }
+  render() { return null; }
 }
 
 /** How many comments the reader has on lines of the batch, which stand far down in its code: each press leads to the next. */

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,6 +15,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, StringConstraints, ValidationError, model_validator
@@ -34,7 +37,7 @@ from codetortoise.llm import ondemand, request_log, rewrite, tortoise
 from codetortoise.llm.design import MAX_INSTRUCTION
 from codetortoise.llm.ledger import REDRAWS
 from codetortoise.names import cited, names, neighbours
-from codetortoise.paths import canon
+from codetortoise.paths import canon, within
 from codetortoise.pipeline import end_design_reruns, end_lost_runs, read_follows
 from codetortoise.provenance import tag_board
 from codetortoise.reading import Check, Reading, headline_from, marks_seen, with_marks
@@ -52,6 +55,7 @@ from codetortoise.workspaces import Conflict, Gone, Invalid, Registry, Workspace
 COOKIE = "ct_session"
 STATIC = Path(__file__).parent / "static"
 TERMINAL = {"done", "degraded", "failed"}
+FOLLOWS = 600.0                       # seconds that a stream of events goes on for a page that is left open
 log = logging.getLogger(__name__)
 
 
@@ -183,6 +187,7 @@ class CommentPatch(BaseModel):
 class PointIn(BaseModel):
     state: points.To
     text: str = Field(default="", max_length=4000)         # why it is fine, or what the reviewers are asked
+    was: str = Field(default="", max_length=64)            # what became of it, as the page shows that: its `sign`; "": nothing yet
 
 
 class ReasonIn(BaseModel):
@@ -190,6 +195,7 @@ class ReasonIn(BaseModel):
     about: Kind = "trigger"           # which goes by this
     message: str = Field(default="", max_length=20000)     # or by these words of its message, which it is about
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    was: str = Field(default="", max_length=64)            # as in `PointIn`, of the answer that this one takes the place of
 
 
 class SceneIn(BaseModel):
@@ -375,6 +381,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.exception_handler(NotShared)
     async def not_shared(request: Request, e: NotShared):
         return JSONResponse({"detail": sharing.NOT_SHARED, "creator": e.creator}, status_code=403)
+
+    @app.exception_handler(points.Changed)
+    async def changed_meanwhile(request: Request, e: points.Changed):
+        return JSONResponse({"detail": str(e), "now": e.now.model_dump()}, status_code=409)
 
     def logins_of(request: Request) -> dict[str, str]:
         """The session's sign-ins, server -> user."""
@@ -696,14 +706,15 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
     @app.put("/api/reviews/{rid}/points/{key}")
     def settle_point(rid: int, key: str, body: PointIn, a: Access = Depends(owner_in_review)) -> points.Became:
         """ "I'll fix it", "Fine as it is" with an optional sentence, which marks its checks too, or a question to the reviewers,
-        which makes a comment of the creator's at the point's line. In place of what was done with it before."""
+        which makes a comment of the creator's at the point's line. In place of what was done with it before; 409 with what
+        that is `now`, when the page shows something else."""
         text = body.text.strip()
         if body.state == "asked" and not text:
             raise HTTPException(422, "write what you want to ask")
         state = making.state_in(store, rid, a.ws.cfg, a.ws.svc)
         try:
             became = points.settle(store, rid, canon(str(a.ws.cfg.workspace.root)), key, body.state, a.user, text,
-                                   served.state_notes(state), coming(a))
+                                   served.state_notes(state), coming(a), body.was)
         except points.NoPoint:
             raise HTTPException(404, NO_POINT) from None
         except points.CantAsk as e:
@@ -713,10 +724,10 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         return became
 
     @app.delete("/api/reviews/{rid}/points/{key}")
-    def reopen_point(rid: int, key: str, a: Access = Depends(owner_in_review)) -> points.Became:
+    def reopen_point(rid: int, key: str, was: str | None = None, a: Access = Depends(owner_in_review)) -> points.Became:
         """Undo: the point as it stands without what was done with it. The check marks that this made go; a comment stays."""
         try:
-            return points.reopen(store, rid, key)
+            return points.reopen(store, rid, key, was)
         except points.NoPoint:
             raise HTTPException(404, NO_POINT) from None
 
@@ -801,7 +812,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             told = making.progress(a.ws.runner, rid) if a.ws.svc is not None else None
             asked = next((q.text for q in (told.asks if told else ()) if (q.cl, q.about) == (cl, body.about)), "")
             try:                                     # kept first, so that whatever read comes next has it
-                said = points.answer(store, rid, cl, body.point, a.user, body.text, coming(a), body.about, body.message, asked)
+                said = points.answer(store, rid, cl, body.point, a.user, body.text, coming(a), body.about, body.message, asked,
+                                     body.was)
             except points.NoPoint:
                 raise HTTPException(404, NOT_ASKED) from None
             except points.NotOfIt:
@@ -810,7 +822,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.delete("/api/reviews/{rid}/reasons/{cl}", status_code=202)
     def take_reason_back(rid: int, cl: int, request: Request, point: str | None = None, kind: Kind | Literal[""] = "trigger",
-                         about: str = "", a: Access = Depends(owner_in_review)):
+                         about: str = "", was: str | None = None, a: Access = Depends(owner_in_review)):
         """The creator takes an answer back: it stands nowhere from now on, and its question is open again. `point`: which
         that asked, or else `kind` and `about`, as the slides tell it. `queued`: as when it is given."""
         cl_row(rid, cl)
@@ -818,7 +830,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         with reg.guard(a.ws.id):
             a = owner_in_review(in_review(rid, request))
             try:
-                points.take_back(store, rid, cl, point, kind, about)
+                points.take_back(store, rid, cl, point, kind, about, was)
             except points.NotOfIt:
                 raise HTTPException(404, "this answer isn't there any more") from None
             return {"queued": told_anew(a)}
@@ -867,8 +879,24 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             queued = a.ws.runner.submit_design(rid)
         return {"queued": queued, "chars": len(context_text(c)), "context": c}     # as stored: a link's text read once
 
+    def stands_now(a: Access) -> dict[str, str]:
+        """A name for each thing that a page of the review shows and people change while it is open: another one as soon as this
+        reader would get something else, and never for anything that they don't get."""
+        rid, state = a.rid, making.state_in(store, a.rid, a.ws.cfg, a.ws.svc)
+        slides = served.slides_answer(store, rid, canon(str(a.ws.cfg.workspace.root)), a.role, served.state_notes(state)) \
+            if state.read else None
+
+        def name(what: object) -> str:
+            return hashlib.sha256(json.dumps(what, default=str).encode()).hexdigest()[:16]
+        return {"slides": slides.tag if slides is not None else "", "comments": name(comments_of(a)), "ticks": name(ticks(rid, a)),
+                "guided": name(state.told(a.is_owner).model_dump())}
+
     @app.get("/api/reviews/{rid}/events")
-    async def events(rid: int, request: Request, a: Access = Depends(in_review)):
+    async def events(rid: int, request: Request, follow: bool = False, a: Access = Depends(in_review)):
+        """How far the review's run is, until it ends. `follow`: also after that, with the names of what stands there now
+        (`stands_now`), for a page that is left open. That one ends after FOLLOWS seconds, and is asked for anew then, by whoever
+        still may."""
+        until = time.monotonic() + FOLLOWS
 
         async def gen():
             last = None
@@ -877,11 +905,14 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
                 if review["shared_at"] is None and not a.is_owner:
                     return                              # its creator took it back
                 now = Access(review, a.ws, a.user)      # a run that starts meanwhile makes what it finds the creator's
-                payload = json.dumps(now.told("events", {"review": review, "stages": store.list_stages(rid)}))
+                what = {"review": review, "stages": store.list_stages(rid)}
+                if follow and review["status"] in TERMINAL:
+                    what["now"] = await run_in_threadpool(stands_now, now)
+                payload = json.dumps(now.told("events", what))
                 if payload != last:
                     last = payload
                     yield f"data: {payload}\n\n"
-                if review["status"] in TERMINAL:
+                if review["status"] in TERMINAL and not (follow and time.monotonic() < until):
                     return
                 await asyncio.sleep(1.0)
 
@@ -1130,16 +1161,25 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.get("/api/reviews/{rid}/source")
     def source(rid: int, path: str, side: Literal["before", "after"] = "after", a: Access = Depends(in_review)):
-        """A file's text for the board: changed files from the change set, others from the base workspace."""
-        f = filestore.one(store, rid, path)
+        """A file's text for the board: changed files from the change set, others from the base workspace. `path`: in the depot, or
+        in the workspace, by which the explanation names it."""
+        asked = canon(str(a.ws.cfg.workspace.root / path)) if not path.startswith("/") else ""
+        depot = next((f["depot"] for f in filestore.listing(store, rid) if asked and f["local"] == asked), path)
+        f = filestore.one(store, rid, depot)
         if f is not None:
             rev = (f.get("base_rev") or "base") if side == "before" else "changed"
-            return a.told("source", {"path": path, "depot": path, "rev": rev, "text": f[side], "changed": True})
+            return a.told("source", {"path": path, "depot": depot, "rev": rev, "text": f[side], "changed": True})
         key = f"source:{path}"
         cached = store.get_blob(rid, key)
         if cached is None:
             try:
-                sf = bundle(a.ws).source.read(path)
+                source = bundle(a.ws).source
+                if asked:
+                    here = within(asked, canon(str(a.ws.cfg.workspace.root)))
+                    depot = source.depots_for([asked]).get(asked, "") if here else ""
+                    if not depot:
+                        raise SourceNotAllowed(f"{path}: not in this workspace")
+                sf = source.read(depot)
             except SourceNotAllowed as e:
                 raise HTTPException(403, str(e)) from e
             except SourceBinary as e:

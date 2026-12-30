@@ -24,7 +24,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(-
 a, .link { color: var(--accent); }
 button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
   border-radius: 6px; padding: 5px 12px; }
-button:disabled { opacity: .5; cursor: default; }
+button:disabled, [data-press][aria-disabled="true"], [data-press][data-soon] { opacity: .5; cursor: default; }
 button.link { border: 0; background: none; padding: 0 4px; text-decoration: underline; text-underline-offset: 2px; }
 input, textarea, select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
   border-radius: 6px; padding: 6px 8px; width: 100%; }

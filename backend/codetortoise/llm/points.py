@@ -60,6 +60,7 @@ NAME = "second look"                  # in a note
 SAID = 200                            # characters of a text or a verdict in a note
 ENDS = 1000                           # characters kept for the ids that are asked for
 UNSAID = "nothing was said of it"
+NO_ROOM = "what stood instead has no room any more"
 NEUTRAL = "Does this need to change?"                     # instead of a refused question: it takes nothing for granted
 NO_LINES = "it names no lines of the new code shown that prove it"
 
@@ -658,8 +659,8 @@ def _applied(block: _Block, verdicts: dict[str, list[_OnSentence | _OnPoint]], t
         if (no := next((o for o in b.entries if o.id in refused and _same(o, e)), None)) is not None:
             refused.setdefault(e.id, refused[no.id])
     was, at = _put_right(block, against or {}, _instead_before(b, old, unsaid), refused, verdicts, fine, tell)
-    wrong = [(replace(e, text=was.get(e.id, e.text)), [v.why for v in verdicts.get(e.id, []) if v.right is False])
-             for e in b.entries]
+    wrong = [(replace(e, text=was.get(e.id, e.text)), [v.why for v in verdicts.get(e.id, []) if v.right is False]
+              or [NO_ROOM] * (refused.get(e.id) == NO_ROOM)) for e in b.entries]
     for e in (e for e in b.entries if e.point is not None and e.point.ask and e.id not in refused):
         if whys := [v.question_why for v in verdicts.get(e.id, []) if v.question is False]:
             q = replace(e, slot="question", text=e.point.ask, point=None)
@@ -737,6 +738,8 @@ def _put_right(block: _Block, against: Mapping[str, list[instead.Against]], befo
             left = [text, *(o.text for o in others if o.where == where)]
             if text and where != "title" and not fits(left + [RESTS] * (RESTS in getattr(getattr(ch, e.slot), where))):
                 text, no = "", "what was to stand instead leaves no room for the rest"
+                if e.id in before:                         # it gave way once, so it can't stand as if nothing had been said
+                    refused.setdefault(e.id, NO_ROOM)
             why = why or no
             if text:
                 break

@@ -2,7 +2,7 @@
 import type { GuidedState, ReviewDetail } from "../api";
 import type { Home } from "../workspace/address";
 import { changedAt, type Place, sceneAt, withScene } from "../slides/scenes";
-import { changedAnswers, changedTexts, type TextAt, withText } from "../slides/texts";
+import { changedTexts, type TextAt, withText } from "../slides/texts";
 import type { ReadOf, SlidesView } from "../slides/types";
 
 /** What the review's own address opens: the guided read's page, which is the Changes page while there is no read. */
@@ -65,15 +65,15 @@ const OFFERED: Record<Offer, { first: string; again: string }> = {
 };
 
 /** What people do while the page is open, which is shown without a word (`useGuided`): what became of a finding or a point, by whom and in what
- * words, which checks look fine, who reviewed a batch, who confirmed something. What reviewers read of a point goes with the text or the animation that it is of. */
-const DONE = new Set(["state", "reviewed_by", "by", "said", "again", "marked", "reads"]);
+ * words, which checks look fine, who reviewed a batch, who confirmed something. So is what the change's creator answered, which goes by their issue. What reviewers read of a point goes with the text or the animation that it is of. */
+const DONE = new Set(["state", "reviewed_by", "by", "said", "again", "sign", "note", "marked", "reads"]);
 /** What the server says of the making. It changes while the old explanation is still all there is, and no page shows it. */
 const TOLD = "notes";
 
 /** What an offer says. Where one batch alone has another text, it is named. */
 export function offered(offer: Offer, shown: SlidesView | null, next: SlidesView | null): string {
   if (!shown) return OFFERED[offer].first;
-  const of = offer === "texts" && next ? new Set([...changedTexts(shown, next).map((t) => t.slide), ...changedAnswers(shown, next)]) : new Set<string>(), one = of.size === 1 && shown.batches.find((b) => of.has(b.key));
+  const of = new Set(offer === "texts" && next ? changedTexts(shown, next).map((t) => t.slide) : []), one = of.size === 1 && shown.batches.find((b) => of.has(b.key));
   return one ? `The explanation of ${one.short} has changed.` : OFFERED[offer].again;
 }
 
@@ -83,11 +83,10 @@ const sameFiles = (a: SlidesView["files"], b: SlidesView["files"]) => a === b ||
 /** What `next` has that the slides on the screen (null: none yet) don't; null: nothing worth a word. The files by themselves, which every slide's
  * own code, texts and animations name, are a new explanation only where nothing that is offered here brought them. */
 export function offerOf(shown: SlidesView | null, next: SlidesView): Offer | null {
-  // what creators answered isn't a model's: without it an issue that no model wrote is none
+  // what creators answered isn't a model's, and is shown at once (`withDone`): without it an issue that no model wrote is none
   const bare = (v: SlidesView, scenes: boolean, texts: boolean) => JSON.stringify({ ...v, files: null }, (k, x) => (DONE.has(k) || k === TOLD || (!scenes && k === "scene") || k === "quotes" || k === "inferred" || (k === "issue" && !x?.tag) || (!texts && (k === "issue" || k === "solution")) ? undefined : x));
   if (!shown || bare(shown, false, false) !== bare(next, false, false) || !sameFiles(shown.files, next.files)) return "read";
   if (bare(shown, false, true) !== bare(next, false, true)) return changedTexts(shown, next).length ? "texts" : "read";
-  if (shown.role !== "creator" && changedAnswers(shown, next).length) return "texts";                    // on their own side they see what they did
   if (bare(shown, true, true) === bare(next, true, true)) return Object.keys(next.files ?? {}).every((path) => path in shown.files) ? null : "read";       // what the page has besides is of something undone
   return changedAt(shown, next).some((at) => sceneAt(shown, at)) ? "changed" : "scenes";
 }

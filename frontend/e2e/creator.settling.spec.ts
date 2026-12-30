@@ -242,8 +242,9 @@ for (const [i, size] of SIZES.entries()) test(`the second press of a double clic
 test("a second Undo, with checks that were marked before, isn't sent by the keyboard, and has another name", async ({ page }) => {
   const base = await draft(page), check = (await own(page, base))[1], sent: string[] = [];
   expect((await page.request.post(api(base, "/checks/marks"), { data: { keys: check.checks } })).ok()).toBe(true);
+  const { sign } = (await own(page, base))[1];
   page.on("request", (r) => { if (r.url().includes("/points/")) sent.push(r.method()); });
-  expect((await page.request.put(api(base, `/points/${check.key}`), { data: { state: "fine", text: "" } })).ok()).toBe(true);
+  expect((await page.request.put(api(base, `/points/${check.key}`), { data: { state: "fine", text: "", was: sign } })).ok()).toBe(true);
   await page.goto(`${base}/b/1#${check.key}`);
   await press(page, "Undo").focus();
   await page.keyboard.press("Enter");
@@ -428,11 +429,10 @@ test("a server that is away is told in words, with nothing lost", async ({ page 
 });
 
 test("the buttons stay in one row of their place, whatever became of the point", async ({ page }) => {
-  const base = await draft(page);
   const row = async () => { const all = await foot(page).locator(".sl-acts").boundingBox(); return [Math.round(all!.y), Math.round(all!.height)]; };
   for (const size of SIZES) {
     await page.setViewportSize(size);
-    await page.goto("about:blank");
+    const base = await draft(page);                        // nothing was said of it before
     await page.goto(`${base}/b/1`);
     const was = await row();
     await press(page, "Fine as it is").click();
@@ -446,6 +446,13 @@ test("the buttons stay in one row of their place, whatever became of the point",
     await seen(page);
     await press(page, "Undo").click();
     await expect(press(page, "I’ll fix it")).toBeVisible();
+    // the sentence is kept: it stands in the box when the point is called fine again
+    await seen(page);
+    await press(page, "Fine as it is").click();
+    await expect(page.getByLabel("Why is it fine?")).toHaveValue("Nobody resends it.");
+    await press(page, "Save").click();
+    await expect(became(page)).toHaveText("Fine as it is");
+    await expect(card(page).locator("blockquote")).toContainText("Nobody resends it.");
   }
 });
 

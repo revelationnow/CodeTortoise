@@ -22,10 +22,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from codetortoise.cparse import norm_ws
-from codetortoise.guided.answers import on_messages
+from codetortoise.guided.answers import on_messages, with_answers
 from codetortoise.guided.blobs import BLOB
 from codetortoise.guided.build import ReadFailed, _limit, gathered
 from codetortoise.guided.facts import ChapterFacts
+from codetortoise.guided.gaps import on_taken_back
 from codetortoise.guided.keeping import TEXTS, as_told
 from codetortoise.guided.making import shown
 from codetortoise.guided.marking import BUSY, DOWN, CantDo, NoScene, Placer, _changed_texts, calls_kept
@@ -450,6 +451,7 @@ class TextRow(BaseModel):
     short: str = ""                   # the same as the start of a sentence
     gone: str = ""                    # that a rewrite ended with the read before this one, and why
     before: list[str] = Field(default_factory=list)        # who reviewed the batch before this text stood there
+    taken_back: bool = False          # an issue that was written with a reason which its creator took back
 
 
 def told(store: Store, rid: int) -> list[TextRow]:
@@ -458,6 +460,8 @@ def told(store: Store, rid: int) -> list[TextRow]:
         return []
     slide, some, out = kept_in(store, rid), _read(store.text_marks(rid)), []
     reviewed = store.tick_times(rid, "batch")
+    now, _ = with_answers(read, store.reasons_given(rid))
+    rests = {ch.batch for b, ch in zip(read.batches, now.chapters, strict=False) if on_taken_back(b, ch, now.reasons)}
     for b, key in zip(read.batches, slide, strict=False):  # both in the order of the page
         for topic in TOPICS:
             if (at := _stands(read, b.id, topic)) is None:
@@ -468,6 +472,7 @@ def told(store: Store, rid: int) -> list[TextRow]:
                                step=since, writing=r.state == "writing",
                                ready=text_tag(r.new.topic) if r.state == "ready" and r.new else "", asked=r.wish, why=r.why,
                                short=SHORT.get(r.why, r.why.rstrip(".")), gone=r.gone,
-                               before=[u for u, when in reviewed.get(key, {}).items() if when < since]))
+                               before=[u for u, when in reviewed.get(key, {}).items() if when < since],
+                               taken_back=topic == "issue" and b.id in rests))
     return out
 

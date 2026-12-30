@@ -31,3 +31,10 @@ def make_app(svc, runner, runner_for=None):
 def shown_to_all(svc, on: bool = True) -> None:
     """Every review as one last run before its findings were its creator's alone, which shows everybody everything."""
     svc.store._exec("UPDATE reviews SET shared_at=COALESCE(shared_at, created_at), findings_open=?", (int(on),))
+
+
+def put_seen(client, url, json):
+    """A PUT to a point or a reason by somebody who has seen what stands there, and wants this in its place."""
+    r = client.put(url, json=json)
+    now = r.json().get("now") if r.status_code == 409 else None
+    return client.put(url, json={**json, "was": now["sign"]}) if now else r

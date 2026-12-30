@@ -36,8 +36,13 @@ def bare(words: str) -> str:
 
 
 def worded(kind: Kind | Literal[""], about: str, question: str = "") -> str:
-    """A question for whoever reads its answer. One on a message has the author's words and nothing of what the code says."""
-    return f"Is “{about}” still right?" if about else question or WORDED[kind or "trigger"]
+    """A question for whoever reads its answer. One on a message has the author's words and nothing of what the code says. What a
+    model asked gives way to code's words where it lets on that there is something to find: no look has read it for that."""
+    from codetortoise.llm.instead import hints  # which rests on this module
+
+    if about:
+        return f"Is “{about}” still right?"
+    return question if question and not hints(question.rstrip("? "), "", "") else WORDED[kind or "trigger"]
 
 
 def asks_for(p: Point) -> Kind | Literal[""]:

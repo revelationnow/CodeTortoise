@@ -4,6 +4,7 @@ import json
 import re
 
 import pytest
+from helpers import put_seen
 from scripted_llm import read_step
 from test_guided_build import reviewed  # noqa: F401  (a fixture)
 from test_guided_keeping import FIRST, POINT, R, Stops, _points, _slides, _state, _view, again, explained, model  # noqa: F401
@@ -74,7 +75,7 @@ def test_whatever_became_of_a_point_its_creator_is_told_what_reviewers_read(agai
     """The page leaves it out while the point is fine, and has it again at once when that is undone."""
     svc = again(_against("Shorter writes go out"))
     key = _points(_anew(svc))[POINT]["key"]
-    assert svc.owner.put(f"{R}/points/{key}", json={"state": "fine", "text": ""}).status_code == 200
+    assert put_seen(svc.owner, f"{R}/points/{key}", {"state": "fine", "text": ""}).status_code == 200
     assert _reads(_slides(svc)[FIRST]) == [("solution", SHORTER)]
 
 
@@ -172,7 +173,7 @@ def test_a_read_from_before_this_is_read_and_paid_for_no_more(again):  # noqa: F
 
 # ------------------------------------------------------------------ "Read from the code."
 def _answer(svc, text=None):
-    r = svc.owner.put(f"{R}/reasons/104", json={"text": text}) if text else \
+    r = put_seen(svc.owner, f"{R}/reasons/104", {"text": text}) if text else \
         svc.owner.delete(f"{R}/reasons/104", params={"kind": "trigger"})
     assert r.status_code == 202, r.text
 

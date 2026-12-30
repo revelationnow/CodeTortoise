@@ -370,7 +370,7 @@ class _Reader:
         out = self.chapter(facts)
         out.looked, out.knew = mark_of(out, facts.batch), answered(facts.batch, reasons)
         if old is not None and out.issue is not None and out.issue == (old.first or old).issue:        # the answer told it nothing
-            out.knew = old.knew
+            out.knew = bool(out.knew and old.knew)
         told = old is not None and old.source == "model"
         if (short := self.asker.failed > failed) and (told or out.source == "none"):
             self.lacks.append(facts.batch.id)

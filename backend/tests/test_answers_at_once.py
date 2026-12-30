@@ -3,9 +3,10 @@ batch for everybody at once, told with its question, and can be changed or taken
 import sqlite3
 
 import pytest
+from helpers import put_seen
 from scripted_llm import read_step
 from test_guided_build import _described, open_, reviewed  # noqa: F401  (fixtures)
-from test_guided_keeping import ANSWER, CL, FIRST, R, Stops, _open, _reads, _slides, _state, again, explained  # noqa: F401
+from test_guided_keeping import ANSWER, CL, FIRST, R, Stops, _open, _reads, _slides, _state, _view, again, explained  # noqa: F401
 from test_points import ENGINE, LOGGER, _asking, _asks, _demo, _served
 from test_points import FIRST as DISPUTE
 
@@ -26,13 +27,18 @@ def _away(svc):
     svc.big.answer = lambda system, user: LlmUnreachable("no route")
 
 
+def _shown(svc, title):
+    """What each of its questions is told as above an answer."""
+    return {p["ask"]: p["shown"] for p in _slides(svc)[title]["points"] if p["shown"]}
+
+
 def _reasons(svc, title):
     """The creator's points on reasons in a batch: what each asks -> its state."""
     return {p["ask"]: p["state"] for p in _slides(svc)[title]["points"] if (p["kind"] == "reason" or p["cl"])}
 
 
 def _put(svc, cl, text, **more):
-    r = svc.owner.put(f"{R}/reasons/{cl}", json={"text": text, **more})
+    r = put_seen(svc.owner, f"{R}/reasons/{cl}", {"text": text, **more})
     assert r.status_code == 202, r.text
     return r.json()
 
@@ -47,9 +53,10 @@ def test_an_answer_stands_for_everybody_while_the_model_is_away(again, who):  # 
     svc = again(Stops(0))
     was, raw, before = _slides(svc, who)[FIRST], svc.store._raw(1, BLOB), _reads(svc, who)
     asked = [*_reasons(svc, FIRST)]
+    shown = _shown(svc, FIRST)[asked[0]]
     _put(svc, CL, ANSWER)
     now = _slides(svc, who)[FIRST]
-    assert [q[:2] for q in _quotes(now)] == [(ANSWER, "owner")] and _quotes(now)[0][2] == asked[0]
+    assert [q[:2] for q in _quotes(now)] == [(ANSWER, "owner")] and _quotes(now)[0][2] == shown
     assert _reasons(svc, FIRST) == {asked[0]: "answered"} and _state(svc)["kept"]
     assert _reads(svc, who) == before and svc.store._raw(1, BLOB) == raw         # and nothing else is another
     assert now["key"] == was["key"]                        # so what people marked and said there stays
@@ -80,10 +87,27 @@ def test_another_batch_goes_on_saying_that_it_was_read_from_the_code(again, reto
         assert not _slides(svc, "bob")[ENGINE]["issue"]["inferred"]
 
 
+def test_a_batch_whose_answer_is_taken_back_says_again_that_it_was_read_from_the_code(again):  # noqa: F811
+    """Also in a read from before it was kept what an issue rests on."""
+    svc = again()
+    assert _slides(svc)[ENGINE]["issue"]["inferred"]
+    _put(svc, 104, "Users asked.")
+    read = svc.store.get_blob(1, BLOB)
+    assert all("knew" in ch for ch in read["chapters"])
+    for ch in read["chapters"]:
+        del ch["knew"]
+    svc.store.put_blob(1, BLOB, read)
+    was = _slides(svc)[ENGINE]["issue"]
+    _back(svc, 104, kind="trigger")
+    now = _slides(svc)[ENGINE]["issue"]
+    assert (now["title"], now["what"], now["hit"]) == (was["title"], was["what"], was["hit"]) and now["inferred"]
+
+
 @pytest.mark.parametrize("away", [True, False])
 def test_an_answer_is_changed_and_taken_back_after_its_point_is_gone(again, away):  # noqa: F811
     svc = again()
     [ask] = _reasons(svc, FIRST)
+    shown = _shown(svc, FIRST)[ask]
     before = {who: _quotes(_slides(svc, who)[FIRST]) for who in ("owner", "bob")}
     _put(svc, CL, ANSWER)
     assert _reasons(svc, FIRST) == {ask: "answered"}       # it isn't asked any more, and can be changed where it was
@@ -92,14 +116,14 @@ def test_an_answer_is_changed_and_taken_back_after_its_point_is_gone(again, away
         _away(svc)
     _put(svc, CL, "Two boards stopped.", about="trigger")
     for who in ("owner", "bob"):
-        assert _quotes(_slides(svc, who)[FIRST]) == [("Two boards stopped.", "owner", ask)]
+        assert _quotes(_slides(svc, who)[FIRST]) == [("Two boards stopped.", "owner", shown)]
     _back(svc, CL, kind="trigger")
     assert {who: _quotes(_slides(svc, who)[FIRST]) for who in before} == before == {"owner": [], "bob": []}
     assert _reasons(svc, FIRST) == {ask: "open"} and svc.store.reasons_given(1) == []
     _back(svc, CL, 404, kind="trigger")
     key = next(p["key"] for p in _slides(svc)[FIRST]["points"] if (p["kind"] == "reason" or p["cl"]))
     assert _put(svc, CL, "Three boards.", point=key)["kind"] == "trigger"            # and it can be answered again
-    assert _quotes(_slides(svc, "bob")[FIRST]) == [("Three boards.", "owner", ask)]
+    assert _quotes(_slides(svc, "bob")[FIRST]) == [("Three boards.", "owner", shown)]
 
 
 @pytest.mark.parametrize("away", [True, False])
@@ -147,10 +171,33 @@ def test_each_answer_has_its_own_question(open_):  # noqa: F811
     assert len(points) == 2
     for ask, key in points.items():
         _put(svc, 103, f"To {ask}", point=key)
-    assert {q[0]: q[2] for q in _quotes(_slides(svc, "bob")[LOGGER])} == {f"To {ask}": ask for ask in points}
+    shown = _shown(svc, LOGGER)
+    assert {q[0]: q[2] for q in _quotes(_slides(svc, "bob")[LOGGER])} == {f"To {ask}": shown[ask] for ask in points}
     _back(svc, 103, kind="noticed")
     [left] = _quotes(_slides(svc, "bob")[LOGGER])
-    assert left[0] == f"To {left[2]}" and left[2] in points
+    assert left[0].removeprefix("To ") in points and shown[left[0].removeprefix("To ")] == left[2]
+
+
+@pytest.mark.parametrize("ask, shown", [
+    ("Who saw it first?", "Who saw it first?"), ("Who found that the counter may overflow?", "Who noticed it?"),
+    ("Did nobody check the old value?", "Who noticed it?")])
+def test_a_question_that_hints_at_something_is_told_in_fixed_words(open_, ask, shown):  # noqa: F811
+    """Reviewers read it above the answer. What its creator is asked stays, with what stands there instead."""
+    write = _asking(cl103=["noticed"])
+
+    def answer(system, user):
+        out = write(system, user)
+        for q in [q for e in out.get("changelists", []) for q in e["questions"] if q["about"] == "noticed"] if isinstance(
+                out, dict) and read_step(user) == "reasons" else ():
+            q["text"] = ask
+        return out
+    svc = _served(open_(answer))
+    [p] = [p for p in _slides(svc)[LOGGER]["points"] if p["cl"] == 103 and p["ask"] == ask]
+    assert p["shown"] == shown
+    _put(svc, 103, "A tester.", point=p["key"])
+    for who in ("bob", "owner"):
+        assert _quotes(_slides(svc, who)[LOGGER]) == [("A tester.", "owner", shown)]
+    assert "overflow" not in str(_slides(svc, "bob")[LOGGER]["issue"])
 
 
 def test_only_its_creator_takes_an_answer_back(again):  # noqa: F811
@@ -176,3 +223,35 @@ def test_a_database_whose_answers_have_no_question_gets_them(tmp_path):
     store.give_reason(1, "owner", "Because!", 7, "noticed")
     assert store.stamps(1)["answers"] != was
     store._db.close()
+
+
+def _still(svc):
+    """Where its creator is told that an issue rests on a reason that they took back: in the notes, and at the text."""
+    rows = svc.owner.get(R + "/scenes").json()["texts"]
+    return [n for n in _view(svc)["notes"] if "took back" in n], [(t["batch"], t["topic"]) for t in rows if t["taken_back"]]
+
+
+@pytest.mark.parametrize("why", ["away", "spent"])
+def test_a_reason_taken_back_that_the_issue_still_rests_on_is_told_to_its_creator(again, why):  # noqa: F811
+    svc = again()
+    before = _reads(svc, "bob")
+    _put(svc, CL, ANSWER)
+    told = _reads(svc, "bob")
+    assert told != before and _still(svc) == ([], [])      # the issue is another with the reason, which is still given
+    svc.store.replace_blobs(1, [], ["guided_answer:"], {})
+    if why == "away":
+        svc.big.answer = lambda system, user: LlmUnreachable("no route")
+    else:
+        svc.cfg.llm.budget.read_per_review = 1
+    _back(svc, CL, kind="trigger")
+    assert _reads(svc, "bob") == told                      # which stays, since no other can be written
+    assert _still(svc) == (["Batch 1: its issue was written with a reason that you took back. Reviewers still read that text. Try "
+                            "again, or run the review again, to have it written without it."], [("B1", "issue")])
+    assert "took back" not in svc.bob.get(R + "/slides").text
+    _put(svc, CL, ANSWER, about="trigger")                 # as Undo has it
+    assert _still(svc) == ([], [])
+    _back(svc, CL, kind="trigger")
+    assert _still(svc)[1] == [("B1", "issue")]
+    svc.big.answer, svc.cfg.llm.budget.read_per_review = Stops(None), 60
+    assert svc.owner.post(R + "/guided").status_code == 202
+    assert _reads(svc, "bob")[FIRST, "issue"] == before[FIRST, "issue"] and _still(svc) == ([], [])

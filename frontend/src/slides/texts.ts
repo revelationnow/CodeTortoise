@@ -21,7 +21,9 @@ export const TEXT_NAMES: Record<TextDo, string> = { again: "Write it again…", 
 export interface TextSays { text: string; full: string; refused: string; first: TextDo[]; menu: TextDo[]; off: string; lives: boolean; waits: boolean }
 
 /** What works at a point, which a text can't tell of. */
-const WAY = "Say what it should say instead.";
+const WAY = "Ask for a sentence that is true and leaves the problem out.";
+/** Of an issue whose sentences no answer stands behind any more. */
+export const TAKEN_BACK = "It was written with a reason that you took back.";
 /** `tag`: of the text on the screen, "" where no model wrote it; `there`: of the one that the page can be updated to, null where a new explanation has
  * to be opened for it. As with the animations all goes by what is on the screen, and nobody acts on a text that isn't there. */
 export function textSays({ row, how, tag, there, shared }: { row: TextRow | undefined; how: Scenes | null; tag: string; there: string | null; shared: boolean }): TextSays {
@@ -41,7 +43,7 @@ export function textSays({ row, how, tag, there, shared }: { row: TextRow | unde
     const text = `${row.short}, so this text stays.`, full = row.why === `${row.short}.` ? text : /this text stays\.$/i.test(row.why) ? row.why : `${row.why} This text stays.`;
     return just(text, [], menu, { full, refused: `${full} ${WAY}` });
   }
-  return just(row.gone, [], menu);
+  return just(row.gone || (row.taken_back ? TAKEN_BACK : ""), [], menu);
 }
 
 /** How far the text at one place is. A new explanation may give the batch another key: then it goes by what is on the screen. */
@@ -57,12 +59,6 @@ export function withText(shown: SlidesView, next: SlidesView, at: TextAt): Slide
 /** The texts that are others by now. */
 export const changedTexts = (shown: SlidesView, next: SlidesView): TextAt[] => shown.batches.flatMap((b) => TOPICS.map((topic) => ({ slide: b.key, topic })))
   .filter((at) => { const now = textTag(next, at); return now !== "" && now !== textTag(shown, at); });
-
-/** The batches whose creators answered something since, or took it back, while no other text stands there. */
-export const changedAnswers = (shown: SlidesView, next: SlidesView): string[] => shown.batches.map((b) => b.key).filter((slide) => {
-  const [was, now] = [shown, next].map((v) => v.batches.find((b) => b.key === slide)), said = (s: Slide | undefined) => JSON.stringify([s?.issue?.quotes ?? [], s?.issue?.inferred ?? false]);
-  return !!now && (was?.issue?.tag ?? "") === (now.issue?.tag ?? "") && said(was) !== said(now);
-});
 
 /** Who the batch looks good to: `text` is a line, whose end may be cut, so names come last in it; `full`: all of it, where the line says less.
  * `before`: those who said so of another text than the one that stands, as its creator is told. */

@@ -395,7 +395,7 @@ test("an open page knows at once who approved the text that stands, the creator 
 });
 
 /** At a point: what reviewers read of it, planted, since the second look of the fake model finds nothing. The first two points quote the solution. */
-const LAST = "The caller hears that all went well.", UNTOLD = "Reviewers aren’t told of this.", WAY = "Say what it should say instead.";
+const LAST = "The caller hears that all went well.", UNTOLD = "Reviewers aren’t told of this.", WAY = "Ask for a sentence that is true and leaves the problem out.";
 async function atPoint(page: Page, base: string, more: Partial<Point> = {}) {
   await slides(page, (v) => {
     const b = v.batches[0], text = b.solution!.title;

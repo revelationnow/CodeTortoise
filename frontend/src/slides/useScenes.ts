@@ -12,9 +12,9 @@ import type { Scenes, SceneView, SlidesView } from "./types";
 import { textWishKey, wishKey } from "./places";
 import { useOnce, useWhile } from "./useOnce";
 
-/** The animations of the review, and its texts, for its creator. `there`: the explanation that the page can be updated to; null: there is a new one, which may be of
- * other code. `shared`: whether reviewers have the review. `missing`: those that are missing or on their way; `state`: how far all are. */
-export interface Changing { state: GuidedState["scenes"]; how: Scenes | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; during: Guided["during"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
+/** The animations of the review, and its texts, for its creator. `latest`: the explanation that `how` is of; `there`: the same where the page can be updated to it;
+ * null: it is a new one, which may be of other code. `shared`: whether reviewers have the review. `missing`: those that are missing or on their way; `state`: how far all are. */
+export interface Changing { state: GuidedState["scenes"]; how: Scenes | null; latest: SlidesView | null; there: SlidesView | null; tell: (how: Scenes) => void; take: Guided["take"]; during: Guided["during"]; show: Guided["show"]; id: number; shared: boolean; missing: MissingScenes | null; drawMissing: () => Promise<unknown> }
 export const ScenesContext = createContext<Changing | null>(null);
 
 /** Asks how far they are when the page opens, when another explanation or its animations come, and while one is being drawn or written; and when somebody may have
@@ -47,7 +47,7 @@ export function useScenes(id: number, guided: Guided, on: boolean, shared: boole
     was.current = is;
   }, [is, load]);
   const there = offer === "read" ? null : latest;
-  return useMemo(() => (on ? { how, there, tell, take, during, show, id, shared, missing: held ? lacks : missing, state, drawMissing } : null), [on, how, there, tell, take, during, show, id, shared, missing, held, lacks, state, drawMissing]);
+  return useMemo(() => (on ? { how, latest, there, tell, take, during, show, id, shared, missing: held ? lacks : missing, state, drawMissing } : null), [on, how, latest, there, tell, take, during, show, id, shared, missing, held, lacks, state, drawMissing]);
 }
 
 /** What the creator can do with the animation at one place of the page. `asked`: what they wished for when it brought nothing. */

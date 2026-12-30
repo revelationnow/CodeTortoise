@@ -172,6 +172,9 @@ export function errorText(e: unknown, fallback: string): string {
   return (typeof said === "string" && said.trim()) || fallback;
 }
 
+/** What became of a point, or what was answered there, while the page showed something else, which is why the server refused; null: that isn't why. */
+export const meanwhile = (e: unknown): Became | null => (e instanceof ApiError && e.status === 409 && (e.body as { now?: Became } | null)?.now) || null;
+
 export const UNREACHED = "The server can’t be reached. Nothing was lost; try again.";
 /** The same of something the reader did, whose words stay with them. Of a server that can't be reached a browser says only "Failed to fetch". */
 export function refusal(e: unknown, fallback: string): string {
@@ -256,9 +259,10 @@ export const api = {
   /** The same as slides: what a review opens on. `as`: for its creator, what a reviewer gets. */
   slides: (id: number, have: string | null = null, as: As = null) => tagged<SlidesView>(`/api/reviews/${id}/slides${seenAs(as)}`, have),
   /** What the creator does with a point; what became of it is in the answer. */
-  settlePoint: (id: number, key: string, state: Extract<PointState, "fixing" | "fine" | "asked">, text = "") =>
-    call<Became>("PUT", `/api/reviews/${id}/points/${key}`, { state, text }),
-  reopenPoint: (id: number, key: string) => call<Became>("DELETE", `/api/reviews/${id}/points/${key}`),
+  /** `was`: the `sign` of what became of it, as the page shows it. The server refuses when something else did meanwhile (`meanwhile`). So with the next, and with an answer. */
+  settlePoint: (id: number, key: string, state: Extract<PointState, "fixing" | "fine" | "asked">, text: string, was: string) =>
+    call<Became>("PUT", `/api/reviews/${id}/points/${key}`, { state, text, was }),
+  reopenPoint: (id: number, key: string, was: string) => call<Became>("DELETE", `/api/reviews/${id}/points/${key}?${new URLSearchParams({ was })}`),
   /** The animations as their creator can change them. The others answer the same. */
   scenes: (id: number) => call<Scenes>("GET", `/api/reviews/${id}/scenes`),
   /** `tag`: of the drawing that they looked at, or that is offered to them ("show"); `step`: what was done with it last, so far as they know. */
@@ -274,11 +278,11 @@ export const api = {
   /** What the creator answers on a changelist; `point`: the key of the one that asks, else it goes by `about`. `queued`: whether the
    * explanation is made anew with it. */
   /** `message`: the words of the changelist's message that they were asked about. */
-  giveReason: (id: number, cl: number, answer: { text: string; point?: string; about?: About; message?: string }) =>
-    call<{ by: string; text: string; queued: boolean }>("PUT", `/api/reviews/${id}/reasons/${cl}`, answer),
+  giveReason: (id: number, cl: number, answer: { text: string; point?: string; about?: About; message?: string; was: string }) =>
+    call<{ by: string; text: string; sign: string; queued: boolean }>("PUT", `/api/reviews/${id}/reasons/${cl}`, answer),
   unshare: (id: number) => call<{ shared_at: null }>("DELETE", `/api/reviews/${id}/share`),
   /** The creator takes one back: what they answered to this point, or as a quote of the slides has it. */
-  takeReasonBack: (id: number, cl: number, which: { point: string } | { kind: About; about: string }) =>
+  takeReasonBack: (id: number, cl: number, which: ({ point: string } | { kind: About; about: string }) & { was: string }) =>
     call<{ queued: boolean }>("DELETE", `/api/reviews/${id}/reasons/${cl}?${new URLSearchParams(which)}`),
   /** What they have answered. */
   reasons: (id: number) => call<{ cl: number; kind: About; about: string; text: string }[]>("GET", `/api/reviews/${id}/reasons`),

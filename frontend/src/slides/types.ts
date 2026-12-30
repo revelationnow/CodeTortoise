@@ -7,8 +7,8 @@ import type { Row, Scene } from "../scenes/scene";
 /** A line a topic speaks of, and what is said there: "" when only its place matters. */
 export interface LineAt { path: string; side: Side; line: number; says: string }
 /** What somebody says of a changelist, word for word. `by`: its creator, who was asked; "": its description says it. `kind`: what of why it was
- * made; "": they were asked about these words of its description, `about`. `question`: what they were asked. */
-export interface Quote { text: string; by: string; cl: number; kind: "trigger" | "noticed" | "origin" | "problem" | ""; about: string; question: string }
+ * made; "": they were asked about these words of its description, `about`. `question`: what they were asked; `sign`: which answer it is, by which whoever changes it says what they saw. */
+export interface Quote { text: string; by: string; cl: number; kind: "trigger" | "noticed" | "origin" | "problem" | ""; about: string; question: string; sign: string }
 /** `what` is empty where nobody but the creators explains it. `inferred`: nobody says why, it was read from the code. `tag`:
  * of the text, "" where no model wrote it. */
 export interface TopicView { name: string; title: string; what: string; hit: string; quotes: Quote[]; inferred: boolean; lines: LineAt[]; tag: string }
@@ -25,8 +25,8 @@ export interface SceneView { scene: Scene; rows: Row[]; key: string; stacks: Sta
 export interface SceneRow { slide: string; point: string; key: string; state: "" | "used" | "removed" | "redrawn"; by: string; wish: string; undo: boolean; tag: string; step: string; drawing: boolean; ready: string; asked: string; why: string; short: string }
 export type TopicName = "issue" | "solution";
 /** The same of the texts of a batch that a model wrote. `writing`: one is being written; `gone`: that a text they had written went with the explanation
- * before this one, and why. */
-export interface TextRow { slide: string; batch: string; topic: TopicName; tag: string; undo: boolean; step: string; writing: boolean; ready: string; asked: string; why: string; short: string; gone: string; before: string[] }
+ * before this one, and why; `taken_back`: an issue that was written with a reason which they took back since. */
+export interface TextRow { slide: string; batch: string; topic: TopicName; tag: string; undo: boolean; step: string; writing: boolean; ready: string; asked: string; why: string; short: string; gone: string; before: string[]; taken_back?: boolean }
 /** `on`: whether any can be drawn; `left`: AI calls that this may still take, of which a drawing `needs` some; `writes` and `writing_needs`: the same of
  * texts. */
 export interface Scenes { on: boolean; left: number; needs: number; of: number; scenes: SceneRow[]; writes: boolean; writing_needs: number; texts: TextRow[] }
@@ -46,11 +46,15 @@ export interface Point {
   reads: ReadOf[];
   key: string; kind: PointKind; title: string; what: string; hit: string; ask: string; lines: LineAt[]; checks: string[]; known: string[]; scene: SceneView | null;
   state: PointState; by: string; said: string; again: boolean; cl: number | null; about: About;
+  /** Which decision or answer that is, by which whoever changes it says what they saw; "": it is open. */
+  sign: string;
+  /** Why it was fine, before that was taken back; and the question that reviewers read above an answer to it, "": they get none. */
+  note: string; shown: string;
 }
 /** A sentence of a text of the batch, or of its animation's last step. */
 export interface ReadOf { of: TopicName | "animation"; text: string }
 /** What became of a point, as the server answers. `comment`: the one that asking the reviewers made. */
-export interface Became extends Pick<Point, "key" | "state" | "by" | "said" | "again"> { comment?: Comment | null }
+export interface Became extends Pick<Point, "key" | "state" | "by" | "said" | "again" | "sign" | "note"> { comment?: Comment | null }
 export interface CheckRow { at: string; check: string; text: string; path: string; line: number | null }
 /** Open checks of one kind. `shown`: how many are seen at once; 0: `text` stands for all of them. */
 export interface AlsoRows { label: string; rows: CheckRow[]; shown: number; at: string; text: string }
@@ -65,7 +69,8 @@ export interface More {
 }
 /** How far the explanation being made is, and what it asks already (GET /api/reviews/{id}/making). */
 export interface Told { step: "" | "reasons" | "batches" | "chapters" | "points" | "opening"; done: number; of: number; asks: Asked[] }
-export interface Asked { cl: number; about: About; text: string; said: string }
+/** `shown`: the question as everybody reads it above the answer. */
+export interface Asked { cl: number; about: About; text: string; shown: string; said: string }
 export type Kind = "fix" | "new" | "changed" | "cleanup";
 export interface Slide {
   n: number; key: string; title: string; short: string; kind: Kind; changelists: ClRow[]; files: FileRow[]; reached: Reached[];

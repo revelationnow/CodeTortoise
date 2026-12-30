@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import make_app, shown_to_all
+from helpers import make_app, put_seen, shown_to_all
 from scripted_llm import READ_TITLES, read_step
 from test_guided_build import _described, _run_again, _steps, lacking, open_, reviewed  # noqa: F401  (fixtures)
 from test_guided_build import _read as built
@@ -72,7 +72,7 @@ def _point(svc):
 
 def _put(svc, state, text="", key=None, who="owner"):
     key = key or next(p.key for ch in svc.read.chapters for p in ch.points if p.title == POINT)
-    return getattr(svc, who).put(f"/api/reviews/1/points/{key}", json={"state": state, "text": text})
+    return put_seen(getattr(svc, who), f"/api/reviews/1/points/{key}", {"state": state, "text": text})
 
 
 def _undo(svc, key=None):
@@ -108,13 +108,14 @@ def test_fine_marks_the_points_checks_too_and_undo_takes_them_back(server):
     r = _put(server, "fine", "Such lines are never logged.")
     assert r.status_code == 200
     assert r.json() == {"key": p["key"], "state": "fine", "by": "owner", "said": "Such lines are never logged.", "again": False,
-                        "comment": None}
+                        "comment": None, "sign": r.json()["sign"], "note": ""}
     now = _point(server)
-    assert now == {**p, "state": "fine", "by": "owner", "said": "Such lines are never logged."}
+    assert now == {**p, "state": "fine", "by": "owner", "said": "Such lines are never logged.", "sign": r.json()["sign"]}
     assert _marks(server) == dict.fromkeys(p["checks"], "owner")
     assert set(server.owner.get("/api/reviews/1/ticks").json()["checks"]) >= {*p["checks"]}               # as "Looks fine" does
-    assert _undo(server) == {"key": p["key"], "state": "open", "by": "", "said": "", "again": False, "comment": None}
-    assert _point(server) == p and _marks(server) == {}
+    note = {"sign": "", "note": "Such lines are never logged."}                          # which stands in the box the next time
+    assert _undo(server) == {"key": p["key"], "state": "open", "by": "", "said": "", "again": False, "comment": None, **note}
+    assert _point(server) == {**p, **note} and _marks(server) == {}
 
 
 def test_undo_leaves_what_somebody_marked_themselves(server):
@@ -419,7 +420,7 @@ def _slides(svc, who="bob"):
 
 
 def _give(svc, cl, text):
-    return svc.owner.put(f"/api/reviews/1/reasons/{cl}", json={"text": text})
+    return put_seen(svc.owner, f"/api/reviews/1/reasons/{cl}", {"text": text})
 
 
 def _alone(read):
@@ -434,7 +435,7 @@ def test_a_reason_given_is_the_issues_quote_and_asks_only_for_its_batches(server
     n = len(server.big.prompts)
     r = _give(server, cl, f"  {ANSWER}\n")
     assert r.status_code == 202
-    said = {k: v for k, v in r.json().items() if k != "at"}
+    said = {k: v for k, v in r.json().items() if k not in ("at", "sign")}
     assert said == {"cl": cl, "kind": "trigger", "about": "", "text": ANSWER, "by": "owner", "queued": True}
     now = _slides(server)[title]["issue"]
     assert (_quotes(now), now["inferred"]) == ([(ANSWER, "owner", cl, "")], False)
@@ -518,7 +519,7 @@ def _asks(svc, title):
 
 
 def _answer(svc, cl, text, point):
-    return svc.owner.put(f"/api/reviews/1/reasons/{cl}", json={"text": text, "point": point})
+    return put_seen(svc.owner, f"/api/reviews/1/reasons/{cl}", {"text": text, "point": point})
 
 
 def _anew(svc, answer):

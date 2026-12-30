@@ -14,6 +14,7 @@ import { Map } from "./Overview";
 import { notSent, type Placed, unsentIn } from "./places";
 import { allPoints, isOpen, isSettled, listOf, placesSaid, tally, waits, worstOf, WORD } from "./points";
 import { Pencil, statusOf } from "./Points";
+import { TakenBack } from "./Reads";
 import Share from "./Share";
 import type { Slide, SlidesView } from "./types";
 
@@ -61,7 +62,7 @@ export default function PointsOverview({ view: v, to, nav, lost, placed, comment
                 </li>);
             })}
           </ol>}
-        {!comments && <div className="sl-post sl-foot"><Missing /><Share lands unsure={unsureSaid(v)} />{shared !== null && <p className="muted">Shared with reviewers on {dayOf(shared)}.</p>}</div>}
+        {!comments && <div className="sl-post sl-foot"><TakenBack each slides={v.batches} /><Missing /><Share lands unsure={unsureSaid(v)} />{shared !== null && <p className="muted">Shared with reviewers on {dayOf(shared)}.</p>}</div>}
       </section>
       <div className="sl-start">{nav}</div>
       {v.systems.length > 0 && <button type="button" className="sl-btn sl-showmap" aria-pressed={map} onClick={() => setMap(!map)}>{map ? "Show the list" : "Show the map"}</button>}

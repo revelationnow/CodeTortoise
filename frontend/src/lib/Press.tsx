@@ -29,9 +29,17 @@ export const meantForOther = (now: number, born: number, was: { time: number } |
  * is another button. Holding Enter down presses it once. `keysSoon`: for one that keeps the focus as it becomes another. */
 export default function Press({ what, onClick, onKeyDown, type = "button", keysSoon, ...rest }: { what: string; keysSoon?: number; ref?: Ref<HTMLButtonElement>; onClick?: (e: MouseEvent<HTMLButtonElement>) => void } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick">) {
   const born = useRef(0);
-  useLayoutEffect(() => { born.current = performance.now(); }, [what]);
+  const el = useRef<HTMLButtonElement>(null), { ref } = rest;
+  useLayoutEffect(() => {                                  // where it takes no press yet, it looks so
+    born.current = performance.now();
+    const b = el.current!, at = b.getBoundingClientRect(), was = last;
+    if (!was || !(was.byKey ? was.onPress : was.x >= at.left && was.x <= at.right && was.y >= at.top && was.y <= at.bottom)) return;
+    b.dataset.soon = "";
+    const later = setTimeout(() => { delete b.dataset.soon; }, TOO_SOON);
+    return () => { clearTimeout(later); delete b.dataset.soon; };
+  }, [what]);
   return (
-    <button {...rest} type={type} data-press="" onKeyDown={(e) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); onKeyDown?.(e); }}
+    <button {...rest} ref={(b) => { el.current = b; if (typeof ref === "function") ref(b); else if (ref) ref.current = b; }} type={type} data-press="" onKeyDown={(e) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); onKeyDown?.(e); }}
       onClick={(e) => {
         const b = e.currentTarget.getBoundingClientRect(), was = before, there = !!was && (was.byKey || e.detail === 0 ? was.onPress
           : Math.hypot(was.x - e.clientX, was.y - e.clientY) < NEAR || (was.x >= b.left && was.x <= b.right && was.y >= b.top && was.y <= b.bottom));

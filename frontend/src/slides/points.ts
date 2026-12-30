@@ -104,13 +104,17 @@ export const SETTLING: Way = {
 
 // ------------------------------------------------------------------ what people do while the page stays
 const each = (v: SlidesView, edit: (s: Slide) => Slide): SlidesView => ({ ...v, batches: v.batches.map(edit) });
-type Did = Pick<Point, "state" | "by" | "said" | "again">;
+type Did = Pick<Point, "state" | "by" | "said" | "again" | "sign" | "note">;
+const didOf = ({ state, by, said, again, sign, note }: Did): Did => ({ state, by, said, again, sign, note });
 /** The view after something became of a point. */
 export const became = (v: SlidesView, b: { key: string } & Did): SlidesView => each(v, (s) => (s.points?.some((p) => p.key === b.key)
-  ? { ...s, points: s.points.map((p) => (p.key === b.key ? { ...p, state: b.state, by: b.by, said: b.said, again: b.again } : p)) } : s));
+  ? { ...s, points: s.points.map((p) => (p.key === b.key ? { ...p, ...didOf(b) } : p)) } : s));
 /** The view after "Looks fine" on these checks, or Reopen. */
 export const marked = (v: SlidesView, keys: string[], on: boolean): SlidesView => each(v, (s) => (s.more
   ? { ...s, more: { ...s.more, marked: [...s.more.marked.filter((k) => !keys.includes(k)), ...(on ? keys : [])] } } : s));
+
+/** The same batch in another explanation, which may have it by another key. */
+export const sameBatch = (v: SlidesView, s: Slide): Slide | undefined => v.batches.find((b) => b.key === s.key) ?? v.batches.find((b) => b.n === s.n && JSON.stringify(b.files) === JSON.stringify(s.files));
 
 /** The page on the screen, with what was done with its points since: a new explanation never swaps in, but nobody settles anything twice. */
 export function withDone(shown: SlidesView, next: SlidesView): SlidesView {
@@ -119,12 +123,14 @@ export function withDone(shown: SlidesView, next: SlidesView): SlidesView {
   const drawn = new Map(next.batches.map((b) => [b.key, b.scene])), there = new Map(next.batches.map((b) => [b.key, b]));
   /** Whether both have the same texts and animation, of which reviewers read. */
   const same = (s: Slide) => { const b = there.get(s.key); return !!b && (b.issue?.tag ?? "") === (s.issue?.tag ?? "") && (b.solution?.tag ?? "") === (s.solution?.tag ?? "") && sameScene(b.scene, s.scene); };
-  const told = new Map(next.batches.map((b) => [b.key, b.issue]));
-  /** What they answered stands in the issue, which their side doesn't show; no text of a model comes with it. */
-  const issue = (s: Slide) => { const now = told.get(s.key); return now === undefined || (now?.tag ?? "") !== (s.issue?.tag ?? "") ? s.issue : now && s.issue?.tag ? { ...s.issue, quotes: now.quotes, inferred: now.inferred } : now; };
-  return each(shown, (s) => ({ ...s, issue: shown.role === "creator" ? issue(s) : s.issue,
+  /** What the creator answered stands in the issue for everybody at once, also beside the words that a new text is offered for. */
+  const issue = (s: Slide) => {
+    const now = sameBatch(next, s)?.issue, was = s.issue, same = (now?.tag ?? "") === (was?.tag ?? "");
+    return now === undefined || (!same && !(now && was)) ? was : !now || !was?.tag ? (same ? now : was) : { ...was, quotes: now.quotes, inferred: now.inferred && (same || was.inferred) };
+  };
+  return each(shown, (s) => ({ ...s, issue: issue(s), reviewed_by: there.get(s.key)?.reviewed_by ?? s.reviewed_by,
     scene: s.scene && sameScene(s.scene, drawn.get(s.key)) ? { ...s.scene, by: drawn.get(s.key)!.by } : s.scene,          // of another drawing it says nothing
-    points: s.points && s.points.map((p) => { const d = did.get(p.key); return d ? { ...p, state: d.state, by: d.by, said: d.said, again: d.again, reads: same(s) ? d.reads : p.reads } : p; }),
+    points: s.points && s.points.map((p) => { const d = did.get(p.key); return d ? { ...p, ...didOf(d), shown: d.shown, reads: same(s) ? d.reads : p.reads } : p; }),
     more: s.more && { ...s.more, unjudged: s.more.unjudged.map((u) => ({ ...u, state: more.get(u.finding) ?? u.state })),
       marked: [...new Set([...s.more.marked.filter((k) => !known.has(k)), ...placesOf(s.more).flatMap((p) => p.keys).filter((k) => marks.has(k))])] } }));
 }

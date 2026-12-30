@@ -203,6 +203,7 @@ GUIDED = ("Find out why", "Check each claim", "Group the changes", "Explain the 
           "Check what somebody wrote", "Write the opening of a review", "Write 1 text about the batch")
 DRAWS = ("Draw 1 animated scene that shows", "You drew an animated scene that shows", "THE SCENE TO CHECK:")
 SLOWLY = "slowly"                                          # in what the creator asks of a scene or a text: it takes some seconds
+REPORTED = "Support reported it."                          # as a reason that the creator gives: the first batch's issue is written with it
 UNEXPLAINED = "Leave the engine unexplained."             # in a review's design context: its batch gets no explanation
 
 
@@ -252,6 +253,8 @@ def answer(system: str, user: str) -> dict:
             return {}
         said = read_answer(system, user)
         time.sleep(3 if SLOWLY in user and read_step(user) == "rewrite" else 0)
+        if REPORTED in user and read_step(user) == READ_TITLES[0]:
+            said["issue"]["hit"] = "Users wrote to support, as callers were told nothing."
         return of_each_kind(user, said) if KINDS in user and read_step(user) == READ_TITLES[0] else said
     if "REWRITE: write " in user:
         return rewrite(user)

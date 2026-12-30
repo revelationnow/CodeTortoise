@@ -122,6 +122,10 @@ happens, whom it hurts, the lines, and for some an animation.
 - **I'll fix it** keeps the point open but answered. After a re-run it is gone if the code no longer has it; otherwise it is open again and says so.
 - **Fine as it is** settles it, with an optional sentence why. It also marks the checks the point rests on, as "Looks fine" does today, so Explore agrees.
 - **Write the reason** goes into the batch's issue under the creator's name, word for word, and renews that batch's text.
+  It stands there at once, for the creator and for reviewers, also on pages that are open, whatever becomes of the model. When it is taken back it goes at once too. An issue that was
+  written with it still says so until it is written anew; when that can't be done, its creator is told at the point, on the overview and at the issue: "Batch 3: its issue was written with a reason
+  that you took back. Reviewers still read that text. Try again, or run the review again, to have it written without it."
+- **An answer or a decision never replaces another that its creator hasn't seen.** The server refuses it; the page shows the other one above what is written, which is kept, and they decide again.
 - **Ask the reviewers** (in the point's menu) turns a point into an ordinary comment by the creator, for the rare point they want an opinion on.
 - **"Reviewers aren’t told of this. They read: “…”"** stands at a point that a sentence of the issue or the solution goes against, with **Write it again…** beside it, and "The animation they see ends with: “…”" where its last step does. At a point that its creator has put to the reviewers it is "Reviewers read: “…”". A text that the creator had written again and shown is never changed for a point; they only get this line. It is left out while the point is "Fine as it is".
   - While the box is open the sentence stands above it, in the place of the point's question. The box asks what the text should say instead, since a wish that tells of the point is refused. A refusal says why and that, at the point where the wish was made and at no other.
@@ -130,6 +134,9 @@ happens, whom it hurts, the lines, and for some an animation.
 - What no point covers (other open checks, "not judged" findings, "worth checking", "not known", untested functions) stands last in the slide as "12 more places to look over", in the groups of today's
   "Also affected", what can be decided on first, more than three of a kind as one row that opens, each group settled with one press, which says how many places that are and how many weren't opened, and has one Undo
   for exactly those. What the AI suggests as an effect isn't folded, because each says something of its own. The model still can't hide a check by not mentioning it.
+
+**A page that is left open** learns within seconds what was done elsewhere, by its creator or by others: reviewed batches, comments, reasons, and for the creator decisions. It hears only that something
+of what it gets is different, so a reviewer's page is told nothing of what the creator settles. Nothing moves under whoever reads or writes, and a new text of the AI's is still only offered. A hidden tab asks when it is looked at again.
 
 **See what reviewers see** shows the reviewer's side to the creator. After sharing, the creator lands on the reviewer's side, with a link back to their points.
 

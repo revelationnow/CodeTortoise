@@ -6,7 +6,7 @@ import { backPoint, became, isSettled, itemAt, itemsOf, listOf, marked, nextPoin
 import type { More, Point, PointKind, Slide, SlidesView } from "./types";
 
 const point = (key: string, kind: PointKind, more: Partial<Point> = {}): Point => ({ key, kind, title: `Title ${key}`, what: "", hit: "", ask: "", reads: [], lines: [], checks: [], known: [],
-  scene: null, state: "open", by: "", said: "", again: false, cl: null, about: "", ...more });
+  scene: null, state: "open", by: "", said: "", again: false, cl: null, about: "", sign: "", note: "", shown: "", ...more });
 const NOTHING: More = { rows: [], effects: [], unjudged: [], look: [], left_out: [], unknown: [], marked: [], taken_out: [] };
 const row = (check: string) => ({ at: "", check, text: check, path: "a.c", line: 1 });
 const slide = (n: number, points: Point[], more: Partial<More> = {}): Slide => ({ n, key: `slide-${n}`, title: "", short: `Batch ${n}`, kind: "fix", changelists: [], files: [], reached: [],
@@ -31,7 +31,7 @@ describe("the creator's way", () => {
     const from = (read: string[]) => { const { to, first, second } = nextPoint(v, OVERVIEW, (id) => read.includes(id))!; return [to.batch, to.topic, first, second]; };
     expect(from(["a", "c"])).toEqual([1, 1, "Continue with", "Title b"]);
     expect(from(["a", "b", "slide-1|more", "c", "d"])).toEqual([1, 0, "Continue with", "Batch 1"]);
-    const done = marked(["a", "c", "d"].reduce((w, key) => became(w, { key, state: "fine", by: "ana", said: "", again: false }), v), ["k1", "k2"], true);
+    const done = marked(["a", "c", "d"].reduce((w, key) => became(w, { key, state: "fine", by: "ana", said: "", again: false, sign: "s", note: "" }), v), ["k1", "k2"], true);
     expect(nextPoint(done, OVERVIEW, all)).toMatchObject({ first: "Everything is settled", second: "Look again", quiet: true });
     expect(nextPoint(done, { batch: 3, topic: 1 }, all)!.second).toBe("Everything is settled");
   });

@@ -6,7 +6,8 @@ import type { About, Point, Quote, Slide, SlidesView } from "./types";
 
 export const TAKE_BACK = "Take it back";
 export const MOST_ANSWER = 1000;
-export const ANSWER_HINT = "It goes into the issue as you write it, under your name.";
+/** Under the box for one. `asked`: the question beside the box; `shown`: as everybody reads it above the answer. */
+export const answerHint = (asked: string, shown: string) => `It goes into the issue as you write it, under your name, ${shown && shown !== asked ? `after the question “${shown}”` : "after this question"}.`;
 /** The keys that the creator's words on a point are kept under. A reason goes by what is asked, as while the explanation is being made. */
 export const reasonKey = (cl: number, about: string, point?: string) => hereKey("point", about ? { cl, about } : { cl, about, point });
 /** The same where an answer stands, which doesn't tell the point: by the words of the description that it is about. */
@@ -15,16 +16,17 @@ export const STANDS = "It stands in the issue.";
 /** Whether an answer to a point does so. One about words of a description goes with them when the description is changed. */
 export const stands = (s: Pick<Slide, "issue">, p: Pick<Point, "about" | "cl" | "said">): boolean =>
   p.about !== "" || !!s.issue?.quotes.some((q) => q.by && q.about && q.cl === p.cl && q.text.trim() === p.said.trim());
+const TAKEN = "Your answer is taken back.", STAYS = "The issue is not written again now: it still says what it said.";
 export const TAKING = "Taking it back…";
 
-/** An answer: `which` it is, and what it is given `again` with. */
-interface Given { cl: number; text: string; which: { point: string } | { kind: About; about: string }; again: { point?: string; about?: About; message?: string } }
+/** An answer: `which` it is, the `sign` that it has, and what it is given `again` with. */
+interface Given { cl: number; text: string; sign: string; which: { point: string } | { kind: About; about: string }; again: { point?: string; about?: About; message?: string } }
 /** Takes an answer back, with a way to have it again for a while. `then`: what the page does after either, with the answer once they have it again; settles once that is done.
  * `there`: what gets the focus once it is brought back by the keyboard. */
-export function takenBack(data: { id: number }, a: Given, then: (again?: { by: string; text: string }) => Promise<unknown>, there: () => HTMLElement | null | undefined): Promise<unknown> {
-  return api.takeReasonBack(data.id, a.cl, a.which).then(() => {
-    undoable.offer({ text: "Your answer is taken back.", failed: "It could not be brought back.", focus: false, back: () => focusSoon(there),
-      undo: () => api.giveReason(data.id, a.cl, { text: a.text, ...a.again }).then(then) });
+export function takenBack(data: { id: number }, a: Given, then: (again?: { by: string; text: string; sign: string }) => Promise<unknown>, there: () => HTMLElement | null | undefined): Promise<unknown> {
+  return api.takeReasonBack(data.id, a.cl, { ...a.which, was: a.sign }).then(({ queued }) => {
+    undoable.offer({ text: queued ? TAKEN : `${TAKEN} ${STAYS}`, failed: "It could not be brought back.", focus: false, back: () => focusSoon(there),
+      undo: () => api.giveReason(data.id, a.cl, { text: a.text, ...a.again, was: "" }).then(then) });
     return then();
   });
 }

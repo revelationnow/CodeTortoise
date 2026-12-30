@@ -87,7 +87,7 @@ SHAPES: dict[str, Any] = {
                "cls": _fields("review_id cl status user description",
                               swarm=_fields("id state state_label author url", votes=_Each(PLAIN))),
                "workspace": _fields("id name server ai model answers"), "viewer": _fields("user is_owner")},
-    "events": {"review": _REVIEW, "stages": _STAGE},
+    "events": {"review": _REVIEW, "stages": _STAGE, "now": _fields("slides comments ticks guided")},
     "reading": {"rewrites": _fields("by of file function lines line"), "gaps": _GAP},
     "overview": {"about": _ABOUT, "clusters": _fields("id name level also test files changed nodes", risk=_Is(None), flows=_Is(0),
                                                       findings=_Is(0), finding_ids=_Is([])),
