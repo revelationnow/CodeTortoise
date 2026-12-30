@@ -103,7 +103,9 @@ The creator is the workspace's owner, as today the only person who can start a r
 
 **Draft.** A review with AI is a draft until the creator shares it. Others who open it read "Not shared yet" and the creator's name, and it is marked so in the list of
 reviews. **Share with reviewers** is always available, also when the explanation failed. With points still open it asks once: "2 to fix are still open. Reviewers won't
-see them. Share anyway?" A review without AI is shared at once. Reviews made before this are shared. A re-run doesn't take a shared review back.
+see them. Share anyway?" A review without AI is shared at once. Reviews made before this are shared. A re-run doesn't take a shared review back; its creator can, with
+**Stop sharing** in "⋯": reviewers read "Not shared yet" again, and their comments are there when it is shared again. The question before sharing also counts batches without an
+explanation and animations that nobody confirmed (R69).
 
 **The creator's side** is the same page with other topics, called points. Overview: "2 to fix, 5 to check, 1 reason missing", most harmful first. A point has a title, what
 happens, whom it hurts, the lines, and for some an animation.

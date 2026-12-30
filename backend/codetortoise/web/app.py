@@ -596,8 +596,14 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
 
     @app.post("/api/reviews/{rid}/share")
     def share(rid: int, a: Access = Depends(owner_in_review)):
-        """Let the reviewers in, whatever state the review is in. It can't be taken back, and a re-run doesn't."""
+        """Let the reviewers in, whatever state the review is in. A re-run doesn't end it."""
         return {"shared_at": store.share(rid)}
+
+    @app.delete("/api/reviews/{rid}/share")
+    def unshare(rid: int, a: Access = Depends(owner_in_review)):
+        """Its creator's alone again. What reviewers said stays, and is there again when it is shared again."""
+        store.unshare(rid)
+        return {"shared_at": None}
 
     @app.get("/api/reviews/{rid}/drift")
     def drift(rid: int, a: Access = Depends(in_review)):
@@ -868,6 +874,8 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
             last = None
             while not await request.is_disconnected():
                 review = store.get_review(rid)          # read once: the stream ends only on an end it has sent
+                if review["shared_at"] is None and not a.is_owner:
+                    return                              # its creator took it back
                 now = Access(review, a.ws, a.user)      # a run that starts meanwhile makes what it finds the creator's
                 payload = json.dumps(now.told("events", {"review": review, "stages": store.list_stages(rid)}))
                 if payload != last:

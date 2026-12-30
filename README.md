@@ -34,16 +34,20 @@ get one, run the review again (**Re-run**), or make one with the `guided-read` c
 
 What the AI and the rules find in a change goes to the review's **creator**, the owner of its workspace, who can fix it
 before anybody else looks. Everybody else is a **reviewer**: they get the issue and the solution, the code, the map, who
-calls what, and the comments on those. A review that the AI explains is a **draft** until its creator shares it: until then
-others see it in the list, marked *Not shared yet*, and can't open it. Sharing can't be taken back, and a re-run doesn't. A
+calls what, and the comments on those. A review that the AI explains is a **draft** until its creator shares it: until
+then others see it in the list, marked *Not shared yet*, and can't open it. **Stop sharing…** in the review's `⋯` makes
+it a draft again; what reviewers said stays, and is there when it is shared again. A re-run changes nothing of this. A
 review without an explanation is open from the start.
 
-A draft opens for its creator on their **points**, the most harmful first: something to **fix**, something to **check**, a
-**reason** nobody gave, or a **note**. **I'll fix it** or **Fine as it is** settles one (the latter marks its checks *Looks
-fine*, as in Explore), a reason goes into the issue word for word, and **Ask the reviewers** (in the point's `⋯`) makes a
-comment of it. Whatever no point covers stands after them as **more places to look over**. While the explanation is being
-written, the page asks for the reasons it misses; nothing waits for an answer. **What reviewers see** shows the review as the
-server gives it to a reviewer, and **Your points** leads back. **Share with reviewers** asks once if points are still open.
+A draft opens for its creator on their **points**, the most harmful first: something to **fix**, something to **check**,
+a **reason** nobody gave, or a **note**. **I'll fix it** or **Fine as it is** settles one (the latter marks its checks
+*Looks fine*, as in Explore), a reason goes into the issue word for word, at once and with what was asked, and **Ask the
+reviewers** (in the point's `⋯`) makes a comment of it. Whatever no point covers stands after them as **more places to
+look over**. While the explanation is being written, the page asks for the reasons it misses; nothing waits for an
+answer. **What reviewers see** shows the review as the server gives it to a reviewer, and **Your points** leads back.
+**Share with reviewers** asks once if points are still open, or if batches have no explanation or animations aren't
+confirmed. A reason can be changed or taken back later, in the `⋯` beside it under **What reviewers see**, or at its
+point.
 
 The server leaves the findings, checks, verdicts, risk, stories' texts and points out of everything it sends a reviewer, on
 every page and in the API, and refuses the addresses that hold nothing else. A reviewer can ask the AI anything; it isn't
@@ -641,9 +645,10 @@ issue and the solution of each batch, and an opening for the whole. Each reason 
 changelist's description, or of a comment in the code, that it rests on. What the description leaves open (what triggered
 the change, or who noticed) the change's creator is asked; until they answer, reviewers read that no reason was given.
 
-The server makes one in the background after each run of a review with AI. When it fails, or a batch gets no explanation,
-the page says so and the owner can **Try again**. Without a model there is none, and a review opens on its Changes page,
-or on Explore with `analysis.without_ai: full`.
+The server makes one in the background after each run of a review with AI. When it fails, or a batch gets no
+explanation, the page says so and the owner can **Try again**. A new one never has less than the one before: a batch
+whose text couldn't be written keeps the one it had. Without a model there is none, and a review opens on its Changes
+page, or on Explore with `analysis.without_ai: full`.
 
 #### Its two sides
 

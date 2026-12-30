@@ -730,6 +730,22 @@ def test_the_creators_threads_on_points_are_theirs_while_a_review_shows_what_it_
     assert _say(svc.bob, "Is it so?", "finding", {"kind": f.kind, "title": f.title}).status_code == 200
 
 
+def test_a_review_that_is_no_longer_shared_is_closed_to_reviewers_and_opens_as_it_was(open_):  # noqa: F811
+    svc = _server(open_)
+    said = _say(svc.bob, "Is it so?").json()["id"]
+    was = {u: svc.bob.get("/api/reviews/1" + u).text for u in ("", "/slides", "/comments", "/ticks")}
+    assert svc.bob.delete("/api/reviews/1/share").status_code == 403
+    assert svc.owner.delete("/api/reviews/1/share").json() == {"shared_at": None}
+    before = svc.store.list_comments(1)
+    for method, path, url, query, body in _calls(svc, [said]):
+        r = svc.bob.request(method, url, params=query, json=body)
+        assert (r.status_code, r.json()) == (403, {"detail": "Not shared yet", "creator": "owner"}), (method, path)
+    assert svc.store.list_comments(1) == before and svc.owner.get("/api/reviews/1/comments").json()
+    svc.owner.post("/api/reviews/1/share")
+    now = {u: svc.bob.get("/api/reviews/1" + u).text for u in was}
+    assert {u: now[u] == was[u] for u in was if u} == {"/slides": True, "/comments": True, "/ticks": True}
+
+
 def test_the_request_log_is_the_creators_while_a_review_shows_what_it_did(open_):  # noqa: F811
     svc = _server(open_)
     _plant(svc)

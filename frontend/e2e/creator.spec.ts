@@ -291,7 +291,7 @@ test("Share asks once while points are open, and then shows what reviewers get, 
   await expect(ana.getByRole("heading", { name: "Not shared yet" })).toBeVisible();
   await page.goto(base);
   await share(page).click();
-  const asks = page.getByRole("group", { name: "Share with points open?" });
+  const asks = page.getByRole("group", { name: "Share it as it is?" });
   await expect(asks).toContainText("Still open: 1 to check, 5 reasons missing. Reviewers won’t see any of it. Share anyway?");
   await asks.getByRole("button", { name: "Not yet" }).click();
   await expect(share(page)).toBeFocused();

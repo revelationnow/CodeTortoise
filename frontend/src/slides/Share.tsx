@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { count } from "../guided/text";
+import { dropStored } from "./answers";
 import { DraftsContext, draftsOf } from "../lib/drafts";
 import Press from "../lib/Press";
 import { useViewer } from "../viewer";
@@ -9,6 +10,7 @@ import { at as place } from "../workspace/address";
 import { useWs } from "../workspace/context";
 import { notSent } from "./places";
 import { allPoints, tally } from "./points";
+import { lacksSaid } from "./lacks";
 import { useOnce } from "./useOnce";
 
 /** What the page that a creator is led to after sharing gets of it. */
@@ -22,8 +24,8 @@ export function Shared() {
 }
 
 interface Props { lands?: boolean; room?: boolean; missing?: number; onShared?: () => void }
-/** "Share with reviewers", for the creator of a draft (§5). It asks once, and only when points are open or words on them aren't sent. Of the points
- * it asks the server: the page may be older, or there may be none yet. `lands`: the slides are on the screen, and show what reviewers get then; else
+/** "Share with reviewers", for the creator of a draft (§5). It asks once, and only when points are open, words on them aren't sent, or reviewers will miss
+ * something. It asks the server: the page may be older, or there may be none yet. `lands`: the slides are on the screen, and show what reviewers get then; else
  * it says here that it is shared, until they go on. `room`: a line above the button says who sees the review, and gives its place to the question, so
  * that this covers nothing. `missing`: how many reasons are known to be missing before there are points. */
 export default function Share(p: Props) {
@@ -33,8 +35,8 @@ export default function Share(p: Props) {
 
 function Ask({ lands = false, room = false, missing = 0, onShared }: Props) {
   const ws = useWs(), { data } = ws, me = useViewer(), navigate = useNavigate(), { busy, refused, run } = useOnce("share"), drafts = draftsOf(data.id, me?.user ?? "");
-  const [open, setOpen] = useState<string | null>(null), [done, setDone] = useState<string | null>(null), { pathname, search, hash } = useLocation(), here = pathname + search + hash, no = useRef<HTMLButtonElement>(null), button = useRef<HTMLButtonElement>(null), back = useRef(false);
-  const unsent = useSyncExternalStore(drafts.subscribe, () => notSent(drafts.here("point").map((a) => ({ noun: "about" in a ? "reason" as const : "sentence" as const }))));
+  const [open, setOpen] = useState<{ left: string; lacks: string } | null>(null), [done, setDone] = useState<string | null>(null), { pathname, search, hash } = useLocation(), here = pathname + search + hash, no = useRef<HTMLButtonElement>(null), button = useRef<HTMLButtonElement>(null), back = useRef(false);
+  const unsentNow = () => notSent(drafts.here("point").map((a) => ({ noun: "about" in a ? "reason" as const : "sentence" as const }))), unsent = useSyncExternalStore(drafts.subscribe, unsentNow);
   const fresh = useRef(false);
   useEffect(() => { fresh.current = open !== null; if (open === null && back.current) { back.current = false; button.current?.focus(); } }, [open]);
   useEffect(() => { if (fresh.current && !busy) { fresh.current = false; no.current?.focus(); } }, [open, busy]);           // the answer that can be taken back has the focus
@@ -49,16 +51,17 @@ function Ask({ lands = false, room = false, missing = 0, onShared }: Props) {
   };
   const ask = async () => {
     const got = await api.slides(data.id).catch((e) => { if (e instanceof ApiError && e.status === 404) return null; throw e; });       // nothing explains it: there are no points
-    const left = got ? tally(allPoints(got.value)) : missing ? `${count(missing, "reason")} missing` : "";
-    if (left || unsent) setOpen(left); else await share();
+    dropStored(drafts, got ? allPoints(got.value) : [], drafts.here("point").length ? await api.reasons(data.id) : []);          // what is stored was sent, whatever the page heard of it
+    const left = got ? tally(allPoints(got.value)) : missing ? `${count(missing, "reason")} missing` : "", lacks = got ? lacksSaid(got.value) : "";
+    if (left || lacks || unsentNow()) setOpen({ left, lacks }); else await share();
   };
   const failed = "The review could not be shared.";
   return (
     <div className={`sl-share${room ? " room" : ""}`}>
       {room && open === null && <p>Only you see this review until you share it.</p>}
       {open !== null ? (
-        <div role="group" aria-label="Share with points open?">
-          <p>{open && `Still open: ${open}. `}{unsent && `${unsent}. `}Reviewers won’t see any of it. Share anyway?</p>
+        <div role="group" aria-label="Share it as it is?">
+          <p>{open.left && `Still open: ${open.left}. `}{unsent && `${unsent}. `}{(open.left || unsent) && "Reviewers won’t see any of it. "}{open.lacks && `${open.lacks} `}Share anyway?</p>
           <Press what="no" ref={no} className="sl-btn" disabled={busy} onClick={() => { back.current = true; setOpen(null); }}>Not yet</Press>
           <Press what="yes" className="sl-btn first" disabled={busy} onClick={() => void run(share, failed)}>Share anyway</Press>
         </div>

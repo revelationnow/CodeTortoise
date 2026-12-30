@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { menuAttention, menuItems, type MenuState } from "./reviewMenu";
 
 const state = (over: Partial<MenuState> = {}): MenuState => ({
-  drift: 0, notes: { failed: 0, degraded: 0 }, ai: null, reading: true, context: true, keys: true, owner: true, ready: true, strong: false, slides: false, ...over });
+  drift: 0, notes: { failed: 0, degraded: 0 }, ai: null, reading: true, context: true, keys: true, owner: true, shared: false, ready: true, strong: false, slides: false, ...over });
 
 describe("the review menu", () => {
   it("lists what moved out of the header, each only when it applies, in order", () => {
@@ -26,6 +26,11 @@ describe("the review menu", () => {
     expect(menuItems(state({ owner: false, strong: true })).map((i) => i.id)).toEqual(["help", "keys", "context"]);
     expect(menuItems(state({ ready: false, strong: true })).map((i) => i.id)).toEqual(["help", "keys", "context"]);
     expect(menuItems(state()).map((i) => i.id)).toEqual(["help", "keys", "context", "rerun"]);
+  });
+  it("lets the creator alone stop sharing, while the review is shared", () => {
+    const last = (over: Partial<MenuState>) => menuItems(state({ slides: true, ...over })).at(-1)!.label;
+    expect([last({ shared: true }), last({}), last({ shared: true, owner: false })]).toEqual(["Stop sharing…", "Re-run", "Design context…"]);
+    expect(menuItems(state({ shared: true, ready: false })).at(-1)!.id).toBe("unshare");         // also while it is being run
   });
   it("offers the single-key shortcuts switch to anyone with a reading, right after the help, and says whether it is on", () => {
     expect(menuItems(state()).find((i) => i.id === "keys")).toEqual({ id: "keys", label: "Single-key shortcuts", checked: true });

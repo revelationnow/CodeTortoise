@@ -1,5 +1,5 @@
 /** The review header's ⋯ menu (spec 2026-10-25-review-ui-redesign §2.2): what moved out of the header row. */
-export type MenuId = "changes" | "explore" | "swarm" | "drift" | "notes" | "ai" | "help" | "keys" | "context" | "rerun" | "fresh";
+export type MenuId = "changes" | "explore" | "swarm" | "drift" | "notes" | "ai" | "help" | "keys" | "context" | "rerun" | "fresh" | "unshare";
 /** `checked` is set on a checkbox item (the single-key shortcuts switch), whether it is on; a plain item leaves it out. */
 export interface MenuItem { id: MenuId; label: string; checked?: boolean }
 export interface MenuState {
@@ -10,6 +10,7 @@ export interface MenuState {
   context: boolean;                               // it was run since there is a design context
   keys: boolean;                                  // the single-key shortcuts are on
   owner: boolean;
+  shared: boolean;                                // reviewers have the review
   ready: boolean;
   strong: boolean;                                // a strong model is configured
   slides: boolean;                                // the slides' menu; false: Explore's
@@ -31,6 +32,7 @@ export function menuItems(m: MenuState): MenuItem[] {
   }
   if (m.owner && m.ready) out.push({ id: "rerun", label: "Re-run" });
   if (!m.slides && m.owner && m.ready && m.strong) out.push({ id: "fresh", label: "Re-run stories, fresh" });
+  if (m.owner && m.shared) out.push({ id: "unshare", label: "Stop sharing…" });
   return out;
 }
 

@@ -229,9 +229,13 @@ class Store:
         return rid
 
     def share(self, rid: int) -> str:
-        """Open a draft to everybody, and say since when it is; nothing closes it again."""
+        """Open a draft to everybody, and say since when it is; only its creator closes it again."""
         self._exec("UPDATE reviews SET shared_at=? WHERE id=? AND shared_at IS NULL", (_now(), rid))
         return self.get_review(rid)["shared_at"]
+
+    def unshare(self, rid: int) -> None:
+        """A draft again, for its creator alone. What was said in it stays, and is there when it is shared again."""
+        self._exec("UPDATE reviews SET shared_at=NULL WHERE id=?", (rid,))
 
     def _with_cls(self, r: dict) -> dict:
         r["findings_open"] = bool(r["findings_open"])
