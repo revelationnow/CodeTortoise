@@ -1211,7 +1211,7 @@ def create_app(reg: Registry, authenticate) -> FastAPI:
         if f is not None:
             rev = (f.get("base_rev") or "base") if side == "before" else "changed"
             return a.told("source", {"path": path, "depot": depot, "rev": rev, "text": f[side], "changed": True})
-        key = f"source:{path}"
+        key = f"tracked:{path}"              # `source:` held what an older version read, files that aren't versioned too
         cached = store.get_blob(rid, key)
         if cached is None:
             try:

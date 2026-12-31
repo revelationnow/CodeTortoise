@@ -69,7 +69,7 @@ class GitFixtureSource:
             raise SourceNotAllowed(f"{depot}: not in this workspace")
         root = canon(str(self.repo))
         local = canon(str(self.repo / depot[len(DEPOT_PREFIX):]))
-        if not local.startswith(root + "/") or not Path(local).is_file():
+        if not local.startswith(root + "/") or not Path(local).is_file() or not self._tracked(local[len(root) + 1:]):
             raise SourceNotAllowed(f"{depot}: not in this workspace")
         data = Path(local).read_bytes()
         if len(data) > MAX_SOURCE_BYTES:
@@ -77,6 +77,10 @@ class GitFixtureSource:
         if b"\0" in data:
             raise SourceBinary(f"{depot}: binary file")
         return SourceFile(depot=depot, local=local, rev="workspace", text=data.decode("utf-8", errors="replace"))
+
+    def _tracked(self, path: str) -> bool:
+        """Whether git has the file. Others in the folder (.git/config, build output, notes) are nobody's to ask for."""
+        return bool(self._git("--literal-pathspecs", "ls-files", "-z", "--", path))
 
     def _drift(self, files: list[FileChange]) -> list[DriftItem]:
         out = []

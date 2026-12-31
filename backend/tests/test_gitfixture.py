@@ -1,4 +1,5 @@
 import shutil
+import subprocess
 
 import pytest
 
@@ -46,10 +47,28 @@ def test_read_workspace_file_and_refuse_escapes(fx, tmp_path):
     shutil.copytree(fx.root, ws, symlinks=True)
     (ws / "blob.bin").write_bytes(b"\x00\x01binary")
     (ws / "big.c").write_text("x" * (2 * 1024 * 1024 + 1))
+    subprocess.run(["git", "-C", str(ws), "add", "blob.bin", "big.c"], check=True)
     with pytest.raises(SourceBinary):
         GitFixtureSource(ws).read("//fixture/blob.bin")
     with pytest.raises(SourceTooLarge):
         GitFixtureSource(ws).read("//fixture/big.c")
+
+
+def test_only_files_that_git_tracks_are_read(fx, tmp_path):
+    """As with Perforce, where what isn't in the depot isn't had: whoever reads a review asks for files by their path."""
+    from codetortoise.vcs.source import SourceNotAllowed
+    ws = tmp_path / "ws"
+    shutil.copytree(fx.root, ws, symlinks=True)
+    (ws / "notes.txt").write_text("mine alone")
+    (ws / "service/[l]ogger.c").write_text("a name that would be a pattern")
+    (ws / "service/way.c").symlink_to("../.git/config")
+    subprocess.run(["git", "-C", str(ws), "add", "service/way.c"], check=True)
+    src = GitFixtureSource(ws)
+    for hidden in (".git/config", ".git/HEAD", "driver/../.git/config", "notes.txt", "service/[l]ogger.c", "service/way.c"):
+        with pytest.raises(SourceNotAllowed, match="not in this workspace"):
+            src.read(f"//fixture/{hidden}")
+    (ws / "service/logger.c").write_text("/* edited here */\n")
+    assert src.read("//fixture/service/logger.c").text == "/* edited here */\n"
 
 
 def test_depots_for_workspace_paths(fx):

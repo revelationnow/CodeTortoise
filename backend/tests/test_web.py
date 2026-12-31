@@ -292,7 +292,7 @@ def test_source_endpoint_serves_changed_and_unchanged_files(env):
     assert new["changed"] and "err" in new["text"] and new["text"] != old["text"]
     ctx = bob.get(f"/api/reviews/{rid}/source", params={"path": "//fixture/service/logger.c"}).json()
     assert not ctx["changed"] and ctx["rev"] == "workspace" and "logger_flush" in ctx["text"]
-    assert svc.store.get_blob(rid, "source://fixture/service/logger.c")["text"] == ctx["text"]
+    assert svc.store.get_blob(rid, "tracked://fixture/service/logger.c")["text"] == ctx["text"]
 
 
 def test_source_of_a_changed_file_reads_its_record_not_the_change_set(env, monkeypatch):
@@ -358,6 +358,21 @@ def test_source_endpoint_refuses_paths_outside_the_workspace(env, path, status):
     _, app, _ = env
     owner, rid = _review(app)
     assert owner.get(f"/api/reviews/{rid}/source", params={"path": path}).status_code == status
+
+
+def test_nobody_gets_a_file_of_the_workspace_that_is_not_under_version_control(env, request):
+    """Nor one that an older version gave out and kept with the review."""
+    svc, app, _ = env
+    owner, rid = _review(app)
+    notes = svc.source.repo / "notes.txt"                   # the workspace is that of all tests
+    request.addfinalizer(notes.unlink)
+    notes.write_text("mine alone")
+    for path in (".git/config", "//fixture/.git/config", "notes.txt", "//fixture/notes.txt"):
+        old = {"path": path, "depot": path, "rev": "workspace", "text": "kept", "changed": False}
+        svc.store.put_blob(rid, f"source:{path}", old)
+        for who in (owner, login(app, "bob")):
+            r = who.get(f"/api/reviews/{rid}/source", params={"path": path})
+            assert r.status_code == 403 and "kept" not in r.text, path
 
 
 def test_a_file_is_had_by_its_path_in_the_workspace_too(env):
